@@ -1,0 +1,991 @@
+import Foundation
+import GitKit
+
+/// Self checks for the GitKit write layer: hunk patch construction, path/hunk level
+/// staging, commits, branches, tags, stash, reset, remotes and synchronisation.
+public enum GitWriteChecks {
+    public static func run(_ c: Checker) async {
+        let passedBefore = c.passed
+        await checkPatchBuilder(c)
+        await checkHunkStaging(c)
+        await checkFileStaging(c)
+        await checkCommit(c)
+        await checkBranches(c)
+        await checkTags(c)
+        await checkStash(c)
+        await checkResetAndDetached(c)
+        await checkRemotes(c)
+        await checkSynchronisation(c)
+        let failed = c.failures.filter { $0.group.hasPrefix("GitWrite") }.count
+        print("  GitWriteChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
+    }
+}
+
+// MARK: - Groups
+
+private extension GitWriteChecks {
+    // MARK: HunkPatchBuilder
+
+    static func checkPatchBuilder(_ c: Checker) async {
+        await c.run("GitWrite HunkPatchBuilder") {
+            let hunk1 = DiffHunk(
+                header: "@@ -2,3 +2,4 @@ func",
+                oldStart: 2,
+                oldCount: 3,
+                newStart: 2,
+                newCount: 4,
+                section: "func",
+                lines: [
+                    DiffLine(kind: .context, text: "line1"),
+                    DiffLine(kind: .deletion, text: "old"),
+                    DiffLine(kind: .addition, text: "new"),
+                    DiffLine(kind: .addition, text: "extra"),
+                    DiffLine(kind: .context, text: "tail"),
+                ]
+            )
+            let hunk2 = DiffHunk(
+                header: "@@ -20,2 +20,2 @@",
+                oldStart: 20,
+                oldCount: 2,
+                newStart: 20,
+                newCount: 2,
+                section: "",
+                lines: [
+                    DiffLine(kind: .deletion, text: "x"),
+                    DiffLine(kind: .addition, text: "y"),
+                ]
+            )
+            let modified = FileDiff(
+                oldPath: "src/file.txt",
+                newPath: "src/file.txt",
+                kind: .text,
+                hunks: [hunk1, hunk2]
+            )
+
+            let expectedFirst = """
+            diff --git a/src/file.txt b/src/file.txt
+            --- a/src/file.txt
+            +++ b/src/file.txt
+            @@ -2,3 +2,4 @@ func
+             line1
+            -old
+            +new
+            +extra
+             tail
+
+            """
+            let first = try patchString(file: modified, hunk: hunk1)
+            c.equal("首个 hunk 的 patch 完全匹配", first, expectedFirst)
+            c.check("patch 以换行结尾", first.hasSuffix("\n"))
+
+            let expectedSecond = """
+            diff --git a/src/file.txt b/src/file.txt
+            --- a/src/file.txt
+            +++ b/src/file.txt
+            @@ -20,2 +20,2 @@
+            -x
+            +y
+
+            """
+            let second = try patchString(file: modified, hunk: hunk2)
+            c.equal("第二个 hunk 只包含自身行", second, expectedSecond)
+            c.check("第二个 patch 不含首个 hunk 的内容", !second.contains("line1") && !second.contains("extra"))
+            c.check("无 section 时头部以 @@ 结尾", second.contains("@@ -20,2 +20,2 @@\n"))
+
+            // New file: the old side is /dev/null.
+            let creationHunk = DiffHunk(
+                header: "@@ -0,0 +1,2 @@",
+                oldStart: 0,
+                oldCount: 0,
+                newStart: 1,
+                newCount: 2,
+                section: "",
+                lines: [
+                    DiffLine(kind: .addition, text: "hello"),
+                    DiffLine(kind: .addition, text: "world"),
+                ]
+            )
+            let creation = FileDiff(
+                oldPath: "/dev/null",
+                newPath: "notes/new.md",
+                kind: .text,
+                hunks: [creationHunk]
+            )
+            let creationPatch = try patchString(file: creation, hunk: creationHunk)
+            c.check("新增文件 --- 为 /dev/null", creationPatch.contains("--- /dev/null\n"))
+            c.check("新增文件 +++ 为新路径", creationPatch.contains("+++ b/notes/new.md\n"))
+            c.check("新增文件 diff 行使用新路径", creationPatch.contains("diff --git a/notes/new.md b/notes/new.md\n"))
+            c.check("新增文件范围为 0,0", creationPatch.contains("@@ -0,0 +1,2 @@\n"))
+
+            // Untracked diffs are creations as well.
+            let untracked = FileDiff(
+                oldPath: "notes/scratch.md",
+                newPath: "notes/scratch.md",
+                kind: .untracked,
+                hunks: [creationHunk]
+            )
+            let untrackedPatch = try patchString(file: untracked, hunk: creationHunk)
+            c.check("未跟踪文件视为新增（--- /dev/null）", untrackedPatch.contains("--- /dev/null\n"))
+
+            // Deleted file: the new side is /dev/null.
+            let deletionHunk = DiffHunk(
+                header: "@@ -1,2 +0,0 @@",
+                oldStart: 1,
+                oldCount: 2,
+                newStart: 0,
+                newCount: 0,
+                section: "",
+                lines: [
+                    DiffLine(kind: .deletion, text: "bye"),
+                    DiffLine(kind: .deletion, text: "gone"),
+                ]
+            )
+            let deletion = FileDiff(
+                oldPath: "notes/old.md",
+                newPath: "/dev/null",
+                kind: .text,
+                hunks: [deletionHunk]
+            )
+            let deletionPatch = try patchString(file: deletion, hunk: deletionHunk)
+            c.check("删除文件 --- 为原路径", deletionPatch.contains("--- a/notes/old.md\n"))
+            c.check("删除文件 +++ 为 /dev/null", deletionPatch.contains("+++ /dev/null\n"))
+            c.check("删除文件 diff 行使用原路径", deletionPatch.contains("diff --git a/notes/old.md b/notes/old.md\n"))
+
+            // Binary diffs cannot be represented as a text patch.
+            let binary = FileDiff(oldPath: "logo.png", newPath: "logo.png", kind: .binary, hunks: [])
+            await c.expectThrows(
+                "二进制文件抛 invalidOutput",
+                { _ = try HunkPatchBuilder.patch(file: binary, hunk: hunk1) },
+                matching: isInvalidOutput
+            )
+        }
+    }
+
+    // MARK: Hunk level staging
+
+    static func checkHunkStaging(_ c: Checker) async {
+        await c.run("GitWrite hunk stage/unstage/discard") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("state.txt", numberedLines(40))
+            try await fixture.commitAll("base")
+
+            let modified = numberedLines(40, overrides: [2: "TWO", 38: "THIRTYEIGHT"])
+            try fixture.write("state.txt", modified)
+
+            let workDiff = try await parseDiffs(fixture, ["diff", "--", "state.txt"])
+            c.equal("工作区 diff 解析出 1 个文件", workDiff.count, 1)
+            guard let fileDiff = workDiff.first else { return }
+            c.equal("工作区 diff 解析出 2 个 hunk", fileDiff.hunks.count, 2)
+            guard fileDiff.hunks.count == 2 else { return }
+
+            // Stage the first hunk only.
+            try await repo.stage(hunk: fileDiff.hunks[0], in: fileDiff)
+            var cached = try await output(fixture, ["diff", "--cached"])
+            var unstaged = try await output(fixture, ["diff"])
+            c.check("hunk1 进入暂存区", cached.contains("+TWO"))
+            c.check("hunk2 未进入暂存区", !cached.contains("THIRTYEIGHT"))
+            c.check("工作区仍保留 hunk2", unstaged.contains("+THIRTYEIGHT"))
+            c.check("已暂存的 hunk1 不再出现在工作区 diff", !unstaged.contains("+TWO"))
+
+            // Unstage that hunk again (patch built from the cached diff, as the UI does).
+            let stagedDiff = parseText(cached)
+            guard let stagedFile = stagedDiff.first, let stagedHunk = stagedFile.hunks.first else {
+                c.check("暂存区 diff 可解析", false)
+                return
+            }
+            try await repo.unstage(hunk: stagedHunk, in: stagedFile)
+            cached = try await output(fixture, ["diff", "--cached"])
+            unstaged = try await output(fixture, ["diff"])
+            c.check("unstage 后暂存区为空", cached.isEmpty)
+            c.check("unstage 后两处改动回到工作区", unstaged.contains("+TWO") && unstaged.contains("+THIRTYEIGHT"))
+
+            // Stage hunk1 again, then discard hunk2 from the work tree.
+            try await repo.stage(hunk: fileDiff.hunks[0], in: fileDiff)
+            cached = try await output(fixture, ["diff", "--cached"])
+            c.check("重新暂存 hunk1", cached.contains("+TWO"))
+
+            let remainingDiff = try await parseDiffs(fixture, ["diff"])
+            guard let remainingFile = remainingDiff.first, let remainingHunk = remainingFile.hunks.first else {
+                c.check("剩余工作区 diff 可解析", false)
+                return
+            }
+            try await repo.discard(hunk: remainingHunk, in: remainingFile)
+            let content = try fixture.read("state.txt")
+            let worktreeAfterDiscard = try await output(fixture, ["diff"])
+            c.check("discard hunk2 后工作区只剩第一处改动", content.contains("TWO") && !content.contains("THIRTYEIGHT"))
+            c.check("discard hunk2 后没有未暂存 diff", worktreeAfterDiscard.isEmpty)
+            c.check("discard 不影响已暂存的 hunk1", cached.contains("+TWO"))
+
+            // Re-applying an already staged hunk must fail with git's stderr attached.
+            await c.expectThrows(
+                "重复暂存同一 hunk 抛 commandFailed",
+                { try await repo.stage(hunk: fileDiff.hunks[0], in: fileDiff) },
+                matching: isCommandFailed
+            )
+            await c.expectThrows(
+                "unstage 未暂存的 hunk 抛 commandFailed",
+                { try await repo.unstage(hunk: fileDiff.hunks[1], in: fileDiff) },
+                matching: isCommandFailed
+            )
+
+            // A later hunk keeps applying after an earlier hunk shifted the index.
+            let offsetFixture = try await GitFixture.make()
+            defer { cleanup(offsetFixture) }
+            let offsetRepo = try await offsetFixture.repository()
+            try offsetFixture.write("shift.txt", numberedLines(40))
+            try await offsetFixture.commitAll("base")
+
+            var shifted = ""
+            for index in 1...40 {
+                shifted += "line\(index)\n"
+                if index == 2 { shifted += "INSERTED\n" }
+            }
+            shifted = shifted.replacingOccurrences(of: "line38\n", with: "THIRTYEIGHT\n")
+            try offsetFixture.write("shift.txt", shifted)
+
+            let shiftedDiff = try await parseDiffs(offsetFixture, ["diff", "--", "shift.txt"])
+            guard let shiftedFile = shiftedDiff.first, shiftedFile.hunks.count == 2 else {
+                c.check("插入 + 修改解析出 2 个 hunk", false)
+                return
+            }
+            try await offsetRepo.stage(hunk: shiftedFile.hunks[0], in: shiftedFile)
+            // Reuse the stale hunk object (line numbers from before hunk1 was staged).
+            try await offsetRepo.stage(hunk: shiftedFile.hunks[1], in: shiftedFile)
+            let shiftedCached = try await output(offsetFixture, ["diff", "--cached"])
+            let shiftedWorktree = try await output(offsetFixture, ["diff"])
+            c.check("先暂存插入 hunk 后仍可暂存后续 hunk（偏移）", shiftedCached.contains("+INSERTED") && shiftedCached.contains("+THIRTYEIGHT"))
+            c.check("偏移暂存后工作区干净", shiftedWorktree.isEmpty)
+
+            // Hunk level staging of a brand new (untracked) file.
+            let creationFixture = try await GitFixture.make()
+            defer { cleanup(creationFixture) }
+            let creationRepo = try await creationFixture.repository()
+            try creationFixture.write("seed.txt", "seed\n")
+            try await creationFixture.commitAll("base")
+            try creationFixture.write("notes/new.md", "hello\nworld\n")
+
+            let creationHunk = DiffHunk(
+                header: "@@ -0,0 +1,2 @@",
+                oldStart: 0,
+                oldCount: 0,
+                newStart: 1,
+                newCount: 2,
+                section: "",
+                lines: [
+                    DiffLine(kind: .addition, text: "hello"),
+                    DiffLine(kind: .addition, text: "world"),
+                ]
+            )
+            let creationFile = FileDiff(
+                oldPath: "notes/new.md",
+                newPath: "notes/new.md",
+                kind: .untracked,
+                hunks: [creationHunk]
+            )
+            try await creationRepo.stage(hunk: creationHunk, in: creationFile)
+            let creationStatus = try await output(creationFixture, ["status", "--porcelain"])
+            let creationCached = try await output(creationFixture, ["diff", "--cached"])
+            c.check("新增文件 hunk 暂存后进入 A 状态", creationStatus.contains("A  notes/new.md"))
+            c.check("新增文件 hunk 暂存内容正确", creationCached.contains("+hello") && creationCached.contains("+world"))
+
+            let newFileStagedDiff = try await parseDiffs(creationFixture, ["diff", "--cached"])
+            guard let newFileStaged = newFileStagedDiff.first,
+                  let newFileHunk = newFileStaged.hunks.first else {
+                c.check("新增文件暂存 diff 可解析", false)
+                return
+            }
+            try await creationRepo.unstage(hunk: newFileHunk, in: newFileStaged)
+            let creationStatusAfter = try await output(creationFixture, ["status", "--porcelain", "-uall"])
+            c.check("新增文件 hunk 取消暂存后恢复为未跟踪", creationStatusAfter.contains("?? notes/new.md"))
+        }
+    }
+
+    // MARK: Path level staging
+
+    static func checkFileStaging(_ c: Checker) async {
+        await c.run("GitWrite file stage/unstage/discard") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("tracked.txt", "one\n")
+            try fixture.write("gone.txt", "keep me\n")
+            try await fixture.commitAll("base")
+
+            // Stage / unstage / discard a modification.
+            try fixture.write("tracked.txt", "one changed\n")
+            try await repo.stage(paths: ["tracked.txt"])
+            var cached = try await output(fixture, ["diff", "--cached"])
+            var unstaged = try await output(fixture, ["diff"])
+            c.check("stage 后改动进入暂存区", cached.contains("+one changed"))
+            c.check("stage 后工作区没有未暂存改动", unstaged.isEmpty)
+
+            try await repo.unstage(paths: ["tracked.txt"])
+            cached = try await output(fixture, ["diff", "--cached"])
+            unstaged = try await output(fixture, ["diff"])
+            c.check("unstage 后暂存区为空", cached.isEmpty)
+            c.check("unstage 后改动回到工作区", unstaged.contains("+one changed"))
+
+            try await repo.discard(paths: ["tracked.txt"])
+            c.check("discard 恢复文件内容", try fixture.read("tracked.txt") == "one\n")
+            let cleanStatus = try await output(fixture, ["status", "--porcelain"])
+            c.check("discard 后工作区干净", cleanStatus.isEmpty)
+
+            // Deleted tracked file: stage, unstage and restore.
+            try fixture.delete("gone.txt")
+            try await repo.stage(paths: ["gone.txt"])
+            let stagedDeletionStatus = try await output(fixture, ["status", "--porcelain"])
+            c.check("删除被 stage（D 在暂存列）", stagedDeletionStatus.contains("D  gone.txt"))
+
+            try await repo.unstage(paths: ["gone.txt"])
+            let unstagedDeletionStatus = try await output(fixture, ["status", "--porcelain"])
+            c.check("删除被 unstage（D 在工作区列）", unstagedDeletionStatus.contains(" D gone.txt"))
+
+            try await repo.discard(paths: ["gone.txt"])
+            c.check("discard 恢复被删除的已跟踪文件", try fixture.read("gone.txt") == "keep me\n")
+
+            // Untracked file discard removes it from disk.
+            try fixture.write("untracked.txt", "temp\n")
+            try await repo.discard(paths: ["untracked.txt"])
+            c.check("discard 删除未跟踪文件", !exists(fixture, "untracked.txt"))
+
+            // Untracked directory discard removes the whole tree.
+            try fixture.write("scratch/a.txt", "a\n")
+            try fixture.write("scratch/nested/b.txt", "b\n")
+            try await repo.discard(paths: ["scratch"])
+            c.check("discard 删除未跟踪目录", !exists(fixture, "scratch"))
+
+            // Batch staging.
+            try fixture.write("first.txt", "1\n")
+            try fixture.write("second.txt", "2\n")
+            try await repo.stage(paths: ["first.txt", "second.txt"])
+            let batchStatus = try await output(fixture, ["status", "--porcelain"])
+            c.check("批量 stage 两个新文件", batchStatus.contains("A  first.txt") && batchStatus.contains("A  second.txt"))
+            try await repo.unstage(paths: ["first.txt", "second.txt"])
+            let batchStatusAfter = try await output(fixture, ["status", "--porcelain"])
+            c.check("批量 unstage 恢复未跟踪", batchStatusAfter.contains("?? first.txt") && batchStatusAfter.contains("?? second.txt"))
+
+            // Unstage in a repository without any commit uses the `git reset` fallback.
+            let unbornFixture = try await GitFixture.make()
+            defer { cleanup(unbornFixture) }
+            let unbornRepo = try await unbornFixture.repository()
+            try unbornFixture.write("initial.txt", "x\n")
+            try await unbornRepo.stage(paths: ["initial.txt"])
+            try await unbornRepo.unstage(paths: ["initial.txt"])
+            let unbornStatus = try await output(unbornFixture, ["status", "--porcelain"])
+            c.check("无提交仓库可 unstage（reset 回退）", unbornStatus.hasPrefix("?? initial.txt"))
+        }
+    }
+
+    // MARK: Commit
+
+    static func checkCommit(_ c: Checker) async {
+        await c.run("GitWrite commit") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("a.txt", "1\n")
+            try await repo.stage(paths: ["a.txt"])
+            try await repo.commit(message: "first commit")
+            var subject = try await output(fixture, ["log", "-1", "--format=%s"])
+            var count = try await output(fixture, ["rev-list", "--count", "HEAD"])
+            c.equal("提交消息通过 stdin 写入", subject, "first commit")
+            c.equal("提交数", count, "1")
+            let statusAfterCommit = try await output(fixture, ["status", "--porcelain"])
+            c.check("提交后工作区干净", statusAfterCommit.isEmpty)
+
+            // Multi-line message (subject + body).
+            try fixture.write("a.txt", "2\n")
+            try await repo.stage(paths: ["a.txt"])
+            try await repo.commit(message: "subject line\n\nbody line")
+            let body = try await output(fixture, ["log", "-1", "--format=%B"])
+            c.check("提交正文保留", body.contains("body line"))
+
+            // Amend replaces the tip and keeps the commit count.
+            let beforeAmend = try await output(fixture, ["rev-parse", "HEAD"])
+            count = try await output(fixture, ["rev-list", "--count", "HEAD"])
+            try fixture.write("a.txt", "3\n")
+            try await repo.stage(paths: ["a.txt"])
+            try await repo.commit(message: "amended subject", amend: true)
+            let afterAmend = try await output(fixture, ["rev-parse", "HEAD"])
+            subject = try await output(fixture, ["log", "-1", "--format=%s"])
+            let countAfterAmend = try await output(fixture, ["rev-list", "--count", "HEAD"])
+            c.equal("amend 更新消息", subject, "amended subject")
+            c.equal("amend 不增加提交数", countAfterAmend, count)
+            c.notEqual("amend 产生新 oid", afterAmend, beforeAmend)
+            c.check("amend 后的提交内容正确", try fixture.read("a.txt") == "3\n")
+
+            // --allow-empty allows a commit without tree changes.
+            count = try await output(fixture, ["rev-list", "--count", "HEAD"])
+            try await repo.commit(message: "empty commit", allowEmpty: true)
+            let countAfterEmpty = try await output(fixture, ["rev-list", "--count", "HEAD"])
+            subject = try await output(fixture, ["log", "-1", "--format=%s"])
+            c.equal("allowEmpty 增加提交数", countAfterEmpty, String((Int(count) ?? 0) + 1))
+            c.equal("空提交消息", subject, "empty commit")
+
+            // Without --allow-empty a clean tree is an error surfaced from git.
+            await c.expectThrows(
+                "无改动且未 allowEmpty 抛 commandFailed",
+                { try await repo.commit(message: "should fail") },
+                matching: isCommandFailed
+            )
+        }
+    }
+
+    // MARK: Branches
+
+    static func checkBranches(_ c: Checker) async {
+        await c.run("GitWrite branches") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("file.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try await repo.createBranch("feature")
+            var current = try await output(fixture, ["branch", "--show-current"])
+            c.equal("createBranch 切换分支", current, "feature")
+            let featureOID = try await output(fixture, ["rev-parse", "feature"])
+            c.equal("新分支指向 HEAD", featureOID, baseOID)
+
+            try await repo.switchTo(branch: "main")
+            current = try await output(fixture, ["branch", "--show-current"])
+            c.equal("switchTo 切换回 main", current, "main")
+
+            try await repo.renameBranch("feature", to: "feature-renamed")
+            let renamedNames = try await branchNames(fixture)
+            c.check("renameBranch 生成新名字", renamedNames.contains("feature-renamed"))
+            c.check("renameBranch 删除旧名字", !renamedNames.contains("feature"))
+
+            // Create from an explicit start point without checking out.
+            try await repo.createBranch("topic", startPoint: "main", checkout: false)
+            current = try await output(fixture, ["branch", "--show-current"])
+            let topicOID = try await output(fixture, ["rev-parse", "topic"])
+            c.equal("checkout=false 不切换分支", current, "main")
+            c.equal("startPoint 生效", topicOID, baseOID)
+
+            try await repo.deleteBranch("topic")
+            let afterDelete = try await branchNames(fixture)
+            c.check("deleteBranch 删除已合并分支", !afterDelete.contains("topic"))
+
+            // An unmerged branch is only deleted with force.
+            try await repo.createBranch("unmerged", startPoint: "main")
+            try fixture.write("branch-only.txt", "only here\n")
+            try await fixture.commitAll("branch commit")
+            try await repo.switchTo(branch: "main")
+            await c.expectThrows(
+                "未合并分支普通删除失败",
+                { try await repo.deleteBranch("unmerged") },
+                matching: isCommandFailed
+            )
+            try await repo.deleteBranch("unmerged", force: true)
+            let afterForce = try await branchNames(fixture)
+            c.check("deleteBranch(force:) 删除未合并分支", !afterForce.contains("unmerged"))
+
+            await c.expectThrows(
+                "切换到不存在的分支抛 commandFailed",
+                { try await repo.switchTo(branch: "does-not-exist") },
+                matching: isCommandFailed
+            )
+        }
+    }
+
+    // MARK: Tags
+
+    static func checkTags(_ c: Checker) async {
+        await c.run("GitWrite tags") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("file.txt", "one\n")
+            try await fixture.commitAll("base")
+            let firstOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try await repo.createTag(name: "v1")
+            var tagOID = try await output(fixture, ["rev-parse", "v1^{commit}"])
+            var tagNames = try await tagList(fixture)
+            c.equal("createTag 指向 HEAD", tagOID, firstOID)
+            c.check("tag 列表包含 v1", tagNames.contains("v1"))
+
+            try fixture.write("file.txt", "two\n")
+            try await fixture.commitAll("second")
+            try await repo.createTag(name: "v0", reference: firstOID)
+            tagOID = try await output(fixture, ["rev-parse", "v0^{commit}"])
+            c.equal("createTag(reference:) 指向指定提交", tagOID, firstOID)
+
+            await c.expectThrows(
+                "重复创建标签抛 commandFailed",
+                { try await repo.createTag(name: "v1") },
+                matching: isCommandFailed
+            )
+
+            try await repo.deleteTag(name: "v1")
+            tagNames = try await tagList(fixture)
+            c.check("deleteTag 删除标签", !tagNames.contains("v1"))
+            c.check("deleteTag 不影响其他标签", tagNames.contains("v0"))
+
+            await c.expectThrows(
+                "删除不存在的标签抛 commandFailed",
+                { try await repo.deleteTag(name: "v-missing") },
+                matching: isCommandFailed
+            )
+        }
+    }
+
+    // MARK: Stash
+
+    static func checkStash(_ c: Checker) async {
+        await c.run("GitWrite stash") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("tracked.txt", "base\n")
+            try await fixture.commitAll("base")
+
+            // push / apply / drop.
+            try fixture.write("tracked.txt", "changed\n")
+            try await repo.stash(message: "wip message")
+            var status = try await output(fixture, ["status", "--porcelain"])
+            var stashText = try await output(fixture, ["stash", "list"])
+            c.check("stash 后工作区干净", status.isEmpty)
+            c.check("stash 列表包含消息", stashText.contains("wip message"))
+            c.equal("stash 数量为 1", stashCount(stashText), 1)
+
+            try await repo.applyStash(index: 0)
+            stashText = try await output(fixture, ["stash", "list"])
+            c.equal("applyStash 恢复改动", try fixture.read("tracked.txt"), "changed\n")
+            c.equal("apply 后 stash 仍保留", stashCount(stashText), 1)
+
+            try await repo.dropStash(index: 0)
+            stashText = try await output(fixture, ["stash", "list"])
+            c.equal("dropStash 后 stash 清空", stashText, "")
+
+            // Reset the work tree for the next scenario.
+            try await repo.discard(paths: ["tracked.txt"])
+            c.equal("准备下一次 stash 的干净工作区", try fixture.read("tracked.txt"), "base\n")
+
+            // push -u / pop.
+            try fixture.write("tracked.txt", "pop me\n")
+            try fixture.write("untracked.txt", "u\n")
+            try await repo.stash(message: "pop me", includeUntracked: true)
+            status = try await output(fixture, ["status", "--porcelain"])
+            stashText = try await output(fixture, ["stash", "list"])
+            c.check("-u stash 后工作区干净（含未跟踪文件）", status.isEmpty)
+            c.check("-u stash 移除未跟踪文件", !exists(fixture, "untracked.txt"))
+            c.equal("-u stash 数量为 1", stashCount(stashText), 1)
+
+            try await repo.applyStash(index: 0, pop: true)
+            stashText = try await output(fixture, ["stash", "list"])
+            c.equal("pop 恢复已跟踪改动", try fixture.read("tracked.txt"), "pop me\n")
+            c.check("pop 恢复未跟踪文件", exists(fixture, "untracked.txt"))
+            c.equal("pop 后 stash 清空", stashText, "")
+        }
+    }
+
+    // MARK: Reset and detached HEAD
+
+    static func checkResetAndDetached(_ c: Checker) async {
+        await c.run("GitWrite reset") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("value.txt", "v0\n")
+            try await fixture.commitAll("c0")
+            let oid0 = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try fixture.write("value.txt", "v1\n")
+            try await fixture.commitAll("c1")
+            try fixture.write("value.txt", "v2\n")
+            try await fixture.commitAll("c2")
+
+            try await repo.reset(to: oid0, mode: .soft)
+            let softHead = try await output(fixture, ["rev-parse", "HEAD"])
+            let softCached = try await output(fixture, ["diff", "--cached"])
+            c.equal("soft reset 移动 HEAD", softHead, oid0)
+            c.check("soft reset 保留暂存区", softCached.contains("+v2"))
+            c.equal("soft reset 保留工作区", try fixture.read("value.txt"), "v2\n")
+
+            try await repo.reset(to: oid0, mode: .mixed)
+            let mixedCached = try await output(fixture, ["diff", "--cached"])
+            c.check("mixed reset 清空暂存区", mixedCached.isEmpty)
+            c.equal("mixed reset 保留工作区", try fixture.read("value.txt"), "v2\n")
+
+            try await repo.reset(to: oid0, mode: .hard)
+            let hardCached = try await output(fixture, ["diff", "--cached"])
+            let hardStatus = try await output(fixture, ["status", "--porcelain"])
+            c.check("hard reset 丢弃暂存区", hardCached.isEmpty)
+            c.equal("hard reset 恢复工作区", try fixture.read("value.txt"), "v0\n")
+            c.check("hard reset 后工作区干净", hardStatus.isEmpty)
+        }
+
+        await c.run("GitWrite checkoutDetached") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("value.txt", "v0\n")
+            try await fixture.commitAll("c0")
+            let oid0 = try await output(fixture, ["rev-parse", "HEAD"])
+            try fixture.write("value.txt", "v1\n")
+            try await fixture.commitAll("c1")
+
+            try await repo.checkoutDetached(oid: oid0)
+            let detachedHead = try await output(fixture, ["rev-parse", "HEAD"])
+            let symbolic = try await fixture.git(["symbolic-ref", "-q", "HEAD"]).exitCode
+            c.equal("checkoutDetached 指向目标提交", detachedHead, oid0)
+            c.notEqual("checkoutDetached 处于游离 HEAD", symbolic, 0)
+            c.equal("checkoutDetached 恢复该提交的工作区内容", try fixture.read("value.txt"), "v0\n")
+
+            try await repo.switchTo(branch: "main")
+            let branch = try await output(fixture, ["branch", "--show-current"])
+            c.equal("从游离 HEAD 切回分支", branch, "main")
+        }
+    }
+
+    // MARK: Remotes
+
+    static func checkRemotes(_ c: Checker) async {
+        await c.run("GitWrite remotes") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            try fixture.write("file.txt", "one\n")
+            try await fixture.commitAll("base")
+
+            try await repo.addRemote(name: "upstream", url: "https://example.com/knot.git")
+            let remoteNames = try await output(fixture, ["remote"])
+            let remoteURL = try await output(fixture, ["remote", "get-url", "upstream"])
+            c.equal("addRemote 添加远程", remoteNames, "upstream")
+            c.equal("addRemote 写入 URL", remoteURL, "https://example.com/knot.git")
+
+            try await repo.removeRemote(name: "upstream")
+            let afterRemove = try await output(fixture, ["remote"])
+            c.check("removeRemote 移除远程", afterRemove.isEmpty)
+
+            await c.expectThrows(
+                "移除不存在的远程抛 commandFailed",
+                { try await repo.removeRemote(name: "upstream") },
+                matching: isCommandFailed
+            )
+        }
+    }
+
+    // MARK: Synchronisation against a local bare remote
+
+    static func checkSynchronisation(_ c: Checker) async {
+        await c.run("GitWrite sync push/fetch/pull") {
+            let fixture = try await GitFixture.make()
+            let scratch = fixture.url.deletingLastPathComponent()
+                .appendingPathComponent("sync-\(UUID().uuidString)", isDirectory: true)
+            defer {
+                cleanup(fixture)
+                try? FileManager.default.removeItem(at: scratch)
+            }
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            let repo = try await fixture.repository()
+
+            try fixture.write("file.txt", "one\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            // A local bare repository acts as "origin" (no network).
+            let bareURL = scratch.appendingPathComponent("remote.git", isDirectory: true)
+            _ = try await fixture.executor.runChecked(["init", "--bare", "-q", bareURL.path], in: scratch)
+            _ = try await fixture.executor.runChecked(["symbolic-ref", "HEAD", "refs/heads/main"], in: bareURL)
+
+            try await repo.addRemote(name: "origin", url: bareURL.path)
+            try await repo.push(setUpstream: true)
+            let upstream = try await output(fixture, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            let remoteOID = try await fixture.executor.output(["rev-parse", "refs/heads/main"], in: bareURL)
+            c.equal("push --set-upstream 设置上游", upstream, "origin/main")
+            c.equal("push 把提交写入远程", remoteOID, baseOID)
+
+            // A second clone makes a new commit and pushes it.
+            let cloneURL = scratch.appendingPathComponent("clone", isDirectory: true)
+            _ = try await fixture.executor.runChecked(["clone", "-q", "-b", "main", bareURL.path, cloneURL.path], in: scratch)
+            _ = try await fixture.executor.runChecked(["config", "user.name", "Knot Clone"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["config", "user.email", "clone@knot.local"], in: cloneURL)
+            try "two\n".write(to: cloneURL.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+            _ = try await fixture.executor.runChecked(["add", "-A"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["commit", "-q", "-m", "from clone"], in: cloneURL)
+            let cloneOID = try await fixture.executor.output(["rev-parse", "HEAD"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["push", "origin", "main"], in: cloneURL)
+
+            // fetch updates the remote-tracking branch only.
+            let recorder = LineRecorder()
+            try await repo.fetch(remote: "origin", progress: { recorder.append($0) })
+            let fetchedOID = try await output(fixture, ["rev-parse", "origin/main"])
+            let localAfterFetch = try await output(fixture, ["rev-parse", "main"])
+            c.equal("fetch 更新 origin/main", fetchedOID, cloneOID)
+            c.equal("fetch 不移动本地分支", localAfterFetch, baseOID)
+            c.check("fetch 通过 progress 回调输出 stderr 行", !recorder.lines.isEmpty)
+
+            // pull fast-forwards the current branch.
+            try await repo.pull(progress: { recorder.append($0) })
+            let pulledOID = try await output(fixture, ["rev-parse", "main"])
+            c.equal("pull 快进本地分支", pulledOID, cloneOID)
+            c.equal("pull 更新工作区", try fixture.read("file.txt"), "two\n")
+
+            // force-with-lease can rewrite the remote after an amend.
+            try await repo.commit(message: "amended local", amend: true)
+            let amendedOID = try await output(fixture, ["rev-parse", "HEAD"])
+            try await repo.push(forceWithLease: true, progress: { recorder.append($0) })
+            let forcedRemote = try await fixture.executor.output(["rev-parse", "refs/heads/main"], in: bareURL)
+            c.equal("force-with-lease 重写远程分支", forcedRemote, amendedOID)
+
+            // Default fetch (--all --prune) still works.
+            try await repo.fetch()
+            let fetchedAgain = try await output(fixture, ["rev-parse", "origin/main"])
+            c.equal("默认 fetch(--all --prune) 更新跟踪分支", fetchedAgain, amendedOID)
+        }
+    }
+}
+
+// MARK: - Helpers
+
+/// Records progress lines from a `@Sendable` callback.
+private final class LineRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    func append(_ line: String) {
+        lock.lock()
+        storage.append(line)
+        lock.unlock()
+    }
+
+    var lines: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+private extension GitWriteChecks {
+    static func cleanup(_ fixture: GitFixture) {
+        // Only remove the throwaway repository directory itself.
+        try? FileManager.default.removeItem(at: fixture.url)
+    }
+
+    static func output(_ fixture: GitFixture, _ arguments: [String]) async throws -> String {
+        let result = try await fixture.git(arguments)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        // Do not trim spaces: porcelain status (" D file") is whitespace significant.
+        return result.stdoutString.trimmingCharacters(in: .newlines)
+    }
+
+    static func exists(_ fixture: GitFixture, _ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: fixture.url.appendingPathComponent(path).path)
+    }
+
+    static func patchString(file: FileDiff, hunk: DiffHunk) throws -> String {
+        String(decoding: try HunkPatchBuilder.patch(file: file, hunk: hunk), as: UTF8.self)
+    }
+
+    static func numberedLines(_ count: Int, overrides: [Int: String] = [:]) -> String {
+        var text = ""
+        for index in 1...count {
+            text += (overrides[index] ?? "line\(index)") + "\n"
+        }
+        return text
+    }
+
+    static func branchNames(_ fixture: GitFixture) async throws -> [String] {
+        let text = try await output(fixture, ["branch", "--format=%(refname:short)"])
+        return text.isEmpty ? [] : text.split(separator: "\n").map(String.init)
+    }
+
+    static func tagList(_ fixture: GitFixture) async throws -> [String] {
+        let text = try await output(fixture, ["tag", "-l"])
+        return text.isEmpty ? [] : text.split(separator: "\n").map(String.init)
+    }
+
+    static func stashCount(_ stashList: String) -> Int {
+        stashList.isEmpty ? 0 : stashList.split(separator: "\n").count
+    }
+
+    static func isCommandFailed(_ error: Error) -> Bool {
+        if case GitError.commandFailed = error { return true }
+        return false
+    }
+
+    static func isInvalidOutput(_ error: Error) -> Bool {
+        if case GitError.invalidOutput = error { return true }
+        return false
+    }
+
+    // MARK: Unified diff parsing (test helper)
+
+    static func parseDiffs(_ fixture: GitFixture, _ arguments: [String]) async throws -> [FileDiff] {
+        parseText(try await output(fixture, arguments))
+    }
+
+    /// Parses `git diff` output into the public `FileDiff` model.
+    static func parseText(_ text: String) -> [FileDiff] {
+        var files: [FileDiff] = []
+        var oldPath = ""
+        var newPath = ""
+        var kind: FileDiff.Kind = .text
+        var hunks: [DiffHunk] = []
+
+        var inFile = false
+        var inHunk = false
+        var header = ""
+        var oldStart = 0
+        var oldCount = 0
+        var newStart = 0
+        var newCount = 0
+        var section = ""
+        var lines: [DiffLine] = []
+        var oldLine = 0
+        var newLine = 0
+
+        func flushHunk() {
+            guard inHunk else { return }
+            hunks.append(DiffHunk(
+                header: header,
+                oldStart: oldStart,
+                oldCount: oldCount,
+                newStart: newStart,
+                newCount: newCount,
+                section: section,
+                lines: lines
+            ))
+            inHunk = false
+            lines = []
+        }
+
+        func flushFile() {
+            flushHunk()
+            guard inFile else { return }
+            files.append(FileDiff(oldPath: oldPath, newPath: newPath, kind: kind, hunks: hunks))
+            inFile = false
+            hunks = []
+        }
+
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(rawLine)
+
+            if line.hasPrefix("diff --git ") {
+                flushFile()
+                inFile = true
+                kind = .text
+                oldPath = ""
+                newPath = ""
+                continue
+            }
+            guard inFile else { continue }
+
+            if line.hasPrefix("--- ") {
+                oldPath = patchPath(String(line.dropFirst(4)))
+                continue
+            }
+            if line.hasPrefix("+++ ") {
+                newPath = patchPath(String(line.dropFirst(4)))
+                continue
+            }
+            if line.hasPrefix("Binary files ") || line.hasPrefix("GIT binary patch") {
+                kind = .binary
+                continue
+            }
+            if line.hasPrefix("@@") {
+                flushHunk()
+                let parsed = parseHunkHeader(line)
+                header = parsed.header
+                oldStart = parsed.oldStart
+                oldCount = parsed.oldCount
+                newStart = parsed.newStart
+                newCount = parsed.newCount
+                section = parsed.section
+                inHunk = true
+                oldLine = oldStart
+                newLine = newStart
+                continue
+            }
+            guard inHunk else { continue }
+            if line.hasPrefix("\\") { continue }
+            if line.isEmpty {
+                lines.append(DiffLine(kind: .context, text: "", oldLineNumber: oldLine, newLineNumber: newLine))
+                oldLine += 1
+                newLine += 1
+                continue
+            }
+            guard let prefix = line.first else { continue }
+            let body = String(line.dropFirst())
+            switch prefix {
+            case " ":
+                lines.append(DiffLine(kind: .context, text: body, oldLineNumber: oldLine, newLineNumber: newLine))
+                oldLine += 1
+                newLine += 1
+            case "+":
+                lines.append(DiffLine(kind: .addition, text: body, oldLineNumber: nil, newLineNumber: newLine))
+                newLine += 1
+            case "-":
+                lines.append(DiffLine(kind: .deletion, text: body, oldLineNumber: oldLine, newLineNumber: nil))
+                oldLine += 1
+            default:
+                break
+            }
+        }
+        flushFile()
+        return files
+    }
+
+    static func patchPath(_ raw: String) -> String {
+        var path = raw
+        if let tab = path.firstIndex(of: "\t") { path = String(path[..<tab]) }
+        if path.hasPrefix("a/") || path.hasPrefix("b/") { path = String(path.dropFirst(2)) }
+        return path
+    }
+
+    static func parseHunkHeader(_ line: String) -> (
+        header: String, oldStart: Int, oldCount: Int, newStart: Int, newCount: Int, section: String
+    ) {
+        var oldStart = 0
+        var oldCount = 0
+        var newStart = 0
+        var newCount = 0
+        var section = ""
+
+        let rest = line.dropFirst(2)
+        if let closing = rest.range(of: "@@") {
+            let ranges = rest[..<closing.lowerBound]
+            section = String(rest[closing.upperBound...]).trimmingCharacters(in: .whitespaces)
+            for token in ranges.split(separator: " ") {
+                if token.hasPrefix("-") {
+                    let parsed = parseRange(token.dropFirst())
+                    oldStart = parsed.0
+                    oldCount = parsed.1
+                } else if token.hasPrefix("+") {
+                    let parsed = parseRange(token.dropFirst())
+                    newStart = parsed.0
+                    newCount = parsed.1
+                }
+            }
+        }
+        return (line, oldStart, oldCount, newStart, newCount, section)
+    }
+
+    static func parseRange(_ token: Substring) -> (Int, Int) {
+        let parts = token.split(separator: ",", omittingEmptySubsequences: false)
+        let start = parts.first.flatMap { Int($0) } ?? 0
+        let count = parts.count > 1 ? (Int(parts[1]) ?? 1) : 1
+        return (start, count)
+    }
+}

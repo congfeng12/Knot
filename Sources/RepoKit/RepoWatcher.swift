@@ -1,0 +1,153 @@
+import Foundation
+import CoreServices
+
+/// Recursive file-system watcher for a repository.
+///
+/// Uses CoreServices FSEvents (`FSEventStreamCreate`) so a single stream covers
+/// an entire directory tree — watching the working tree and the `.git`
+/// directory costs the same as watching one folder. Events are delivered on a
+/// private serial queue and coalesced by a trailing-edge debounce before the
+/// handler runs, so bursts (checkout, rebase, package builds) trigger a single
+/// refresh.
+///
+/// `start()` and `stop()` are idempotent and safe to call from any thread; the
+/// deinitializer stops a running stream.
+public final class RepoWatcher: @unchecked Sendable {
+    private let watchPaths: [String]
+    private let latency: TimeInterval
+    private let debounce: TimeInterval
+    private let handler: @Sendable () -> Void
+
+    /// Serial queue used both as the FSEvents delivery queue and for debouncing.
+    private let queue = DispatchQueue(label: "com.knot.repowatcher", qos: .utility)
+    private let lock = NSLock()
+
+    private var stream: FSEventStreamRef?
+    private var pendingNotification: DispatchWorkItem?
+    private var active = false
+
+    public init(
+        watchPaths: [URL],
+        latency: TimeInterval = 0.25,
+        debounce: TimeInterval = 0.15,
+        handler: @escaping @Sendable () -> Void
+    ) {
+        self.watchPaths = watchPaths.map { $0.standardizedFileURL.path }
+        self.latency = max(latency, 0)
+        self.debounce = max(debounce, 0)
+        self.handler = handler
+    }
+
+    /// Starts the event stream. No-op when already running or when none of the
+    /// watched paths exist.
+    public func start() {
+        lock.lock()
+        // Idempotent: an active stream (or one being started) wins.
+        guard stream == nil, !active else {
+            lock.unlock()
+            return
+        }
+        let existingPaths = watchPaths.filter { FileManager.default.fileExists(atPath: $0) }
+        guard !existingPaths.isEmpty else {
+            lock.unlock()
+            return
+        }
+
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+        let flags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagUseCFTypes
+                | kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+        )
+        guard let newStream = FSEventStreamCreate(
+            kCFAllocatorDefault,
+            RepoWatcher.eventCallback,
+            &context,
+            existingPaths as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            latency,
+            flags
+        ) else {
+            lock.unlock()
+            return
+        }
+
+        FSEventStreamSetDispatchQueue(newStream, queue)
+        guard FSEventStreamStart(newStream) else {
+            FSEventStreamInvalidate(newStream)
+            FSEventStreamRelease(newStream)
+            lock.unlock()
+            return
+        }
+
+        stream = newStream
+        active = true
+        lock.unlock()
+    }
+
+    /// Stops the stream and cancels any pending debounced notification.
+    public func stop() {
+        lock.lock()
+        active = false
+        let stream = self.stream
+        self.stream = nil
+        let pending = pendingNotification
+        pendingNotification = nil
+        lock.unlock()
+
+        pending?.cancel()
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    deinit {
+        stop()
+    }
+
+    // MARK: - Internals
+
+    /// C callback trampoline. The context carries an unretained pointer to the
+    /// watcher; the stream is always released in `stop()` (also from `deinit`)
+    /// before the watcher can be deallocated.
+    private static let eventCallback: FSEventStreamCallback = { _, info, _, _, _, _ in
+        guard let info else { return }
+        let watcher = Unmanaged<RepoWatcher>.fromOpaque(info).takeUnretainedValue()
+        watcher.scheduleNotification()
+    }
+
+    /// Coalesces a burst of events into one trailing-edge handler call.
+    private func scheduleNotification() {
+        lock.lock()
+        guard active else {
+            lock.unlock()
+            return
+        }
+        pendingNotification?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.fireNotification()
+        }
+        pendingNotification = workItem
+        lock.unlock()
+
+        queue.asyncAfter(deadline: .now() + debounce, execute: workItem)
+    }
+
+    private func fireNotification() {
+        lock.lock()
+        guard active else {
+            lock.unlock()
+            return
+        }
+        pendingNotification = nil
+        lock.unlock()
+        handler()
+    }
+}

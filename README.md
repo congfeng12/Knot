@@ -3,7 +3,7 @@
 **A fast, native, open-source Git client for macOS.**<br>
 一个用 Swift + SwiftUI/AppKit 打造的开源 macOS Git 客户端。
 
-> 状态：**早期规划** — 技术可行性研究已完成，正在准备 PoC。
+> 状态：**M1 骨架开发中** — 已实现 Git 引擎、仓库会话与三栏界面；功能与稳定性仍在快速迭代。
 
 ## 为什么做 Knot
 
@@ -33,11 +33,60 @@ Knot 想补上这个空档：
 ## 进度
 
 - [x] 技术可行性分析 — [docs/技术可行性分析.md](docs/技术可行性分析.md)
-- [ ] M0 技术 PoC：引擎吞吐 / Diff 与行级暂存 / 提交图 / Quick Commit / 签名与公证
-- [ ] M1 骨架：打开仓库、变更与历史、⌘K 骨架、可签名分发
-- [ ] M2 MVP：暂存、提交、Diff、分支、同步、克隆
-- [ ] M3 Beta：提交图、撤销栈、冲突基础处理、中文
-- [ ] M4 1.0：AI 提交信息、GitHub/Bitbucket/Linear 集成、Worktree、菜单栏
+- [x] M0 技术验证：git 子进程执行、输出解析、hunk patch 构造、FSEvents 监听
+- [x] **M1 骨架**：打开仓库、变更列表、Diff、hunk 暂存、提交、分支/同步、提交图、克隆/初始化、⌘K 命令面板、可运行 App
+- [ ] **M2 MVP（进行中）**：冲突处理、行级暂存、撤销栈、性能基准与打磨
+- [ ] M3 Beta：撤销栈、AI 提交信息、GitHub/Bitbucket/Linear 集成
+- [ ] M4 1.0：Worktree、菜单栏与 Quick Commit、签名与公证分发
+
+## 开发
+
+### 环境要求
+
+- macOS 14 Sonoma 及以上
+- Xcode 15+ 或 Xcode Command Line Tools（本仓库只依赖系统 Swift 工具链与 SwiftUI/AppKit）
+- 系统 `git`（Knot 通过子进程调用它，因此天然继承你的 credential helper / ssh-agent / hooks 配置）
+
+### 构建与运行
+
+```bash
+make build     # swift build --build-system native
+make test      # 运行自研 self-check（无需 XCTest）
+make app       # 组装 build/Knot.app
+make run       # 构建并打开 App
+```
+
+> 说明：SwiftPM 默认的 Swift Build 后端在部分只有 CLT 的机器上会报 "Unknown error parsing property list"，
+> 因此仓库统一使用 `--build-system native`（`Makefile` / CI / 脚本内已固化）。
+
+### 项目结构
+
+```
+Sources/
+├── GitKit/          # 进程执行、porcelain/diff/log 解析、读写命令封装
+├── RepoKit/         # RepoSession（actor）、快照、FSEvents 监听、提交图布局
+├── PlatformKit/     # Keychain、密钥脱敏、AI 提交信息 prompt
+├── DesignSystem/    # 颜色 / 字号 / 度量
+├── Knot/            # SwiftUI + AppKit 客户端（三栏界面、命令面板、Diff、历史）
+└── KnotSelfTests/   # 无 XCTest 依赖的 self-check 可执行测试
+docs/技术可行性分析.md  # 对标拆解、引擎选型、性能实测、风险矩阵、PoC 计划
+```
+
+### 验证
+
+```bash
+make test   # 444 项自检：解析器 / 读写命令 / 会话 / 图布局 / 脱敏 / prompt
+```
+
+另含一次真实冒烟：`KNOT_OPEN_REPO=/path/to/repo ./build/Knot.app/Contents/MacOS/Knot`
+会在启动时直接打开仓库（`KNOT_DEBUG=1` 时输出跟踪日志）。
+
+### 设计要点
+
+- **Git 只走子进程**：所有写操作调用系统 `git`，保证与终端行为一致（hooks、LFS filter、submodule、签名提交都自动生效）。
+- **UI 分层**：SwiftUI 搭壳；高密度列表/Diff/提交图使用 AppKit 思路实现（NSTableView 级性能目标）。
+- **单写者**：每个仓库一个 `RepoSession` actor 串行化命令，避免 `index.lock` 竞争。
+- **本地优先**：无账号、无云端；凭据交给系统 credential helper / ssh-agent，Knot 自己只把 API token 存 Keychain。
 
 ## 参与贡献
 

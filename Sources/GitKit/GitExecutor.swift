@@ -1,0 +1,377 @@
+import Foundation
+
+/// Options for a single git invocation.
+public struct GitRunOptions: Sendable {
+    /// Data written to the child's stdin (e.g. a commit message via `-F -`).
+    public var standardInput: Data?
+    /// Extra environment variables merged on top of the executor defaults.
+    public var environment: [String: String]
+    /// Optional timeout; the process receives SIGTERM and the call throws `.timedOut`.
+    public var timeout: TimeInterval?
+    /// Optional line callback for stderr (progress/status output).
+    public var onStandardErrorLine: (@Sendable (String) -> Void)?
+
+    public init(
+        standardInput: Data? = nil,
+        environment: [String: String] = [:],
+        timeout: TimeInterval? = nil,
+        onStandardErrorLine: (@Sendable (String) -> Void)? = nil
+    ) {
+        self.standardInput = standardInput
+        self.environment = environment
+        self.timeout = timeout
+        self.onStandardErrorLine = onStandardErrorLine
+    }
+}
+
+/// Result of a git invocation. Non-zero exit codes are not thrown automatically.
+public struct GitProcessResult: Sendable {
+    public let arguments: [String]
+    public let exitCode: Int32
+    public let stdout: Data
+    public let stderr: Data
+
+    public var stdoutString: String { String(decoding: stdout, as: UTF8.self) }
+    public var stderrString: String { String(decoding: stderr, as: UTF8.self) }
+    public var isSuccess: Bool { exitCode == 0 }
+
+    public init(arguments: [String], exitCode: Int32, stdout: Data, stderr: Data) {
+        self.arguments = arguments
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+}
+
+/// Runs the system `git` binary as a child process.
+///
+/// The executor is deliberately stateless: every call spawns a fresh process so a
+/// crash or cancellation can never leave a half-written in-process repository state.
+public final class GitExecutor: @unchecked Sendable {
+    public let executableURL: URL
+    public let baseEnvironment: [String: String]
+
+    public init(executableURL: URL, baseEnvironment: [String: String] = [:]) {
+        self.executableURL = executableURL
+        self.baseEnvironment = baseEnvironment
+    }
+
+    public static func defaultEnvironment(executableURL: URL) -> [String: String] {
+        var env: [String: String] = [
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": NSHomeDirectory(),
+            "TMPDIR": NSTemporaryDirectory(),
+            "LC_ALL": "C",
+            "LANG": "C",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_PAGER": "cat",
+            "GIT_MERGE_AUTOEDIT": "no",
+            "TERM": "dumb",
+        ]
+        // ssh-agent socket is inherited from the launching process when available.
+        let processEnv = ProcessInfo.processInfo.environment
+        if let ssh = processEnv["SSH_AUTH_SOCK"] { env["SSH_AUTH_SOCK"] = ssh }
+        if let tmp = processEnv["TMPDIR"] { env["TMPDIR"] = tmp }
+        return env
+    }
+
+    /// Runs git and returns stdout/stderr/exit code without throwing on non-zero exit.
+    public func run(
+        _ arguments: [String],
+        in directory: URL,
+        options: GitRunOptions = GitRunOptions()
+    ) async throws -> GitProcessResult {
+        var environment = GitExecutor.defaultEnvironment(executableURL: executableURL)
+        for (key, value) in baseEnvironment { environment[key] = value }
+        for (key, value) in options.environment { environment[key] = value }
+
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        process.environment = environment
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        let state = ProcessState()
+        let group = DispatchGroup()
+        let termination = TerminationStatus()
+        group.enter()
+        process.terminationHandler = { finished in
+            termination.set(finished.terminationStatus)
+            group.leave()
+        }
+        let stdoutReader = PipeReader(handle: stdoutPipe.fileHandleForReading, group: group)
+        let stderrReader = PipeReader(
+            handle: stderrPipe.fileHandleForReading,
+            group: group,
+            onLine: options.onStandardErrorLine
+        )
+
+        // stdin must be configured before the task is launched; Process forbids
+        // replacing standardInput afterwards (raises NSInvalidArgumentException).
+        let stdinPipe: Pipe?
+        if let input = options.standardInput, !input.isEmpty {
+            let pipe = Pipe()
+            process.standardInput = pipe
+            stdinPipe = pipe
+        } else {
+            process.standardInput = FileHandle.nullDevice
+            stdinPipe = nil
+        }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<GitProcessResult, Error>) in
+                state.setContinuation(continuation)
+                do {
+                    try process.run()
+                } catch {
+                    if let stdinPipe {
+                        try? stdinPipe.fileHandleForWriting.close()
+                    }
+                    group.leave()
+                    stdoutReader.cancel()
+                    stderrReader.cancel()
+                    state.finishWithFailure(GitError.io("无法启动 git：\(error.localizedDescription)"))
+                    return
+                }
+                state.setProcess(process)
+
+                // The parent must drop its copies of the write ends, otherwise the
+                // readers never observe EOF after the child exits.
+                try? stdoutPipe.fileHandleForWriting.close()
+                try? stderrPipe.fileHandleForWriting.close()
+
+                if let input = options.standardInput, let stdinPipe, !input.isEmpty {
+                    DispatchQueue.global(qos: .utility).async {
+                        stdinPipe.fileHandleForWriting.write(input)
+                        try? stdinPipe.fileHandleForWriting.close()
+                    }
+                }
+
+                stdoutReader.start()
+                stderrReader.start()
+
+                if let timeout = options.timeout {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak state] in
+                        guard let state, !state.isFinished, process.isRunning else { return }
+                        state.markTimedOut()
+                        process.terminate()
+                        // Escalate if the child ignores SIGTERM.
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                        }
+                    }
+                }
+
+                group.notify(queue: .global(qos: .utility)) {
+                    let stdout = stdoutReader.collectedData
+                    let stderr = stderrReader.collectedData
+                    if state.isFinished { return }
+                    if state.cancelled {
+                        state.finishWithFailure(GitError.cancelled(arguments: arguments))
+                    } else if state.timedOut {
+                        state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: options.timeout ?? 0))
+                    } else {
+                        let result = GitProcessResult(
+                            arguments: arguments,
+                            exitCode: termination.value ?? -1,
+                            stdout: stdout,
+                            stderr: stderr
+                        )
+                        state.finish(with: result)
+                    }
+                }
+            }
+        } onCancel: {
+            state.cancel()
+            if let process = state.process, process.isRunning {
+                process.terminate()
+            }
+        }
+    }
+
+    /// Runs git and throws `GitError.commandFailed` on a non-zero exit code.
+    @discardableResult
+    public func runChecked(
+        _ arguments: [String],
+        in directory: URL,
+        options: GitRunOptions = GitRunOptions()
+    ) async throws -> GitProcessResult {
+        let result = try await run(arguments, in: directory, options: options)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        return result
+    }
+
+    /// Convenience helper returning trimmed stdout.
+    public func output(
+        _ arguments: [String],
+        in directory: URL,
+        options: GitRunOptions = GitRunOptions()
+    ) async throws -> String {
+        let result = try await runChecked(arguments, in: directory, options: options)
+        return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Internals
+
+private final class ProcessState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<GitProcessResult, Error>?
+    private var storedProcess: Process?
+    private var finished = false
+    private var timedOutFlag = false
+    private var cancelledFlag = false
+
+    var process: Process? {
+        lock.lock(); defer { lock.unlock() }
+        return storedProcess
+    }
+
+    var isFinished: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return finished
+    }
+
+    var timedOut: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return timedOutFlag
+    }
+
+    var cancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelledFlag
+    }
+
+    func setProcess(_ process: Process) {
+        lock.lock(); storedProcess = process; lock.unlock()
+    }
+
+    func setContinuation(_ continuation: CheckedContinuation<GitProcessResult, Error>) {
+        lock.lock(); self.continuation = continuation; lock.unlock()
+    }
+
+    func markTimedOut() {
+        lock.lock(); timedOutFlag = true; lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock(); cancelledFlag = true; lock.unlock()
+    }
+
+    func finish(with result: GitProcessResult) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(returning: result)
+    }
+
+    func finishWithFailure(_ error: Error) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(throwing: error)
+    }
+}
+
+/// Drains a pipe on a background queue, optionally emitting complete lines.
+private final class PipeReader: @unchecked Sendable {
+    private let handle: FileHandle
+    private let group: DispatchGroup
+    private let onLine: (@Sendable (String) -> Void)?
+    private let lock = NSLock()
+    private var buffer = Data()
+    private var data = Data()
+    private var started = false
+
+    init(handle: FileHandle, group: DispatchGroup, onLine: (@Sendable (String) -> Void)? = nil) {
+        self.handle = handle
+        self.group = group
+        self.onLine = onLine
+    }
+
+    var collectedData: Data {
+        lock.lock(); defer { lock.unlock() }
+        return data
+    }
+
+    func start() {
+        lock.lock()
+        guard !started else { lock.unlock(); return }
+        started = true
+        group.enter()
+        lock.unlock()
+
+        DispatchQueue.global(qos: .utility).async { [self] in
+            while true {
+                let chunk: Data?
+                do {
+                    chunk = try handle.read(upToCount: 64 * 1024)
+                } catch {
+                    break
+                }
+                guard let chunk, !chunk.isEmpty else { break }
+                lock.lock()
+                data.append(chunk)
+                if let onLine {
+                    buffer.append(chunk)
+                    while let newline = buffer.firstIndex(of: 0x0A) {
+                        let lineData = buffer[buffer.startIndex..<newline]
+                        buffer.removeSubrange(buffer.startIndex...newline)
+                        onLine(String(decoding: lineData, as: UTF8.self))
+                    }
+                }
+                lock.unlock()
+            }
+            lock.lock()
+            if let onLine, !buffer.isEmpty {
+                onLine(String(decoding: buffer, as: UTF8.self))
+                buffer.removeAll()
+            }
+            lock.unlock()
+            try? handle.close()
+            group.leave()
+        }
+    }
+
+    /// Called when the process could not be launched; releases the group.
+    func cancel() {
+        lock.lock()
+        let shouldRelease = started
+        started = true
+        lock.unlock()
+        if shouldRelease { group.leave() }
+    }
+}
+
+
+/// Thread-safe termination status captured from `Process.terminationHandler`.
+private final class TerminationStatus: @unchecked Sendable {
+    private let lock = NSLock()
+    private var status: Int32?
+
+    func set(_ value: Int32) {
+        lock.lock(); status = value; lock.unlock()
+    }
+
+    var value: Int32? {
+        lock.lock(); defer { lock.unlock() }
+        return status
+    }
+}

@@ -1,0 +1,44 @@
+import Foundation
+
+/// A commit loaded from `git log`.
+public struct Commit: Sendable, Hashable, Identifiable {
+    public let oid: String
+    public let shortOID: String
+    public let parents: [String]
+    public let authorName: String
+    public let authorEmail: String
+    public let authorDate: Date
+    public let subject: String
+    public let body: String
+    /// Refs pointing at this commit (e.g. `HEAD -> main`, `origin/main`, `v1.0`).
+    public let decorations: [String]
+
+    public init(
+        oid: String,
+        shortOID: String,
+        parents: [String],
+        authorName: String,
+        authorEmail: String,
+        authorDate: Date,
+        subject: String,
+        body: String,
+        decorations: [String] = []
+    ) {
+        self.oid = oid
+        self.shortOID = shortOID
+        self.parents = parents
+        self.authorName = authorName
+        self.authorEmail = authorEmail
+        self.authorDate = authorDate
+        self.subject = subject
+        self.body = body
+        self.decorations = decorations
+    }
+
+    public var id: String { oid }
+    public var isMerge: Bool { parents.count > 1 }
+
+    public var shortParents: [String] {
+        parents.map { String($0.prefix(7)) }
+    }
+}
