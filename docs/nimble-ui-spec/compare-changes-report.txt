@@ -1,0 +1,8 @@
+reference: docs/nimble-ui-spec/changes-1200x700.png (1312, 812)
+actual: /tmp/f6-diff.png (2624, 1688)
+normalised: (1204, 703)
+
+toolbar (top 52pt)       MAE  14.78
+sidebar (left 20%)       MAE   4.36
+main area                MAE   3.46
+whole window             MAE   4.53

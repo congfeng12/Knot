@@ -60,10 +60,15 @@ struct DiffDetailView: View {
 struct FileDiffView: View {
     @ObservedObject var model: RepoViewModel
     let file: FileDiff
+    @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     @State private var hunkToDiscard: DiffHunk?
 
     private var isUntracked: Bool { file.kind == .untracked }
+
+    private var language: SyntaxLanguage {
+        SyntaxLanguage(pathExtension: (file.displayPath as NSString).pathExtension)
+    }
 
     var body: some View {
         content
@@ -127,7 +132,7 @@ struct FileDiffView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             chunkHeader(hunk, index: index)
                             ForEach(hunk.lines.indices, id: \.self) { lineIndex in
-                                UnifiedDiffLineRow(line: hunk.lines[lineIndex])
+                                UnifiedDiffLineRow(line: hunk.lines[lineIndex], language: language)
                             }
                         }
                         .padding(.top, index == 0 ? 22 : 14)
@@ -169,11 +174,11 @@ struct FileDiffView: View {
             chunkHeader(hunk, index: index)
             ForEach(rows) { row in
                 HStack(spacing: 0) {
-                    SideBySideCell(line: row.left, side: .old, width: columnWidth)
+                    SideBySideCell(line: row.left, side: .old, width: columnWidth, language: language)
                     Rectangle()
                         .fill(NimblePalette.divider)
                         .frame(width: 1)
-                    SideBySideCell(line: row.right, side: .new, width: columnWidth)
+                    SideBySideCell(line: row.right, side: .new, width: columnWidth, language: language)
                 }
                 .frame(height: 22)
             }
@@ -356,6 +361,8 @@ private enum DiffMetrics {
 
 private struct UnifiedDiffLineRow: View {
     let line: DiffLine
+    let language: SyntaxLanguage
+    @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -368,9 +375,8 @@ private struct UnifiedDiffLineRow: View {
                 .frame(width: DiffMetrics.markerWidth)
                 .padding(.leading, DiffMetrics.markerGap)
 
-            Text(DiffLineStyle.displayText(for: line))
+            Text(SyntaxHighlighter.highlighted(DiffLineStyle.displayText(for: line), language: language, enabled: syntaxHighlighting))
                 .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(NimblePalette.textPrimary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, DiffMetrics.textGap)
@@ -414,6 +420,8 @@ private struct SideBySideCell: View {
     let line: DiffLine?
     let side: Side
     let width: CGFloat
+    let language: SyntaxLanguage
+    @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -429,9 +437,8 @@ private struct SideBySideCell: View {
                     .frame(width: DiffMetrics.markerWidth)
                     .padding(.leading, 6)
 
-                Text(DiffLineStyle.displayText(for: line))
+                Text(SyntaxHighlighter.highlighted(DiffLineStyle.displayText(for: line), language: language, enabled: syntaxHighlighting))
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(NimblePalette.textPrimary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.leading, DiffMetrics.textGap)

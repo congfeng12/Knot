@@ -52,12 +52,14 @@ struct RepoView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Button(action: toggleSidebar) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 13))
+        if columnVisibility == .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                Button(action: toggleSidebar) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 13))
+                }
+                .help("Show Sidebar")
             }
-            .help("Show/Hide Sidebar")
         }
 
         ToolbarItemGroup(placement: .navigation) {
@@ -83,28 +85,38 @@ struct RepoView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            ViewModeControl(model: model)
+            HStack(spacing: 8) {
+                ViewModeControl(model: model)
 
-            ToolbarIconButton(systemName: "arrow.triangle.branch", help: "Branch", width: 36) {
-                appModel.showNewBranchSheet = true
-            }
-            ToolbarIconButton(systemName: "arrow.triangle.merge", help: "Merge", width: 39) {}
-                .disabled(true)
+                ToolbarGroupCapsule {
+                    ToolbarGlyphButton(help: "Branch", width: 36) {
+                        appModel.showNewBranchSheet = true
+                    } label: {
+                        BranchPlusGlyph()
+                    }
+                    ToolbarGlyphButton(help: "Merge", width: 39) {} label: {
+                        BranchArrowGlyph()
+                    }
+                    .disabled(true)
+                }
 
-            ToolbarIconButton(systemName: "chevron.down.2", help: "Fetch (⇧⌘F)", width: 38) {
-                Task { await model.fetch() }
-            }
-            .disabled(model.isBusy)
+                ToolbarGroupCapsule {
+                    ToolbarIconButton(systemName: "chevron.down.2", help: "Fetch (⇧⌘F)", width: 38) {
+                        Task { await model.fetch() }
+                    }
+                    .disabled(model.isBusy)
 
-            ToolbarIconButton(systemName: "arrow.down", help: "Pull (⇧⌘L)", width: 37) {
-                Task { await model.pull() }
-            }
-            .disabled(model.isBusy)
+                    ToolbarIconButton(systemName: "arrow.down", help: "Pull (⇧⌘L)", width: 37) {
+                        Task { await model.pull() }
+                    }
+                    .disabled(model.isBusy)
 
-            ToolbarIconButton(systemName: "arrow.up", help: "Push (⇧⌘P)", width: 43) {
-                Task { await model.push() }
+                    ToolbarIconButton(systemName: "arrow.up", help: "Push (⇧⌘P)", width: 43) {
+                        Task { await model.push() }
+                    }
+                    .disabled(model.isBusy)
+                }
             }
-            .disabled(model.isBusy)
         }
     }
 }
@@ -113,6 +125,7 @@ struct RepoView: View {
 
 private struct MainAreaView: View {
     @ObservedObject var model: RepoViewModel
+    @AppStorage("settings.hideCommitBox") private var hideCommitBox = false
 
     var body: some View {
         switch model.section {
@@ -132,10 +145,12 @@ private struct MainAreaView: View {
                         .background(Color(red: 0.98, green: 0.98, blue: 0.98))
                 }
                 .frame(maxHeight: .infinity)
-                Rectangle()
-                    .fill(Color.black.opacity(0.08))
-                    .frame(height: 1)
-                CommitBar(model: model)
+                if !hideCommitBox {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(height: 1)
+                    CommitBar(model: model)
+                }
             }
         }
     }
@@ -158,12 +173,11 @@ private struct ViewModeControl: View {
             segment(isSelected: model.section == .history) {
                 model.section = .history
             } label: {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 11, weight: .semibold))
+                HistoryGraphGlyph(color: model.section == .history ? .primary : .secondary)
             }
         }
         .padding(2)
-        .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(Color.black.opacity(0.045), in: Capsule())
     }
 
     private func segment<Label: View>(
@@ -173,12 +187,11 @@ private struct ViewModeControl: View {
     ) -> some View {
         Button(action: action) {
             label()
-                .frame(width: 41, height: 34)
+                .frame(width: 41, height: 32)
                 .contentShape(Rectangle())
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isSelected ? Color.white : Color.clear)
-                        .shadow(color: .black.opacity(isSelected ? 0.08 : 0), radius: 1, y: 0.5)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isSelected ? Color.black.opacity(0.09) : Color.clear)
                 )
         }
         .buttonStyle(.plain)
@@ -186,17 +199,34 @@ private struct ViewModeControl: View {
     }
 }
 
+private struct ToolbarGlyphButton<Label: View>: View {
+    let help: String
+    var width: CGFloat = 34
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .frame(width: width, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
 private struct ToolbarIconButton: View {
     let systemName: String
     let help: String
-    var width: CGFloat = 36
+    var width: CGFloat = 34
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .regular))
-                .frame(width: width, height: 36)
+                .frame(width: width, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

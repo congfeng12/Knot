@@ -114,6 +114,14 @@
 
 菜单栏顺序：Nimble · File · Edit · View · Changes · Repository · Window · Help。
 
+## 7.1 设置窗口（AX + 截图实测）
+
+- 窗口 **800×600**；左侧设置栏 **144pt**，12 个面板：
+  `Appearance / Behaviour / Shortcuts / Quick co… / Author / Nimble AI / iCloud / Integrations / Diagnostics / License key / Feedback / About`
+- 选中项为蓝色胶囊（#005CFF）+ 白字；未选中为黑字。
+- 内容区背景 #F5F5F5，设置项为白色圆角卡片（约 10pt 圆角，内边距 14），左侧 16×16 勾选框、标题 12.5pt semibold、说明 11.5pt 次级。
+- Appearance 面板分区：`Window`（Show app icons in the top bar / Hide commit box / High density / Tooltips / Confetti）、`Sidebar and changes`（Sidebar order / Show branch icon / Show folders in changes / Hide file paths）、`Diff and History`（Diff zoom / Syntax highlighting / Wrap long lines / Show whole file / Side by side diffs / Hide commit author / Show checkpoints）。
+
 ## 8. 与当前 Knot 实现的主要差距（P1 需改）
 
 1. 主区结构：当前是「侧栏 + 变更列 + Diff 三栏」，Nimble 是「侧栏 + 单主区（History 全宽 / Changes 两列）」。
@@ -140,9 +148,20 @@
 
 ## 9. 实施阶段
 
-- **P0**：本规格 + 参考截图（完成）。
-- **P1**：主窗口信息架构重构（侧栏 240 + History/Changes 双模式 + 工具栏 + 菜单骨架）。
-- **P2**：History 提交图与行样式精修。
-- **P3**：Changes 模式（列表/Diff/提交条）精修。
-- **P4**：菜单/快捷键/设置/弹窗对齐。
-- **P5**：截图 overlay 像素比对与自适应（1200×700 → 2048×1190）。
+- **P0**：本规格 + 参考截图 ✅
+- **P1**：主窗口信息架构重构（侧栏 240 + History/Changes 双模式 + 工具栏 + 菜单）✅
+- **P2**：History 提交图与行样式精修（30pt 行、16pt lane、胶囊、相对时间）✅
+- **P3**：Changes 模式（350/剩余两列、36pt 行、17pt Diff 行、100pt 提交条）✅
+- **P4**：工具栏三胶囊 + 自绘图标、菜单结构、设置窗口（800×600 / 144pt 侧栏 / 卡片式开关、语法高亮/隐藏提交框/默认 Diff 布局已接线）✅
+- **P5**：像素比对脚本 `scripts/ui-compare.py`，产物 `docs/nimble-ui-spec/compare-*.png` ✅
+
+## 10. P5 像素比对结果（1200×700，参考 vs 实现）
+
+| 区域 | History 模式 MAE | Changes 模式 MAE |
+|---|---|---|
+| 工具栏（顶部 52pt） | 14.81 | 14.78 |
+| 侧边栏（左侧 20%） | 4.37 | 4.36 |
+| 主区域 | 3.61 | 3.46 |
+| 整窗 | **4.64**（≈1.8%） | **4.53**（≈1.8%） |
+
+MAE 为 0–255 绝对误差均值；工具栏偏高主要来自窗口激活态交通灯颜色、图标字形与 1–2px 抗锯齿差异。残余已知差异：Nimble Diff 使用更完整的语法高亮器（我们覆盖关键字/数字/字符串/类型/注释）、侧栏分支图标为 SF Symbols/自绘近似。

@@ -46,6 +46,13 @@ final class RepoViewModel: ObservableObject {
 
     init(session: RepoSession) {
         self.session = session
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "settings.showWholeFile") {
+            showWholeFile = true
+        }
+        if defaults.bool(forKey: "settings.sideBySide") {
+            diffLayout = .sideBySide
+        }
     }
 
     var repositoryName: String { session.repository.displayName }

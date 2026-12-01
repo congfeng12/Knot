@@ -88,8 +88,11 @@ make test   # 469 项自检：解析器 / 读写命令 / 会话 / 提交图（�
 - **侧边栏**：仅本地分支树，按 `/` 分组为可折叠文件夹；**单击选中、双击切换分支**，远程独有分支不展示。
 - **History**：单行提交列表（30pt），彩色泳道连线 + 内联分支/tag 胶囊 + 右侧相对时间（Today/Yesterday/Nov 27 at 15:15）。
 - **Changes**：Unstaged 在上 / Staged 在下，16pt 勾选框与状态徽标、虚线分隔；Diff 支持 `Chunk N: Lines a - b` 分块与按块暂存/丢弃、并排模式；底部 100pt 提交条（Commit message + Push changes + Commit）。
+- **设置**：Nimble 式 800×600 双栏设置窗口（Appearance 卡片、语法高亮/隐藏提交框/默认 Diff 布局已接线）。
+- **代码高亮**：Diff 支持 Swift/Java/Kotlin/JS/TS/Python/Ruby/Go/Rust/C 系/Shell 的关键字、数字、字符串、类型与注释着色。
 - **菜单**：File / Edit / View / Changes / Repository / Window / Help，条目与 Nimble 对齐（Open recent、Open in Finder/VS Code/terminal、Staging/History、Show whole file、Toggle side by side diff、Stage/Unstage/Commit/Discard all、Fetch/Pull/Push/Branch/Merge/Rebase/Stash 等）。
-- **规格基线**：`docs/Nimble界面规格.md`（AX 实测几何 + Assets.car 精确色板）与参考截图 `docs/nimble-ui-spec/`。
+- **规格基线**：`docs/Nimble界面规格.md`（AX 实测几何 + Assets.car 精确色板 + 设置窗口规格 + P5 像素比对结果）与参考截图 `docs/nimble-ui-spec/`。
+- **像素比对**：`python3 scripts/ui-compare.py <nimble.png> <knot.png> <out-prefix>` 输出 side-by-side、差异热力图与区域 MAE。
 
 ### 设计要点
 

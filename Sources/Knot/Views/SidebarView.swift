@@ -32,6 +32,23 @@ struct SidebarView: View {
             .padding(.bottom, 12)
         }
         .background(Color(red: 0.929, green: 0.929, blue: 0.922))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                NotificationCenter.default.post(name: .knotToggleSidebar, object: nil)
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.85), in: Circle())
+                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Hide Sidebar")
+            .padding(.top, 6)
+            .padding(.trailing, 8)
+        }
         .onAppear {
             guard !didPrepareFolders else { return }
             didPrepareFolders = true
