@@ -1,68 +1,153 @@
 import Foundation
 import GitKit
 
-/// Assigns each commit a graph lane so the history list can draw a commit graph.
+/// Assigns each commit a graph lane and the edges that cross its row.
 ///
 /// The algorithm mirrors the classic "swim lane" layout used by git GUIs:
 ///
-/// * `lanes` is a dense array where each element is the commit oid that lane
-///   expects to encounter next (`nil` when the lane is free).
-/// * A commit first looks for a lane already waiting for it; if none exists it
-///   opens a new lane at the right edge.
-/// * The lane then expects the commit's first parent; additional parents (a
-///   merge) are parked in the first free lane, or appended as new lanes.
-/// * Lanes that no longer expect anything are dropped and the array is
-///   compacted, keeping lane indices dense for every row.
+/// * `lanes` is a dense array of live lanes. Each lane remembers the commit oid
+///   it expects to encounter next and the palette colour it was born with.
+/// * A commit first looks for the leftmost lane already waiting for it; if none
+///   exists it opens a new lane at the right edge.
+/// * The lane then expects the commit's first parent and keeps its colour;
+///   additional parents (a merge) open fresh lanes with fresh palette colours.
+/// * Lanes that waited for the same commit but lost the race converge into the
+///   node: they are reported as `incomingLanes` so the renderer can bend their
+///   lines into the node.
+/// * Lanes that no longer expect anything are dropped and the array is compacted
+///   after every row, keeping lane indices dense. Compaction shifts the indices
+///   of the lanes to the right of a removed lane; every surviving lane keeps its
+///   colour, so the row below finds each lane where this row's `bottomLanes`
+///   reported it.
 ///
 /// Input order is the order produced by `git log` (newest → oldest), and the
 /// returned rows preserve that order.
 public enum CommitGraphLayout {
-    /// Lays out `commits` (newest first) into rows with lane assignments.
+    /// Palette entries used for lane colours; must match
+    /// `KnotTheme.Colors.graphPalette.count`.
+    private static let paletteCount = 8
+
+    /// A live lane: the commit oid it waits for plus its palette colour.
+    private struct Lane {
+        var expectedOID: String?
+        var colorIndex: Int
+    }
+
+    /// Lays out `commits` (newest first) into rows with lane assignments and the
+    /// lane edges crossing the top and bottom edge of every row.
     public static func layout(commits: [Commit]) -> [CommitGraphRow] {
-        // Each entry is the oid the lane is waiting for; nil means the lane died
-        // on the previous row and will be removed by compaction.
-        var lanes: [String?] = []
+        guard !commits.isEmpty else { return [] }
+
+        var lanes: [Lane] = []
         var rows: [CommitGraphRow] = []
         rows.reserveCapacity(commits.count)
 
+        // The visible window is a slice of a longer history: seed the newest
+        // commit as lane 0 so the first row already has a top port instead of
+        // starting with a dangling node.
+        var colorCursor = 1
+        lanes.append(Lane(expectedOID: commits[0].oid, colorIndex: 0))
+
         for commit in commits {
-            // 1. Find the lane already waiting for this commit, or open a new one.
+            // 1. Top ports: every lane that is alive when the row starts. A lane
+            //    opened *on* this row has nothing above it, so it is not added.
+            var topLanes: [Int: Int] = [:]
+            topLanes.reserveCapacity(lanes.count)
+            for (index, lane) in lanes.enumerated() {
+                topLanes[index] = lane.colorIndex
+            }
+
+            // 2. Resolve the node lane: the leftmost lane waiting for this
+            //    commit, otherwise a new lane at the right edge.
+            let waiting = lanes.indices.filter { lanes[$0].expectedOID == commit.oid }
             let lane: Int
-            if let existing = lanes.firstIndex(where: { $0 == commit.oid }) {
-                lane = existing
-                // Other lanes that were also waiting for this commit converge
-                // here; close them so they do not linger as ghost lanes.
-                for duplicate in lanes.indices where duplicate != existing && lanes[duplicate] == commit.oid {
-                    lanes[duplicate] = nil
-                }
+            if let leftmost = waiting.first {
+                lane = leftmost
             } else {
-                lanes.append(commit.oid)
+                lanes.append(
+                    Lane(
+                        expectedOID: commit.oid,
+                        colorIndex: freshColor(in: lanes, cursor: &colorCursor)
+                    )
+                )
                 lane = lanes.count - 1
             }
+            let colorIndex = lanes[lane].colorIndex
+            // Lanes other than the node's own that were waiting for this commit
+            // converge into the node from above.
+            let incomingLanes = waiting.filter { $0 != lane }
 
-            // 2. Advance the lane to the first parent; park additional parents.
-            lanes[lane] = commit.parents.first
+            // 3. Advance the node lane to the first parent (colour unchanged)
+            //    and park every other parent in its own fresh lane. A parent
+            //    that already owns a lane is left alone so two lanes never wait
+            //    for the same oid twice.
+            lanes[lane].expectedOID = commit.parents.first
             for parent in commit.parents.dropFirst() where !parent.isEmpty {
-                if lanes.contains(where: { $0 == parent }) { continue }
-                if let free = lanes.firstIndex(where: { $0 == nil }) {
-                    lanes[free] = parent
-                } else {
-                    lanes.append(parent)
-                }
+                if lanes.contains(where: { $0.expectedOID == parent }) { continue }
+                lanes.append(
+                    Lane(
+                        expectedOID: parent,
+                        colorIndex: freshColor(in: lanes, cursor: &colorCursor)
+                    )
+                )
             }
 
-            // 3. Drop dead lanes and compact so every row uses dense indices.
-            lanes.removeAll(where: { $0 == nil })
+            // 4. Bottom ports: drop dead lanes and compress the surviving ones
+            //    to dense indices. Colours travel with their lane.
+            var bottomLanes: [Int: Int] = [:]
+            bottomLanes.reserveCapacity(lanes.count)
+            var compacted: [Lane] = []
+            compacted.reserveCapacity(lanes.count)
+            for laneState in lanes {
+                guard laneState.expectedOID != nil else { continue }
+                compacted.append(laneState)
+                bottomLanes[compacted.count - 1] = laneState.colorIndex
+            }
+            // Lane indices left of the node never change (only the node lane and
+            // lanes to its right can die), but compute the shift explicitly to
+            // keep the invariant obvious.
+            var nodeLane = lane
+            for index in 0..<lane where lanes[index].expectedOID == nil {
+                nodeLane -= 1
+            }
+            // A parentless commit ends its line here, but still owns the port on
+            // the bottom edge so the row stays visually closed.
+            if commit.parents.isEmpty, bottomLanes[nodeLane] == nil {
+                bottomLanes[nodeLane] = colorIndex
+            }
 
+            let widestLane = max(
+                topLanes.keys.max() ?? 0,
+                bottomLanes.keys.max() ?? 0,
+                nodeLane
+            )
             rows.append(
                 CommitGraphRow(
                     commit: commit,
-                    lane: lane,
-                    laneCount: max(lanes.count, lane + 1)
+                    lane: nodeLane,
+                    laneCount: max(widestLane + 1, 1),
+                    colorIndex: colorIndex,
+                    topLanes: topLanes,
+                    bottomLanes: bottomLanes,
+                    incomingLanes: incomingLanes
                 )
             )
+
+            lanes = compacted
         }
 
         return rows
+    }
+
+    /// Picks the next palette index, skipping colours that other live lanes
+    /// already use so parallel lines stay distinguishable.
+    private static func freshColor(in lanes: [Lane], cursor: inout Int) -> Int {
+        let used = Set(lanes.map(\.colorIndex))
+        for _ in 0..<paletteCount {
+            let candidate = cursor % paletteCount
+            cursor += 1
+            if !used.contains(candidate) { return candidate }
+        }
+        return (cursor - 1) % paletteCount
     }
 }

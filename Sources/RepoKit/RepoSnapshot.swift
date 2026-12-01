@@ -1,20 +1,59 @@
 import Foundation
 import GitKit
 
-/// One row of the commit graph: a commit together with the lane it occupies.
+/// One row of the commit graph: a commit together with every lane/edge that
+/// crosses its row.
 ///
-/// Lanes are zero-based columns; `laneCount` is the number of lanes that are
-/// alive on this row, so a renderer can draw `laneCount` columns and highlight
-/// the one at `lane`.
+/// Lanes are zero-based columns. `lane` is the column the commit's node is drawn
+/// in and `laneCount` is how many columns the row needs (the widest of the top
+/// ports, the bottom ports and the node).
+///
+/// Each row is a self-contained description of the edges around its node, so a
+/// renderer never has to look at neighbouring rows:
+///
+/// * `topLanes` — lanes crossing the row's top edge (`lane -> palette index`).
+///   A lane that was waiting for this commit ends at the node instead of
+///   continuing through the row.
+/// * `bottomLanes` — lanes crossing the row's bottom edge. The node's lane
+///   continues into its first parent, additional parents (a merge) open new
+///   lanes, and lanes that merely pass by keep their column and colour.
+/// * `incomingLanes` — lanes, other than the node's own lane, whose awaited
+///   commit is this one; they converge into the node from above. Empty for
+///   ordinary linear history and non-empty where branches meet.
+/// * `colorIndex` — palette index of the node (the colour of its own lane).
+///
+/// `bottomLanes` of a row equals `topLanes` of the next row, except for a
+/// parentless commit: its lane has no continuation but still owns a bottom port
+/// so the line visibly ends at the row edge instead of dangling mid-row.
 public struct CommitGraphRow: Sendable, Identifiable {
     public let commit: Commit
     public let lane: Int
     public let laneCount: Int
+    /// Palette index (0..<`KnotTheme.Colors.graphPalette.count`) of the node.
+    public let colorIndex: Int
+    /// Lanes crossing the top edge of the row (`lane -> palette index`).
+    public let topLanes: [Int: Int]
+    /// Lanes crossing the bottom edge of the row (`lane -> palette index`).
+    public let bottomLanes: [Int: Int]
+    /// Lanes converging into this commit's node, excluding the node's own lane.
+    public let incomingLanes: [Int]
 
-    public init(commit: Commit, lane: Int, laneCount: Int) {
+    public init(
+        commit: Commit,
+        lane: Int,
+        laneCount: Int,
+        colorIndex: Int,
+        topLanes: [Int: Int],
+        bottomLanes: [Int: Int],
+        incomingLanes: [Int]
+    ) {
         self.commit = commit
         self.lane = lane
         self.laneCount = laneCount
+        self.colorIndex = colorIndex
+        self.topLanes = topLanes
+        self.bottomLanes = bottomLanes
+        self.incomingLanes = incomingLanes
     }
 
     public var id: String { commit.oid }

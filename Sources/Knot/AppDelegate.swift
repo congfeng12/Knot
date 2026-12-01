@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
+        #if DEBUG
+        DebugUIHooks.applicationDidFinishLaunching()
+        #endif
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -31,3 +34,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 }
+
+#if DEBUG
+/// Development-only helpers used by the UI review tooling. They are compiled out
+/// of release builds:
+/// - `KNOT_SNAPSHOT=/tmp/knot-shot` writes a PNG of the window when it has laid out
+///   (plus per-subview captures, which include panes that refuse to composite).
+/// - `KNOT_DUMP_MENU=1` prints the resolved main menu and quits.
+private enum DebugUIHooks {
+    static func applicationDidFinishLaunching() {
+        if ProcessInfo.processInfo.environment["KNOT_DUMP_MENU"] == "1" {
+            dumpMenuAfterLaunch()
+        }
+        if let basePath = ProcessInfo.processInfo.environment["KNOT_SNAPSHOT"], !basePath.isEmpty {
+            snapshotWindows(basePath: basePath)
+        }
+    }
+
+    private static func snapshotWindows(basePath: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+            let windows = NSApplication.shared.windows.filter { $0.isVisible && $0.frame.width > 200 }
+            for (index, window) in windows.enumerated() {
+                guard let view = window.contentView?.superview ?? window.contentView else { continue }
+                capture(view, to: "\(basePath)-\(index).png")
+                var subviewIndex = 0
+                for subview in largeSubviews(of: view) {
+                    capture(subview, to: "\(basePath)-\(index)-sub\(subviewIndex).png")
+                    subviewIndex += 1
+                }
+            }
+        }
+    }
+
+    private static func capture(_ view: NSView, to path: String) {
+        guard view.bounds.width > 1, view.bounds.height > 1,
+              let representation = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: representation)
+        guard let data = representation.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path))
+        FileHandle.standardError.write(
+            Data("[Knot] snapshot written: \(path) (\(Int(view.bounds.width))x\(Int(view.bounds.height)))\n".utf8)
+        )
+    }
+
+    private static func largeSubviews(of view: NSView) -> [NSView] {
+        var result: [NSView] = []
+        func walk(_ node: NSView, depth: Int) {
+            guard depth < 8 else { return }
+            for subview in node.subviews {
+                if subview.bounds.width > 180, subview.bounds.height > 400 {
+                    result.append(subview)
+                }
+                walk(subview, depth: depth + 1)
+            }
+        }
+        walk(view, depth: 0)
+        return result
+    }
+
+    private static func dumpMenuAfterLaunch() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            func describe(_ menu: NSMenu, depth: Int) {
+                let indent = String(repeating: "  ", count: depth)
+                for item in menu.items {
+                    let key = item.keyEquivalent.isEmpty ? "" : " [\(item.keyEquivalentModifierMask.display) \(item.keyEquivalent)]"
+                    print("\(indent)\(item.isSeparatorItem ? "----" : item.title)\(key)")
+                    if let submenu = item.submenu {
+                        describe(submenu, depth: depth + 1)
+                    }
+                }
+            }
+            if let main = NSApplication.shared.mainMenu {
+                print("=== MAIN MENU ===")
+                describe(main, depth: 0)
+            }
+            NSApplication.shared.terminate(nil)
+        }
+    }
+}
+
+private extension NSEvent.ModifierFlags {
+    var display: String {
+        var parts: [String] = []
+        if contains(.control) { parts.append("^") }
+        if contains(.option) { parts.append("⌥") }
+        if contains(.shift) { parts.append("⇧") }
+        if contains(.command) { parts.append("⌘") }
+        return parts.joined()
+    }
+}
+#endif

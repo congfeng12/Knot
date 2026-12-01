@@ -11,6 +11,7 @@ public enum RepoKitChecks {
         await sessionChecks(c)
         await emptyRepositoryChecks(c)
         await watcherChecks(c)
+        await graphEdgeChecks(c)
     }
 
     // MARK: - Commit graph layout (pure, no git required)
@@ -324,5 +325,141 @@ private final class WatchCounter: @unchecked Sendable {
         lock.lock()
         count += 1
         lock.unlock()
+    }
+}
+
+// MARK: - Commit graph edges (lane ports used by the history renderer)
+
+extension RepoKitChecks {
+    /// Checks the `topLanes` / `bottomLanes` / `incomingLanes` contract that the
+    /// history list relies on to draw continuous lines:
+    ///
+    /// * linear history is a single lane whose top and bottom ports match on
+    ///   every row and never reports a converging lane;
+    /// * a merge commit owns at least two bottom lanes (one per parent) and the
+    ///   lanes waiting for a shared parent report it through `incomingLanes`;
+    /// * `bottomLanes` of row *i* equals `topLanes` of row *i + 1*, so a renderer
+    ///   can draw every edge inside one row with exact lane indices.
+    static func graphEdgeChecks(_ c: Checker) async {
+        await c.run("RepoKit.GraphEdges") {
+            // 1. Linear history: one lane, full-height line, no convergence.
+            let root = makeCommit(oid: oid(1), parents: [], subject: "root")
+            let second = makeCommit(oid: oid(2), parents: [oid(1)], subject: "second")
+            let third = makeCommit(oid: oid(3), parents: [oid(2)], subject: "third")
+            let linearRows = CommitGraphLayout.layout(commits: [third, second, root])
+
+            c.equal("线性历史行数", linearRows.count, 3)
+            c.check("线性历史每行 lane 0", linearRows.allSatisfy { $0.lane == 0 })
+            c.check("线性历史每行 laneCount 1", linearRows.allSatisfy { $0.laneCount == 1 })
+            c.check("线性历史 incoming 为空", linearRows.allSatisfy { $0.incomingLanes.isEmpty })
+            c.check("线性历史 topLanes 均为 [0: 0]", linearRows.allSatisfy { $0.topLanes == [0: 0] })
+            c.check("线性历史 bottomLanes 均为 [0: 0]", linearRows.allSatisfy { $0.bottomLanes == [0: 0] })
+            c.check("线性历史 colorIndex 为 0", linearRows.allSatisfy { $0.colorIndex == 0 })
+
+            // 2. Two branch tips forked from the same commit: the parent row must
+            //    report the second lane as incoming and keep the node lane as its
+            //    own trunk (incoming never contains the node lane itself).
+            let fork = makeCommit(oid: oid(20), parents: [], subject: "fork point")
+            let tipA = makeCommit(oid: oid(21), parents: [oid(20)], subject: "tip a")
+            let tipB = makeCommit(oid: oid(22), parents: [oid(20)], subject: "tip b")
+            let forkRows = CommitGraphLayout.layout(commits: [tipA, tipB, fork])
+
+            c.equal("汇合图行数", forkRows.count, 3)
+            c.check("两条分支各占一条泳道", forkRows[1].lane != forkRows[0].lane)
+            c.check("汇合行存在非节点 incoming lane", !forkRows[2].incomingLanes.isEmpty)
+            c.check(
+                "汇合行 incoming 均为非节点 lane",
+                forkRows[2].incomingLanes.allSatisfy { $0 != forkRows[2].lane }
+            )
+            c.check("汇合行顶部有两条端口", forkRows[2].topLanes.count == 2)
+            c.check("汇合行 laneCount 为 2", forkRows[2].laneCount == 2)
+            c.check(
+                "汇合行 incoming 都在顶部端口中",
+                Set(forkRows[2].incomingLanes).isSubset(of: Set(forkRows[2].topLanes.keys))
+            )
+            c.check("汇合行底部只保留一条线", forkRows[2].bottomLanes.count == 1)
+
+            // 3. Real merge fixture: main A → feature B → main C → merge M.
+            //    A merge commit opens one lane per parent; the commit the two
+            //    branches share converges into it from above.
+            do {
+                let fixture = try await GitFixture.make()
+                defer { fixture.destroy() }
+
+                try fixture.write("a.txt", "a\n")
+                try await fixture.commitAll("A")
+                try await fixture.gitChecked(["checkout", "-b", "feature"])
+                try fixture.write("b.txt", "b\n")
+                try await fixture.commitAll("B")
+                try await fixture.gitChecked(["checkout", "main"])
+                try fixture.write("c.txt", "c\n")
+                try await fixture.commitAll("C")
+                try await fixture.gitChecked(["merge", "--no-ff", "feature", "-m", "M"])
+
+                let repository = try await fixture.repository()
+                let commits = try await repository.log(limit: 20, all: true)
+                let rows = CommitGraphLayout.layout(commits: commits)
+
+                c.equal("merge 图行数", rows.count, 4)
+                c.check(
+                    "merge 图每行 lane 小于 laneCount",
+                    rows.allSatisfy { $0.lane < $0.laneCount && $0.laneCount >= 1 }
+                )
+                c.check(
+                    "merge 图所有端口 lane 都在行宽内",
+                    rows.allSatisfy { row in
+                        (Array(row.topLanes.keys) + Array(row.bottomLanes.keys))
+                            .allSatisfy { $0 < row.laneCount }
+                    }
+                )
+                c.check(
+                    "merge 图颜色索引都在 0..<8",
+                    rows.allSatisfy { row in
+                        (Array(row.topLanes.values) + Array(row.bottomLanes.values) + [row.colorIndex])
+                            .allSatisfy { (0..<8).contains($0) }
+                    }
+                )
+                c.check(
+                    "节点颜色与其顶部泳道颜色一致",
+                    rows.allSatisfy { row in
+                        guard let topColor = row.topLanes[row.lane] else { return true }
+                        return topColor == row.colorIndex
+                    }
+                )
+
+                // Continuity: a row's bottom ports are exactly the next row's
+                // top ports (same lanes, same colours), so no edge has to be
+                // re-matched between rows.
+                c.check(
+                    "相邻行端口连续（bottom[i] == top[i+1]）",
+                    (0..<max(rows.count - 1, 0)).allSatisfy { index in
+                        rows[index].bottomLanes == rows[index + 1].topLanes
+                    }
+                )
+
+                // The graph's only merge row: a lane per parent below the node.
+                if let mergeIndex = rows.firstIndex(where: { $0.commit.isMerge }) {
+                    let mergeRow = rows[mergeIndex]
+                    c.check("merge 行 bottomLanes 至少 2 条", mergeRow.bottomLanes.count >= 2)
+                    c.check("merge 行 laneCount 至少 2", mergeRow.laneCount >= 2)
+                    c.check(
+                        "merge 行底部包含第二 parent 的泳道",
+                        mergeRow.bottomLanes.keys.contains { $0 != mergeRow.lane }
+                    )
+                    c.check(
+                        "merge 行之后存在汇入行",
+                        rows[(mergeIndex + 1)...].contains { !$0.incomingLanes.isEmpty }
+                    )
+                } else {
+                    c.check("merge 图存在 merge 提交行", false)
+                }
+            } catch {
+                if isNotImplemented(error) {
+                    print("  ⚠️ 跳过 graph merge 检查：GitKit 读层尚未实现（\(error)）")
+                } else {
+                    throw error
+                }
+            }
+        }
     }
 }

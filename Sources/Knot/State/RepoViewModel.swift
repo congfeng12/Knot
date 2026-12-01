@@ -19,6 +19,11 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    enum DiffLayout: String, CaseIterable {
+        case unified
+        case sideBySide
+    }
+
     let session: RepoSession
 
     @Published private(set) var snapshot: RepoSnapshot = .empty
@@ -34,6 +39,10 @@ final class RepoViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var showCommandPalette = false
     @Published var operationMessage: String?
+    @Published var diffLayout: DiffLayout = .unified
+    @Published var showWholeFile = false
+    /// Sidebar branch selection (single click); checkout happens on double click.
+    @Published var selectedBranchName: String?
 
     init(session: RepoSession) {
         self.session = session
@@ -54,6 +63,7 @@ final class RepoViewModel: ObservableObject {
         do {
             let refreshed = try await session.refresh()
             snapshot = refreshed
+            reconcileBranchSelection()
             if let path = selectedPath {
                 await loadDiff(path: path, isStaged: selectedDiffIsStaged)
             }
@@ -88,12 +98,13 @@ final class RepoViewModel: ObservableObject {
         do {
             let entry = snapshot.status.entries.first { $0.path == path }
             let repository = session.repository
+            let contextLines = showWholeFile ? 100_000 : 3
             if let entry, entry.kind == .untracked {
                 selectedDiff = try await repository.diffUntracked(file: path)
             } else if isStaged {
-                selectedDiff = try await repository.diffStaged(path: path).first
+                selectedDiff = try await repository.diffStaged(path: path, contextLines: contextLines).first
             } else {
-                selectedDiff = try await repository.diffWorkingTree(path: path).first
+                selectedDiff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -107,6 +118,86 @@ final class RepoViewModel: ObservableObject {
             commitDetailDiffs = try await session.repository.diff(commit: commit.oid)
         } catch {
             commitDetailDiffs = []
+        }
+    }
+
+    // MARK: - Branch selection
+
+    func selectBranch(_ name: String) {
+        selectedBranchName = name
+    }
+
+    private func reconcileBranchSelection() {
+        let localNames = snapshot.refs.filter { $0.kind == .branch }.map(\.shortName)
+        if let selectedBranchName, localNames.contains(selectedBranchName) { return }
+        selectedBranchName = snapshot.status.branch.headline
+    }
+
+    // MARK: - Staging from checkboxes
+
+    var allChangesStaged: Bool {
+        !stagedEntries.isEmpty && unstagedEntries.isEmpty
+    }
+
+    func toggleStage(_ entry: StatusEntry) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let refreshed = entry.isStaged
+                ? try await session.unstage(paths: [entry.path])
+                : try await session.stage(paths: [entry.path])
+            snapshot = refreshed
+            reconcileBranchSelection()
+            if selectedPath == entry.path {
+                selectedDiffIsStaged = !entry.isStaged
+                await loadDiff(path: entry.path, isStaged: !entry.isStaged)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func discardAllChanges() async {
+        let paths = unstagedEntries.map(\.path)
+        guard !paths.isEmpty else { return }
+        await perform { try await session.discard(paths: paths) }
+        selectedDiff = nil
+        selectedPath = nil
+    }
+
+    func toggleAllStaged() async {
+        if allChangesStaged {
+            await unstageAll()
+        } else {
+            await stageAll()
+        }
+    }
+
+    func discard(entry: StatusEntry) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            snapshot = try await session.discard(paths: [entry.path])
+            reconcileBranchSelection()
+            if selectedPath == entry.path {
+                selectedDiff = nil
+                selectedPath = nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Diff presentation
+
+    func toggleDiffLayout() {
+        diffLayout = diffLayout == .unified ? .sideBySide : .unified
+    }
+
+    func toggleWholeFile() async {
+        showWholeFile.toggle()
+        if let path = selectedPath {
+            await loadDiff(path: path, isStaged: selectedDiffIsStaged)
         }
     }
 

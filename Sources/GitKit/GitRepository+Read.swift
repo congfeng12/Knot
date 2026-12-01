@@ -143,13 +143,13 @@ extension GitRepository {
 
     /// Diff of the work tree against the index (untracked files are not included;
     /// use `diffUntracked(file:)` for those).
-    public func diffWorkingTree(path: String? = nil) async throws -> [FileDiff] {
+    public func diffWorkingTree(path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var arguments = [
             "-c", "core.quotePath=false",
             "diff",
             "--no-color",
             "--no-ext-diff",
-            "-U3",
+            "-U\(contextLines)",
         ]
         if let path, !path.isEmpty {
             arguments.append("--")
@@ -160,14 +160,14 @@ extension GitRepository {
     }
 
     /// Diff of the index against HEAD (staged changes).
-    public func diffStaged(path: String? = nil) async throws -> [FileDiff] {
+    public func diffStaged(path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var arguments = [
             "-c", "core.quotePath=false",
             "diff",
             "--cached",
             "--no-color",
             "--no-ext-diff",
-            "-U3",
+            "-U\(contextLines)",
         ]
         if let path, !path.isEmpty {
             arguments.append("--")
@@ -227,7 +227,7 @@ extension GitRepository {
     }
 
     /// Diff introduced by a single commit (works for root commits too).
-    public func diff(commit oid: String, path: String? = nil) async throws -> [FileDiff] {
+    public func diff(commit oid: String, path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var diffArguments = [
             "-c", "core.quotePath=false",
             "diff",
@@ -235,7 +235,7 @@ extension GitRepository {
             oid,
             "--no-color",
             "--no-ext-diff",
-            "-U3",
+            "-U\(contextLines)",
         ]
         if let path, !path.isEmpty {
             diffArguments.append("--")
@@ -257,7 +257,7 @@ extension GitRepository {
             "--no-color",
             "--no-ext-diff",
             "--format=",
-            "-U3",
+            "-U\(contextLines)",
             oid,
         ]
         if let path, !path.isEmpty {

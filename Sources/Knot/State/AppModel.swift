@@ -126,6 +126,9 @@ final class AppModel: ObservableObject {
         await model.refresh(showError: false)
         viewModel = model
         recentRepositories = store.add(repository.rootURL)
+        #if DEBUG
+        await applyDebugUIState(to: model)
+        #endif
 
         let watcher = RepoWatcher(watchPaths: [repository.rootURL, repository.gitDirectoryURL]) { [weak self] in
             Task { @MainActor [weak self] in
@@ -135,6 +138,23 @@ final class AppModel: ObservableObject {
         self.watcher = watcher
         watcher.start()
     }
+
+    #if DEBUG
+    /// Development hook used by the UI review tooling: `KNOT_UI_STATE=history|diff`.
+    private func applyDebugUIState(to model: RepoViewModel) async {
+        guard let state = ProcessInfo.processInfo.environment["KNOT_UI_STATE"] else { return }
+        switch state {
+        case "history":
+            model.section = .history
+        case "diff":
+            if let entry = model.unstagedEntries.first ?? model.stagedEntries.first {
+                await model.select(path: entry.path, isStaged: entry.isStaged)
+            }
+        default:
+            break
+        }
+    }
+    #endif
 
     private func scheduleRefresh() {
         scheduledRefresh?.cancel()
