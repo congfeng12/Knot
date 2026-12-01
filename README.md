@@ -83,12 +83,13 @@ make test   # 469 项自检：解析器 / 读写命令 / 会话 / 提交图（�
 
 ### 界面（对标 Nimble）
 
-- **工具栏**：侧边栏开关 · 新建分支/分支菜单 · 仓库名 + 当前分支 · Diff 模式（完整文件 / 并排）· 抓取 / 拉取 / 推送（胶囊按钮组）。
-- **侧边栏**：Worktrees / Branches / Tags / Stashes / Remotes；分支按 `/` 分组为文件夹树，只展示本地分支（隐藏未检出的远程分支）；**单击选中、双击切换分支**。
-- **变更列表**：勾选框暂存/取消暂存、彩色状态徽标、虚线分隔、整行选中高亮，支持全部暂存。
-- **Diff**：`Chunk N: Lines a – b` 分块、按块暂存/取消暂存/丢弃、绿色/红色整行高亮，可切换并排模式或显示完整文件。
-- **历史**：多泳道提交图（真实连线、merge 空心节点）、作者头像、分支/tag 徽标、重置/复制 SHA 右键菜单。
-- **菜单**：文件 / 编辑 / 显示 / 仓库 / 变更 / 窗口 / 帮助，快捷键对齐 Nimble 常用操作（⌘O 打开、⇧⌘O 克隆、⌘K 命令面板、⌘1/⌘2 切换变更与历史、⇧⌘F/L/P 抓取/拉取/推送、⌘↩ 提交）。
+- **信息架构**：侧栏 240pt + 单主区；主区在 **History**（全宽提交图）与 **Changes**（变更 350pt + Diff + 底部提交条）两种模式间切换，与 Nimble 0.0.49 一致。
+- **工具栏**：侧边栏开关 · 仓库名/当前分支 · 两段式模式切换（Changes 角标 / History）· Branch / Merge / Fetch / Pull / Push。
+- **侧边栏**：仅本地分支树，按 `/` 分组为可折叠文件夹；**单击选中、双击切换分支**，远程独有分支不展示。
+- **History**：单行提交列表（30pt），彩色泳道连线 + 内联分支/tag 胶囊 + 右侧相对时间（Today/Yesterday/Nov 27 at 15:15）。
+- **Changes**：Unstaged 在上 / Staged 在下，16pt 勾选框与状态徽标、虚线分隔；Diff 支持 `Chunk N: Lines a - b` 分块与按块暂存/丢弃、并排模式；底部 100pt 提交条（Commit message + Push changes + Commit）。
+- **菜单**：File / Edit / View / Changes / Repository / Window / Help，条目与 Nimble 对齐（Open recent、Open in Finder/VS Code/terminal、Staging/History、Show whole file、Toggle side by side diff、Stage/Unstage/Commit/Discard all、Fetch/Pull/Push/Branch/Merge/Rebase/Stash 等）。
+- **规格基线**：`docs/Nimble界面规格.md`（AX 实测几何 + Assets.car 精确色板）与参考截图 `docs/nimble-ui-spec/`。
 
 ### 设计要点
 

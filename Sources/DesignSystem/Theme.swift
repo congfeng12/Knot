@@ -65,3 +65,69 @@ public enum KnotTheme {
         public static let graphLaneWidth: CGFloat = 14
     }
 }
+
+// MARK: - Nimble 0.0.49 exact palette
+
+/// Tokens sampled from Nimble 0.0.49 (`Assets.car` plus 1200×700 window
+/// captures). They are an additive layer: the semantic tokens declared above
+/// keep their existing meaning, these names mirror Nimble pixel values.
+public extension KnotTheme.Colors {
+    static let nimbleBackground = Color(red: 0xFA / 255.0, green: 0xFA / 255.0, blue: 0xFA / 255.0)
+    static let nimbleListHighlight = Color(red: 0xEC / 255.0, green: 0xEC / 255.0, blue: 0xEC / 255.0)
+    static let nimbleTextPrimary = Color(red: 0x27 / 255.0, green: 0x2A / 255.0, blue: 0x2F / 255.0)
+    static let nimbleTextSecondary = Color(red: 0x49 / 255.0, green: 0x4D / 255.0, blue: 0x53 / 255.0)
+    static let nimbleTextTertiary = Color(red: 0x87 / 255.0, green: 0x8B / 255.0, blue: 0x91 / 255.0)
+    static let nimblePositive = Color(red: 0x00 / 255.0, green: 0x9E / 255.0, blue: 0x66 / 255.0)
+    static let nimbleNegative = Color(red: 0xD8 / 255.0, green: 0x48 / 255.0, blue: 0x48 / 255.0)
+    static let nimbleModified = Color(red: 0x00 / 255.0, green: 0x5C / 255.0, blue: 0xFF / 255.0)
+    static let nimbleUntracked = Color(red: 0x96 / 255.0, green: 0x58 / 255.0, blue: 0xF0 / 255.0)
+    static let nimblePinned = Color(red: 0xE3 / 255.0, green: 0xA8 / 255.0, blue: 0x00 / 255.0)
+    static let nimbleGroupOrange = Color(red: 0xFF / 255.0, green: 0x8E / 255.0, blue: 0x00 / 255.0)
+    static let nimbleGroupPink = Color(red: 0xFF / 255.0, green: 0x3A / 255.0, blue: 0x98 / 255.0)
+    static let nimbleGroupPurple = Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0)
+    static let nimbleGroupTeal = Color(red: 0x00 / 255.0, green: 0xB3 / 255.0, blue: 0xBA / 255.0)
+    static let nimbleDivider = Color.black.opacity(0.08)
+
+    /// Branch/ref capsule palette, in Nimble's asset order.
+    static let branchPalette: [Color] = [
+        Color(red: 0x00 / 255.0, green: 0x5C / 255.0, blue: 0xFF / 255.0), // #005CFF
+        Color(red: 0x00 / 255.0, green: 0x9E / 255.0, blue: 0x66 / 255.0), // #009E66
+        Color(red: 0xD8 / 255.0, green: 0x48 / 255.0, blue: 0x48 / 255.0), // #D84848
+        Color(red: 0x96 / 255.0, green: 0x58 / 255.0, blue: 0xF0 / 255.0), // #9658F0
+        Color(red: 0xFF / 255.0, green: 0x8E / 255.0, blue: 0x00 / 255.0), // #FF8E00
+        Color(red: 0xFF / 255.0, green: 0x3A / 255.0, blue: 0x98 / 255.0), // #FF3A98
+        Color(red: 0x00 / 255.0, green: 0xB3 / 255.0, blue: 0xBA / 255.0), // #00B3BA
+        Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0), // #9848ED
+    ]
+
+    /// Stable per-branch colour derived from the branch short name (FNV-1a).
+    static func branchColor(_ name: String) -> Color {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in name.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01B3
+        }
+        return branchPalette[Int(hash % UInt64(branchPalette.count))]
+    }
+
+    /// Nimble paints commit-graph lanes by cycling the first three branch hues:
+    /// sampling the 1200×700 history window gives lane colours
+    /// blue `#005CFF`, green `#009E66`, red `#D84848` and then blue again for a
+    /// fourth concurrent lane.
+    static let nimbleGraphPalette: [Color] = Array(branchPalette.prefix(3))
+
+    static func nimbleGraphColor(_ index: Int) -> Color {
+        nimbleGraphPalette[abs(index) % nimbleGraphPalette.count]
+    }
+}
+
+public extension KnotTheme.Fonts {
+    /// Commit subject in the History list. The 1200×700 Nimble capture measures
+    /// 12pt (a 12.5pt render is 2–5pt too wide for every sampled subject).
+    static let nimbleHistoryTitle = Font.system(size: 12)
+    /// Right-aligned commit date. Measured 12pt as well: "Today, 9:47" is 64px
+    /// wide in the reference, exactly the 12pt advance (11pt renders 59px).
+    static let nimbleHistoryDate = Font.system(size: 12)
+    /// Branch/tag capsule label (Nimble: 10pt semibold, white).
+    static let nimbleRefCapsule = Font.system(size: 10, weight: .semibold)
+}

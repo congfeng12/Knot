@@ -3,6 +3,8 @@ import AppKit
 extension Notification.Name {
     /// Posted when Finder (or `open -a Knot <dir>`) asks Knot to open folders.
     static let knotOpenURLs = Notification.Name("knot.openURLs")
+    /// Posted by the View menu to toggle the repository sidebar.
+    static let knotToggleSidebar = Notification.Name("knot.toggleSidebar")
 }
 
 /// Handles Finder "Open With" / `open -a Knot` requests and keeps them until the

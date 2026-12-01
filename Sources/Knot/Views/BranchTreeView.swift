@@ -105,6 +105,19 @@ enum BranchTreeBuilder {
         return result
     }
 
+    /// Every folder identifier in the tree, used to start with all folders collapsed.
+    static func folderIDs(from refs: [RefInfo]) -> Set<String> {
+        func collect(_ nodes: [BranchTreeNode]) -> Set<String> {
+            var result: Set<String> = []
+            for node in nodes where node.branch == nil {
+                result.insert(node.id)
+                result.formUnion(collect(node.children))
+            }
+            return result
+        }
+        return collect(build(from: refs))
+    }
+
     private static func nameOrder(_ lhs: String, _ rhs: String) -> Bool {
         lhs.localizedStandardCompare(rhs) == .orderedAscending
     }
@@ -177,7 +190,7 @@ struct SidebarFolderRow: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .sidebarRowHighlight(depth: node.depth, height: 26, isHovered: hovered)
+        .sidebarRowHighlight(depth: node.depth, height: 32, isHovered: hovered)
         .onHover { hovered = $0 }
         .onTapGesture(perform: onToggle)
         .help(isCollapsed ? "展开 \(node.name)" : "收起 \(node.name)")
@@ -204,7 +217,7 @@ struct SidebarBranchRow: View {
         HStack(spacing: 6) {
             Image(systemName: isCurrent ? "seal" : "arrow.triangle.branch")
                 .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
-                .foregroundStyle(isCurrent ? KnotTheme.Colors.accent : Color.secondary)
+                .foregroundStyle(Color.secondary)
                 .frame(width: 14)
             Text(displayName)
                 .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
@@ -215,7 +228,7 @@ struct SidebarBranchRow: View {
                 branchMenuButton
             }
         }
-        .sidebarRowHighlight(depth: depth, height: 26, isSelected: isSelected, isHovered: hovered)
+        .sidebarRowHighlight(depth: depth, height: 32, isSelected: isSelected, isHovered: hovered)
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) {
             Task { await model.checkout(branch: branch.shortName) }

@@ -147,6 +147,7 @@ final class AppModel: ObservableObject {
         case "history":
             model.section = .history
         case "diff":
+            model.section = .changes
             if let entry = model.unstagedEntries.first ?? model.stagedEntries.first {
                 await model.select(path: entry.path, isStaged: entry.isStaged)
             }

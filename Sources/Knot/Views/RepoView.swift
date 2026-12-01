@@ -2,6 +2,8 @@ import AppKit
 import DesignSystem
 import SwiftUI
 
+/// Main repository window, mirroring Nimble's structure:
+/// sidebar (240) + one main area that switches between History and Changes.
 struct RepoView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
@@ -10,26 +12,26 @@ struct RepoView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 196, ideal: 228, max: 300)
-        } content: {
-            ChangesPane(model: model)
-                .navigationSplitViewColumnWidth(min: 300, ideal: 332, max: 460)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
         } detail: {
-            DiffDetailView(model: model)
-        }
-        .navigationTitle("")
-        .toolbar { toolbarContent }
-        .overlay(alignment: .top) {
-            if model.showCommandPalette {
-                CommandPaletteView(model: model)
-                    .padding(.top, 10)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .alert("出错了", isPresented: errorBinding) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(model.errorMessage ?? "")
+            MainAreaView(model: model)
+                .navigationTitle("")
+                .toolbar { toolbarContent }
+                .overlay(alignment: .top) {
+                    if model.showCommandPalette {
+                        CommandPaletteView(model: model)
+                            .padding(.top, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .knotToggleSidebar)) { _ in
+                    toggleSidebar()
+                }
+                .alert("出错了", isPresented: errorBinding) {
+                    Button("好", role: .cancel) {}
+                } message: {
+                    Text(model.errorMessage ?? "")
+                }
         }
     }
 
@@ -46,184 +48,158 @@ struct RepoView: View {
         }
     }
 
-    // MARK: - Toolbar (Nimble layout: sidebar · branch actions · title · diff modes · sync)
+    // MARK: - Toolbar (Nimble order: sidebar · title · mode · branch · merge · sync)
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button(action: toggleSidebar) {
                 Image(systemName: "sidebar.left")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 13))
             }
-            .help("显示/隐藏侧边栏")
+            .help("Show/Hide Sidebar")
         }
 
         ToolbarItemGroup(placement: .navigation) {
-            ToolbarCapsule {
-                Button {
-                    appModel.showNewBranchSheet = true
-                } label: {
-                    newBranchGlyph
-                }
-                .help("新建分支")
-                .disabled(model.branch.isDetached)
-
-                branchMenu
-            }
-
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.repositoryName)
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(model.branch.displayName)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.branch.displayName, forType: .string)
+                } label: {
+                    Text(model.branch.displayName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help("Copy branch name")
             }
             .fixedSize()
-            .padding(.leading, 10)
+            .padding(.leading, 6)
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            ToolbarCapsule {
-                Button {
-                    Task { await model.toggleWholeFile() }
-                } label: {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(model.showWholeFile ? Color.accentColor : .primary)
-                .help(model.showWholeFile ? "显示部分上下文" : "显示完整文件")
+            ViewModeControl(model: model)
 
-                Button {
-                    model.toggleDiffLayout()
-                } label: {
-                    Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(model.diffLayout == .sideBySide ? Color.accentColor : .primary)
-                .help(model.diffLayout == .sideBySide ? "统一 Diff" : "并排 Diff")
+            ToolbarIconButton(systemName: "arrow.triangle.branch", help: "Branch", width: 36) {
+                appModel.showNewBranchSheet = true
             }
+            ToolbarIconButton(systemName: "arrow.triangle.merge", help: "Merge", width: 39) {}
+                .disabled(true)
 
-            ToolbarCapsule {
-                Button {
-                    Task { await model.fetch() }
-                } label: {
-                    Image(systemName: "chevron.down.2")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .help("抓取全部远端（⇧⌘F）")
-                .disabled(model.isBusy)
-
-                Button {
-                    Task { await model.pull() }
-                } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .help("拉取（⇧⌘L）")
-                .disabled(model.isBusy)
-
-                Button {
-                    Task { await model.push() }
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .help("推送（⇧⌘P）")
-                .disabled(model.isBusy)
+            ToolbarIconButton(systemName: "chevron.down.2", help: "Fetch (⇧⌘F)", width: 38) {
+                Task { await model.fetch() }
             }
-        }
-    }
+            .disabled(model.isBusy)
 
-    private var newBranchGlyph: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 12))
-            Image(systemName: "plus")
-                .font(.system(size: 6, weight: .bold))
-                .foregroundStyle(.primary)
-                .padding(1.6)
-                .background(Circle().fill(Color(nsColor: .controlBackgroundColor)))
-                .offset(x: 4, y: 3)
-        }
-        .frame(width: 18, height: 16)
-    }
-
-    private var branchMenu: some View {
-        Menu {
-            let branches = model.snapshot.refs.filter { $0.kind == .branch }
-            if branches.isEmpty {
-                Text("没有本地分支")
-            } else {
-                ForEach(branches) { branch in
-                    Button {
-                        Task { await model.checkout(branch: branch.shortName) }
-                    } label: {
-                        if branch.isHead {
-                            Label(branch.shortName, systemImage: "checkmark")
-                        } else {
-                            Text(branch.shortName)
-                        }
-                    }
-                }
+            ToolbarIconButton(systemName: "arrow.down", help: "Pull (⇧⌘L)", width: 37) {
+                Task { await model.pull() }
             }
-            Divider()
-            Button("新建分支…") { appModel.showNewBranchSheet = true }
-        } label: {
-            Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 13))
+            .disabled(model.isBusy)
+
+            ToolbarIconButton(systemName: "arrow.up", help: "Push (⇧⌘P)", width: 43) {
+                Task { await model.push() }
+            }
+            .disabled(model.isBusy)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("切换分支")
     }
 }
 
-/// Rounded group used by the trailing toolbar buttons, matching Nimble's capsules.
-struct ToolbarCapsule<Content: View>: View {
-    @ViewBuilder var content: Content
+// MARK: - Main area
 
-    var body: some View {
-        HStack(spacing: 2) {
-            content
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(Color.primary.opacity(0.06), in: Capsule())
-        .buttonStyle(.borderless)
-    }
-}
-
-// MARK: - Changes / history pane
-
-struct ChangesPane: View {
+private struct MainAreaView: View {
     @ObservedObject var model: RepoViewModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: $model.section) {
-                ForEach(RepoViewModel.Section.allCases) { section in
-                    Text(section.title).tag(section)
+        switch model.section {
+        case .history:
+            HistoryView(model: model)
+                .background(Color.white)
+        case .changes:
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ChangesListView(model: model)
+                        .frame(width: 350)
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1)
+                    DiffDetailView(model: model)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-
-            Divider()
-
-            switch model.section {
-            case .changes:
-                ChangesListView(model: model)
-                Divider()
-                CommitBox(model: model)
-            case .history:
-                HistoryView(model: model)
+                .frame(maxHeight: .infinity)
+                Rectangle()
+                    .fill(Color.black.opacity(0.08))
+                    .frame(height: 1)
+                CommitBar(model: model)
             }
         }
-        .background(KnotTheme.Colors.contentBackground)
+    }
+}
+
+// MARK: - Toolbar pieces
+
+/// Two-segment control matching Nimble's View switcher: Changes (with count) and History.
+private struct ViewModeControl: View {
+    @ObservedObject var model: RepoViewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(isSelected: model.section == .changes) {
+                model.section = .changes
+            } label: {
+                Text("\(model.snapshot.status.entries.count)")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            segment(isSelected: model.section == .history) {
+                model.section = .history
+            } label: {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .padding(2)
+        .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func segment<Label: View>(
+        isSelected: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .frame(width: 41, height: 34)
+                .contentShape(Rectangle())
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? Color.white : Color.clear)
+                        .shadow(color: .black.opacity(isSelected ? 0.08 : 0), radius: 1, y: 0.5)
+                )
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+    }
+}
+
+private struct ToolbarIconButton: View {
+    let systemName: String
+    let help: String
+    var width: CGFloat = 36
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .regular))
+                .frame(width: width, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

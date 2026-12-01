@@ -1,162 +1,176 @@
 import AppKit
-import DesignSystem
 import GitKit
 import SwiftUI
 
+// MARK: - Palette
+
+/// Nimble 0.0.49 light palette for the Changes mode views.
+///
+/// Kept file-local so these views stay self-contained while the shared palette
+/// lands in `DesignSystem`; values are sampled from Nimble's `Assets.car`.
+private enum NimblePalette {
+    /// Window / content background behind the diff.
+    static let background = Color(hex: 0xFAFAFA)
+    /// Change list column background.
+    static let listBackground = Color.white
+    /// Selected change row.
+    static let selection = Color(hex: 0xECECEC)
+    /// Accent: modified badge, checked boxes, enabled commit button.
+    static let accent = Color(hex: 0x005CFF)
+    /// Added / positive.
+    static let positive = Color(hex: 0x009E66)
+    /// Deleted / negative.
+    static let negative = Color(hex: 0xD84848)
+    /// Untracked.
+    static let untracked = Color(hex: 0x9658F0)
+    /// Renamed.
+    static let renamed = Color(hex: 0x9848ED)
+    static let textPrimary = Color(hex: 0x272A2F)
+    static let textSecondary = Color(hex: 0x494D53)
+    static let textTertiary = Color(hex: 0x878B91)
+    /// 1pt rules and card borders.
+    static let divider = Color.black.opacity(0.08)
+    /// Unchecked checkbox fill — Nimble draws a filled grey square, no stroke.
+    static let checkboxFill = Color(hex: 0xE6E6E6)
+    /// Disabled commit button fill.
+    static let disabledFill = Color(hex: 0xE6E6E6)
+}
+
+private extension Color {
+    init(hex: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+}
+
 // MARK: - Changes list
 
-/// Nimble-style change list.
+/// Nimble-style change list: `Unstaged` above `Staged` (a red `Conflicts`
+/// section first when present), 40pt section headers and 36pt file rows.
 ///
-/// Sections (conflicts / staged / unstaged) with a 30pt row per file:
-/// a staging checkbox, a colored status badge, the file name and a hover menu.
-/// Rows are separated by a dashed 1pt line and use a rounded selection highlight.
+/// Every row carries a 16pt staging checkbox, a 16pt status badge, the file
+/// name and a hover menu; rows are separated by a dashed 1pt rule and the
+/// selected row gets an #ECECEC rounded highlight.
 struct ChangesListView: View {
     @ObservedObject var model: RepoViewModel
 
-    private var isEmpty: Bool {
-        model.conflicts.isEmpty && model.stagedEntries.isEmpty && model.unstagedEntries.isEmpty
-    }
-
-    private var sectionTitleColor: Color {
-        Color(nsColor: .labelColor).opacity(0.72)
+    private var hasChanges: Bool {
+        !(model.conflicts.isEmpty && model.stagedEntries.isEmpty && model.unstagedEntries.isEmpty)
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if isEmpty {
+                if !hasChanges {
                     emptyState
                 } else {
                     if !model.conflicts.isEmpty {
-                        ChangesSectionHeader(
-                            title: "冲突",
+                        sectionHeader(
+                            title: "Conflicts",
                             count: model.conflicts.count,
-                            tint: KnotTheme.Colors.statusConflict
+                            titleColor: NimblePalette.negative
                         ) {
                             EmptyView()
                         }
                         rows(model.conflicts, isStaged: false)
                     }
 
+                    // Nimble lists the work-tree side first.
+                    sectionHeader(
+                        title: "Unstaged",
+                        count: model.unstagedEntries.count,
+                        titleColor: NimblePalette.textPrimary
+                    ) {
+                        allControl(isOn: model.unstagedEntries.isEmpty) {
+                            Task { await model.stageAll() }
+                        }
+                    }
+                    rows(model.unstagedEntries, isStaged: false)
+
                     if !model.stagedEntries.isEmpty {
-                        ChangesSectionHeader(
-                            title: "已暂存",
+                        sectionHeader(
+                            title: "Staged",
                             count: model.stagedEntries.count,
-                            tint: sectionTitleColor
+                            titleColor: NimblePalette.textPrimary
                         ) {
-                            StageAllControl(isOn: model.allChangesStaged) {
-                                Task { await model.toggleAllStaged() }
+                            allControl(isOn: !model.stagedEntries.isEmpty) {
+                                Task { await model.unstageAll() }
                             }
                         }
                         rows(model.stagedEntries, isStaged: true)
                     }
-
-                    if !model.unstagedEntries.isEmpty {
-                        ChangesSectionHeader(
-                            title: "变更",
-                            count: model.unstagedEntries.count,
-                            tint: sectionTitleColor
-                        ) {
-                            StageAllControl(isOn: model.allChangesStaged) {
-                                Task { await model.toggleAllStaged() }
-                            }
-                        }
-                        rows(model.unstagedEntries, isStaged: false)
-                    }
                 }
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
         }
+        .background(NimblePalette.listBackground)
     }
 
     @ViewBuilder
     private func rows(_ entries: [StatusEntry], isStaged: Bool) -> some View {
-        ForEach(entries) { entry in
+        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
             ChangeRow(
                 model: model,
                 entry: entry,
                 isStaged: isStaged,
-                showsSeparator: entry.id != entries.last?.id
+                showsSeparator: !isStaged && index < entries.count - 1
             )
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 7) {
-            Image(systemName: "checkmark.circle")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text("工作区是干净的")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(KnotTheme.Colors.secondaryText)
-            Text("没有待提交的改动")
-                .font(.system(size: 11))
-                .foregroundStyle(KnotTheme.Colors.tertiaryText)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 72)
-    }
-}
+    // MARK: Section header
 
-// MARK: - Section header
-
-private struct ChangesSectionHeader<Trailing: View>: View {
-    let title: String
-    let count: Int
-    let tint: Color
-    let trailing: Trailing
-
-    init(
+    private func sectionHeader<Trailing: View>(
         title: String,
         count: Int,
-        tint: Color = KnotTheme.Colors.secondaryText,
+        titleColor: Color,
         @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.title = title
-        self.count = count
-        self.tint = tint
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
+    ) -> some View {
+        HStack(spacing: 7) {
             Text(title)
-                .font(KnotTheme.Fonts.sectionHeader)
-                .foregroundStyle(tint)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(titleColor)
             Text("\(count)")
                 .font(.system(size: 11))
-                .foregroundStyle(KnotTheme.Colors.tertiaryText)
+                .foregroundStyle(NimblePalette.textTertiary)
             Spacer(minLength: 0)
-            trailing
+            trailing()
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 16)
+        .frame(height: 40)
     }
-}
 
-/// "全部" label + checkbox shown on the trailing edge of the staged/changes headers.
-private struct StageAllControl: View {
-    let isOn: Bool
-    let action: () -> Void
-
-    var body: some View {
+    private func allControl(isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Text("全部")
+            HStack(spacing: 8) {
+                Text("All")
                     .font(.system(size: 11))
-                    .foregroundStyle(KnotTheme.Colors.tertiaryText)
-                StageCheckbox(isOn: isOn, size: 14)
+                    .foregroundStyle(NimblePalette.textTertiary)
+                StageCheckbox(isOn: isOn)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(isOn ? "取消暂存全部" : "暂存全部")
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView(
+            "No changes",
+            systemImage: "checkmark.circle",
+            description: Text("Your working tree is clean.")
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
     }
 }
 
-// MARK: - Row
+// MARK: - Change row
 
+/// One 36pt file row: staging checkbox, status badge, name and a hover menu.
 struct ChangeRow: View {
     @ObservedObject var model: RepoViewModel
     let entry: StatusEntry
@@ -181,19 +195,19 @@ struct ChangeRow: View {
         return name
     }
 
-    private var stageTitle: String {
-        if entry.isConflict { return "标记为已解决" }
-        return entry.isStaged ? "取消暂存" : "暂存"
-    }
-
     private var canDiscard: Bool {
         !entry.isStaged && !entry.isConflict
+    }
+
+    private var stageTitle: String {
+        if entry.isConflict { return "Mark as resolved" }
+        return entry.isStaged ? "Unstage" : "Stage"
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // Staging checkbox: a plain Button so tapping it never selects the row.
+                // Staging checkbox: its own button so it never selects the row.
                 Button {
                     Task { await model.toggleStage(entry) }
                 } label: {
@@ -201,18 +215,19 @@ struct ChangeRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(stageTitle)
-                .padding(.leading, 12)
-                .padding(.trailing, 9)
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
 
-                // Everything else selects the row (the checkbox stays outside this area).
-                HStack(spacing: 9) {
+                // Everything else selects the row.
+                HStack(spacing: 0) {
                     StatusBadge(label: entry.changeLabel, kind: entry.kind)
 
                     Text(fileName)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(NimblePalette.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .padding(.leading, 10)
                         .help(entry.displayPath)
 
                     Spacer(minLength: 4)
@@ -225,14 +240,14 @@ struct ChangeRow: View {
                 .onTapGesture {
                     Task { await model.select(path: entry.path, isStaged: isStaged) }
                 }
-                .padding(.trailing, 8)
+                .padding(.trailing, 12)
             }
-            .frame(height: KnotTheme.Metrics.changeRowHeight)
-            .background(
+            .frame(height: 36)
+            .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? KnotTheme.Colors.rowSelection : Color.clear)
+                    .fill(isSelected ? NimblePalette.selection : Color.clear)
                     .padding(.horizontal, 6)
-            )
+            }
             .onHover { isHovered = $0 }
 
             if showsSeparator {
@@ -242,16 +257,16 @@ struct ChangeRow: View {
             }
         }
         .confirmationDialog(
-            "丢弃“\(fileName)”的更改？",
+            "Discard changes to “\(fileName)”?",
             isPresented: $isConfirmingDiscard,
             titleVisibility: .visible
         ) {
-            Button("丢弃更改", role: .destructive) {
+            Button("Discard changes", role: .destructive) {
                 Task { await model.discard(entry: entry) }
             }
-            Button("取消", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("工作区中的改动将被永久删除，且无法撤销。")
+            Text("The working tree changes will be deleted and cannot be undone.")
         }
     }
 
@@ -261,23 +276,23 @@ struct ChangeRow: View {
                 Task { await model.toggleStage(entry) }
             }
             if canDiscard {
-                Button("丢弃更改…", role: .destructive) {
+                Button("Discard changes…", role: .destructive) {
                     isConfirmingDiscard = true
                 }
             }
             Divider()
-            Button("在 Finder 中显示") {
+            Button("Reveal in Finder") {
                 revealInFinder()
             }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 12.5))
-                .foregroundStyle(KnotTheme.Colors.secondaryText)
+                .foregroundStyle(NimblePalette.textSecondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("更多操作")
+        .help("More actions")
     }
 
     private func revealInFinder() {
@@ -292,23 +307,19 @@ struct ChangeRow: View {
 
 // MARK: - Reusable bits
 
-/// 17×17 rounded staging checkbox (accent fill + white checkmark when on).
+/// 16×16 rounded staging checkbox; Nimble fills it light grey when off and
+/// accent blue with a white checkmark when on (no stroke).
 struct StageCheckbox: View {
     let isOn: Bool
-    var size: CGFloat = 17
+    var size: CGFloat = 16
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .fill(isOn ? KnotTheme.Colors.accent : Color.white)
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .strokeBorder(
-                    isOn ? Color.clear : Color(nsColor: .separatorColor),
-                    lineWidth: 1.2
-                )
+            RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
+                .fill(isOn ? NimblePalette.accent : NimblePalette.checkboxFill)
             if isOn {
                 Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.59, weight: .bold))
+                    .font(.system(size: size * 0.56, weight: .bold))
                     .foregroundStyle(.white)
             }
         }
@@ -316,39 +327,42 @@ struct StageCheckbox: View {
     }
 }
 
-/// 18×18 colored status badge (M/A/D/R/!/U) shown in front of each file name.
+/// 16×16 colored status badge (M/A/D/R/!/U) shown in front of each file name.
 struct StatusBadge: View {
     let label: String
     let kind: StatusEntry.Kind
+    var size: CGFloat = 16
 
     var body: some View {
         Text(label)
-            .font(.system(size: 9.5, weight: .bold))
+            .font(.system(size: size * 0.59, weight: .bold))
             .foregroundStyle(.white)
-            .frame(width: 18, height: 18)
-            .background(badgeColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .frame(width: size, height: size)
+            .background(badgeColor, in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
     }
 
     private var badgeColor: Color {
         switch kind {
         case .untracked:
-            return KnotTheme.Colors.statusAdded
+            return NimblePalette.untracked
         case .unmerged:
-            return KnotTheme.Colors.statusConflict
+            return NimblePalette.negative
         case .renamed:
-            return KnotTheme.Colors.statusRenamed
+            return NimblePalette.renamed
         case .ignored:
             return .gray
         case .ordinary:
             switch label {
             case "A", "C":
-                return KnotTheme.Colors.statusAdded
+                return NimblePalette.positive
             case "D":
-                return KnotTheme.Colors.statusDeleted
+                return NimblePalette.negative
             case "R":
-                return KnotTheme.Colors.statusRenamed
+                return NimblePalette.renamed
+            case "U":
+                return NimblePalette.untracked
             default:
-                return KnotTheme.Colors.statusModified
+                return NimblePalette.accent
             }
         }
     }
@@ -363,7 +377,7 @@ struct DashedSeparator: View {
                 path.addLine(to: CGPoint(x: max(proxy.size.width, 0), y: 0.5))
             }
             .stroke(
-                KnotTheme.Colors.divider,
+                NimblePalette.divider,
                 style: StrokeStyle(lineWidth: 1, dash: [2, 3])
             )
         }
@@ -371,99 +385,94 @@ struct DashedSeparator: View {
     }
 }
 
-// MARK: - Commit box
+// MARK: - Commit bar
 
-/// Bottom commit composer: message editor, amend toggle and commit actions.
-struct CommitBox: View {
+/// Nimble's full-width commit bar: a borderless message editor above the
+/// `Push changes` toggle and the `Commit` capsule button.
+struct CommitBar: View {
     @ObservedObject var model: RepoViewModel
 
-    private var summary: String {
-        let staged = model.stagedEntries.count
-        let unstaged = model.unstagedEntries.count
-        if staged == 0 && unstaged == 0 { return "没有待提交的改动" }
-        if staged == 0 { return "\(unstaged) 个未暂存变更" }
-        if unstaged == 0 { return "\(staged) 个已暂存变更" }
-        return "\(staged) 个已暂存 · \(unstaged) 个未暂存"
-    }
+    @State private var pushAfterCommit = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("提交信息")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(KnotTheme.Colors.tertiaryText)
-                Spacer(minLength: 8)
-                Toggle("修改上次提交", isOn: $model.amendLastCommit)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(KnotTheme.Colors.secondaryText)
-            }
-
+        VStack(alignment: .leading, spacing: 0) {
             messageEditor
 
-            HStack(spacing: 8) {
-                Text(summary)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(KnotTheme.Colors.secondaryText)
-                    .lineLimit(1)
+            Spacer(minLength: 0)
 
+            HStack(spacing: 18) {
                 Spacer(minLength: 8)
 
                 Button {
-                    Task { await model.commitAndPush() }
+                    pushAfterCommit.toggle()
                 } label: {
-                    Text("提交并推送")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!model.canCommit)
-                .help("提交并推送")
-
-                Button {
-                    Task { await model.commit() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text("提交")
+                    HStack(spacing: 6) {
+                        StageCheckbox(isOn: pushAfterCommit)
+                        Text("Push changes")
+                            .font(.system(size: 12))
+                            .foregroundStyle(NimblePalette.textSecondary)
                     }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(KnotTheme.Colors.accent)
-                .controlSize(.small)
-                .disabled(!model.canCommit)
-                .help("提交")
+                .buttonStyle(.plain)
+
+                commitButton
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(KnotTheme.Colors.listHighlight.opacity(0.55))
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 16)
+        .frame(height: 100)
+        .background(NimblePalette.listBackground)
     }
+
+    // MARK: Message
 
     private var messageEditor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $model.commitMessage)
                 .font(.system(size: 12))
+                .foregroundStyle(NimblePalette.textPrimary)
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-                .frame(minHeight: 64, maxHeight: 96)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(KnotTheme.Colors.contentBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(KnotTheme.Colors.divider, lineWidth: 1)
-                )
+                .scrollIndicators(.never)
+                .background(Color.clear)
 
             if model.commitMessage.isEmpty {
-                Text("描述这次变更…")
+                Text("Commit message")
                     .font(.system(size: 12))
-                    .foregroundStyle(KnotTheme.Colors.tertiaryText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
+                    .foregroundStyle(NimblePalette.textTertiary)
+                    .padding(.leading, 5)
+                    .padding(.top, 5)
                     .allowsHitTesting(false)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: Commit
+
+    private var commitButton: some View {
+        Button {
+            Task {
+                if pushAfterCommit {
+                    await model.commitAndPush()
+                } else {
+                    await model.commit()
+                }
+            }
+        } label: {
+            Text("Commit")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(model.canCommit ? Color.white : NimblePalette.textTertiary)
+                .frame(width: 78, height: 38)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(model.canCommit ? NimblePalette.accent : NimblePalette.disabledFill)
+                )
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canCommit)
+        .help(pushAfterCommit ? "Commit and push" : "Commit")
     }
 }

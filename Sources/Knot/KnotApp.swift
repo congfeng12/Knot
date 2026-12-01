@@ -11,7 +11,7 @@ struct KnotApp: App {
             RootView()
                 .environmentObject(appModel)
         }
-        .defaultSize(width: 1240, height: 780)
+        .defaultSize(width: 1200, height: 668)
         .commands {
             KnotCommands(appModel: appModel)
         }
@@ -23,26 +23,32 @@ struct KnotApp: App {
     }
 }
 
-/// Menu bar structure mirrors Nimble: File, Edit, View, Repository, Changes, Window, Help.
+/// Menu bar structure mirrors Nimble 0.0.49:
+/// Knot · File · Edit · View · Changes · Repository · Window · Help.
 struct KnotCommands: Commands {
     @ObservedObject var appModel: AppModel
 
     private var model: RepoViewModel? { appModel.viewModel }
     private var hasRepo: Bool { model != nil }
+    private var repoURL: URL? { model?.repositoryURL }
 
     var body: some Commands {
-        // File
+        CommandGroup(replacing: .appInfo) {
+            Button("About Knot") {
+                NSApplication.shared.orderFrontStandardAboutPanel(nil)
+            }
+            Button("Check for Updates…") {}
+                .disabled(true)
+        }
+
+        // MARK: File
+
         CommandGroup(replacing: .newItem) {
-            Button("新建仓库…") { appModel.chooseNewRepositoryLocation() }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("克隆仓库…") { appModel.showCloneSheet = true }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
-            Divider()
-            Button("打开仓库…") { appModel.chooseRepository() }
+            Button("Open…") { appModel.chooseRepository() }
                 .keyboardShortcut("o")
-            Menu("打开最近") {
+            Menu("Open recent") {
                 if appModel.recentRepositories.isEmpty {
-                    Text("没有最近仓库")
+                    Text("No recent repositories")
                 } else {
                     ForEach(appModel.recentRepositories, id: \.self) { url in
                         Button(url.lastPathComponent) {
@@ -51,105 +57,186 @@ struct KnotCommands: Commands {
                     }
                 }
             }
+            Button("Switch repository…") { model?.showCommandPalette = true }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
             Divider()
-            Button("关闭仓库") { appModel.closeRepository() }
+            Button("Open in Finder") { openInFinder() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
+            Button("Open in Visual Studio Code") { openInEditor() }
+                .disabled(!hasRepo)
+            Button("Open in terminal") { openInTerminal() }
+                .disabled(!hasRepo)
+            Divider()
+            Button("Close") { appModel.closeRepository() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
+            Button("Close All") { appModel.closeRepository() }
                 .disabled(!hasRepo)
         }
 
-        // View additions (system keeps "Enter Full Screen" etc.)
+        // MARK: View (system keeps Show Tab Bar / Enter Full Screen)
+
         CommandGroup(after: .sidebar) {
-            Button("变更") { model?.section = .changes }
+            Button("Show Sidebar") {
+                NotificationCenter.default.post(name: .knotToggleSidebar, object: nil)
+            }
+            .disabled(!hasRepo)
+
+            Divider()
+
+            Button("Staging") { model?.section = .changes }
                 .keyboardShortcut("1")
                 .disabled(!hasRepo)
-            Button("历史") { model?.section = .history }
+            Button("History") { model?.section = .history }
                 .keyboardShortcut("2")
                 .disabled(!hasRepo)
+
             Divider()
-            Button("命令面板") { model?.showCommandPalette.toggle() }
-                .keyboardShortcut("k")
-                .disabled(!hasRepo)
-            Button("显示完整文件") {
+
+            Button("Zoom in") {}
+                .keyboardShortcut("+")
+                .disabled(true)
+            Button("Zoom out") {}
+                .keyboardShortcut("-")
+                .disabled(true)
+            Button("Actual size") {}
+                .keyboardShortcut("0")
+                .disabled(true)
+
+            Divider()
+
+            Button("Show whole file") {
                 Task { await model?.toggleWholeFile() }
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
             .disabled(!hasRepo)
-            Button("并排 Diff") { model?.toggleDiffLayout() }
-                .keyboardShortcut("d", modifiers: [.command, .option])
-                .disabled(!hasRepo)
-            Divider()
-            Button("进入全屏幕") { NSApp.keyWindow?.toggleFullScreen(nil) }
-                .keyboardShortcut("f", modifiers: [.control, .command])
+
+            Button("Toggle side by side diff") {
+                model?.toggleDiffLayout()
+            }
+            .keyboardShortcut("d", modifiers: [.command, .option])
+            .disabled(!hasRepo)
+
+            Button("Quick action") {}
+                .disabled(true)
+            Button("Refresh repository") {
+                Task { await model?.refresh() }
+            }
+            .keyboardShortcut("r")
+            .disabled(!hasRepo)
         }
 
-        // Repository
-        CommandMenu("仓库") {
-            Button("抓取") { Task { await model?.fetch() } }
+        // MARK: Changes
+
+        CommandMenu("Changes") {
+            Button("Stage all changes") { Task { await model?.stageAll() } }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
+            Button("Unstage all changes") { Task { await model?.unstageAll() } }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
+            Divider()
+            Button("Commit") { Task { await model?.commit() } }
+                .keyboardShortcut(.return, modifiers: [.command])
+                .disabled(!(model?.canCommit ?? false))
+            Button("Commit and push") { Task { await model?.commitAndPush() } }
+                .keyboardShortcut(.return, modifiers: [.command, .option])
+                .disabled(!(model?.canCommit ?? false))
+            Divider()
+            Button("Discard all changes") { discardAllChanges() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(!hasRepo)
+        }
+
+        // MARK: Repository
+
+        CommandMenu("Repository") {
+            Button("Fetch") { Task { await model?.fetch() } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("拉取") { Task { await model?.pull() } }
+            Button("Pull") { Task { await model?.pull() } }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("推送") { Task { await model?.push() } }
+            Button("Push") { Task { await model?.push() } }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
 
             Divider()
 
-            Button("新建分支…") { appModel.showNewBranchSheet = true }
+            Button("Branch") { appModel.showNewBranchSheet = true }
                 .disabled(!hasRepo)
-            Button("Stash 所有变更") { Task { await model?.stashChanges() } }
+            Button("Merge") {}
+                .disabled(true)
+            Button("Merge main into branch") {}
+                .disabled(true)
+            Button("Rebase branch onto main") {}
+                .disabled(true)
+            Button("Filter History to this branch") {}
+                .disabled(true)
+            Button("Fast-forward branch") {}
+                .disabled(true)
+
+            Divider()
+
+            Button("Stash") { Task { await model?.stashChanges() } }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!hasRepo)
+            Button("Pop stash") { Task { await model?.applyStash(index: 0) } }
+                .keyboardShortcut("s", modifiers: [.command, .option, .shift])
+                .disabled(!(model?.snapshot.stashes.isEmpty == false))
 
             Divider()
 
-            Button("在 Finder 中显示") {
-                guard let url = model?.repositoryURL else { return }
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(!hasRepo)
+            Button("New tag…") {}
+                .disabled(true)
+            Button("Push tags") {}
+                .disabled(true)
+            Button("Edit remote…") {}
+                .disabled(true)
         }
 
-        // Changes
-        CommandMenu("变更") {
-            Button("暂存全部") { Task { await model?.stageAll() } }
-                .keyboardShortcut("a", modifiers: [.command, .shift])
-                .disabled(!hasRepo)
-            Button("取消全部暂存") { Task { await model?.unstageAll() } }
-                .keyboardShortcut("u", modifiers: [.command, .shift])
-                .disabled(!hasRepo)
-            Button("丢弃全部更改…") { Task { await model?.discardAllChanges() } }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(!hasRepo)
+        // MARK: Help
 
-            Divider()
-
-            Button("提交") { Task { await model?.commit() } }
-                .keyboardShortcut(.return, modifiers: [.command])
-                .disabled(!(model?.canCommit ?? false))
-            Button("提交并推送") { Task { await model?.commitAndPush() } }
-                .keyboardShortcut(.return, modifiers: [.command, .option])
-                .disabled(!(model?.canCommit ?? false))
-            Button(model?.amendLastCommit == true ? "取消修改上次提交" : "修改上次提交") {
-                model?.amendLastCommit.toggle()
-            }
-            .disabled(!hasRepo)
-        }
-
-        // Help
         CommandGroup(replacing: .help) {
-            Button("Knot 帮助") {
-                if let url = URL(string: "https://github.com/congfeng12/Knot") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            Button("报告问题") {
+            Button("Send feedback") {
                 if let url = URL(string: "https://github.com/congfeng12/Knot/issues") {
                     NSWorkspace.shared.open(url)
                 }
             }
         }
+    }
+
+    // MARK: - Actions
+
+    private func openInFinder() {
+        guard let url = repoURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func openInEditor() {
+        guard let url = repoURL,
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func openInTerminal() {
+        guard let url = repoURL else { return }
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        guard FileManager.default.fileExists(atPath: terminal.path) else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func discardAllChanges() {
+        guard let model, hasRepo else { return }
+        let alert = NSAlert()
+        alert.messageText = "Discard all changes?"
+        alert.informativeText = "All uncommitted work in the working tree will be lost."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Discard All Changes")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { await model.discardAllChanges() }
     }
 }
