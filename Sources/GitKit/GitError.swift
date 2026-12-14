@@ -9,6 +9,7 @@ public enum GitError: Error, LocalizedError, Sendable, Equatable {
     case cancelled(arguments: [String])
     case invalidOutput(command: String, detail: String)
     case io(String)
+    case protectedBranch(name: String)
 
     public var errorDescription: String? {
         switch self {
@@ -28,6 +29,8 @@ public enum GitError: Error, LocalizedError, Sendable, Equatable {
             return "无法解析 git 输出（\(command)）：\(detail)"
         case .io(let message):
             return "IO 错误：\(message)"
+        case .protectedBranch(let name):
+            return "主分支受保护，不能删除：\(name)"
         }
     }
 }

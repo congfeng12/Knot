@@ -60,6 +60,9 @@ struct DiffDetailView: View {
 struct FileDiffView: View {
     @ObservedObject var model: RepoViewModel
     let file: FileDiff
+    /// Commit details in the History drawer are read-only: hide the staging
+    /// and discarding controls that belong to the working-tree Changes pane.
+    var showsHunkActions: Bool = true
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     @State private var hunkToDiscard: DiffHunk?
@@ -188,12 +191,15 @@ struct FileDiffView: View {
     // MARK: Chunk header
 
     private func chunkHeader(_ hunk: DiffHunk, index: Int) -> some View {
-        let start = hunk.newStart
-        let end = hunk.newStart + max(hunk.newCount - 1, 0)
+        // Deleted files have no new-side lines; show the old range instead of
+        // the meaningless "Lines 0 - 0" that a new-side-only header produces.
+        let start = hunk.newCount == 0 ? hunk.oldStart : hunk.newStart
+        let count = hunk.newCount == 0 ? hunk.oldCount : hunk.newCount
+        let end = start + max(count - 1, 0)
         return HunkHeaderView(
             title: "Chunk \(index + 1): Lines \(start) - \(end)",
             isStaged: model.selectedDiffIsStaged,
-            showsActions: !isUntracked,
+            showsActions: showsHunkActions && !isUntracked,
             onStage: { Task { await model.stage(hunk: hunk, in: file) } },
             onUnstage: { Task { await model.unstage(hunk: hunk, in: file) } },
             onDiscard: { hunkToDiscard = hunk }

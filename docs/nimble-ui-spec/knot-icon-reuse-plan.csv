@@ -1,0 +1,925 @@
+family,nimble_asset,knot_asset_path,knot_usage,priority,size
+App 图标,Nimble,AppIcons/Nimble,App Icon 多尺寸,P0,1024x1024|128x128|16x16|256x256|32x32|512x512|64x64
+App 图标,Nimble/Group,AppIcons/Nimble/Group,App Icon 分组变体,P3,
+App 图标,Nimble/Group 2,AppIcons/Nimble/Group 2,App Icon 分组变体,P3,
+App 图标,Nimble/Group 3,AppIcons/Nimble/Group 3,App Icon 分组变体,P3,
+App 图标,Nimble/Group 4,AppIcons/Nimble/Group 4,App Icon 分组变体,P3,
+装饰,Nimble_Assets/Gradient-1,Decorations/Nimble_Assets/Gradient-1,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-3,Decorations/Nimble_Assets/Gradient-3,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-4,Decorations/Nimble_Assets/Gradient-4,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-5,Decorations/Nimble_Assets/Gradient-5,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-6,Decorations/Nimble_Assets/Gradient-6,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-7,Decorations/Nimble_Assets/Gradient-7,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-8,Decorations/Nimble_Assets/Gradient-8,装饰·渐变,P3,
+装饰,Nimble_Assets/Gradient-9,Decorations/Nimble_Assets/Gradient-9,装饰·渐变,P3,
+装饰,Nimble_Assets/Inner Circles,Decorations/Nimble_Assets/Inner Circles,提交图·节点装饰,P3,
+装饰,Nimble_Assets/Line Center,Decorations/Nimble_Assets/Line Center,提交图·连线装饰,P3,
+装饰,Nimble_Assets/Line Left,Decorations/Nimble_Assets/Line Left,提交图·连线装饰,P3,
+装饰,Nimble_Assets/Line Right,Decorations/Nimble_Assets/Line Right,提交图·连线装饰,P3,
+装饰,Nimble_Assets/Outer Circles,Decorations/Nimble_Assets/Outer Circles,提交图·节点装饰,P3,
+装饰,Nimble_Assets/system-dark,Decorations/Nimble_Assets/system-dark,装饰·深色系统底,P3,
+其他,ZZZZPackedAsset-1.0.0-gamut0,Other/ZZZZPackedAsset-1.0.0-gamut0,待定,P3,184x130
+其他,ZZZZPackedAsset-1.0.1-gamut0,Other/ZZZZPackedAsset-1.0.1-gamut0,待定,P3,158x158|174x130|180x150|234x132|54x54|82x78
+其他,ZZZZPackedAsset-2.0.0-gamut0,Other/ZZZZPackedAsset-2.0.0-gamut0,待定,P3,181x102|99x91
+其他,ZZZZPackedAsset-2.0.1-gamut0,Other/ZZZZPackedAsset-2.0.1-gamut0,待定,P3,101x101|110x107|125x84|76x71|76x76
+品牌,bitbucket.mark,Icons/Brands/bitbucket.mark,Bitbucket 集成,P2,128x128
+品牌,claude.mark,Icons/Brands/claude.mark,AI 品牌·Claude,P2,100x100
+品牌,codex.mark,Icons/Brands/codex.mark,AI 品牌·Codex,P2,250x250
+品牌,gh.mark,Icons/Brands/gh.mark,GitHub 集成/仓库行内联标识,P2,12x12|14x14|18x18
+品牌,gh.mark-tab,Icons/Brands/gh.mark-tab,GitHub 集成·标签页大标识,P2,27x27
+Git 动作,git.branch.plus,Icons/Git/git.branch.plus,分支菜单·新建分支,P0,24x24
+Git 动作,git.checkpoint-flag,Icons/Git/git.checkpoint-flag,提交历史·Checkpoint 标记,P2,24x24
+Git 动作,git.merge,Icons/Git/git.merge,分支菜单·合并,P0,24x24
+分组图标,grp.24-hours-clock,Icons/Group/grp.24-hours-clock,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.address-book,Icons/Group/grp.address-book,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.affiliate,Icons/Group/grp.affiliate,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.agreement-01,Icons/Group/grp.agreement-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ai-brain-01,Icons/Group/grp.ai-brain-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ai-chip,Icons/Group/grp.ai-chip,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ai-magic,Icons/Group/grp.ai-magic,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ai-network,Icons/Group/grp.ai-network,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.airpod-01,Icons/Group/grp.airpod-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.alarm-clock,Icons/Group/grp.alarm-clock,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.album,Icons/Group/grp.album,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.algorithm,Icons/Group/grp.algorithm,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.alien-01,Icons/Group/grp.alien-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.all-bookmark,Icons/Group/grp.all-bookmark,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ampoule,Icons/Group/grp.ampoule,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.analytics-01,Icons/Group/grp.analytics-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.analytics-02,Icons/Group/grp.analytics-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.android,Icons/Group/grp.android,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.antenna,Icons/Group/grp.antenna,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apartment,Icons/Group/grp.apartment,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.api,Icons/Group/grp.api,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.api-gateway,Icons/Group/grp.api-gateway,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.app-window,Icons/Group/grp.app-window,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apple,Icons/Group/grp.apple,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apple-01,Icons/Group/grp.apple-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apple-intelligence,Icons/Group/grp.apple-intelligence,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apple-pie,Icons/Group/grp.apple-pie,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.apron,Icons/Group/grp.apron,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.archive-01,Icons/Group/grp.archive-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.archive-02,Icons/Group/grp.archive-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.artificial-intelligence-01,Icons/Group/grp.artificial-intelligence-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.asteroid-01,Icons/Group/grp.asteroid-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.astronaut-01,Icons/Group/grp.astronaut-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.astronaut-02,Icons/Group/grp.astronaut-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.at,Icons/Group/grp.at,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.atom-01,Icons/Group/grp.atom-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.atom-02,Icons/Group/grp.atom-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.atomic-power,Icons/Group/grp.atomic-power,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.attachment,Icons/Group/grp.attachment,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.audio-lines,Icons/Group/grp.audio-lines,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.audio-waveform,Icons/Group/grp.audio-waveform,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.automotive-battery-01,Icons/Group/grp.automotive-battery-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.avocado,Icons/Group/grp.avocado,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.award-01,Icons/Group/grp.award-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.award-02,Icons/Group/grp.award-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.aws-lambda,Icons/Group/grp.aws-lambda,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.backpack-01,Icons/Group/grp.backpack-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bacteria,Icons/Group/grp.bacteria,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.balance-scale,Icons/Group/grp.balance-scale,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.balloon,Icons/Group/grp.balloon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.banana,Icons/Group/grp.banana,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bandage,Icons/Group/grp.bandage,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bank,Icons/Group/grp.bank,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.banknote,Icons/Group/grp.banknote,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bar-chart,Icons/Group/grp.bar-chart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bar-chart-horizontal,Icons/Group/grp.bar-chart-horizontal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bar-code-01,Icons/Group/grp.bar-code-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.barcode,Icons/Group/grp.barcode,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.barns,Icons/Group/grp.barns,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bash,Icons/Group/grp.bash,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bathtub-01,Icons/Group/grp.bathtub-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.battery,Icons/Group/grp.battery,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.battery-full,Icons/Group/grp.battery-full,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bbq-grill,Icons/Group/grp.bbq-grill,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.beaker,Icons/Group/grp.beaker,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bed,Icons/Group/grp.bed,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bed-bunk,Icons/Group/grp.bed-bunk,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.beer,Icons/Group/grp.beer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.belt,Icons/Group/grp.belt,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bicycle,Icons/Group/grp.bicycle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.binary-code,Icons/Group/grp.binary-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.binoculars,Icons/Group/grp.binoculars,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.birdhouse,Icons/Group/grp.birdhouse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.birthday-cake,Icons/Group/grp.birthday-cake,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bitcoin,Icons/Group/grp.bitcoin,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bitcoin-01,Icons/Group/grp.bitcoin-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bitcoin-wallet,Icons/Group/grp.bitcoin-wallet,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.black-hole,Icons/Group/grp.black-hole,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.black-hole-01,Icons/Group/grp.black-hole-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.blender,Icons/Group/grp.blender,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.blinds,Icons/Group/grp.blinds,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.blockchain-01,Icons/Group/grp.blockchain-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.blood-bag,Icons/Group/grp.blood-bag,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bluetooth,Icons/Group/grp.bluetooth,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.book-01,Icons/Group/grp.book-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bookmark-01,Icons/Group/grp.bookmark-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bookmark-02,Icons/Group/grp.bookmark-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.books-01,Icons/Group/grp.books-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bookshelf-01,Icons/Group/grp.bookshelf-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.boom-box,Icons/Group/grp.boom-box,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bot,Icons/Group/grp.bot,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bounce-right,Icons/Group/grp.bounce-right,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bow-tie,Icons/Group/grp.bow-tie,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.boxing-bag,Icons/Group/grp.boxing-bag,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.brain,Icons/Group/grp.brain,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.brain-01,Icons/Group/grp.brain-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.brain-03,Icons/Group/grp.brain-03,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bridge,Icons/Group/grp.bridge,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.briefcase-01,Icons/Group/grp.briefcase-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.briefcase-conveyor-belt,Icons/Group/grp.briefcase-conveyor-belt,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.briefcase-dollar,Icons/Group/grp.briefcase-dollar,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.broccoli,Icons/Group/grp.broccoli,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.browser,Icons/Group/grp.browser,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bubble-chat,Icons/Group/grp.bubble-chat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bucket,Icons/Group/grp.bucket,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bug-01,Icons/Group/grp.bug-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.building-01,Icons/Group/grp.building-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.building-02,Icons/Group/grp.building-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.bulb,Icons/Group/grp.bulb,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cabinet-01,Icons/Group/grp.cabinet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cable,Icons/Group/grp.cable,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.caduceus,Icons/Group/grp.caduceus,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cake,Icons/Group/grp.cake,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.calculate,Icons/Group/grp.calculate,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.calculator-01,Icons/Group/grp.calculator-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.calendar-01,Icons/Group/grp.calendar-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.call,Icons/Group/grp.call,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.calling,Icons/Group/grp.calling,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.campfire,Icons/Group/grp.campfire,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.candy,Icons/Group/grp.candy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cap,Icons/Group/grp.cap,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.captions,Icons/Group/grp.captions,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cards-01,Icons/Group/grp.cards-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cargo-ship,Icons/Group/grp.cargo-ship,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.carrot,Icons/Group/grp.carrot,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cassette-tape,Icons/Group/grp.cassette-tape,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cast,Icons/Group/grp.cast,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.castle-01,Icons/Group/grp.castle-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.castle-02,Icons/Group/grp.castle-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.catalogue,Icons/Group/grp.catalogue,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cctv,Icons/Group/grp.cctv,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cd,Icons/Group/grp.cd,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.certificate-01,Icons/Group/grp.certificate-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.certificate-02,Icons/Group/grp.certificate-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chair-01,Icons/Group/grp.chair-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.champion,Icons/Group/grp.champion,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chart,Icons/Group/grp.chart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chart-line,Icons/Group/grp.chart-line,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chat,Icons/Group/grp.chat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chat-bot,Icons/Group/grp.chat-bot,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cheese,Icons/Group/grp.cheese,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chef-hat,Icons/Group/grp.chef-hat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cherry,Icons/Group/grp.cherry,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chess-01,Icons/Group/grp.chess-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chess-knight,Icons/Group/grp.chess-knight,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.chrysler,Icons/Group/grp.chrysler,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.church,Icons/Group/grp.church,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.circle,Icons/Group/grp.circle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.circuit-board,Icons/Group/grp.circuit-board,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.city-01,Icons/Group/grp.city-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.city-02,Icons/Group/grp.city-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.clapperboard,Icons/Group/grp.clapperboard,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.clipboard-list,Icons/Group/grp.clipboard-list,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.clock-01,Icons/Group/grp.clock-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloud,Icons/Group/grp.cloud,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloud-fog,Icons/Group/grp.cloud-fog,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloud-lightning,Icons/Group/grp.cloud-lightning,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloud-rain,Icons/Group/grp.cloud-rain,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloud-snow,Icons/Group/grp.cloud-snow,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cloudy,Icons/Group/grp.cloudy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.clover,Icons/Group/grp.clover,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.code,Icons/Group/grp.code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.code-folder,Icons/Group/grp.code-folder,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.code-simple,Icons/Group/grp.code-simple,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.code-square,Icons/Group/grp.code-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.coffee-01,Icons/Group/grp.coffee-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.coffee-beans,Icons/Group/grp.coffee-beans,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.coins-01,Icons/Group/grp.coins-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.collections-bookmark,Icons/Group/grp.collections-bookmark,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.colosseum,Icons/Group/grp.colosseum,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.comet-01,Icons/Group/grp.comet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.command-line,Icons/Group/grp.command-line,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.comment-01,Icons/Group/grp.comment-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.compass,Icons/Group/grp.compass,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.computer,Icons/Group/grp.computer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.computer-desk-01,Icons/Group/grp.computer-desk-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.computer-terminal-01,Icons/Group/grp.computer-terminal-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.configuration-01,Icons/Group/grp.configuration-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.console,Icons/Group/grp.console,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.constellation,Icons/Group/grp.constellation,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.contact-01,Icons/Group/grp.contact-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.container,Icons/Group/grp.container,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cook-book,Icons/Group/grp.cook-book,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cookie,Icons/Group/grp.cookie,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.copyright,Icons/Group/grp.copyright,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cottage,Icons/Group/grp.cottage,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.coupon-01,Icons/Group/grp.coupon-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.coupon-02,Icons/Group/grp.coupon-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.course,Icons/Group/grp.course,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.court-house,Icons/Group/grp.court-house,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cpu,Icons/Group/grp.cpu,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cpu-charge,Icons/Group/grp.cpu-charge,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.credit-card,Icons/Group/grp.credit-card,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.croissant,Icons/Group/grp.croissant,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cross,Icons/Group/grp.cross,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.crown,Icons/Group/grp.crown,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.crown-02,Icons/Group/grp.crown-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.css-3,Icons/Group/grp.css-3,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.csv-01,Icons/Group/grp.csv-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cup-soda,Icons/Group/grp.cup-soda,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.cupcake-01,Icons/Group/grp.cupcake-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.customize,Icons/Group/grp.customize,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dart,Icons/Group/grp.dart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.database,Icons/Group/grp.database,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.delivery-truck-01,Icons/Group/grp.delivery-truck-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.desk-01,Icons/Group/grp.desk-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.developer,Icons/Group/grp.developer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dialpad-square-01,Icons/Group/grp.dialpad-square-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.diamond,Icons/Group/grp.diamond,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dice,Icons/Group/grp.dice,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dice-faces-05,Icons/Group/grp.dice-faces-05,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dices,Icons/Group/grp.dices,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dining-table,Icons/Group/grp.dining-table,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.diploma,Icons/Group/grp.diploma,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.directions-01,Icons/Group/grp.directions-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.disc,Icons/Group/grp.disc,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.discord,Icons/Group/grp.discord,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.discount,Icons/Group/grp.discount,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.discount-tag-01,Icons/Group/grp.discount-tag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.distribution,Icons/Group/grp.distribution,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dna,Icons/Group/grp.dna,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dna-01,Icons/Group/grp.dna-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.doc-01,Icons/Group/grp.doc-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.doc-02,Icons/Group/grp.doc-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.document-code,Icons/Group/grp.document-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dome,Icons/Group/grp.dome,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.domino,Icons/Group/grp.domino,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.donut,Icons/Group/grp.donut,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.door-open,Icons/Group/grp.door-open,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.doughnut,Icons/Group/grp.doughnut,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.drawing-compass,Icons/Group/grp.drawing-compass,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dress-01,Icons/Group/grp.dress-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.drill,Icons/Group/grp.drill,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.droplets,Icons/Group/grp.droplets,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.dumbbell-01,Icons/Group/grp.dumbbell-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.earth,Icons/Group/grp.earth,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ease-curve-control-points,Icons/Group/grp.ease-curve-control-points,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ease-in-out,Icons/Group/grp.ease-in-out,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.eclipse,Icons/Group/grp.eclipse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.egg,Icons/Group/grp.egg,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.eiffel-tower,Icons/Group/grp.eiffel-tower,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.electric-tower-01,Icons/Group/grp.electric-tower-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ellipse,Icons/Group/grp.ellipse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.encrypt,Icons/Group/grp.encrypt,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.energy,Icons/Group/grp.energy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.engine,Icons/Group/grp.engine,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.engine-slash,Icons/Group/grp.engine-slash,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ethereum,Icons/Group/grp.ethereum,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ev-charger,Icons/Group/grp.ev-charger,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.exchange-01,Icons/Group/grp.exchange-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.external-drive,Icons/Group/grp.external-drive,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.face-id,Icons/Group/grp.face-id,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.factory,Icons/Group/grp.factory,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.factory-01,Icons/Group/grp.factory-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.falling-star,Icons/Group/grp.falling-star,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fast-forward,Icons/Group/grp.fast-forward,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fast-wind,Icons/Group/grp.fast-wind,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.favourite,Icons/Group/grp.favourite,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.favourite-circle,Icons/Group/grp.favourite-circle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ferris-wheel,Icons/Group/grp.ferris-wheel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.figma,Icons/Group/grp.figma,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-01,Icons/Group/grp.file-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-02,Icons/Group/grp.file-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-add,Icons/Group/grp.file-add,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-archive,Icons/Group/grp.file-archive,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-code,Icons/Group/grp.file-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-code-corner,Icons/Group/grp.file-code-corner,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-database,Icons/Group/grp.file-database,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-favourite,Icons/Group/grp.file-favourite,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-script,Icons/Group/grp.file-script,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-spreadsheet,Icons/Group/grp.file-spreadsheet,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.file-terminal,Icons/Group/grp.file-terminal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.files-01,Icons/Group/grp.files-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.finger-print,Icons/Group/grp.finger-print,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fire,Icons/Group/grp.fire,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.firewall,Icons/Group/grp.firewall,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.first-aid-kit,Icons/Group/grp.first-aid-kit,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fish,Icons/Group/grp.fish,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flag-01,Icons/Group/grp.flag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flag-02,Icons/Group/grp.flag-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flame,Icons/Group/grp.flame,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flask-conical,Icons/Group/grp.flask-conical,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flask-round,Icons/Group/grp.flask-round,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.floppy-disk,Icons/Group/grp.floppy-disk,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flow,Icons/Group/grp.flow,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flowchart-01,Icons/Group/grp.flowchart-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flowchart-02,Icons/Group/grp.flowchart-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.flower,Icons/Group/grp.flower,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-01,Icons/Group/grp.folder-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-02,Icons/Group/grp.folder-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-add,Icons/Group/grp.folder-add,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-git,Icons/Group/grp.folder-git,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-open,Icons/Group/grp.folder-open,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.folder-tree,Icons/Group/grp.folder-tree,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fork,Icons/Group/grp.fork,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fortress,Icons/Group/grp.fortress,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.framer,Icons/Group/grp.framer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.fuel,Icons/Group/grp.fuel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.galaxy,Icons/Group/grp.galaxy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gallery-horizontal,Icons/Group/grp.gallery-horizontal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gallery-vertical,Icons/Group/grp.gallery-vertical,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.game,Icons/Group/grp.game,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gameboy,Icons/Group/grp.gameboy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gamepad,Icons/Group/grp.gamepad,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gas-pipe,Icons/Group/grp.gas-pipe,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gas-stove,Icons/Group/grp.gas-stove,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gears,Icons/Group/grp.gears,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.geometric-shapes-01,Icons/Group/grp.geometric-shapes-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ghost,Icons/Group/grp.ghost,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gift-card,Icons/Group/grp.gift-card,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-branch,Icons/Group/grp.git-branch,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-commit,Icons/Group/grp.git-commit,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-fork,Icons/Group/grp.git-fork,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-graph,Icons/Group/grp.git-graph,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-merge,Icons/Group/grp.git-merge,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.git-pull-request,Icons/Group/grp.git-pull-request,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.github,Icons/Group/grp.github,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.github-01,Icons/Group/grp.github-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gitlab,Icons/Group/grp.gitlab,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.global,Icons/Group/grp.global,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.globe,Icons/Group/grp.globe,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.goal,Icons/Group/grp.goal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gps-01,Icons/Group/grp.gps-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gps-02,Icons/Group/grp.gps-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gpu,Icons/Group/grp.gpu,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.graduation-cap,Icons/Group/grp.graduation-cap,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.graphic-card,Icons/Group/grp.graphic-card,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gravity,Icons/Group/grp.gravity,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.gymnastic-rings,Icons/Group/grp.gymnastic-rings,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hamburger-01,Icons/Group/grp.hamburger-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hand-bag-01,Icons/Group/grp.hand-bag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hand-grip,Icons/Group/grp.hand-grip,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hanger,Icons/Group/grp.hanger,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hard-drive,Icons/Group/grp.hard-drive,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hat,Icons/Group/grp.hat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hd,Icons/Group/grp.hd,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.headphone-mute,Icons/Group/grp.headphone-mute,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.headphones,Icons/Group/grp.headphones,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.headset,Icons/Group/grp.headset,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.heart,Icons/Group/grp.heart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.heart-pulse,Icons/Group/grp.heart-pulse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hexagon,Icons/Group/grp.hexagon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hierarchy,Icons/Group/grp.hierarchy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hierarchy-files,Icons/Group/grp.hierarchy-files,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hierarchy-square-01,Icons/Group/grp.hierarchy-square-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.high-heels-01,Icons/Group/grp.high-heels-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hologram,Icons/Group/grp.hologram,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.home-01,Icons/Group/grp.home-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.home-02,Icons/Group/grp.home-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.honor,Icons/Group/grp.honor,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hoodie,Icons/Group/grp.hoodie,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hotel-01,Icons/Group/grp.hotel-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hotel-02,Icons/Group/grp.hotel-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hourglass,Icons/Group/grp.hourglass,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.house-01,Icons/Group/grp.house-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.house-heart,Icons/Group/grp.house-heart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.house-solar-panel,Icons/Group/grp.house-solar-panel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.html-5,Icons/Group/grp.html-5,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hut,Icons/Group/grp.hut,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.hydro-power,Icons/Group/grp.hydro-power,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ice-cream-cone,Icons/Group/grp.ice-cream-cone,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.idea,Icons/Group/grp.idea,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.inbox,Icons/Group/grp.inbox,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.injection,Icons/Group/grp.injection,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.inspect-code,Icons/Group/grp.inspect-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.inspection-panel,Icons/Group/grp.inspection-panel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.invoice,Icons/Group/grp.invoice,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.invoice-01,Icons/Group/grp.invoice-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.iris-scan,Icons/Group/grp.iris-scan,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.java,Icons/Group/grp.java,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.java-script,Icons/Group/grp.java-script,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.joker,Icons/Group/grp.joker,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.joystick-01,Icons/Group/grp.joystick-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.judge,Icons/Group/grp.judge,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.jupiter,Icons/Group/grp.jupiter,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.justice-scale-01,Icons/Group/grp.justice-scale-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.kanban,Icons/Group/grp.kanban,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.kettle,Icons/Group/grp.kettle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.kettlebell,Icons/Group/grp.kettlebell,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.key-round,Icons/Group/grp.key-round,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.key-square,Icons/Group/grp.key-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.keyboard,Icons/Group/grp.keyboard,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.keyframe,Icons/Group/grp.keyframe,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.keyframes-multiple,Icons/Group/grp.keyframes-multiple,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.knife-01,Icons/Group/grp.knife-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.label,Icons/Group/grp.label,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.label-important,Icons/Group/grp.label-important,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lamp-floor,Icons/Group/grp.lamp-floor,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.landmark,Icons/Group/grp.landmark,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.laptop,Icons/Group/grp.laptop,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.laptop-cloud,Icons/Group/grp.laptop-cloud,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.laurel-wreath-01,Icons/Group/grp.laurel-wreath-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.laurel-wreath-02,Icons/Group/grp.laurel-wreath-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.laurel-wreath-first-01,Icons/Group/grp.laurel-wreath-first-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.layout-grid,Icons/Group/grp.layout-grid,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.leaf-01,Icons/Group/grp.leaf-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.leaf-02,Icons/Group/grp.leaf-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.legal-hammer,Icons/Group/grp.legal-hammer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lens-convex,Icons/Group/grp.lens-convex,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.library,Icons/Group/grp.library,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.license,Icons/Group/grp.license,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lightbulb,Icons/Group/grp.lightbulb,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lighthouse,Icons/Group/grp.lighthouse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.liner,Icons/Group/grp.liner,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.list-setting,Icons/Group/grp.list-setting,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.litecoin,Icons/Group/grp.litecoin,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.location-01,Icons/Group/grp.location-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.location-04,Icons/Group/grp.location-04,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lock,Icons/Group/grp.lock,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lock-keyhole,Icons/Group/grp.lock-keyhole,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.loyalty-card,Icons/Group/grp.loyalty-card,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.lungs,Icons/Group/grp.lungs,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.magnet,Icons/Group/grp.magnet,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.magnet-01,Icons/Group/grp.magnet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mail-01,Icons/Group/grp.mail-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mailbox,Icons/Group/grp.mailbox,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mails,Icons/Group/grp.mails,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.man,Icons/Group/grp.man,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.man-woman,Icons/Group/grp.man-woman,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.map,Icons/Group/grp.map,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.map-pin,Icons/Group/grp.map-pin,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.map-pin-house,Icons/Group/grp.map-pin-house,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.map-pinned,Icons/Group/grp.map-pinned,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.marketing,Icons/Group/grp.marketing,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.martini,Icons/Group/grp.martini,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.math,Icons/Group/grp.math,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.maze,Icons/Group/grp.maze,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.medal-01,Icons/Group/grp.medal-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.medal-02,Icons/Group/grp.medal-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.medal-first-place,Icons/Group/grp.medal-first-place,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.megaphone-03,Icons/Group/grp.megaphone-03,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.memory-stick,Icons/Group/grp.memory-stick,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.message-01,Icons/Group/grp.message-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.message-square,Icons/Group/grp.message-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.messages-square,Icons/Group/grp.messages-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.metronome,Icons/Group/grp.metronome,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mic-01,Icons/Group/grp.mic-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mic-vocal,Icons/Group/grp.mic-vocal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.microchip,Icons/Group/grp.microchip,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.microwave,Icons/Group/grp.microwave,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.milestone,Icons/Group/grp.milestone,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mining-01,Icons/Group/grp.mining-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mirror-round,Icons/Group/grp.mirror-round,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.molecules,Icons/Group/grp.molecules,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.money-bag-01,Icons/Group/grp.money-bag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.monitor,Icons/Group/grp.monitor,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.moon,Icons/Group/grp.moon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.moon-02,Icons/Group/grp.moon-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.moon-landing,Icons/Group/grp.moon-landing,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mosque-03,Icons/Group/grp.mosque-03,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.motion-01,Icons/Group/grp.motion-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mountain,Icons/Group/grp.mountain,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.mouse-22,Icons/Group/grp.mouse-22,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.music-note-01,Icons/Group/grp.music-note-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.music-note-02,Icons/Group/grp.music-note-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.nano-technology,Icons/Group/grp.nano-technology,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.navigation-03,Icons/Group/grp.navigation-03,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.navigator-01,Icons/Group/grp.navigator-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.necklace,Icons/Group/grp.necklace,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.neural-network,Icons/Group/grp.neural-network,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.new-releases,Icons/Group/grp.new-releases,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.nintendo-switch,Icons/Group/grp.nintendo-switch,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.node-edit,Icons/Group/grp.node-edit,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.noodles,Icons/Group/grp.noodles,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.note-01,Icons/Group/grp.note-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.notebook,Icons/Group/grp.notebook,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.notion-01,Icons/Group/grp.notion-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.npm,Icons/Group/grp.npm,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.nuclear-power,Icons/Group/grp.nuclear-power,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.office-chair,Icons/Group/grp.office-chair,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.oil-barrel,Icons/Group/grp.oil-barrel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.orbit-01,Icons/Group/grp.orbit-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.oval,Icons/Group/grp.oval,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.oven,Icons/Group/grp.oven,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.package,Icons/Group/grp.package,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.package-01,Icons/Group/grp.package-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pacman-01,Icons/Group/grp.pacman-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.palette,Icons/Group/grp.palette,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pan-01,Icons/Group/grp.pan-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pause,Icons/Group/grp.pause,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pencil,Icons/Group/grp.pencil,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pendulum,Icons/Group/grp.pendulum,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pentagon,Icons/Group/grp.pentagon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.php,Icons/Group/grp.php,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pie-chart,Icons/Group/grp.pie-chart,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.piggy-bank,Icons/Group/grp.piggy-bank,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pill,Icons/Group/grp.pill,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pin,Icons/Group/grp.pin,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pine-tree,Icons/Group/grp.pine-tree,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pipeline,Icons/Group/grp.pipeline,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pisa-tower,Icons/Group/grp.pisa-tower,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pizza-01,Icons/Group/grp.pizza-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.plant-01,Icons/Group/grp.plant-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.play,Icons/Group/grp.play,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.play-circle-02,Icons/Group/grp.play-circle-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.playlist-01,Icons/Group/grp.playlist-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.plug-01,Icons/Group/grp.plug-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pokeball,Icons/Group/grp.pokeball,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.polygon,Icons/Group/grp.polygon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.popcorn,Icons/Group/grp.popcorn,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pot-01,Icons/Group/grp.pot-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.printer,Icons/Group/grp.printer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.prism-01,Icons/Group/grp.prism-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pulley,Icons/Group/grp.pulley,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.purse,Icons/Group/grp.purse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.puzzle,Icons/Group/grp.puzzle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.pyramid-structure-01,Icons/Group/grp.pyramid-structure-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.python,Icons/Group/grp.python,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.qr-code,Icons/Group/grp.qr-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.racing-flag,Icons/Group/grp.racing-flag,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.radar-01,Icons/Group/grp.radar-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.radiation,Icons/Group/grp.radiation,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.radio,Icons/Group/grp.radio,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.radio-01,Icons/Group/grp.radio-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rain,Icons/Group/grp.rain,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rainbow,Icons/Group/grp.rainbow,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ram-memory,Icons/Group/grp.ram-memory,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ranking,Icons/Group/grp.ranking,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.react,Icons/Group/grp.react,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.receipt-text,Icons/Group/grp.receipt-text,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.record,Icons/Group/grp.record,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rectangular,Icons/Group/grp.rectangular,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.recycle-01,Icons/Group/grp.recycle-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.refrigerator,Icons/Group/grp.refrigerator,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.remote-control,Icons/Group/grp.remote-control,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.repair,Icons/Group/grp.repair,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.repeat,Icons/Group/grp.repeat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.repository,Icons/Group/grp.repository,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rhombus,Icons/Group/grp.rhombus,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ripple,Icons/Group/grp.ripple,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.road-01,Icons/Group/grp.road-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.robot-01,Icons/Group/grp.robot-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.robotic,Icons/Group/grp.robotic,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rocket-01,Icons/Group/grp.rocket-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rocket-02,Icons/Group/grp.rocket-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rocking-chair,Icons/Group/grp.rocking-chair,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rolling-pin,Icons/Group/grp.rolling-pin,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.route-01,Icons/Group/grp.route-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.router,Icons/Group/grp.router,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.rubiks-cube,Icons/Group/grp.rubiks-cube,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.running-shoes,Icons/Group/grp.running-shoes,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.safe-box,Icons/Group/grp.safe-box,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sale-tag-01,Icons/Group/grp.sale-tag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.satellite,Icons/Group/grp.satellite,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.satellite-01,Icons/Group/grp.satellite-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.satellite-02,Icons/Group/grp.satellite-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.saturn-01,Icons/Group/grp.saturn-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.saturn-02,Icons/Group/grp.saturn-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.scheme,Icons/Group/grp.scheme,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.school,Icons/Group/grp.school,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.school-01,Icons/Group/grp.school-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.scissor-01,Icons/Group/grp.scissor-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.scroll,Icons/Group/grp.scroll,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.seal,Icons/Group/grp.seal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.security,Icons/Group/grp.security,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sent,Icons/Group/grp.sent,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.server-stack-01,Icons/Group/grp.server-stack-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.server-stack-02,Icons/Group/grp.server-stack-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.settings-01,Icons/Group/grp.settings-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.settings-02,Icons/Group/grp.settings-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.setup-01,Icons/Group/grp.setup-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shapes,Icons/Group/grp.shapes,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shapes-01,Icons/Group/grp.shapes-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shield-01,Icons/Group/grp.shield-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shield-half,Icons/Group/grp.shield-half,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shield-key,Icons/Group/grp.shield-key,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shipping-truck-01,Icons/Group/grp.shipping-truck-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shopify,Icons/Group/grp.shopify,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shopping-bag-02,Icons/Group/grp.shopping-bag-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shopping-basket-01,Icons/Group/grp.shopping-basket-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shopping-cart-01,Icons/Group/grp.shopping-cart-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shower-head,Icons/Group/grp.shower-head,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.shuffle,Icons/Group/grp.shuffle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sink-01,Icons/Group/grp.sink-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.skipping-rope,Icons/Group/grp.skipping-rope,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.slack,Icons/Group/grp.slack,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sliders-horizontal,Icons/Group/grp.sliders-horizontal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sliders-vertical,Icons/Group/grp.sliders-vertical,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.smart-watch-01,Icons/Group/grp.smart-watch-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.snow,Icons/Group/grp.snow,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.socks,Icons/Group/grp.socks,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sofa-01,Icons/Group/grp.sofa-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.software,Icons/Group/grp.software,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.solar-panel-01,Icons/Group/grp.solar-panel-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.solar-power,Icons/Group/grp.solar-power,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.solar-system,Icons/Group/grp.solar-system,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.solar-system-01,Icons/Group/grp.solar-system-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.source-code,Icons/Group/grp.source-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.source-code-square,Icons/Group/grp.source-code-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.spaceship,Icons/Group/grp.spaceship,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sparkles,Icons/Group/grp.sparkles,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.spatula,Icons/Group/grp.spatula,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.speaker,Icons/Group/grp.speaker,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.speaker-01,Icons/Group/grp.speaker-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.spirals,Icons/Group/grp.spirals,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.spotify,Icons/Group/grp.spotify,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sql,Icons/Group/grp.sql,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.square,Icons/Group/grp.square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stamp-01,Icons/Group/grp.stamp-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.star,Icons/Group/grp.star,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.star-award-01,Icons/Group/grp.star-award-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.star-circle,Icons/Group/grp.star-circle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.star-square,Icons/Group/grp.star-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stars,Icons/Group/grp.stars,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stethoscope,Icons/Group/grp.stethoscope,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sticky-note-01,Icons/Group/grp.sticky-note-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stop,Icons/Group/grp.stop,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stop-watch,Icons/Group/grp.stop-watch,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.store-01,Icons/Group/grp.store-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.strategy,Icons/Group/grp.strategy,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.streering-wheel,Icons/Group/grp.streering-wheel,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.stripe,Icons/Group/grp.stripe,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.structure-01,Icons/Group/grp.structure-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.structure-folder,Icons/Group/grp.structure-folder,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.structure-folder-circle,Icons/Group/grp.structure-folder-circle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sun-01,Icons/Group/grp.sun-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sunrise,Icons/Group/grp.sunrise,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sunset,Icons/Group/grp.sunset,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.super-mario,Icons/Group/grp.super-mario,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.sushi-01,Icons/Group/grp.sushi-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.t-shirt,Icons/Group/grp.t-shirt,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.table,Icons/Group/grp.table,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.table-lamp-01,Icons/Group/grp.table-lamp-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.table-round,Icons/Group/grp.table-round,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tablet-01,Icons/Group/grp.tablet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.taco-01,Icons/Group/grp.taco-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tag-01,Icons/Group/grp.tag-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tag-02,Icons/Group/grp.tag-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tags,Icons/Group/grp.tags,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tailwindcss,Icons/Group/grp.tailwindcss,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.taj-mahal,Icons/Group/grp.taj-mahal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tape-measure,Icons/Group/grp.tape-measure,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.target-01,Icons/Group/grp.target-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.task-01,Icons/Group/grp.task-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.telephone,Icons/Group/grp.telephone,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.telescope-01,Icons/Group/grp.telescope-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.terminal,Icons/Group/grp.terminal,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.test-tube,Icons/Group/grp.test-tube,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.test-tube-01,Icons/Group/grp.test-tube-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tetris,Icons/Group/grp.tetris,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.theater,Icons/Group/grp.theater,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.thermometer,Icons/Group/grp.thermometer,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.thermometer-warm,Icons/Group/grp.thermometer-warm,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.thumbs-up,Icons/Group/grp.thumbs-up,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ticket-01,Icons/Group/grp.ticket-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.timer-01,Icons/Group/grp.timer-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tire,Icons/Group/grp.tire,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.toilet-01,Icons/Group/grp.toilet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.toolbox,Icons/Group/grp.toolbox,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tools,Icons/Group/grp.tools,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tornado-01,Icons/Group/grp.tornado-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.trade-mark,Icons/Group/grp.trade-mark,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.transition-right,Icons/Group/grp.transition-right,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.translate,Icons/Group/grp.translate,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.treadmill-01,Icons/Group/grp.treadmill-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.triangle,Icons/Group/grp.triangle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.trolley-01,Icons/Group/grp.trolley-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tsunami,Icons/Group/grp.tsunami,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.tv-01,Icons/Group/grp.tv-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.typescript-01,Icons/Group/grp.typescript-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.ufo-01,Icons/Group/grp.ufo-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.university,Icons/Group/grp.university,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.usb,Icons/Group/grp.usb,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.usdt,Icons/Group/grp.usdt,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user,Icons/Group/grp.user,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-02,Icons/Group/grp.user-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-account,Icons/Group/grp.user-account,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-circle,Icons/Group/grp.user-circle,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-circle-02,Icons/Group/grp.user-circle-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-group,Icons/Group/grp.user-group,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-group-02,Icons/Group/grp.user-group-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-list,Icons/Group/grp.user-list,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-multiple,Icons/Group/grp.user-multiple,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-multiple-02,Icons/Group/grp.user-multiple-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.user-square,Icons/Group/grp.user-square,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.vaccine,Icons/Group/grp.vaccine,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.variable,Icons/Group/grp.variable,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.video-console,Icons/Group/grp.video-console,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.villa-01,Icons/Group/grp.villa-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.visual-studio-code,Icons/Group/grp.visual-studio-code,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.voice,Icons/Group/grp.voice,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.volume-high,Icons/Group/grp.volume-high,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.voucher,Icons/Group/grp.voucher,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.vr-glasses,Icons/Group/grp.vr-glasses,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.vynil-01,Icons/Group/grp.vynil-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wallet-01,Icons/Group/grp.wallet-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wardrobe-01,Icons/Group/grp.wardrobe-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.warehouse,Icons/Group/grp.warehouse,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.watermelon,Icons/Group/grp.watermelon,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.web-design-01,Icons/Group/grp.web-design-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.web-programming,Icons/Group/grp.web-programming,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.webhook,Icons/Group/grp.webhook,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.weight-scale,Icons/Group/grp.weight-scale,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wheelchair,Icons/Group/grp.wheelchair,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.whisk,Icons/Group/grp.whisk,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wind-power-01,Icons/Group/grp.wind-power-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wind-turbine,Icons/Group/grp.wind-turbine,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.woman,Icons/Group/grp.woman,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.workflow-square-01,Icons/Group/grp.workflow-square-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.workflow-square-02,Icons/Group/grp.workflow-square-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wrench-01,Icons/Group/grp.wrench-01,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.wrench-02,Icons/Group/grp.wrench-02,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.x-ray,Icons/Group/grp.x-ray,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.yoga-ball,Icons/Group/grp.yoga-ball,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.yoga-mat,Icons/Group/grp.yoga-mat,分组编辑器·图标选择器,P3,24x24
+分组图标,grp.yurt,Icons/Group/grp.yurt,分组编辑器·图标选择器,P3,24x24
+App 图标,ic.app.icon,AppIcons/ic.app.icon,App Icon 1024,P0,1024x1024
+App 图标,ic.nimble,AppIcons/ic.nimble,窗口/关于页标识 22pt,P1,22x22
+App 图标,ic.nimble.logo,AppIcons/ic.nimble.logo,品牌 Logo 1024,P3,1024x1024
+插画,illo.menubar,Illustrations/illo.menubar,Startup/关于页·菜单栏插画,P3,452x333
+插画,illo.minimal,Illustrations/illo.minimal,Welcome 空态插画,P3,82x100
+插画,illo.native,Illustrations/illo.native,Onboarding 主视觉,P3,546x352|546x353
+插画,illo.quickaction,Illustrations/illo.quickaction,Quick Action 引导插画,P3,561x296
+插画,illo.selectfolder,Illustrations/illo.selectfolder,选择仓库空态插画,P3,96x79|97x79
+品牌,linear.mark,Icons/Brands/linear.mark,Linear 集成,P2,200x200
+菜单栏,mb.git-branch,Icons/MenuBar/mb.git-branch,菜单栏 Extra·分支入口（模板）,P3,11x10|11x11|13x12|13x13|16x16|17x16
+菜单栏,mb.nimble-mark,Icons/MenuBar/mb.nimble-mark,菜单栏 Extra·应用标识（模板）,P3,14x14|16x16|20x20|21x21
+菜单栏,mb.settings,Icons/MenuBar/mb.settings,菜单栏 Extra·设置入口,P3,24x24
+Onboarding,ob.accessibility,Icons/Onboarding/ob.accessibility,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.bolt,Icons/Onboarding/ob.bolt,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.check,Icons/Onboarding/ob.check,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.code,Icons/Onboarding/ob.code,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.folder,Icons/Onboarding/ob.folder,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.folder.check,Icons/Onboarding/ob.folder.check,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.folder.choose,Icons/Onboarding/ob.folder.choose,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.key,Icons/Onboarding/ob.key,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.mail,Icons/Onboarding/ob.mail,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.paste,Icons/Onboarding/ob.paste,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.settings,Icons/Onboarding/ob.settings,Onboarding 步骤图标,P3,24x24
+Onboarding,ob.tap,Icons/Onboarding/ob.tap,Onboarding 步骤图标,P3,24x24
+AI Provider,prov.claude,Icons/Providers/prov.claude,设置·AI Provider,P2,24x24
+AI Provider,prov.gemini,Icons/Providers/prov.gemini,设置·AI Provider,P2,24x24
+AI Provider,prov.openai,Icons/Providers/prov.openai,设置·AI Provider,P2,24x24
+AI Provider,prov.openrouter,Icons/Providers/prov.openrouter,设置·AI Provider,P2,24x18
+通用 UI,sym.account-setting-02,Icons/Symbol/sym.account-setting-02,设置/工具图标,P1,24x24
+通用 UI,sym.add-01,Icons/Symbol/sym.add-01,通用 UI 图标,P2,24x24
+通用 UI,sym.alert-02,Icons/Symbol/sym.alert-02,状态/反馈,P1,24x24
+通用 UI,sym.alert-square-solid,Icons/Symbol/sym.alert-square-solid,状态/反馈,P1,24x24
+通用 UI,sym.app-window,Icons/Symbol/sym.app-window,侧栏·Worktree 行,P1,24x24
+通用 UI,sym.app-window-tab,Icons/Symbol/sym.app-window-tab,侧栏条目/历史,P1,40x40|41x41
+通用 UI,sym.apple-finder,Icons/Symbol/sym.apple-finder,在 Finder 中显示,P1,24x24
+通用 UI,sym.arrow-big-up-dash,Icons/Symbol/sym.arrow-big-up-dash,变更/行级操作,P1,24x24
+通用 UI,sym.arrow-data-transfer-horizontal,Icons/Symbol/sym.arrow-data-transfer-horizontal,侧栏·同步状态,P1,24x24
+通用 UI,sym.arrow-down-01,Icons/Symbol/sym.arrow-down-01,侧栏·文件夹展开,P0,24x24
+通用 UI,sym.arrow-down-01-heavy,Icons/Symbol/sym.arrow-down-01-heavy,变更/行级操作,P1,24x24
+通用 UI,sym.arrow-down-01-medium,Icons/Symbol/sym.arrow-down-01-medium,变更/行级操作,P1,24x24
+通用 UI,sym.arrow-down-double,Icons/Symbol/sym.arrow-down-double,变更/行级操作,P1,24x24
+通用 UI,sym.arrow-reload-horizontal,Icons/Symbol/sym.arrow-reload-horizontal,通用 UI 图标,P2,24x24
+通用 UI,sym.arrow-reload-horizontal-solid,Icons/Symbol/sym.arrow-reload-horizontal-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.arrow-right-01,Icons/Symbol/sym.arrow-right-01,侧栏·文件夹收起,P0,24x24
+通用 UI,sym.arrow-right-01-heavy,Icons/Symbol/sym.arrow-right-01-heavy,通用 UI 图标,P2,24x24
+通用 UI,sym.bubble-chat,Icons/Symbol/sym.bubble-chat,Settings·Feedback,P1,24x24
+通用 UI,sym.bubble-chat-question,Icons/Symbol/sym.bubble-chat-question,设置/工具图标,P1,24x24
+通用 UI,sym.bubble-chat-spark-01,Icons/Symbol/sym.bubble-chat-spark-01,设置/工具图标,P1,24x24
+通用 UI,sym.bubble-chat-spark-01-solid,Icons/Symbol/sym.bubble-chat-spark-01-solid,设置/工具图标,P1,24x24
+通用 UI,sym.bubble-chat-tab,Icons/Symbol/sym.bubble-chat-tab,设置/工具图标,P1,40x40|41x41
+通用 UI,sym.bug-01,Icons/Symbol/sym.bug-01,命令面板·Issue,P2,24x24
+通用 UI,sym.bug-01-tab,Icons/Symbol/sym.bug-01-tab,通用 UI 图标,P2,40x40|41x41
+通用 UI,sym.bug-02,Icons/Symbol/sym.bug-02,通用 UI 图标,P2,24x24
+通用 UI,sym.calendar-01,Icons/Symbol/sym.calendar-01,侧栏条目/历史,P1,24x24
+通用 UI,sym.calendar-04-solid,Icons/Symbol/sym.calendar-04-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.cancel-circle,Icons/Symbol/sym.cancel-circle,通用 UI 图标,P2,24x24
+通用 UI,sym.cancel-circle-solid,Icons/Symbol/sym.cancel-circle-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.cancel-square,Icons/Symbol/sym.cancel-square,通用 UI 图标,P2,24x24
+通用 UI,sym.check,Icons/Symbol/sym.check,复选框/暂存勾选,P0,24x24
+通用 UI,sym.checkmark-badge-01,Icons/Symbol/sym.checkmark-badge-01,变更/行级操作,P1,24x24
+通用 UI,sym.checkmark-badge-02-solid,Icons/Symbol/sym.checkmark-badge-02-solid,变更/行级操作,P1,24x24
+通用 UI,sym.checkmark-circle-01,Icons/Symbol/sym.checkmark-circle-01,变更/行级操作,P1,24x24
+通用 UI,sym.checkmark-circle-02,Icons/Symbol/sym.checkmark-circle-02,变更/行级操作,P1,24x24
+通用 UI,sym.checkmark-circle-02-solid,Icons/Symbol/sym.checkmark-circle-02-solid,变更/行级操作,P1,24x24
+通用 UI,sym.checkmark-square-01,Icons/Symbol/sym.checkmark-square-01,Stage all / Stage hunk,P1,24x24
+通用 UI,sym.circle-arrow-down-01,Icons/Symbol/sym.circle-arrow-down-01,侧栏·behind 状态,P1,24x24
+通用 UI,sym.circle-arrow-up-01,Icons/Symbol/sym.circle-arrow-up-01,侧栏·ahead 状态,P1,24x24
+通用 UI,sym.circle-dashed-solid,Icons/Symbol/sym.circle-dashed-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.circle-x-solid,Icons/Symbol/sym.circle-x-solid,变更/行级操作,P1,24x24
+通用 UI,sym.clock-01,Icons/Symbol/sym.clock-01,侧栏条目/历史,P1,24x24
+通用 UI,sym.cloud,Icons/Symbol/sym.cloud,Settings·iCloud,P1,24x24
+通用 UI,sym.cloud-solid,Icons/Symbol/sym.cloud-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.collapse,Icons/Symbol/sym.collapse,视图/缩放,P1,24x24
+通用 UI,sym.command,Icons/Symbol/sym.command,命令面板/快捷键,P1,24x24
+通用 UI,sym.copy-01,Icons/Symbol/sym.copy-01,Diff·复制,P1,24x24
+通用 UI,sym.dashboard-speed-01,Icons/Symbol/sym.dashboard-speed-01,Settings·Diagnostics,P1,24x24
+通用 UI,sym.dashboard-speed-01-tab,Icons/Symbol/sym.dashboard-speed-01-tab,设置/工具图标,P1,40x40|41x41
+通用 UI,sym.edit-03,Icons/Symbol/sym.edit-03,通用 UI 图标,P2,24x24
+通用 UI,sym.favourite-solid,Icons/Symbol/sym.favourite-solid,侧栏条目/历史,P1,24x24
+通用 UI,sym.file-01,Icons/Symbol/sym.file-01,变更列表·文件行,P0,24x24
+通用 UI,sym.file-cog,Icons/Symbol/sym.file-cog,文件/目录图标,P1,24x24
+通用 UI,sym.file-key,Icons/Symbol/sym.file-key,文件/目录图标,P1,30x30
+通用 UI,sym.file-search,Icons/Symbol/sym.file-search,文件/目录图标,P1,24x24
+通用 UI,sym.flash,Icons/Symbol/sym.flash,通用 UI 图标,P2,24x24
+通用 UI,sym.flash-solid,Icons/Symbol/sym.flash-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.fold-vertical,Icons/Symbol/sym.fold-vertical,Diff·合并视图,P1,24x24
+通用 UI,sym.folder-01,Icons/Symbol/sym.folder-01,侧栏·文件夹,P0,24x24
+通用 UI,sym.folder-01-heavy,Icons/Symbol/sym.folder-01-heavy,文件/目录图标,P1,24x24
+通用 UI,sym.folder-01-light,Icons/Symbol/sym.folder-01-light,文件/目录图标,P1,24x24
+通用 UI,sym.folder-02,Icons/Symbol/sym.folder-02,变更列表·文件夹行,P0,24x24
+通用 UI,sym.folder-02-heavy,Icons/Symbol/sym.folder-02-heavy,文件/目录图标,P1,24x24
+通用 UI,sym.folder-03,Icons/Symbol/sym.folder-03,文件/目录图标,P1,24x24
+通用 UI,sym.folder-add,Icons/Symbol/sym.folder-add,文件/目录图标,P1,24x24
+通用 UI,sym.folder-search,Icons/Symbol/sym.folder-search,文件/目录图标,P1,24x24
+通用 UI,sym.folder-solid,Icons/Symbol/sym.folder-solid,变更列表·目录整体,P1,24x24
+通用 UI,sym.full-signal-solid,Icons/Symbol/sym.full-signal-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.git-branch,Icons/Symbol/sym.git-branch,侧栏·分支 / 工具栏 Branch,P0,24x24
+通用 UI,sym.git-compare,Icons/Symbol/sym.git-compare,Git 语义图标,P1,24x24
+通用 UI,sym.git-graph,Icons/Symbol/sym.git-graph,History/提交图,P1,24x24
+通用 UI,sym.git-graph-light,Icons/Symbol/sym.git-graph-light,Git 语义图标,P1,24x24
+通用 UI,sym.git-merge,Icons/Symbol/sym.git-merge,Git 语义图标,P1,24x24
+通用 UI,sym.git-pull-request,Icons/Symbol/sym.git-pull-request,PR 入口,P2,24x24
+通用 UI,sym.git-pull-request-create-arrow,Icons/Symbol/sym.git-pull-request-create-arrow,Git 语义图标,P1,24x24
+通用 UI,sym.git-pull-request-solid,Icons/Symbol/sym.git-pull-request-solid,Git 语义图标,P1,24x24
+通用 UI,sym.grid,Icons/Symbol/sym.grid,视图/缩放,P1,24x24
+通用 UI,sym.grid-view,Icons/Symbol/sym.grid-view,视图/缩放,P1,24x24
+通用 UI,sym.inbox,Icons/Symbol/sym.inbox,侧栏·Stash 行,P1,24x24
+通用 UI,sym.inbox-download,Icons/Symbol/sym.inbox-download,侧栏条目/历史,P1,24x24
+通用 UI,sym.inbox-heavy,Icons/Symbol/sym.inbox-heavy,侧栏条目/历史,P1,24x24
+通用 UI,sym.inbox-upload,Icons/Symbol/sym.inbox-upload,侧栏条目/历史,P1,24x24
+通用 UI,sym.information-diamond,Icons/Symbol/sym.information-diamond,Settings·About,P1,24x24
+通用 UI,sym.invoice-01,Icons/Symbol/sym.invoice-01,通用 UI 图标,P2,24x24
+通用 UI,sym.key-01,Icons/Symbol/sym.key-01,Settings·License key,P1,24x24
+通用 UI,sym.key-01-tab,Icons/Symbol/sym.key-01-tab,设置/工具图标,P1,40x40|41x41
+通用 UI,sym.laptop-cloud-solid,Icons/Symbol/sym.laptop-cloud-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.laptop-phone-sync,Icons/Symbol/sym.laptop-phone-sync,通用 UI 图标,P2,24x24
+通用 UI,sym.laptop-programming,Icons/Symbol/sym.laptop-programming,通用 UI 图标,P2,24x24
+通用 UI,sym.laptop-programming-solid,Icons/Symbol/sym.laptop-programming-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.laptop-solid,Icons/Symbol/sym.laptop-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.link-square-01,Icons/Symbol/sym.link-square-01,通用 UI 图标,P2,24x24
+通用 UI,sym.loading-01,Icons/Symbol/sym.loading-01,状态/反馈,P1,24x24
+通用 UI,sym.logout-01,Icons/Symbol/sym.logout-01,通用 UI 图标,P2,24x24
+通用 UI,sym.low-signal-solid,Icons/Symbol/sym.low-signal-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.magic-wand-01,Icons/Symbol/sym.magic-wand-01,AI 语义,P2,24x24
+通用 UI,sym.magic-wand-01-solid,Icons/Symbol/sym.magic-wand-01-solid,AI 语义,P2,24x24
+通用 UI,sym.magic-wand-02-solid,Icons/Symbol/sym.magic-wand-02-solid,AI 语义,P2,24x24
+通用 UI,sym.magic-wand-03,Icons/Symbol/sym.magic-wand-03,Settings·Nimble AI,P1,24x24
+通用 UI,sym.magic-wand-03-solid,Icons/Symbol/sym.magic-wand-03-solid,AI 语义,P2,24x24
+通用 UI,sym.magic-wand-03-tab,Icons/Symbol/sym.magic-wand-03-tab,AI 语义,P2,40x40|41x41
+通用 UI,sym.medium-signal-solid,Icons/Symbol/sym.medium-signal-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.more-horizontal-circle-01,Icons/Symbol/sym.more-horizontal-circle-01,行尾更多菜单,P1,24x24
+通用 UI,sym.more-horizontal-circle-01-solid,Icons/Symbol/sym.more-horizontal-circle-01-solid,通用 UI 图标,P2,40x40
+通用 UI,sym.no-signal-solid,Icons/Symbol/sym.no-signal-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.palette,Icons/Symbol/sym.palette,Settings·Appearance,P1,24x24
+通用 UI,sym.pencil-edit-02,Icons/Symbol/sym.pencil-edit-02,通用 UI 图标,P2,24x24
+通用 UI,sym.pencil-ruler,Icons/Symbol/sym.pencil-ruler,通用 UI 图标,P2,24x24
+通用 UI,sym.pin-02,Icons/Symbol/sym.pin-02,侧栏·Pin,P1,24x24
+通用 UI,sym.pin-02-solid,Icons/Symbol/sym.pin-02-solid,侧栏条目/历史,P1,24x24
+通用 UI,sym.plus-sign-square,Icons/Symbol/sym.plus-sign-square,通用 UI 图标,P2,24x24
+通用 UI,sym.plus-sign-square-solid,Icons/Symbol/sym.plus-sign-square-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.plus-sign-square-tab,Icons/Symbol/sym.plus-sign-square-tab,通用 UI 图标,P2,40x40|41x41
+通用 UI,sym.progress-01,Icons/Symbol/sym.progress-01,状态/反馈,P1,24x24
+通用 UI,sym.progress-01-solid,Icons/Symbol/sym.progress-01-solid,状态/反馈,P1,24x24
+通用 UI,sym.progress-03-solid,Icons/Symbol/sym.progress-03-solid,状态/反馈,P1,24x24
+通用 UI,sym.puzzle-tab,Icons/Symbol/sym.puzzle-tab,Settings·Integrations,P1,40x40|41x41
+通用 UI,sym.refresh,Icons/Symbol/sym.refresh,状态/反馈,P1,24x24
+通用 UI,sym.refresh-04,Icons/Symbol/sym.refresh-04,状态/反馈,P1,24x24
+通用 UI,sym.remove-square,Icons/Symbol/sym.remove-square,变更/行级操作,P1,24x24
+通用 UI,sym.seal-solid,Icons/Symbol/sym.seal-solid,侧栏·当前分支徽章,P0,24x24
+通用 UI,sym.search-01,Icons/Symbol/sym.search-01,命令面板/搜索框,P1,24x24
+通用 UI,sym.search-01-light,Icons/Symbol/sym.search-01-light,通用 UI 图标,P2,24x24
+通用 UI,sym.settings-01,Icons/Symbol/sym.settings-01,设置/工具图标,P1,24x24
+通用 UI,sym.settings-01-tab,Icons/Symbol/sym.settings-01-tab,设置/工具图标,P1,40x40|41x41
+通用 UI,sym.signature,Icons/Symbol/sym.signature,设置/工具图标,P1,24x24
+通用 UI,sym.sliders-horizontal,Icons/Symbol/sym.sliders-horizontal,Settings·Behaviour,P1,24x24
+通用 UI,sym.source-code,Icons/Symbol/sym.source-code,在编辑器打开,P1,24x24
+通用 UI,sym.sparkles,Icons/Symbol/sym.sparkles,AI 提交信息,P1,24x24
+通用 UI,sym.sparkles-solid,Icons/Symbol/sym.sparkles-solid,AI 语义,P2,24x24
+通用 UI,sym.sparkles-tab,Icons/Symbol/sym.sparkles-tab,AI 语义,P2,40x40|41x41
+通用 UI,sym.square-arrow-up-01,Icons/Symbol/sym.square-arrow-up-01,通用 UI 图标,P2,24x24
+通用 UI,sym.square-arrow-up-01-solid,Icons/Symbol/sym.square-arrow-up-01-solid,通用 UI 图标,P2,24x24
+通用 UI,sym.star,Icons/Symbol/sym.star,侧栏条目/历史,P1,24x24
+通用 UI,sym.tag-01,Icons/Symbol/sym.tag-01,侧栏·Tag 行,P1,24x24
+通用 UI,sym.tag-01-solid,Icons/Symbol/sym.tag-01-solid,侧栏条目/历史,P1,24x24
+通用 UI,sym.thumbs-down,Icons/Symbol/sym.thumbs-down,通用 UI 图标,P2,24x24
+通用 UI,sym.thumbs-up,Icons/Symbol/sym.thumbs-up,通用 UI 图标,P2,24x24
+通用 UI,sym.tick-02,Icons/Symbol/sym.tick-02,通用 UI 图标,P2,24x24
+通用 UI,sym.tree-06,Icons/Symbol/sym.tree-06,侧栏条目/历史,P1,24x24
+通用 UI,sym.undo-02,Icons/Symbol/sym.undo-02,Discard / 撤销,P1,24x24
+通用 UI,sym.unfold-vertical,Icons/Symbol/sym.unfold-vertical,Diff·分栏视图,P1,24x24
+通用 UI,sym.user,Icons/Symbol/sym.user,Settings·Author,P1,24x24
+通用 UI,sym.user-tab,Icons/Symbol/sym.user-tab,侧栏条目/历史,P1,40x40|41x41
+通用 UI,sym.view,Icons/Symbol/sym.view,Diff·代码/预览切换,P1,24x24
+通用 UI,sym.view-off-slash,Icons/Symbol/sym.view-off-slash,Diff·隐藏预览,P1,24x24
+通用 UI,sym.zoom-minus,Icons/Symbol/sym.zoom-minus,视图/缩放,P1,24x24
+通用 UI,sym.zoom-plus,Icons/Symbol/sym.zoom-plus,视图/缩放,P1,24x24
+通用 UI,sym.zoom-reset,Icons/Symbol/sym.zoom-reset,Diff·重置缩放,P1,24x24
+工具栏,tb.fetch,Icons/Toolbar/tb.fetch,主窗口工具栏·Fetch,P0,24x24
+工具栏,tb.git-graph,Icons/Toolbar/tb.git-graph,主窗口工具栏·提交图,P1,24x24
+工具栏,tb.git-pull-request,Icons/Toolbar/tb.git-pull-request,主窗口工具栏·Pull Request,P2,24x24
+工具栏,tb.history,Icons/Toolbar/tb.history,主窗口工具栏·History 模式,P0,24x24
+工具栏,tb.pull,Icons/Toolbar/tb.pull,主窗口工具栏·Pull,P0,24x24
+工具栏,tb.pull.badge,Icons/Toolbar/tb.pull.badge,主窗口工具栏·Pull 有更新角标,P1,24x24
+工具栏,tb.push,Icons/Toolbar/tb.push,主窗口工具栏·Push,P0,24x24
+工具栏,tb.push.badge,Icons/Toolbar/tb.push.badge,主窗口工具栏·Push 待推送角标,P1,24x24
+工具栏,tb.sidebar,Icons/Toolbar/tb.sidebar,主窗口工具栏·侧栏开关,P0,24x24
+工具栏,tb.staging,Icons/Toolbar/tb.staging,主窗口工具栏·Changes 模式,P0,24x24

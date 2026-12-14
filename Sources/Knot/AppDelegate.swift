@@ -54,8 +54,17 @@ private enum DebugUIHooks {
     }
 
     private static func snapshotWindows(basePath: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-            let windows = NSApplication.shared.windows.filter { $0.isVisible && $0.frame.width > 200 }
+        let delay = Double(ProcessInfo.processInfo.environment["KNOT_SNAPSHOT_DELAY"] ?? "") ?? 4.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            var windows = NSApplication.shared.windows.filter { $0.isVisible && $0.frame.width > 200 }
+            for window in windows {
+                if let sheet = window.attachedSheet, !windows.contains(where: { $0 === sheet }) {
+                    windows.append(sheet)
+                }
+                for child in window.childWindows ?? [] where !windows.contains(where: { $0 === child }) {
+                    windows.append(child)
+                }
+            }
             for (index, window) in windows.enumerated() {
                 guard let view = window.contentView?.superview ?? window.contentView else { continue }
                 capture(view, to: "\(basePath)-\(index).png")

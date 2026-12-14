@@ -331,17 +331,23 @@ private final class PipeReader: @unchecked Sendable {
                 data.append(chunk)
                 if let onLine {
                     buffer.append(chunk)
-                    while let newline = buffer.firstIndex(of: 0x0A) {
-                        let lineData = buffer[buffer.startIndex..<newline]
-                        buffer.removeSubrange(buffer.startIndex...newline)
-                        onLine(String(decoding: lineData, as: UTF8.self))
+                    // Git's transfer progress is written with carriage returns
+                    // (`\r`) instead of newlines. Treat both as record
+                    // separators so a long fetch/push streams percentages
+                    // instead of arriving as one giant line at the end.
+                    while let separator = buffer.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+                        let lineData = buffer[buffer.startIndex..<separator]
+                        buffer.removeSubrange(buffer.startIndex...separator)
+                        let line = String(decoding: lineData, as: UTF8.self)
+                        if !line.isEmpty { onLine(line) }
                     }
                 }
                 lock.unlock()
             }
             lock.lock()
             if let onLine, !buffer.isEmpty {
-                onLine(String(decoding: buffer, as: UTF8.self))
+                let line = String(decoding: buffer, as: UTF8.self)
+                if !line.isEmpty { onLine(line) }
                 buffer.removeAll()
             }
             lock.unlock()

@@ -57,12 +57,18 @@ public enum KnotTheme {
     }
 
     public enum Metrics {
-        public static let sidebarWidth: CGFloat = 228
-        public static let changesWidth: CGFloat = 330
-        public static let rowHeight: CGFloat = 26
-        public static let changeRowHeight: CGFloat = 34
-        public static let historyRowHeight: CGFloat = 46
-        public static let graphLaneWidth: CGFloat = 14
+        public static let windowMin = CGSize(width: 1080, height: 680)
+        public static let windowDefault = CGSize(width: 1200, height: 700)
+        public static let toolbarHeight: CGFloat = 52
+        public static let sidebarWidth: CGFloat = 240
+        public static let changesWidth: CGFloat = 350
+        public static let commitBarHeight: CGFloat = 100
+        public static let sidebarRowHeight: CGFloat = 32
+        public static let sectionHeaderHeight: CGFloat = 40
+        public static let changeRowHeight: CGFloat = 36
+        public static let historyRowHeight: CGFloat = 30
+        public static let diffRowHeight: CGFloat = 17
+        public static let graphLaneWidth: CGFloat = 16
     }
 }
 
@@ -87,6 +93,13 @@ public extension KnotTheme.Colors {
     static let nimbleGroupPurple = Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0)
     static let nimbleGroupTeal = Color(red: 0x00 / 255.0, green: 0xB3 / 255.0, blue: 0xBA / 255.0)
     static let nimbleDivider = Color.black.opacity(0.08)
+    static let nimbleSidebar = Color(red: 0.929, green: 0.929, blue: 0.922)
+    static let nimbleSelection = Color(red: 0.851, green: 0.851, blue: 0.847)
+
+    /// Filled action buttons. Sampled from the branch capsule the user picked:
+    /// #265BF6 blue for normal actions, #C8524E red for destructive ones.
+    static let actionPrimary = Color(red: 0x26 / 255.0, green: 0x5B / 255.0, blue: 0xF6 / 255.0)
+    static let actionDestructive = Color(red: 0xC8 / 255.0, green: 0x52 / 255.0, blue: 0x4E / 255.0)
 
     /// Branch/ref capsule palette, in Nimble's asset order.
     static let branchPalette: [Color] = [

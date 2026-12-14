@@ -1,0 +1,167 @@
+import SwiftUI
+
+/// App-wide action-button style: a filled or tinted capsule that matches the
+/// light, rounded surfaces used by Knot's sheets and preferences window.
+public struct KnotCapsuleButtonStyle: ButtonStyle {
+    public enum Kind {
+        case primary
+        case secondary
+        case destructive
+    }
+
+    public enum Size {
+        case compact
+        case regular
+        case large
+
+        var height: CGFloat {
+            switch self {
+            case .compact: return 24
+            case .regular: return 28
+            case .large: return 34
+            }
+        }
+
+        var horizontalPadding: CGFloat {
+            switch self {
+            case .compact: return 12
+            case .regular: return 15
+            case .large: return 18
+            }
+        }
+
+        var fontSize: CGFloat {
+            switch self {
+            case .compact: return 11
+            case .regular: return 12
+            case .large: return 12.5
+            }
+        }
+    }
+
+    private let kind: Kind
+    private let size: Size
+
+    public init(_ kind: Kind = .secondary, size: Size = .regular) {
+        self.kind = kind
+        self.size = size
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        CapsuleButtonBody(configuration: configuration, kind: kind, size: size)
+    }
+
+    private struct CapsuleButtonBody: View {
+        let configuration: ButtonStyle.Configuration
+        let kind: Kind
+        let size: Size
+
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: size.fontSize, weight: .medium))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, size.horizontalPadding)
+                .frame(height: size.height)
+                .background(Capsule(style: .continuous).fill(fill))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(border, lineWidth: borderWidth)
+                )
+                .contentShape(Capsule(style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .onHover { isHovered = $0 }
+        }
+
+        private var foreground: Color {
+            guard isEnabled else { return .secondary }
+            switch kind {
+            case .primary, .destructive:
+                return .white
+            case .secondary:
+                return .primary
+            }
+        }
+
+        private var fill: Color {
+            guard isEnabled else {
+                return Color.black.opacity(0.055)
+            }
+            switch kind {
+            case .primary:
+                return KnotTheme.Colors.actionPrimary.opacity(
+                    configuration.isPressed ? 0.82 : (isHovered ? 0.90 : 1)
+                )
+            case .destructive:
+                return KnotTheme.Colors.actionDestructive.opacity(
+                    configuration.isPressed ? 0.82 : (isHovered ? 0.90 : 1)
+                )
+            case .secondary:
+                return Color.black.opacity(
+                    configuration.isPressed ? 0.11 : (isHovered ? 0.085 : 0.055)
+                )
+            }
+        }
+
+        private var border: Color {
+            guard isEnabled else { return Color.black.opacity(0.04) }
+            switch kind {
+            case .primary, .destructive:
+                return .clear
+            case .secondary:
+                return Color.black.opacity(isHovered ? 0.12 : 0.08)
+            }
+        }
+
+        private var borderWidth: CGFloat {
+            kind == .secondary && isEnabled ? 0.5 : 0
+        }
+    }
+}
+
+/// Circular icon button for sheet headers (close, dismiss, clear-style
+/// controls). A circle is the equal-width capsule of the same visual language.
+public struct KnotCircleButtonStyle: ButtonStyle {
+    private let diameter: CGFloat
+
+    public init(diameter: CGFloat = 24) {
+        self.diameter = diameter
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        CircleButtonBody(configuration: configuration, diameter: diameter)
+    }
+
+    private struct CircleButtonBody: View {
+        let configuration: ButtonStyle.Configuration
+        let diameter: CGFloat
+
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .frame(width: diameter, height: diameter)
+                .background(
+                    Circle().fill(
+                        isEnabled
+                            ? Color.black.opacity(
+                                configuration.isPressed ? 0.10 : (isHovered ? 0.065 : 0.035)
+                            )
+                            : Color.clear
+                    )
+                )
+                .contentShape(Circle())
+                .scaleEffect(configuration.isPressed ? 0.95 : 1)
+                .opacity(isEnabled ? 1 : 0.38)
+                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .onHover { isHovered = $0 }
+        }
+    }
+}

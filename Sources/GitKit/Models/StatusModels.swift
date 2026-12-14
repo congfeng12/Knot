@@ -87,7 +87,7 @@ public struct StatusEntry: Sendable, Hashable, Identifiable {
 
     /// Short badge shown in the changes list, e.g. `M`, `A`, `D`, `R`, `?`.
     public var changeLabel: String {
-        if kind == .untracked { return "U" }
+        if kind == .untracked { return "?" }
         if kind == .unmerged { return "!" }
         let status = isStaged ? indexStatus : workTreeStatus
         switch status {

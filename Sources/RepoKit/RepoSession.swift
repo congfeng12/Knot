@@ -15,23 +15,42 @@ public actor RepoSession {
     /// the initial load / first refresh completes.
     public private(set) var snapshot: RepoSnapshot
 
-    /// Number of commits loaded per refresh.
-    private static let defaultCommitLimit = 400
+    /// Number of commits kept in the History window. Grows one page at a time.
+    private var commitLimit: Int
+
+    /// Tags are loaded lazily in the sidebar. Only the newest ten are read at
+    /// startup; `loadAllTags()` switches the session to the full list.
+    private static let defaultTagLimit = 10
+
+    private var tagLimit: Int? = RepoSession.defaultTagLimit
+
+    /// History-only filter: the commit list (and its total) is scoped to the
+    /// checked-out branch instead of every ref. Filtering happens inside git,
+    /// so commits from other branches never occupy the page.
+    private var historyCurrentBranchOnly: Bool
 
     /// Creates a session and loads the initial snapshot.
     ///
     /// A repository without any commits yet (unborn HEAD) is valid: the session
     /// starts with an empty snapshot instead of failing.
-    public init(repository: GitRepository) async throws {
+    public init(
+        repository: GitRepository,
+        commitLimit: Int = HistoryPagination.defaultPageSize,
+        historyCurrentBranchOnly: Bool = false
+    ) async throws {
         self.repository = repository
         self.snapshot = .empty
+        self.commitLimit = HistoryPagination.normalized(commitLimit)
+        self.historyCurrentBranchOnly = historyCurrentBranchOnly
 
         let head = try await repository.run(["rev-parse", "--verify", "--quiet", "HEAD"])
         guard head.exitCode == 0 else { return }
 
         self.snapshot = try await RepoSession.loadSnapshot(
             repository: repository,
-            commitLimit: RepoSession.defaultCommitLimit
+            commitLimit: self.commitLimit,
+            tagLimit: RepoSession.defaultTagLimit,
+            currentBranchOnly: historyCurrentBranchOnly
         )
     }
 
@@ -40,12 +59,91 @@ public actor RepoSession {
     ///
     /// Any failing git call is propagated — a partial snapshot is never stored.
     @discardableResult
-    public func refresh(commitLimit: Int = 400) async throws -> RepoSnapshot {
+    public func refresh() async throws -> RepoSnapshot {
         let refreshed = try await RepoSession.loadSnapshot(
             repository: repository,
-            commitLimit: commitLimit
+            commitLimit: commitLimit,
+            tagLimit: tagLimit,
+            currentBranchOnly: historyCurrentBranchOnly
         )
         snapshot = refreshed
+        return refreshed
+    }
+
+    /// Resets the History window to `limit` commits, discarding pages loaded
+    /// with “Load more”. Used when the preference page size changes.
+    @discardableResult
+    public func setCommitLimit(_ limit: Int) async throws -> RepoSnapshot {
+        commitLimit = HistoryPagination.normalized(limit)
+        return try await refresh()
+    }
+
+    /// Switches History between "every ref" and "only what HEAD reaches".
+    /// Re-reads the first page so the window always starts from the filtered
+    /// list rather than a partially filtered one.
+    @discardableResult
+    public func setHistoryCurrentBranchOnly(_ enabled: Bool) async throws -> RepoSnapshot {
+        guard enabled != historyCurrentBranchOnly else { return snapshot }
+        historyCurrentBranchOnly = enabled
+        // Keep the same window size, but re-read it from the filtered history.
+        commitLimit = HistoryPagination.normalized(commitLimit)
+        return try await refresh()
+    }
+
+    /// Appends one page of older commits. `git log --skip` reads only the next
+    /// page (plus one probe row to know whether another page exists), so “Load
+    /// more” does not re-read the commits already on screen.
+    @discardableResult
+    public func loadMoreCommits(pageSize: Int) async throws -> RepoSnapshot {
+        guard snapshot.hasMoreCommits else { return snapshot }
+
+        let pageSize = HistoryPagination.normalized(pageSize)
+        let offset = snapshot.commits.count
+        let page = try await repository.log(
+            limit: pageSize + 1,
+            skip: offset,
+            all: !historyCurrentBranchOnly,
+            revision: historyCurrentBranchOnly ? "HEAD" : nil,
+            tagLimit: tagLimit
+        )
+        let nextCommits = Array(page.prefix(pageSize))
+        var merged = snapshot.commits
+        var seen = Set(merged.map(\.oid))
+        for commit in nextCommits where seen.insert(commit.oid).inserted {
+            merged.append(commit)
+        }
+
+        var refreshed = snapshot
+        refreshed.commits = merged
+        refreshed.graph = CommitGraphLayout.layout(commits: merged)
+        refreshed.hasMoreCommits = page.count > pageSize
+        if refreshed.hasMoreCommits {
+            if refreshed.totalCommits == nil {
+                refreshed.totalCommits = try? await repository.commitCount(
+                    revision: historyCurrentBranchOnly ? "HEAD" : nil
+                )
+            }
+        } else {
+            // The whole history is on screen now; the counter is exact.
+            refreshed.totalCommits = merged.count
+        }
+        refreshed.loadedAt = Date()
+        snapshot = refreshed
+        commitLimit = HistoryPagination.normalized(merged.count)
+        return refreshed
+    }
+
+    /// Loads every tag and merges them into the current snapshot without
+    /// rebuilding the commit graph. The session remembers the choice, so a
+    /// later refresh continues to load the full tag list.
+    @discardableResult
+    public func loadAllTags() async throws -> RepoSnapshot {
+        let allTags = try await repository.tagRefs(limit: nil)
+        var refreshed = snapshot
+        refreshed.refs = refreshed.refs.filter { $0.kind != .tag } + allTags
+        refreshed.tagCount = allTags.count
+        snapshot = refreshed
+        tagLimit = nil
         return refreshed
     }
 
@@ -89,8 +187,17 @@ public actor RepoSession {
         return try await refresh()
     }
 
-    public func createBranch(name: String, checkout: Bool = true) async throws -> RepoSnapshot {
-        try await repository.createBranch(name, startPoint: nil, checkout: checkout)
+    public func checkoutRemoteBranch(localName: String, remoteRef: String) async throws -> RepoSnapshot {
+        try await repository.createTrackingBranch(localName: localName, remoteRef: remoteRef)
+        return try await refresh()
+    }
+
+    public func createBranch(
+        name: String,
+        startPoint: String? = nil,
+        checkout: Bool = true
+    ) async throws -> RepoSnapshot {
+        try await repository.createBranch(name, startPoint: startPoint, checkout: checkout)
         return try await refresh()
     }
 
@@ -99,18 +206,83 @@ public actor RepoSession {
         return try await refresh()
     }
 
-    public func fetch() async throws -> RepoSnapshot {
-        try await repository.fetch()
+    /// Deletes a remote-tracking branch on its remote. The UI wraps this in a
+    /// typed-name confirmation; this layer keeps the destructive command in
+    /// one place and reloads the refs afterwards.
+    public func deleteRemoteBranch(remote: String, branch: String) async throws -> RepoSnapshot {
+        try await repository.deleteRemoteBranch(branch, remote: remote)
         return try await refresh()
     }
 
-    public func pull() async throws -> RepoSnapshot {
-        try await repository.pull()
+    /// Merges `branch` into the checked-out branch without opening an editor.
+    /// The snapshot is refreshed even when git stops on conflicts, so the UI
+    /// can show the unmerged entries; the command still throws afterwards.
+    public func merge(branch: String) async throws -> RepoSnapshot {
+        let arguments = ["merge", "--no-edit", branch]
+        let result = try await repository.run(arguments)
+        let refreshed = try await refresh()
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        return refreshed
+    }
+
+    /// Reads a branch's creation point and direct merge relationships without
+    /// changing the repository. Uses the refs from the latest snapshot so the
+    /// detail view matches the branch list the user just clicked.
+    public func branchDetails(name: String) async throws -> BranchDetails {
+        return try await repository.branchDetails(
+            forBranch: name,
+            refs: snapshot.refs
+        )
+    }
+
+    public func fetch(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
+        try await repository.fetch(progress: progress)
         return try await refresh()
     }
 
-    public func push(setUpstream: Bool = false) async throws -> RepoSnapshot {
-        try await repository.push(setUpstream: setUpstream)
+    public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
+        try await repository.pull(progress: progress)
+        return try await refresh()
+    }
+
+    /// Pulls a specific sidebar branch without checking it out. The checked-out
+    /// branch uses the regular merge-capable pull; other branches are fast-
+    /// forwarded from origin because they have no working tree to merge.
+    public func pull(
+        branch: String,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> RepoSnapshot {
+        if snapshot.status.branch.headline == branch {
+            return try await pull(progress: progress)
+        }
+        try await repository.fastForward(branch: branch, progress: progress)
+        return try await refresh()
+    }
+
+    public func push(
+        setUpstream: Bool = false,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> RepoSnapshot {
+        try await repository.push(setUpstream: setUpstream, progress: progress)
+        return try await refresh()
+    }
+
+    public func push(
+        branch: String,
+        setUpstream: Bool = false,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> RepoSnapshot {
+        try await repository.push(
+            branch: branch,
+            setUpstream: setUpstream,
+            progress: progress
+        )
         return try await refresh()
     }
 
@@ -139,11 +311,20 @@ public actor RepoSession {
     /// Loads every slice of the snapshot concurrently and assembles it.
     private static func loadSnapshot(
         repository: GitRepository,
-        commitLimit: Int
+        commitLimit: Int,
+        tagLimit: Int?,
+        currentBranchOnly: Bool
     ) async throws -> RepoSnapshot {
         async let status = repository.status()
-        async let commits = repository.log(limit: commitLimit, all: true)
-        async let refs = repository.refs()
+        // One extra row tells the UI whether another page exists without a
+        // second `rev-list --count` process.
+        async let commits = repository.log(
+            limit: commitLimit + 1,
+            all: !currentBranchOnly,
+            revision: currentBranchOnly ? "HEAD" : nil,
+            tagLimit: tagLimit
+        )
+        async let refs = repository.refs(tagLimit: tagLimit)
         async let remotes = repository.remotes()
         async let stashes = repository.stashes()
         async let operation = repository.operationState()
@@ -157,14 +338,42 @@ public actor RepoSession {
             loadedOperation
         ) = try await (status, commits, refs, remotes, stashes, operation)
 
+        let hasMoreCommits = loadedCommits.count > commitLimit
+        let visibleCommits = hasMoreCommits
+            ? Array(loadedCommits.prefix(commitLimit))
+            : loadedCommits
+
+        // The footer shows "loaded / total", so the size of the full history is
+        // only needed while another page exists. A freshly initialized empty
+        // repository simply reports what it loaded.
+        let totalCommits: Int?
+        if hasMoreCommits {
+            totalCommits = try? await repository.commitCount(
+                revision: currentBranchOnly ? "HEAD" : nil
+            )
+        } else {
+            totalCommits = visibleCommits.count
+        }
+
+        let loadedTagCount: Int
+        if let tagLimit,
+           loadedRefs.filter({ $0.kind == .tag }).count >= tagLimit {
+            loadedTagCount = try await repository.tagCount()
+        } else {
+            loadedTagCount = loadedRefs.filter { $0.kind == .tag }.count
+        }
+
         return RepoSnapshot(
             status: loadedStatus,
-            commits: loadedCommits,
+            commits: visibleCommits,
             refs: loadedRefs,
+            tagCount: loadedTagCount,
             remotes: loadedRemotes,
             stashes: loadedStashes,
             operation: loadedOperation,
-            graph: CommitGraphLayout.layout(commits: loadedCommits),
+            graph: CommitGraphLayout.layout(commits: visibleCommits),
+            hasMoreCommits: hasMoreCommits,
+            totalCommits: totalCommits,
             loadedAt: Date()
         )
     }

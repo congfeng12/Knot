@@ -13,27 +13,81 @@ final class AppModel: ObservableObject {
     @Published var isWorking = false
     @Published var showCloneSheet = false
     @Published var showNewBranchSheet = false
+    @Published var showMergeSheet = false
+    /// Hover hint currently shown under a toolbar control, if any.
+    @Published var toolbarHint: ToolbarHint?
+    @Published private(set) var gitAvailable = true
     @Published private(set) var gitExecutablePath = "未找到"
     @Published private(set) var gitVersion = ""
 
     private var store = RecentRepositoriesStore()
     private var executor: GitExecutor?
+    private var bootstrapTask: Task<Bool, Never>?
     private var watcher: RepoWatcher?
     private var scheduledRefresh: Task<Void, Never>?
+    private var periodicRefresh: Task<Void, Never>?
+    #if DEBUG
+    private var previewWindow: NSWindow?
+    #endif
 
     init() {
         recentRepositories = store.load()
     }
 
-    func bootstrap() async {
-        guard executor == nil else { return }
-        if let located = await GitExecutableLocator.locateWorking() {
-            executor = located.executor
-            gitExecutablePath = located.executor.executableURL.path
-            gitVersion = located.version.raw
-        } else {
-            errorMessage = "未找到可用的 git。请先安装 Xcode Command Line Tools：xcode-select --install"
+    static var gitMissingMessage: String { L10n.t("GitNotAvailable") }
+
+    /// True when the currently displayed error is the "git is missing" report.
+    var isGitMissingError: Bool { errorMessage == Self.gitMissingMessage }
+
+    /// Discovers git once per launch. Concurrent callers share a single probe,
+    /// and a transient failure (slow xcrun shim, machine still starting up) is
+    /// retried before anything is reported to the user.
+    @discardableResult
+    func bootstrap(force: Bool = false) async -> Bool {
+        if executor != nil, !force { return true }
+        if let inFlight = bootstrapTask {
+            let ok = await inFlight.value
+            if executor != nil || !force { return ok }
         }
+        let task = Task { @MainActor in await self.performBootstrap() }
+        bootstrapTask = task
+        let ok = await task.value
+        bootstrapTask = nil
+        return ok
+    }
+
+    @discardableResult
+    private func performBootstrap() async -> Bool {
+        for attempt in 0..<3 {
+            if let located = await GitExecutableLocator.locateWorking() {
+                executor = located.executor
+                gitExecutablePath = located.executor.executableURL.path
+                gitVersion = located.version.raw
+                gitAvailable = true
+                // A previous failure must not leave a stale alert behind.
+                if isGitMissingError { errorMessage = nil }
+                return true
+            }
+            if attempt < 2 {
+                try? await Task.sleep(nanoseconds: UInt64(300_000_000) * UInt64(attempt + 1))
+            }
+        }
+        // A re-probe must never invalidate a git that already worked.
+        if executor != nil { return true }
+        // Staying quiet here is deliberate: a slow first launch used to raise a
+        // modal alert on startup even though git was installed. The banner on
+        // the welcome screen reports the state instead, and any action that
+        // needs git asks again (and then shows the alert if it really is gone).
+        gitAvailable = false
+        return false
+    }
+
+    /// Returns the executor, re-probing once before reporting git as missing.
+    private func resolvedExecutor() async -> GitExecutor? {
+        if await bootstrap() { return executor }
+        if await bootstrap(force: true) { return executor }
+        errorMessage = Self.gitMissingMessage
+        return nil
     }
 
     // MARK: - Repository lifecycle
@@ -51,14 +105,37 @@ final class AppModel: ObservableObject {
     }
 
     func openRepository(at url: URL) async {
-        await bootstrap()
-        guard let executor else { return }
+        guard let executor = await resolvedExecutor() else { return }
         isWorking = true
         defer { isWorking = false }
         do {
             let repository = try await GitRepository.open(at: url, executor: executor)
             try await activate(repository: repository)
             trace("opened repository: \(repository.rootURL.path)")
+            #if DEBUG
+            // UI review hook (KNOT_SNAPSHOT): open a branch detail sheet.
+            if let name = ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCH_DETAIL"],
+               !name.isEmpty {
+                await viewModel?.loadBranchDetail(branch: name)
+                if ProcessInfo.processInfo.environment["KNOT_PREVIEW_DETAIL_WINDOW"] == "1",
+                   let model = viewModel {
+                    let hosting = NSHostingController(rootView: BranchDetailSheet(model: model))
+                    let window = NSWindow(contentViewController: hosting)
+                    window.title = "Branch detail preview"
+                    window.setContentSize(NSSize(width: 540, height: 640))
+                    window.makeKeyAndOrderFront(nil)
+                    previewWindow = window
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        guard let view = window.contentView,
+                              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        if let data = rep.representation(using: .png, properties: [:]) {
+                            try? data.write(to: URL(fileURLWithPath: "/tmp/knot-preview-detail.png"))
+                        }
+                    }
+                }
+            }
+            #endif
         } catch {
             errorMessage = describe(error)
             trace("open failed: \(describe(error))")
@@ -66,8 +143,7 @@ final class AppModel: ObservableObject {
     }
 
     func createRepository(at url: URL) async {
-        await bootstrap()
-        guard let executor else { return }
+        guard let executor = await resolvedExecutor() else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -92,8 +168,7 @@ final class AppModel: ObservableObject {
     }
 
     func clone(remote: String, destination: URL) async {
-        await bootstrap()
-        guard let executor else { return }
+        guard let executor = await resolvedExecutor() else { return }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -106,8 +181,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Applies the History page-size preference to the open repository.
+    /// Settings are also read when a repository is opened, so changing this
+    /// with no window open still takes effect next time.
+    func applyHistoryPageSize(_ size: Int) async {
+        await viewModel?.setHistoryPageSize(size)
+    }
+
     func closeRepository() {
         scheduledRefresh?.cancel()
+        periodicRefresh?.cancel()
+        periodicRefresh = nil
         watcher?.stop()
         watcher = nil
         viewModel = nil
@@ -119,10 +203,22 @@ final class AppModel: ObservableObject {
 
     private func activate(repository: GitRepository) async throws {
         scheduledRefresh?.cancel()
+        periodicRefresh?.cancel()
         watcher?.stop()
 
-        let session = try await RepoSession(repository: repository)
-        let model = RepoViewModel(session: session)
+        let storedPageSize = UserDefaults.standard.object(
+            forKey: "settings.historyPageSize"
+        ) as? Int ?? HistoryPagination.defaultPageSize
+        let currentBranchOnly = UserDefaults.standard.bool(forKey: "settings.historyCurrentBranchOnly")
+        let session = try await RepoSession(
+            repository: repository,
+            commitLimit: storedPageSize,
+            historyCurrentBranchOnly: currentBranchOnly
+        )
+        let model = RepoViewModel(
+            session: session,
+            historyPageSize: storedPageSize
+        )
         await model.refresh(showError: false)
         viewModel = model
         recentRepositories = store.add(repository.rootURL)
@@ -137,6 +233,35 @@ final class AppModel: ObservableObject {
         }
         self.watcher = watcher
         watcher.start()
+        startPeriodicRefresh()
+
+        if UserDefaults.standard.object(forKey: "settings.fetchOnOpen") as? Bool ?? true {
+            Task { await model.periodicRefresh() }
+        }
+    }
+
+    /// Quiet remote polling. The timer itself is cheap; the network fetch is
+    /// skipped when “Refresh automatically” is off or while an explicit Git
+    /// operation is running. A failed fetch still performs a local snapshot
+    /// refresh so the sidebar remains usable offline.
+    private func startPeriodicRefresh() {
+        periodicRefresh?.cancel()
+        periodicRefresh = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 60_000_000_000)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+
+                let autoRefresh = UserDefaults.standard.object(
+                    forKey: "settings.autoRefresh"
+                ) as? Bool ?? true
+                guard autoRefresh else { continue }
+                await self?.viewModel?.periodicRefresh()
+            }
+        }
     }
 
     #if DEBUG
@@ -158,6 +283,11 @@ final class AppModel: ObservableObject {
     #endif
 
     private func scheduleRefresh() {
+        let autoRefresh = UserDefaults.standard.object(
+            forKey: "settings.autoRefresh"
+        ) as? Bool ?? true
+        guard autoRefresh else { return }
+
         scheduledRefresh?.cancel()
         scheduledRefresh = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)

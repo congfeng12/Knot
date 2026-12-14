@@ -5,13 +5,19 @@ import SwiftUI
 struct KnotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appModel = AppModel()
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.english.rawValue
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(appModel)
+                .environment(\.locale, appLocale)
         }
-        .defaultSize(width: 1200, height: 668)
+        .defaultSize(width: 1200, height: 700)
         .commands {
             KnotCommands(appModel: appModel)
         }
@@ -19,6 +25,7 @@ struct KnotApp: App {
         Settings {
             SettingsView()
                 .environmentObject(appModel)
+                .environment(\.locale, appLocale)
         }
     }
 }
@@ -119,8 +126,9 @@ struct KnotCommands: Commands {
             .keyboardShortcut("d", modifiers: [.command, .option])
             .disabled(!hasRepo)
 
-            Button("Quick action") {}
-                .disabled(true)
+            Button("Quick action") { model?.showCommandPalette = true }
+                .keyboardShortcut("k")
+                .disabled(!hasRepo)
             Button("Refresh repository") {
                 Task { await model?.refresh() }
             }

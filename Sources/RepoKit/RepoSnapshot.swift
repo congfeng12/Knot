@@ -67,29 +67,43 @@ public struct RepoSnapshot: Sendable {
     public var status: StatusSnapshot
     public var commits: [Commit]
     public var refs: [RefInfo]
+    /// Total number of tags in the repository. `refs` may contain only the
+    /// newest few tags, so this is the authoritative count for “load more”.
+    public var tagCount: Int
     public var remotes: [RemoteInfo]
     public var stashes: [StashEntry]
     public var operation: OperationState
     public var graph: [CommitGraphRow]
+    /// True when git has at least one commit older than the loaded page.
+    public var hasMoreCommits: Bool
+    /// Commits reachable from every ref (`rev-list --count --all`), i.e. the
+    /// size of the history "Load more" pages through. Nil until known.
+    public var totalCommits: Int?
     public var loadedAt: Date
 
     public init(
         status: StatusSnapshot,
         commits: [Commit],
         refs: [RefInfo],
+        tagCount: Int = 0,
         remotes: [RemoteInfo],
         stashes: [StashEntry],
         operation: OperationState,
         graph: [CommitGraphRow],
+        hasMoreCommits: Bool = false,
+        totalCommits: Int? = nil,
         loadedAt: Date
     ) {
         self.status = status
         self.commits = commits
         self.refs = refs
+        self.tagCount = tagCount
         self.remotes = remotes
         self.stashes = stashes
         self.operation = operation
         self.graph = graph
+        self.hasMoreCommits = hasMoreCommits
+        self.totalCommits = totalCommits
         self.loadedAt = loadedAt
     }
 
@@ -98,6 +112,7 @@ public struct RepoSnapshot: Sendable {
         status: .empty,
         commits: [],
         refs: [],
+        tagCount: 0,
         remotes: [],
         stashes: [],
         operation: .idle,

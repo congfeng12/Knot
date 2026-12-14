@@ -1,11 +1,16 @@
 import Foundation
+import os
 
 /// Locates the user's git installation and reports its version.
 public enum GitExecutableLocator {
+    private static let logger = Logger(subsystem: "com.knot.gitclient", category: "git-locator")
+
     public static let trackedLocations = [
         "/opt/homebrew/bin/git",
         "/usr/local/bin/git",
         "/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
     ]
 
     /// Returns candidate executables in priority order.
@@ -15,7 +20,13 @@ public enum GitExecutableLocator {
             urls.append(URL(fileURLWithPath: custom))
         }
         urls.append(contentsOf: trackedLocations.map { URL(fileURLWithPath: $0) })
-        return urls
+        if let path = environment["PATH"], !path.isEmpty {
+            urls.append(contentsOf: path.split(separator: ":").map {
+                URL(fileURLWithPath: String($0)).appendingPathComponent("git")
+            })
+        }
+        var seen = Set<String>()
+        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
     /// First executable that exists on disk.
@@ -29,23 +40,72 @@ public enum GitExecutableLocator {
 
     /// Locates git and verifies it can actually run (Command Line Tools installed).
     public static func locateWorking(environment: [String: String] = ProcessInfo.processInfo.environment) async -> (executor: GitExecutor, version: GitVersion)? {
+        // Testing hook: lets the UI review the "git is missing" state on a
+        // machine that does have git installed.
+        if environment["KNOT_SIMULATE_NO_GIT"] == "1" {
+            record("simulated missing git")
+            return nil
+        }
         for url in candidates(environment: environment) where FileManager.default.isExecutableFile(atPath: url.path) {
             let executor = GitExecutor(executableURL: url)
-            if let version = await version(using: executor) {
+            switch await probe(using: executor) {
+            case .success(let version):
+                record("git at \(url.path) works: \(version.raw)")
                 return (executor, version)
+            case .failure(let reason):
+                record("git at \(url.path) rejected: \(reason)")
             }
         }
+        record("no working git found")
         return nil
+    }
+
+    /// Outcome of a `git --version` probe.
+    enum ProbeResult {
+        case success(GitVersion)
+        case failure(String)
+    }
+
+    static func probe(using executor: GitExecutor) async -> ProbeResult {
+        do {
+            let result = try await executor.run(
+                ["--version"],
+                in: URL(fileURLWithPath: NSTemporaryDirectory()),
+                // Spawning the xcrun shim can be slow right after login or while
+                // the machine is busy; a slow first launch must not be reported
+                // as "git is missing".
+                options: GitRunOptions(timeout: 20)
+            )
+            guard result.exitCode == 0 else {
+                let detail = result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .failure("exit \(result.exitCode)\(detail.isEmpty ? "" : ": \(detail)")")
+            }
+            guard let version = GitVersion(parsing: result.stdoutString) else {
+                return .failure("unparsable output: \(result.stdoutString.debugDescription)")
+            }
+            return .success(version)
+        } catch {
+            return .failure("launch failed: \(error.localizedDescription)")
+        }
     }
 
     /// Parses `git --version`; returns nil when the tool is unusable.
     public static func version(using executor: GitExecutor) async -> GitVersion? {
-        do {
-            let result = try await executor.run(["--version"], in: URL(fileURLWithPath: NSTemporaryDirectory()), options: GitRunOptions(timeout: 10))
-            guard result.exitCode == 0 else { return nil }
-            return GitVersion(parsing: result.stdoutString)
-        } catch {
-            return nil
+        if case .success(let version) = await probe(using: executor) { return version }
+        return nil
+    }
+
+    private static func record(_ message: String) {
+        logger.info("\(message, privacy: .public)")
+        guard let logPath = ProcessInfo.processInfo.environment["KNOT_GIT_LOG"], !logPath.isEmpty else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(stamp)] \(message)\n"
+        if let handle = FileHandle(forWritingAtPath: logPath) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? line.write(toFile: logPath, atomically: true, encoding: .utf8)
         }
     }
 }

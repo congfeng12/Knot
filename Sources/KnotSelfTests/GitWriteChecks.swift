@@ -1,5 +1,6 @@
 import Foundation
 import GitKit
+import RepoKit
 
 /// Self checks for the GitKit write layer: hunk patch construction, path/hunk level
 /// staging, commits, branches, tags, stash, reset, remotes and synchronisation.
@@ -11,6 +12,7 @@ public enum GitWriteChecks {
         await checkFileStaging(c)
         await checkCommit(c)
         await checkBranches(c)
+        await checkBranchDetails(c)
         await checkTags(c)
         await checkStash(c)
         await checkResetAndDetached(c)
@@ -470,9 +472,36 @@ private extension GitWriteChecks {
             c.equal("checkout=false 不切换分支", current, "main")
             c.equal("startPoint 生效", topicOID, baseOID)
 
+            // RepoSession must forward the selected start point, not silently
+            // recreate the old “from HEAD” behaviour.
+            let session = try await RepoSession(repository: repo)
+            _ = try await session.createBranch(name: "session-topic", startPoint: "topic")
+            current = try await output(fixture, ["branch", "--show-current"])
+            let sessionOID = try await output(fixture, ["rev-parse", "session-topic"])
+            c.equal("RepoSession 从指定分支创建并切换", current, "session-topic")
+            c.equal("RepoSession 新分支指向指定基点", sessionOID, topicOID)
+            try await repo.switchTo(branch: "main")
+            try await repo.deleteBranch("session-topic")
+
             try await repo.deleteBranch("topic")
             let afterDelete = try await branchNames(fixture)
             c.check("deleteBranch 删除已合并分支", !afterDelete.contains("topic"))
+
+            // The primary branch stays protected even after checking out another
+            // branch, so neither normal nor forced deletion can remove it.
+            try await repo.createBranch("safe-landing", startPoint: "main")
+            await c.expectThrows(
+                "主分支禁止删除",
+                { try await repo.deleteBranch("main") },
+                matching: isProtectedBranch
+            )
+            await c.expectThrows(
+                "主分支禁止强制删除",
+                { try await repo.deleteBranch("main", force: true) },
+                matching: isProtectedBranch
+            )
+            try await repo.switchTo(branch: "main")
+            try await repo.deleteBranch("safe-landing")
 
             // An unmerged branch is only deleted with force.
             try await repo.createBranch("unmerged", startPoint: "main")
@@ -492,6 +521,137 @@ private extension GitWriteChecks {
                 "切换到不存在的分支抛 commandFailed",
                 { try await repo.switchTo(branch: "does-not-exist") },
                 matching: isCommandFailed
+            )
+        }
+    }
+
+
+    static func checkBranchDetails(_ c: Checker) async {
+        await c.run("GitWrite branch details") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+
+            try fixture.write("file.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try await fixture.gitChecked(["switch", "-c", "feature", "main"])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature work")
+            let featureBranchOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try await fixture.gitChecked(["switch", "-c", "side", "feature"])
+            try fixture.write("side.txt", "side\n")
+            try await fixture.commitAll("side work")
+            let sideOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            // Give the target branch a commit after the side branch was cut so
+            // the merge produces a real merge commit instead of a fast-forward.
+            try await fixture.gitChecked(["switch", "feature"])
+            try fixture.write("feature-2.txt", "feature two\n")
+            try await fixture.commitAll("feature work 2")
+            try await fixture.gitChecked(["merge", "--no-edit", "side"])
+
+            // Diverge main before merging feature for the same reason.
+            try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main.txt", "main\n")
+            try await fixture.commitAll("main work")
+            try await fixture.gitChecked(["merge", "--no-edit", "feature"])
+
+            // A branch can advance after being merged. The relationship must
+            // still be found through the merge base, not the current tip.
+            try await fixture.gitChecked(["switch", "side"])
+            try fixture.write("side-extra.txt", "advanced\n")
+            try await fixture.commitAll("side advanced")
+            try await fixture.gitChecked(["switch", "main"])
+
+            // A different branch can point at the old merged tip and share the
+            // same merge base. It must not masquerade as the merged branch.
+            try await fixture.gitChecked(["branch", "side-lookalike", sideOID])
+
+            let repo = try await fixture.repository()
+            let session = try await RepoSession(repository: repo)
+
+            let feature = try await session.branchDetails(name: "feature")
+            c.equal("详情：feature 从 main 切出", feature.origin.branchName, "main")
+            c.equal("详情：feature 创建来源来自 reflog", feature.origin.confidence, .reflog)
+            c.equal("详情：feature 切出提交", feature.forkOID, baseOID)
+            c.equal(
+                "详情：feature 被 side 合并",
+                feature.mergedIn.map(\.name),
+                ["side"]
+            )
+            c.check(
+                "详情：共享同一 tip 的旁支不算被合并",
+                !feature.mergedIn.map(\.name).contains("side-lookalike")
+            )
+            c.equal(
+                "详情：feature 合并到 main",
+                feature.mergedInto.map(\.name),
+                ["main"]
+            )
+            c.check(
+                "详情：feature 被合并分支去重",
+                Set(feature.mergedIn.map(\.name)).count == feature.mergedIn.count
+            )
+            c.check(
+                "详情：feature 合并关系带 merge commit",
+                feature.mergedIn.first?.oid?.isEmpty == false
+            )
+            c.check(
+                "详情：合并关系记录的是 merge commit 而非旧分支 tip",
+                feature.mergedIn.first?.oid != sideOID
+            )
+
+            let side = try await session.branchDetails(name: "side")
+            c.equal("详情：side 从 feature 切出", side.origin.branchName, "feature")
+            c.check("详情：side 没有被合并进来的分支", side.mergedIn.isEmpty)
+            c.equal("详情：side 合并到 feature", side.mergedInto.map(\.name), ["feature"])
+            c.equal("详情：side 原点为切出提交", side.origin.commitOID, featureBranchOID)
+
+            let main = try await session.branchDetails(name: "main")
+            c.equal("详情：main 被 feature 合并", main.mergedIn.map(\.name), ["feature"])
+            c.check("详情：main 没有合并到其他分支", main.mergedInto.isEmpty)
+
+            // Remote counterpart: the sheet reports where the tracked remote
+            // branch was cut from, not just the local reflog entry.
+            let mainTip = try await fixture.gitChecked(["rev-parse", "main"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked(["config", "remote.origin.url", "https://example.com/repo.git"])
+            _ = try await fixture.gitChecked(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/main", mainTip])
+
+            // A branch created from main and then pushed: origin/main must be
+            // recognised as its remote fork, at the main tip commit.
+            _ = try await fixture.gitChecked(["switch", "-c", "topic", "main"])
+            try fixture.write("topic.txt", "topic\n")
+            try await fixture.commitAll("topic commit")
+            let topicTip = try await fixture.gitChecked(["rev-parse", "topic"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/topic", topicTip])
+            _ = try await fixture.gitChecked(["branch", "--set-upstream-to=origin/topic", "topic"])
+
+            let remoteSession = try await RepoSession(repository: repo)
+            let remoteTopic = try await remoteSession.branchDetails(name: "topic")
+            c.equal("详情：记录远端对应分支", remoteTopic.upstreamName, "origin/topic")
+            c.equal(
+                "详情：远端分支从 origin/main 切出",
+                remoteTopic.remoteOrigin?.branchName,
+                "origin/main"
+            )
+            c.equal(
+                "详情：远端切出节点为 main 尖端",
+                remoteTopic.remoteOrigin?.commitOID,
+                mainTip
+            )
+            c.equal(
+                "详情：远端切出为推断结果",
+                remoteTopic.remoteOrigin?.confidence,
+                .inferred
+            )
+            c.check(
+                "详情：没有远端对应分支时不编造远端来源",
+                main.upstreamName == nil && main.remoteOrigin == nil
             )
         }
     }
@@ -710,6 +870,42 @@ private extension GitWriteChecks {
             c.equal("push --set-upstream 设置上游", upstream, "origin/main")
             c.equal("push 把提交写入远程", remoteOID, baseOID)
 
+            // Remote deletion is explicit and protected main branches are rejected.
+            try await repo.createBranch("remote-topic", startPoint: "main", checkout: false)
+            try await repo.push(branch: "remote-topic")
+            await c.expectThrows(
+                "远端主分支禁止删除",
+                { try await repo.deleteRemoteBranch("main", remote: "origin") },
+                matching: isProtectedBranch
+            )
+            let remoteSession = try await RepoSession(repository: repo)
+            _ = try await remoteSession.deleteRemoteBranch(remote: "origin", branch: "remote-topic")
+            let remoteBranchNames = try await fixture.executor.output(
+                ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                in: bareURL
+            )
+            c.check("deleteRemoteBranch 删除远端引用", !remoteBranchNames.contains("remote-topic"))
+
+            // A remote-only branch can be materialised as a local tracking branch.
+            try await repo.createBranch("remote-checkout", startPoint: "main", checkout: false)
+            try await repo.push(branch: "remote-checkout")
+            try await repo.deleteBranch("remote-checkout")
+            try await repo.createTrackingBranch(
+                localName: "remote-checkout-local",
+                remoteRef: "origin/remote-checkout"
+            )
+            let trackingUpstream = try await output(
+                fixture,
+                ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
+            )
+            let localTrackingOID = try await output(fixture, ["rev-parse", "HEAD"])
+            let remoteTrackingOID = try await output(fixture, ["rev-parse", "origin/remote-checkout"])
+            c.equal("createTrackingBranch 设置 upstream", trackingUpstream, "origin/remote-checkout")
+            c.equal("createTrackingBranch 指向远端提交", localTrackingOID, remoteTrackingOID)
+            try await repo.switchTo(branch: "main")
+            try await repo.deleteBranch("remote-checkout-local")
+            try await repo.deleteRemoteBranch("remote-checkout", remote: "origin")
+
             // A second clone makes a new commit and pushes it.
             let cloneURL = scratch.appendingPathComponent("clone", isDirectory: true)
             _ = try await fixture.executor.runChecked(["clone", "-q", "-b", "main", bareURL.path, cloneURL.path], in: scratch)
@@ -747,6 +943,15 @@ private extension GitWriteChecks {
             try await repo.fetch()
             let fetchedAgain = try await output(fixture, ["rev-parse", "origin/main"])
             c.equal("默认 fetch(--all --prune) 更新跟踪分支", fetchedAgain, amendedOID)
+
+            // refs carries the same counts the sidebar displays after a quiet
+            // periodic fetch: one local commit has not reached origin yet.
+            try fixture.write("local-only.txt", "local\n")
+            try await fixture.commitAll("local only")
+            let trackedRefs = try await repo.refs()
+            let mainRef = trackedRefs.first { $0.fullName == "refs/heads/main" }
+            c.equal("refs 当前分支 ahead", mainRef?.ahead, 1)
+            c.equal("refs 当前分支 behind", mainRef?.behind, 0)
         }
     }
 }
@@ -818,6 +1023,11 @@ private extension GitWriteChecks {
 
     static func stashCount(_ stashList: String) -> Int {
         stashList.isEmpty ? 0 : stashList.split(separator: "\n").count
+    }
+
+    static func isProtectedBranch(_ error: Error) -> Bool {
+        if case GitError.protectedBranch = error { return true }
+        return false
     }
 
     static func isCommandFailed(_ error: Error) -> Bool {

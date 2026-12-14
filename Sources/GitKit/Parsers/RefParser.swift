@@ -16,10 +16,10 @@ public enum RefParser {
             guard !line.isEmpty else { continue }
 
             let fields = line.components(separatedBy: "\0")
-            guard fields.count == 6 else {
+            guard fields.count == 6 || fields.count == 7 else {
                 throw GitError.invalidOutput(
                     command: "for-each-ref",
-                    detail: "字段数量异常（期望 6，实际 \(fields.count)）：\(line)"
+                    detail: "字段数量异常（期望 6 或 7，实际 \(fields.count)）：\(line)"
                 )
             }
 
@@ -48,6 +48,9 @@ public enum RefParser {
             let upstream = fields[3].isEmpty ? nil : fields[3]
             // `%(HEAD)` renders "*" for the checked out ref and a space otherwise.
             let isHead = fields[4].trimmingCharacters(in: .whitespaces) == "*"
+            let track = fields.count == 7 ? fields[6] : ""
+            let ahead = trackCount(in: track, marker: "ahead ")
+            let behind = trackCount(in: track, marker: "behind ")
 
             refs.append(
                 RefInfo(
@@ -57,10 +60,21 @@ public enum RefParser {
                     kind: kind,
                     upstream: upstream,
                     subject: fields[5],
-                    isHead: isHead
+                    isHead: isHead,
+                    ahead: ahead,
+                    behind: behind
                 )
             )
         }
         return refs
+    }
+
+    /// Parses the `%(upstream:track)` display value, for example
+    /// `[ahead 2, behind 3]`. A branch whose upstream disappeared renders
+    /// `[gone]`; both counts then remain zero.
+    private static func trackCount(in track: String, marker: String) -> Int {
+        guard let range = track.range(of: marker) else { return 0 }
+        let digits = track[range.upperBound...].prefix { $0.isNumber }
+        return Int(digits) ?? 0
     }
 }

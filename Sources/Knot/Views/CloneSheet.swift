@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 import AppKit
 
@@ -32,6 +33,7 @@ struct CloneSheet: View {
                     TextField("选择目录…", text: $destination)
                         .textFieldStyle(.roundedBorder)
                     Button("选择…") { chooseDestination() }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
             }
 
@@ -47,8 +49,10 @@ struct CloneSheet: View {
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
                     .keyboardShortcut(.cancelAction)
                 Button("克隆") { startClone() }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canClone)
             }

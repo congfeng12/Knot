@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import GitKit
 import SwiftUI
 
@@ -15,8 +16,10 @@ private enum NimblePalette {
     static let listBackground = Color.white
     /// Selected change row.
     static let selection = Color(hex: 0xECECEC)
-    /// Accent: modified badge, checked boxes, enabled commit button.
+    /// Accent: modified badge and checked boxes.
     static let accent = Color(hex: 0x005CFF)
+    /// Enabled commit button, matching the app-wide primary action blue.
+    static let buttonFill = Color(hex: 0x265BF6)
     /// Added / positive.
     static let positive = Color(hex: 0x009E66)
     /// Deleted / negative.
@@ -52,14 +55,39 @@ private extension Color {
 /// Nimble-style change list: `Unstaged` above `Staged` (a red `Conflicts`
 /// section first when present), 40pt section headers and 36pt file rows.
 ///
-/// Every row carries a 16pt staging checkbox, a 16pt status badge, the file
+/// Every row carries a 17pt selection checkbox, a 17pt status badge, the file
 /// name and a hover menu; rows are separated by a dashed 1pt rule and the
 /// selected row gets an #ECECEC rounded highlight.
 struct ChangesListView: View {
     @ObservedObject var model: RepoViewModel
 
+    /// Checkbox selections are separate from the diff selection: the checkbox
+    /// chooses files for the Stage / Unstage buttons, while clicking the row
+    /// opens the diff. Keeping one set per section avoids a path that has both
+    /// index and work-tree changes being acted on twice.
+    @State private var selectedUnstaged: Set<String> = []
+    @State private var selectedStaged: Set<String> = []
+
     private var hasChanges: Bool {
         !(model.conflicts.isEmpty && model.stagedEntries.isEmpty && model.unstagedEntries.isEmpty)
+    }
+
+    private var checkedUnstaged: Set<String> {
+        selectedUnstaged.intersection(Set(model.unstagedEntries.map(\.path)))
+    }
+
+    private var checkedStaged: Set<String> {
+        selectedStaged.intersection(Set(model.stagedEntries.map(\.path)))
+    }
+
+    private var allUnstagedSelected: Bool {
+        !model.unstagedEntries.isEmpty
+            && model.unstagedEntries.allSatisfy { selectedUnstaged.contains($0.path) }
+    }
+
+    private var allStagedSelected: Bool {
+        !model.stagedEntries.isEmpty
+            && model.stagedEntries.allSatisfy { selectedStaged.contains($0.path) }
     }
 
     var body: some View {
@@ -76,7 +104,7 @@ struct ChangesListView: View {
                         ) {
                             EmptyView()
                         }
-                        rows(model.conflicts, isStaged: false)
+                        rows(model.conflicts, isStaged: false, selection: .constant([]))
                     }
 
                     // Nimble lists the work-tree side first.
@@ -85,11 +113,14 @@ struct ChangesListView: View {
                         count: model.unstagedEntries.count,
                         titleColor: NimblePalette.textPrimary
                     ) {
-                        allControl(isOn: model.unstagedEntries.isEmpty) {
-                            Task { await model.stageAll() }
-                        }
+                        selectionControls(
+                            isStaged: false,
+                            entries: model.unstagedEntries,
+                            selectedPaths: checkedUnstaged,
+                            allSelected: allUnstagedSelected
+                        )
                     }
-                    rows(model.unstagedEntries, isStaged: false)
+                    rows(model.unstagedEntries, isStaged: false, selection: $selectedUnstaged)
 
                     if !model.stagedEntries.isEmpty {
                         sectionHeader(
@@ -97,26 +128,49 @@ struct ChangesListView: View {
                             count: model.stagedEntries.count,
                             titleColor: NimblePalette.textPrimary
                         ) {
-                            allControl(isOn: !model.stagedEntries.isEmpty) {
-                                Task { await model.unstageAll() }
-                            }
+                            selectionControls(
+                                isStaged: true,
+                                entries: model.stagedEntries,
+                                selectedPaths: checkedStaged,
+                                allSelected: allStagedSelected
+                            )
                         }
-                        rows(model.stagedEntries, isStaged: true)
+                        rows(model.stagedEntries, isStaged: true, selection: $selectedStaged)
                     }
                 }
             }
             .padding(.bottom, 8)
         }
         .background(NimblePalette.listBackground)
+        .onChange(of: model.branch.displayName) { _, _ in
+            selectedUnstaged.removeAll()
+            selectedStaged.removeAll()
+        }
     }
 
     @ViewBuilder
-    private func rows(_ entries: [StatusEntry], isStaged: Bool) -> some View {
-        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+    private func rows(
+        _ entries: [StatusEntry],
+        isStaged: Bool,
+        selection: Binding<Set<String>>
+    ) -> some View {
+        ForEach(Array(entries.enumerated()), id: \.element) { index, entry in
             ChangeRow(
                 model: model,
                 entry: entry,
                 isStaged: isStaged,
+                isChecked: Binding(
+                    get: { selection.wrappedValue.contains(entry.path) },
+                    set: { checked in
+                        var paths = selection.wrappedValue
+                        if checked {
+                            paths.insert(entry.path)
+                        } else {
+                            paths.remove(entry.path)
+                        }
+                        selection.wrappedValue = paths
+                    }
+                ),
                 showsSeparator: !isStaged && index < entries.count - 1
             )
         }
@@ -125,7 +179,7 @@ struct ChangesListView: View {
     // MARK: Section header
 
     private func sectionHeader<Trailing: View>(
-        title: String,
+        title: LocalizedStringKey,
         count: Int,
         titleColor: Color,
         @ViewBuilder trailing: () -> Trailing
@@ -144,25 +198,87 @@ struct ChangesListView: View {
         .frame(height: 40)
     }
 
-    private func allControl(isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text("All")
-                    .font(.system(size: 11))
-                    .foregroundStyle(NimblePalette.textTertiary)
-                StageCheckbox(isOn: isOn)
+    private func selectionControls(
+        isStaged: Bool,
+        entries: [StatusEntry],
+        selectedPaths: Set<String>,
+        allSelected: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text("All")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(NimblePalette.textSecondary)
+
+            Button {
+                toggleAll(entries: entries, isStaged: isStaged)
+            } label: {
+                SelectionCheckbox(isOn: allSelected)
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(entries.isEmpty || model.isBusy)
+            .help(Text(L10n.t(allSelected ? "Clear selection" : "Select all")))
+            .accessibilityLabel(Text("All"))
+
+            Button {
+                performBatch(isStaged: isStaged)
+            } label: {
+                Text(L10n.t(isStaged ? "Unstage" : "Stage"))
+                    .lineLimit(1)
+            }
+            .buttonStyle(
+                KnotCapsuleButtonStyle(
+                    isStaged ? .secondary : .primary,
+                    size: .compact
+                )
+            )
+            .disabled(selectedPaths.isEmpty || model.isBusy)
         }
-        .buttonStyle(.plain)
+    }
+
+    private func toggleAll(entries: [StatusEntry], isStaged: Bool) {
+        let paths = Set(entries.map(\.path))
+        if isStaged {
+            selectedStaged = selectedStaged.isSuperset(of: paths)
+                ? selectedStaged.subtracting(paths)
+                : selectedStaged.union(paths)
+        } else {
+            selectedUnstaged = selectedUnstaged.isSuperset(of: paths)
+                ? selectedUnstaged.subtracting(paths)
+                : selectedUnstaged.union(paths)
+        }
+    }
+
+    private func performBatch(isStaged: Bool) {
+        let paths = isStaged ? checkedStaged.sorted() : checkedUnstaged.sorted()
+        guard !paths.isEmpty else { return }
+        Task { @MainActor in
+            if isStaged {
+                if await model.unstage(paths: paths) {
+                    selectedStaged.subtract(paths)
+                }
+            } else if await model.stage(paths: paths) {
+                selectedUnstaged.subtract(paths)
+            }
+        }
     }
 
     private var emptyState: some View {
-        ContentUnavailableView(
-            "No changes",
-            systemImage: "checkmark.circle",
-            description: Text("Your working tree is clean.")
-        )
+        ContentUnavailableView {
+            Label {
+                Text("No changes")
+            } icon: {
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.06))
+                    CheckGlyph(color: .secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .frame(width: 38, height: 38)
+            }
+        } description: {
+            Text("Your working tree is clean.")
+        }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
     }
@@ -175,6 +291,10 @@ struct ChangeRow: View {
     @ObservedObject var model: RepoViewModel
     let entry: StatusEntry
     let isStaged: Bool
+    /// Two-way binding to the containing section's selection set. Keeping this
+    /// as a Binding (instead of a captured Bool) lets SwiftUI re-evaluate the
+    /// checkbox in place when another row or the All control changes selection.
+    @Binding var isChecked: Bool
     var showsSeparator = true
 
     @State private var isHovered = false
@@ -199,7 +319,7 @@ struct ChangeRow: View {
         !entry.isStaged && !entry.isConflict
     }
 
-    private var stageTitle: String {
+    private var stageTitle: LocalizedStringKey {
         if entry.isConflict { return "Mark as resolved" }
         return entry.isStaged ? "Unstage" : "Stage"
     }
@@ -207,14 +327,25 @@ struct ChangeRow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // Staging checkbox: its own button so it never selects the row.
+                // Selection checkbox: choosing files here arms the section's
+                // Stage/Unstage button. Conflicts keep the direct resolve action
+                // because they are not part of either index-side selection.
                 Button {
-                    Task { await model.toggleStage(entry) }
+                    if entry.isConflict {
+                        Task { await model.toggleStage(entry) }
+                    } else {
+                        isChecked.toggle()
+                    }
                 } label: {
-                    StageCheckbox(isOn: entry.isStaged)
+                    if entry.isConflict {
+                        StageCheckbox(isOn: entry.isStaged)
+                    } else {
+                        SelectionCheckbox(isOn: isChecked)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .buttonStyle(.plain)
-                .help(stageTitle)
+                .help(Text(L10n.t(entry.isConflict ? "Mark as resolved" : "Select file")))
                 .padding(.leading, 16)
                 .padding(.trailing, 8)
 
@@ -311,19 +442,46 @@ struct ChangeRow: View {
 /// accent blue with a white checkmark when on (no stroke).
 struct StageCheckbox: View {
     let isOn: Bool
-    var size: CGFloat = 16
+    var size: CGFloat = 17
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
                 .fill(isOn ? NimblePalette.accent : NimblePalette.checkboxFill)
             if isOn {
-                Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.56, weight: .bold))
-                    .foregroundStyle(.white)
+                CheckGlyph(color: .white)
+                    .frame(width: size * 0.86, height: size * 0.86)
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Circular selection checkbox used by the file rows and the `All` control.
+/// An empty grey ring reads as selectable; a filled blue ring with a check
+/// reads as selected. This is deliberately distinct from the square staging
+/// badge state used by the commit bar.
+struct SelectionCheckbox: View {
+    let isOn: Bool
+    var size: CGFloat = 17
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isOn ? NimblePalette.accent : Color.clear)
+            Circle()
+                .strokeBorder(
+                    isOn ? NimblePalette.accent : NimblePalette.textTertiary.opacity(0.55),
+                    lineWidth: 1
+                )
+            if isOn {
+                CheckGlyph(color: .white)
+                    .frame(width: size * 0.72, height: size * 0.72)
+            }
+        }
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.10), value: isOn)
     }
 }
 
@@ -331,14 +489,14 @@ struct StageCheckbox: View {
 struct StatusBadge: View {
     let label: String
     let kind: StatusEntry.Kind
-    var size: CGFloat = 16
+    var size: CGFloat = 17
 
     var body: some View {
         Text(label)
             .font(.system(size: size * 0.59, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(badgeColor, in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
+            .background(badgeColor, in: RoundedRectangle(cornerRadius: size * 0.30, style: .continuous))
     }
 
     private var badgeColor: Color {
@@ -359,7 +517,7 @@ struct StatusBadge: View {
                 return NimblePalette.negative
             case "R":
                 return NimblePalette.renamed
-            case "U":
+            case "?", "U":
                 return NimblePalette.untracked
             default:
                 return NimblePalette.accent
@@ -393,6 +551,7 @@ struct CommitBar: View {
     @ObservedObject var model: RepoViewModel
 
     @State private var pushAfterCommit = false
+    @State private var isCommitHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -464,15 +623,32 @@ struct CommitBar: View {
             Text("Commit")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(model.canCommit ? Color.white : NimblePalette.textTertiary)
-                .frame(width: 78, height: 38)
+                .frame(width: 64, height: 28)
                 .background(
-                    Capsule(style: .continuous)
-                        .fill(model.canCommit ? NimblePalette.accent : NimblePalette.disabledFill)
+                    Capsule()
+                        .fill(
+                            model.canCommit
+                                ? (isCommitHovered ? NimblePalette.buttonFill.opacity(0.88) : NimblePalette.buttonFill)
+                                : NimblePalette.disabledFill
+                        )
                 )
-                .contentShape(Capsule(style: .continuous))
+                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NimbleCommitPressStyle())
+        .onHover { isCommitHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isCommitHovered)
         .disabled(!model.canCommit)
         .help(pushAfterCommit ? "Commit and push" : "Commit")
+    }
+}
+
+
+/// Small press/scale effect for the primary commit capsule.
+private struct NimbleCommitPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

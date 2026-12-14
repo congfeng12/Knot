@@ -26,6 +26,35 @@ public enum GitReadChecks {
             c.equal("空 log", try LogParser.parse(Data()).count, 0)
             c.equal("空 diff", try DiffParser.parse(Data()).count, 0)
             c.equal("空 refs", try RefParser.parse(Data()).count, 0)
+
+            // `%(upstream:track)` supplies per-branch ahead/behind counts.
+            let trackOID = String(repeating: "c", count: 40)
+            let trackedLine = [
+                "refs/heads/feature",
+                trackOID,
+                "commit",
+                "origin/feature",
+                " ",
+                "feature work",
+                "[ahead 2, behind 3]",
+            ].joined(separator: "\0") + "\n"
+            let tracked = try RefParser.parse(Data(trackedLine.utf8)).first
+            c.equal("refs ahead", tracked?.ahead, 2)
+            c.equal("refs behind", tracked?.behind, 3)
+            c.check("refs upstream", tracked?.upstream == "origin/feature")
+
+            let goneLine = [
+                "refs/heads/gone",
+                trackOID,
+                "commit",
+                "origin/gone",
+                " ",
+                "gone work",
+                "[gone]",
+            ].joined(separator: "\0") + "\n"
+            let gone = try RefParser.parse(Data(goneLine.utf8)).first
+            c.equal("gone upstream ahead 为 0", gone?.ahead, 0)
+            c.equal("gone upstream behind 为 0", gone?.behind, 0)
             c.equal("空 remotes", try RemoteParser.parse(Data()).count, 0)
             c.equal("空 stashes", try StashParser.parse(Data()).count, 0)
 
@@ -270,6 +299,11 @@ public enum GitReadChecks {
 
             let limited = try await repo.log(limit: 2)
             c.equal("limit 生效", limited.count, 2)
+
+            let skipped = try await repo.log(limit: 2, skip: 1)
+            c.equal("skip 生效", skipped.count, 2)
+            c.equal("skip 后首条主题", skipped.first?.subject, "second commit")
+            c.equal("skip 后末条主题", skipped.last?.subject, "first commit")
 
             let filtered = try await repo.log(limit: 10, path: "second.txt")
             c.equal("path 过滤数量", filtered.count, 1)

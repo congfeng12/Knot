@@ -130,8 +130,40 @@ extension GitRepository {
         try await runChecked(arguments)
     }
 
+    /// Checks out a remote-tracking branch as a new local branch and records
+    /// the remote branch as its upstream.
+    public func createTrackingBranch(localName: String, remoteRef: String) async throws {
+        guard !localName.isEmpty, !remoteRef.isEmpty else {
+            throw GitError.invalidOutput(command: "switch --track", detail: "本地或远端分支名为空")
+        }
+        try await runChecked(["switch", "-c", localName, "--track", remoteRef])
+    }
+
     public func deleteBranch(_ name: String, force: Bool = false) async throws {
+        guard !BranchProtection.isProtectedLocalBranch(name) else {
+            throw GitError.protectedBranch(name: name)
+        }
         try await runChecked(["branch", force ? "-D" : "-d", name])
+    }
+
+    /// Deletes a branch on a remote. This is intentionally separate from
+    /// `deleteBranch` because it affects every collaborator and cannot be
+    /// undone locally. Callers must still require an explicit typed-name
+    /// confirmation before invoking it.
+    public func deleteRemoteBranch(
+        _ branch: String,
+        remote: String = "origin"
+    ) async throws {
+        guard !branch.isEmpty else {
+            throw GitError.invalidOutput(command: "push --delete", detail: "远端分支名为空")
+        }
+        guard !BranchProtection.isProtectedRemoteBranch(branch) else {
+            throw GitError.protectedBranch(name: "\(remote)/\(branch)")
+        }
+        try await runChecked(
+            ["push", remote, "--delete", branch],
+            options: GitRunOptions(timeout: 600)
+        )
     }
 
     public func switchTo(branch name: String) async throws {
@@ -164,8 +196,49 @@ extension GitRepository {
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws {
+        var arguments = ["pull", "--no-edit"]
+        if progress != nil { arguments.append("--progress") }
         try await runChecked(
-            ["pull", "--no-edit"],
+            arguments,
+            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+        )
+    }
+
+    /// Pushes a branch even when it is not checked out, as used by the
+    /// sidebar's per-branch and batch Push actions.
+    public func push(
+        branch: String,
+        setUpstream: Bool = false,
+        forceWithLease: Bool = false,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        var arguments = ["push"]
+        if forceWithLease { arguments.append("--force-with-lease") }
+        if progress != nil { arguments.append("--progress") }
+        if setUpstream {
+            arguments += ["--set-upstream", "origin", branch]
+        } else {
+            arguments += ["origin", "refs/heads/\(branch):refs/heads/\(branch)"]
+        }
+        try await runChecked(
+            arguments,
+            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+        )
+    }
+
+    /// Fast-forwards a non-checked-out local branch from its remote branch.
+    /// This is the branch-menu Pull operation for branches that cannot use
+    /// `git pull` without changing the working tree.
+    public func fastForward(
+        branch: String,
+        remote: String = "origin",
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        var arguments = ["fetch"]
+        if progress != nil { arguments.append("--progress") }
+        arguments += [remote, "refs/heads/\(branch):refs/heads/\(branch)"]
+        try await runChecked(
+            arguments,
             options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
         )
     }

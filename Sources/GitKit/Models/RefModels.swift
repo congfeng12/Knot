@@ -16,6 +16,10 @@ public struct RefInfo: Sendable, Hashable, Identifiable {
     public let upstream: String?
     public let subject: String
     public let isHead: Bool
+    /// Commits on this local branch that are not on its upstream branch.
+    public let ahead: Int
+    /// Commits on the upstream branch that are not on this local branch.
+    public let behind: Int
 
     public init(
         fullName: String,
@@ -24,7 +28,9 @@ public struct RefInfo: Sendable, Hashable, Identifiable {
         kind: Kind,
         upstream: String? = nil,
         subject: String = "",
-        isHead: Bool = false
+        isHead: Bool = false,
+        ahead: Int = 0,
+        behind: Int = 0
     ) {
         self.fullName = fullName
         self.shortName = shortName
@@ -33,6 +39,8 @@ public struct RefInfo: Sendable, Hashable, Identifiable {
         self.upstream = upstream
         self.subject = subject
         self.isHead = isHead
+        self.ahead = ahead
+        self.behind = behind
     }
 
     public var id: String { fullName }

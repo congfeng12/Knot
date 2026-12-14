@@ -24,6 +24,80 @@ final class RepoViewModel: ObservableObject {
         case sideBySide
     }
 
+    enum SyncOperation: String, CaseIterable, Identifiable {
+        case fetch
+        case pull
+        case push
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .fetch: return L10n.t("Fetch")
+            case .pull: return L10n.t("Pull")
+            case .push: return L10n.t("Push")
+            }
+        }
+    }
+
+    enum SyncPhase: Equatable {
+        case running
+        case success
+        case failure
+    }
+
+    /// A branch-details sheet request. The sheet is shown immediately with a
+    /// loading state, then filled when Git finishes computing the relationships.
+    struct BranchDetailState: Identifiable {
+        let id = UUID()
+        let branchName: String
+        let isCurrent: Bool
+        var isLoading = true
+        var details: BranchDetails?
+        var error: String?
+    }
+
+    /// A pending branch deletion. The destructive command only runs after the
+    /// DeleteBranchSheet has received the exact branch name from the user.
+    struct BranchDeletionRequest: Identifiable {
+        let id = UUID()
+        /// Text the user must type to confirm (local short name or remote full name).
+        let targetName: String
+        let localBranchName: String
+        let remoteName: String?
+        let remoteBranchName: String?
+    }
+
+    /// A remote branch that can be deleted from a local branch's context menu.
+    struct RemoteBranchTarget: Identifiable, Hashable {
+        let remoteName: String
+        let branchName: String
+
+        var id: String { "\(remoteName)/\(branchName)" }
+        var displayName: String { id }
+    }
+
+    /// A transient "branch name copied" confirmation.
+    struct CopyNotice: Identifiable, Equatable {
+        let id = UUID()
+        let branchName: String
+    }
+
+    /// State for the floating sync popup. The panel stays visible after the
+    /// operation so people can read Git's output and the final result.
+    struct SyncState: Identifiable {
+        let id = UUID()
+        let operation: SyncOperation
+        var heading: String
+        var phase: SyncPhase
+        /// Short status such as “Fetching…” or “Operation failed”.
+        var message: String
+        /// Latest Git progress line, or the full error on failure.
+        var detail: String?
+        var lines: [String] = []
+        var fraction: Double?
+    }
+
     let session: RepoSession
 
     @Published private(set) var snapshot: RepoSnapshot = .empty
@@ -38,14 +112,45 @@ final class RepoViewModel: ObservableObject {
     @Published var isBusy = false
     @Published var errorMessage: String?
     @Published var showCommandPalette = false
-    @Published var operationMessage: String?
+    @Published var activeSyncOperation: SyncOperation?
+    /// Floating popup used by Fetch/Pull/Push for live progress and results.
+    @Published var syncPanel: SyncState?
+    /// Small confirmation shown after a branch name is copied. Dismisses
+    /// itself after two seconds, like the sync popup's success state.
+    @Published var copyNotice: CopyNotice?
+    /// True while the sidebar is fetching every tag for “Load more” or a
+    /// tag search that needs tags outside the newest-ten window.
+    @Published var isLoadingAllTags = false
+    /// Sheet state for the branch context-menu “分支详情” action.
+    @Published var branchDetailState: BranchDetailState?
+    /// Sheet state for the destructive branch-delete confirmation.
+    @Published var branchDeletionRequest: BranchDeletionRequest?
     @Published var diffLayout: DiffLayout = .unified
     @Published var showWholeFile = false
     /// Sidebar branch selection (single click); checkout happens on double click.
     @Published var selectedBranchName: String?
+    /// Command-click additions to the sidebar selection, used by batch Push.
+    @Published var selectedBranchNames: Set<String> = []
+    /// History-only filter: show commits reachable from the checked-out branch.
+    @Published var historyCurrentBranchOnly = UserDefaults.standard.bool(
+        forKey: "settings.historyCurrentBranchOnly"
+    )
+    /// Number of commits the initial History page and each “Load more” request
+    /// should contain. Mirrors the preference of the same name.
+    @Published private(set) var historyPageSize: Int
+    @Published private(set) var isLoadingMoreHistory = false
+    private var backgroundRefreshInFlight = false
+    /// Pending two-second auto-dismiss for the sync popup's success state.
+    private var syncAutoDismissTask: Task<Void, Never>?
+    /// Pending two-second auto-dismiss for the copy confirmation.
+    private var copyAutoDismissTask: Task<Void, Never>?
 
-    init(session: RepoSession) {
+    init(
+        session: RepoSession,
+        historyPageSize: Int = HistoryPagination.defaultPageSize
+    ) {
         self.session = session
+        self.historyPageSize = HistoryPagination.normalized(historyPageSize)
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: "settings.showWholeFile") {
             showWholeFile = true
@@ -53,6 +158,12 @@ final class RepoViewModel: ObservableObject {
         if defaults.bool(forKey: "settings.sideBySide") {
             diffLayout = .sideBySide
         }
+        #if DEBUG
+        // UI review hook (KNOT_SNAPSHOT): open straight on History.
+        if ProcessInfo.processInfo.environment["KNOT_PREVIEW_HISTORY"] == "1" {
+            section = .history
+        }
+        #endif
     }
 
     var repositoryName: String { session.repository.displayName }
@@ -62,7 +173,73 @@ final class RepoViewModel: ObservableObject {
     var unstagedEntries: [StatusEntry] { snapshot.status.unstaged }
     var conflicts: [StatusEntry] { snapshot.status.conflicts }
     var operation: OperationState { snapshot.operation }
+
+    /// Local branches that can be merged into the branch currently checked out.
+    /// Nimble's Merge view excludes HEAD and remote-only refs.
+    var mergeableBranches: [RefInfo] {
+        snapshot.refs.filter { $0.kind == .branch && !$0.isHead }
+    }
     var canCommit: Bool { !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !stagedEntries.isEmpty }
+
+    /// Commits rendered in History. The current-branch filter is applied by
+    /// git (`log HEAD`), so the rows are already exactly what should be shown.
+    var historyGraph: [CommitGraphRow] { snapshot.graph }
+
+    /// Applies a new page-size preference immediately, resizing History back
+    /// to the first page. The next “Load more” then adds this many commits.
+    func setHistoryPageSize(_ size: Int) async {
+        let normalized = HistoryPagination.normalized(size)
+        historyPageSize = normalized
+        isLoadingMoreHistory = false
+        do {
+            snapshot = try await session.setCommitLimit(normalized)
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            if let commit = selectedCommit {
+                await loadCommit(commit)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Appends one older page of commits. The scroll position is preserved
+    /// because the existing rows stay in place; only the graph is re-laid out
+    /// over the larger window.
+    func loadMoreHistory() async {
+        guard snapshot.hasMoreCommits, !isLoadingMoreHistory else { return }
+        isLoadingMoreHistory = true
+        defer { isLoadingMoreHistory = false }
+
+        do {
+            snapshot = try await session.loadMoreCommits(pageSize: historyPageSize)
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Toggles the History filter. The whole page is re-read from git so the
+    /// list is not limited to whichever commits happened to be loaded.
+    func setHistoryCurrentBranchOnly(_ enabled: Bool) async {
+        guard enabled != historyCurrentBranchOnly else { return }
+        historyCurrentBranchOnly = enabled
+        UserDefaults.standard.set(enabled, forKey: "settings.historyCurrentBranchOnly")
+        do {
+            snapshot = try await session.setHistoryCurrentBranchOnly(enabled)
+            reconcileHistorySelection()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func reconcileHistorySelection() {
+        guard historyCurrentBranchOnly, let commit = selectedCommit else { return }
+        if !historyGraph.contains(where: { $0.id == commit.oid }) {
+            clearCommitSelection()
+        }
+    }
 
     // MARK: - Refresh
 
@@ -71,6 +248,7 @@ final class RepoViewModel: ObservableObject {
             let refreshed = try await session.refresh()
             snapshot = refreshed
             reconcileBranchSelection()
+            reconcileHistorySelection()
             if let path = selectedPath {
                 await loadDiff(path: path, isStaged: selectedDiffIsStaged)
             }
@@ -80,6 +258,36 @@ final class RepoViewModel: ObservableObject {
         } catch {
             if showError { errorMessage = error.localizedDescription }
         }
+    }
+
+    /// Quiet timer refresh used by the repository window. It fetches remote
+    /// refs when possible so every branch's ahead/behind counts can update,
+    /// then publishes one snapshot. Failures are intentionally silent; the
+    /// normal Fetch button remains the place for visible error reporting.
+    func periodicRefresh() async {
+        guard !isBusy, !backgroundRefreshInFlight else { return }
+        backgroundRefreshInFlight = true
+        defer { backgroundRefreshInFlight = false }
+
+        let refreshed: RepoSnapshot
+        if snapshot.remotes.isEmpty {
+            guard let local = try? await session.refresh() else { return }
+            refreshed = local
+        } else {
+            do {
+                refreshed = try await session.fetch()
+            } catch {
+                guard !Task.isCancelled, let local = try? await session.refresh() else {
+                    return
+                }
+                refreshed = local
+            }
+        }
+        guard !Task.isCancelled else { return }
+
+        snapshot = refreshed
+        reconcileBranchSelection()
+        reconcileHistorySelection()
     }
 
     // MARK: - Selection
@@ -96,7 +304,14 @@ final class RepoViewModel: ObservableObject {
         selectedCommit = commit
         selectedDiff = nil
         selectedPath = nil
+        commitDetailDiffs = []
         await loadCommit(commit)
+    }
+
+    /// Collapse the commit drawer without changing the selected file.
+    func clearCommitSelection() {
+        selectedCommit = nil
+        commitDetailDiffs = []
     }
 
     private func loadDiff(path: String, isStaged: Bool) async {
@@ -132,12 +347,47 @@ final class RepoViewModel: ObservableObject {
 
     func selectBranch(_ name: String) {
         selectedBranchName = name
+        selectedBranchNames = [name]
+    }
+
+    /// Command-click toggles a branch in the current selection. The last
+    /// clicked branch remains the primary selection for single-branch actions.
+    func toggleBranchSelection(_ name: String) {
+        if selectedBranchNames.contains(name) {
+            selectedBranchNames.remove(name)
+            if selectedBranchName == name {
+                selectedBranchName = selectedBranchNames.sorted().first
+            }
+        } else {
+            selectedBranchNames.insert(name)
+            selectedBranchName = name
+        }
+    }
+
+    /// A right-click acts on the whole multi-selection only when the clicked
+    /// row is part of it; otherwise it behaves like a normal single-row menu.
+    func branchContextSelection(for name: String) -> [String] {
+        if selectedBranchNames.contains(name), selectedBranchNames.count > 1 {
+            return selectedBranchNames.sorted()
+        }
+        return [name]
     }
 
     private func reconcileBranchSelection() {
         let localNames = snapshot.refs.filter { $0.kind == .branch }.map(\.shortName)
-        if let selectedBranchName, localNames.contains(selectedBranchName) { return }
-        selectedBranchName = snapshot.status.branch.headline
+        selectedBranchNames.formIntersection(Set(localNames))
+        if selectedBranchNames.isEmpty {
+            let fallback = snapshot.status.branch.headline.flatMap { localNames.contains($0) ? $0 : nil }
+                ?? localNames.first
+            if let fallback {
+                selectedBranchNames = [fallback]
+                selectedBranchName = fallback
+            } else {
+                selectedBranchName = nil
+            }
+        } else if selectedBranchName.map({ !selectedBranchNames.contains($0) }) ?? true {
+            selectedBranchName = selectedBranchNames.sorted().first
+        }
     }
 
     // MARK: - Staging from checkboxes
@@ -155,6 +405,7 @@ final class RepoViewModel: ObservableObject {
                 : try await session.stage(paths: [entry.path])
             snapshot = refreshed
             reconcileBranchSelection()
+            reconcileHistorySelection()
             if selectedPath == entry.path {
                 selectedDiffIsStaged = !entry.isStaged
                 await loadDiff(path: entry.path, isStaged: !entry.isStaged)
@@ -241,6 +492,33 @@ final class RepoViewModel: ObservableObject {
         await perform { try await session.unstage(paths: paths) }
     }
 
+    /// Stage or unstage a multi-file selection made with the Changes list
+    /// checkboxes. The selected diff is reloaded on the side it moved to so the
+    /// detail pane never keeps showing the opposite index state.
+    @discardableResult
+    func stage(paths: [String]) async -> Bool {
+        guard !paths.isEmpty else { return false }
+        let reloadPath = selectedPath.flatMap { paths.contains($0) ? $0 : nil }
+        let ok = await perform { try await session.stage(paths: paths) }
+        if ok, let reloadPath {
+            selectedDiffIsStaged = true
+            await loadDiff(path: reloadPath, isStaged: true)
+        }
+        return ok
+    }
+
+    @discardableResult
+    func unstage(paths: [String]) async -> Bool {
+        guard !paths.isEmpty else { return false }
+        let reloadPath = selectedPath.flatMap { paths.contains($0) ? $0 : nil }
+        let ok = await perform { try await session.unstage(paths: paths) }
+        if ok, let reloadPath {
+            selectedDiffIsStaged = false
+            await loadDiff(path: reloadPath, isStaged: false)
+        }
+        return ok
+    }
+
     func stage(hunk: DiffHunk, in file: FileDiff) async {
         guard !selectedDiffIsStaged else { return }
         await perform { try await session.stage(hunk: hunk, in: file) }
@@ -293,15 +571,31 @@ final class RepoViewModel: ObservableObject {
     }
 
     func fetch() async {
-        await perform { try await session.fetch() }
+        guard !isBusy else { return }
+        await performSync(.fetch) { progress in
+            try await session.fetch(progress: progress)
+        }
     }
 
     func pull() async {
-        await perform { try await session.pull() }
+        guard !isBusy else { return }
+        await performSync(.pull) { progress in
+            try await session.pull(progress: progress)
+        }
     }
 
     func push() async {
-        await perform { try await session.push() }
+        guard !isBusy else { return }
+        await performSync(.push) { progress in
+            do {
+                return try await session.push(progress: progress)
+            } catch {
+                // A branch created in Knot has no upstream yet. Pushing it
+                // should still work the first time, like Nimble's Push button.
+                guard isMissingUpstream(error) else { throw error }
+                return try await session.push(setUpstream: true, progress: progress)
+            }
+        }
     }
 
     func checkout(branch name: String) async {
@@ -310,14 +604,356 @@ final class RepoViewModel: ObservableObject {
         selectedPath = nil
     }
 
-    func createBranch(name: String) async {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        await perform { try await session.createBranch(name: name, checkout: true) }
+    /// Strips the remote prefix from a remote-tracking ref. The configured
+    /// remote list is preferred over splitting at the first slash, so remote
+    /// names containing slashes still resolve correctly.
+    func localBranchName(forRemoteBranch ref: RefInfo) -> String? {
+        guard ref.kind == .remoteBranch else { return nil }
+        let remoteNames = snapshot.remotes.map(\.name).sorted { $0.count > $1.count }
+        if let remote = remoteNames.first(where: { ref.shortName.hasPrefix($0 + "/") }) {
+            return String(ref.shortName.dropFirst(remote.count + 1))
+        }
+        guard let slash = ref.shortName.firstIndex(of: "/") else { return nil }
+        return String(ref.shortName[ref.shortName.index(after: slash)...])
     }
 
-    func deleteBranch(name: String, force: Bool) async {
-        await perform { try await session.deleteBranch(name: name, force: force) }
+    func localBranchName(for ref: RefInfo) -> String? {
+        if ref.kind == .branch { return ref.shortName }
+        return localBranchName(forRemoteBranch: ref)
+    }
+
+    func localBranchExists(named name: String) -> Bool {
+        snapshot.refs.contains { $0.kind == .branch && $0.shortName == name }
+    }
+
+    var currentLocalBranchName: String? {
+        snapshot.refs.first { $0.kind == .branch && $0.isHead }?.shortName
+    }
+
+    /// Switches to the matching local branch when it already exists; otherwise
+    /// creates a local tracking branch from the selected remote ref.
+    func checkout(remoteBranch ref: RefInfo) async {
+        guard let localName = localBranchName(forRemoteBranch: ref), !localName.isEmpty else {
+            errorMessage = L10n.t("无法解析远端分支对应的本地分支名。")
+            return
+        }
+        if localBranchExists(named: localName) {
+            await checkout(branch: localName)
+            return
+        }
+        await perform {
+            try await session.checkoutRemoteBranch(
+                localName: localName,
+                remoteRef: ref.shortName
+            )
+        }
+        selectedDiff = nil
+        selectedPath = nil
+    }
+
+    func createBranch(name: String, startPoint: String? = nil) async {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = startPoint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        await perform {
+            try await session.createBranch(
+                name: name,
+                startPoint: base?.isEmpty == false ? base : nil,
+                checkout: true
+            )
+        }
+    }
+
+    /// Opens the typed-name confirmation sheet instead of deleting immediately.
+    /// Main branches are rejected here as well as in the menu, so a stale menu
+    /// state cannot bypass the protection.
+    func requestDeleteBranch(name: String) {
+        guard snapshot.refs.contains(where: { $0.kind == .branch && $0.shortName == name }) else {
+            return
+        }
+        guard !isProtectedBranchName(name) else {
+            errorMessage = L10n.tFormat("主分支 %@ 受保护，不能删除。", name)
+            return
+        }
+        errorMessage = nil
+        branchDeletionRequest = BranchDeletionRequest(
+            targetName: name,
+            localBranchName: name,
+            remoteName: nil,
+            remoteBranchName: nil
+        )
+    }
+
+    /// Opens the remote-delete confirmation for a remote branch associated with
+    /// this local branch. The upstream branch is preferred; an exact-name
+    /// remote-tracking ref is used only when no upstream is configured.
+    func requestDeleteRemoteBranch(
+        forLocalBranch localName: String,
+        target: RemoteBranchTarget
+    ) {
+        guard !BranchProtection.isProtectedRemoteBranch(target.branchName) else {
+            errorMessage = L10n.tFormat("主分支 %@ 受保护，不能删除。", target.displayName)
+            return
+        }
+        guard !isBusy else { return }
+        errorMessage = nil
+        branchDeletionRequest = BranchDeletionRequest(
+            targetName: target.displayName,
+            localBranchName: localName,
+            remoteName: target.remoteName,
+            remoteBranchName: target.branchName
+        )
+    }
+
+    func confirmBranchDeletion(_ request: BranchDeletionRequest) async {
+        guard branchDeletionRequest?.id == request.id else { return }
+        let success: Bool
+        if let remote = request.remoteName, let remoteBranch = request.remoteBranchName {
+            success = await perform {
+                try await session.deleteRemoteBranch(remote: remote, branch: remoteBranch)
+            }
+        } else {
+            success = await perform {
+                try await session.deleteBranch(name: request.localBranchName)
+            }
+        }
+        if success {
+            branchDeletionRequest = nil
+        }
+    }
+
+    func dismissBranchDeletion() {
+        branchDeletionRequest = nil
+    }
+
+    /// True for the checked-out branch as well as the repository's primary
+    /// branches. Deletion is disabled for these.
+    func isProtectedBranchName(_ name: String) -> Bool {
+        let checkedOut = snapshot.refs.first {
+            $0.kind == .branch && $0.isHead
+        }?.shortName ?? snapshot.status.branch.headline
+        return checkedOut == name || BranchProtection.isProtectedLocalBranch(name)
+    }
+
+    /// Remote branches paired with a local branch, used by the context menu.
+    /// Only configured remotes are returned, and duplicate names are removed.
+    func remoteDeletionTargets(forLocalBranch name: String) -> [RemoteBranchTarget] {
+        guard let local = snapshot.refs.first(where: {
+            $0.kind == .branch && $0.shortName == name
+        }) else { return [] }
+
+        let remotes = snapshot.remotes.map(\.name)
+        var targets: [RemoteBranchTarget] = []
+
+        if let upstream = local.upstream, !upstream.isEmpty {
+            if let remote = remotes
+                .filter({ upstream.hasPrefix($0 + "/") })
+                .max(by: { $0.count < $1.count }) {
+                let branch = String(upstream.dropFirst(remote.count + 1))
+                if !branch.isEmpty {
+                    targets.append(RemoteBranchTarget(remoteName: remote, branchName: branch))
+                }
+            }
+        }
+
+        if targets.isEmpty {
+            for remote in remotes {
+                let fullName = "\(remote)/\(name)"
+                if snapshot.refs.contains(where: {
+                    $0.kind == .remoteBranch && $0.shortName == fullName
+                }) {
+                    targets.append(RemoteBranchTarget(remoteName: remote, branchName: name))
+                }
+            }
+        }
+
+        return Array(Set(targets)).sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    func merge(branch name: String) async {
+        await perform { try await session.merge(branch: name) }
+    }
+
+    /// Merges one ref into an explicitly selected target branch. The target may
+    /// be a remote-tracking ref: it is checked out as a local tracking branch
+    /// first when no local branch exists. When `stayOnCurrentBranch` is true,
+    /// the original branch is restored after a successful merge.
+    func merge(
+        source: RefInfo,
+        target: RefInfo,
+        stayOnCurrentBranch: Bool
+    ) async -> Bool {
+        guard !isBusy else { return false }
+        guard let targetLocalName = localBranchName(for: target), !targetLocalName.isEmpty else {
+            errorMessage = L10n.t("无法解析目标分支名。")
+            return false
+        }
+        guard let sourceLocalName = localBranchName(for: source), !sourceLocalName.isEmpty else {
+            errorMessage = L10n.t("无法解析来源分支名。")
+            return false
+        }
+        guard sourceLocalName != targetLocalName else {
+            errorMessage = L10n.t("来源分支和目标分支相同，无法合并。")
+            return false
+        }
+
+        let originalCurrent = currentLocalBranchName
+        let targetExistsLocally = localBranchExists(named: targetLocalName)
+        let sourceMergeRef = source.shortName
+
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            var refreshed = snapshot
+            if target.kind == .remoteBranch && !targetExistsLocally {
+                refreshed = try await session.checkoutRemoteBranch(
+                    localName: targetLocalName,
+                    remoteRef: target.shortName
+                )
+            } else if targetLocalName != originalCurrent {
+                refreshed = try await session.checkout(branch: targetLocalName)
+            }
+
+            refreshed = try await session.merge(branch: sourceMergeRef)
+
+            if stayOnCurrentBranch,
+               let originalCurrent,
+               originalCurrent != targetLocalName {
+                refreshed = try await session.checkout(branch: originalCurrent)
+            }
+
+            snapshot = refreshed
+            reconcileBranchSelection()
+            errorMessage = nil
+            selectedDiff = nil
+            selectedPath = nil
+            return true
+        } catch {
+            // A conflicted merge refreshes the snapshot before throwing. Reload
+            // once more so the sheet/Changes view can show the conflict state.
+            if let refreshed = try? await session.refresh() {
+                snapshot = refreshed
+                reconcileBranchSelection()
+            }
+            errorMessage = describe(error)
+            return false
+        }
+    }
+
+    /// Pull from the branch context menu. The checked-out branch merges like
+    /// the toolbar action; other branches fast-forward without checkout.
+    func pull(branch name: String) async {
+        guard !isBusy else { return }
+        await performSync(
+            .pull,
+            heading: "\(L10n.t("Pull")) · \(name)"
+        ) { progress in
+            try await session.pull(branch: name, progress: progress)
+        }
+    }
+
+    /// Batch Push from the branch sidebar. Failures are collected per branch
+    /// so one bad remote does not hide the result of the other pushes.
+    func push(branches names: [String]) async {
+        let branches = Array(Set(names)).sorted()
+        guard !branches.isEmpty, !isBusy else { return }
+
+        let heading = L10n.tFormat("Push %d branches", branches.count)
+        beginSyncPanel(
+            .push,
+            heading: heading,
+            message: L10n.tFormat("Pushing %d branches…", branches.count)
+        )
+        activeSyncOperation = .push
+        isBusy = true
+        defer {
+            isBusy = false
+            activeSyncOperation = nil
+        }
+
+        var refreshed = snapshot
+        var failures: [String] = []
+        for branch in branches {
+            let progress: @Sendable (String) -> Void = { [weak self] line in
+                Task { @MainActor [weak self] in
+                    self?.appendSyncProgress("\(branch) · \(line)")
+                }
+            }
+            do {
+                do {
+                    refreshed = try await session.push(branch: branch, progress: progress)
+                } catch {
+                    guard isMissingUpstream(error) else { throw error }
+                    refreshed = try await session.push(
+                        branch: branch,
+                        setUpstream: true,
+                        progress: progress
+                    )
+                }
+            } catch {
+                failures.append("\(branch)：\(describe(error))")
+            }
+        }
+
+        snapshot = refreshed
+        reconcileBranchSelection()
+        if failures.isEmpty {
+            completeSyncPanel(L10n.tFormat("Pushed %d branches", branches.count))
+        } else {
+            failSyncPanel(failures.joined(separator: "\n\n"))
+        }
+    }
+
+    // MARK: - Branch details
+
+    /// Opens the detail sheet for a branch. This is read-only and uses the
+    /// latest snapshot's local refs, so it never changes the checked-out branch.
+    func loadBranchDetail(branch name: String) async {
+        let isCurrent = snapshot.refs.first {
+            $0.kind == .branch && $0.shortName == name && $0.isHead
+        } != nil
+        let request = BranchDetailState(branchName: name, isCurrent: isCurrent)
+        branchDetailState = request
+
+        do {
+            let details = try await session.branchDetails(name: name)
+            guard var current = branchDetailState, current.id == request.id else { return }
+            current.details = details
+            current.isLoading = false
+            current.error = nil
+            branchDetailState = current
+        } catch {
+            guard var current = branchDetailState, current.id == request.id else { return }
+            current.isLoading = false
+            current.error = describe(error)
+            branchDetailState = current
+        }
+    }
+
+    func dismissBranchDetail() {
+        branchDetailState = nil
+    }
+
+    /// Loads every tag once. The sidebar normally only receives the newest ten;
+    /// this is used by its “Load more” row and by tag searches, which need to
+    /// match tags outside that window.
+    @discardableResult
+    func loadAllTags() async -> Bool {
+        guard !isLoadingAllTags else { return false }
+        let loadedTags = snapshot.refs.filter { $0.kind == .tag }.count
+        guard snapshot.tagCount > loadedTags else { return false }
+
+        isLoadingAllTags = true
+        defer { isLoadingAllTags = false }
+        do {
+            snapshot = try await session.loadAllTags()
+            reconcileBranchSelection()
+            return true
+        } catch {
+            errorMessage = describe(error)
+            return false
+        }
     }
 
     func stashChanges() async {
@@ -338,16 +974,168 @@ final class RepoViewModel: ObservableObject {
 
     // MARK: - Helpers
 
-    private func perform(_ operation: () async throws -> RepoSnapshot) async {
+    @discardableResult
+    private func perform(_ operation: () async throws -> RepoSnapshot) async -> Bool {
         isBusy = true
         defer { isBusy = false }
         do {
             let refreshed = try await operation()
             snapshot = refreshed
+            reconcileBranchSelection()
             errorMessage = nil
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
+            return false
         }
+    }
+
+    /// Fetch/Pull/Push run inside a floating popup. Git's stderr progress is
+    /// forwarded line by line, and the popup keeps the final output visible
+    /// until the person closes it.
+    private func performSync(
+        _ sync: SyncOperation,
+        heading: String? = nil,
+        _ operation: (@escaping @Sendable (String) -> Void) async throws -> RepoSnapshot
+    ) async {
+        beginSyncPanel(sync, heading: heading ?? sync.title)
+        activeSyncOperation = sync
+        isBusy = true
+        defer {
+            isBusy = false
+            activeSyncOperation = nil
+        }
+
+        // Let SwiftUI present the popup before a very fast local Git command
+        // finishes and replaces its running state with the result.
+        await Task.yield()
+
+        let progress: @Sendable (String) -> Void = { [weak self] line in
+            Task { @MainActor [weak self] in
+                self?.appendSyncProgress(line)
+            }
+        }
+
+        do {
+            let refreshed = try await operation(progress)
+            snapshot = refreshed
+            reconcileBranchSelection()
+            errorMessage = nil
+            completeSyncPanel(L10n.tFormat("%@ complete", sync.title))
+        } catch {
+            failSyncPanel(describe(error))
+        }
+    }
+
+    // MARK: - Sync popup
+
+    private func beginSyncPanel(
+        _ sync: SyncOperation,
+        heading: String? = nil,
+        message: String? = nil
+    ) {
+        syncAutoDismissTask?.cancel()
+        syncPanel = SyncState(
+            operation: sync,
+            heading: heading ?? sync.title,
+            phase: .running,
+            message: message ?? L10n.tFormat("%@…", sync.title)
+        )
+    }
+
+    private func appendSyncProgress(_ rawLine: String) {
+        guard var panel = syncPanel, panel.phase == .running else { return }
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        if panel.lines.last != line {
+            panel.lines.append(String(line.prefix(600)))
+            if panel.lines.count > 120 {
+                panel.lines.removeFirst(panel.lines.count - 120)
+            }
+        }
+        panel.detail = String(line.prefix(600))
+        if let fraction = fraction(from: line) {
+            panel.fraction = fraction
+        }
+        syncPanel = panel
+    }
+
+    private func completeSyncPanel(_ message: String) {
+        guard var panel = syncPanel else { return }
+        panel.phase = .success
+        panel.message = message
+        panel.detail = nil
+        panel.fraction = 1
+        syncPanel = panel
+        scheduleSyncAutoDismiss()
+    }
+
+    private func failSyncPanel(_ message: String) {
+        syncAutoDismissTask?.cancel()
+        guard var panel = syncPanel else { return }
+        panel.phase = .failure
+        panel.message = L10n.t("Operation failed")
+        panel.detail = message
+        panel.fraction = nil
+        syncPanel = panel
+    }
+
+    func dismissSyncPanel() {
+        syncAutoDismissTask?.cancel()
+        syncAutoDismissTask = nil
+        syncPanel = nil
+    }
+
+    /// Successful syncs linger for two seconds, then fade out on their own;
+    /// failures stay until the user dismisses them.
+    private func scheduleSyncAutoDismiss() {
+        syncAutoDismissTask?.cancel()
+        syncAutoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.syncPanel?.phase == .success else { return }
+            self.dismissSyncPanel()
+        }
+    }
+
+    // MARK: - Copy notice
+
+    func notifyCopied(_ branchName: String) {
+        copyAutoDismissTask?.cancel()
+        copyNotice = CopyNotice(branchName: branchName)
+        copyAutoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.copyNotice = nil
+        }
+    }
+
+    func dismissCopyNotice() {
+        copyAutoDismissTask?.cancel()
+        copyAutoDismissTask = nil
+        copyNotice = nil
+    }
+
+    /// Extract the newest percentage from a Git progress line such as
+    /// `Receiving objects: 42% (420/1000), 1.2 MiB | 3.4 MiB/s`.
+    private func fraction(from line: String) -> Double? {
+        guard let percent = line.firstIndex(of: "%"), percent > line.startIndex else { return nil }
+        var digits = ""
+        var index = line.index(before: percent)
+        while index >= line.startIndex, line[index].isNumber {
+            digits.insert(line[index], at: digits.startIndex)
+            if index == line.startIndex { break }
+            index = line.index(before: index)
+        }
+        guard !digits.isEmpty, let value = Double(digits) else { return nil }
+        return min(max(value / 100, 0), 1)
+    }
+
+    private func isMissingUpstream(_ error: Error) -> Bool {
+        let message = describe(error).lowercased()
+        return message.contains("no upstream branch")
+            || message.contains("no tracking information")
+            || message.contains("set-upstream")
     }
 
     func describe(_ error: Error) -> String {

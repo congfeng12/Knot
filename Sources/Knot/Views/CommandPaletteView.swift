@@ -1,67 +1,144 @@
 import AppKit
-import SwiftUI
 import GitKit
+import SwiftUI
 
+/// Nimble's Quick Action palette: a floating search field, scope chips,
+/// grouped results and a keyboard-hint footer.
+///
+/// Commands, local branches and repository files share one list; typing filters
+/// across all scopes, and ↑/↓/↩ are handled by the list itself.
 struct CommandPaletteView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
     @State private var query = ""
+    @State private var scope: PaletteScope = .all
+    @State private var selectedID: String?
     @FocusState private var focused: Bool
 
-    private struct PaletteCommand: Identifiable {
-        let id = UUID()
+    private enum PaletteScope: String, CaseIterable, Identifiable {
+        case all, commands, branches, files
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: return "All"
+            case .commands: return "Commands"
+            case .branches: return "Branches"
+            case .files: return "Files"
+            }
+        }
+    }
+
+    struct PaletteItem: Identifiable {
+        var id: String { "\(title)|\(detail ?? "")" }
         let title: String
         let detail: String?
         let shortcut: String?
+        let icon: PaletteIcon
         let run: () -> Void
     }
 
-    private var commands: [PaletteCommand] {
-        var items: [PaletteCommand] = [
-            PaletteCommand(title: "刷新", detail: "重新读取仓库状态", shortcut: "⌘R") {
+    enum PaletteIcon {
+        case command, branch, file, pull, push, fetch, folder, sparkles
+
+        var systemName: String {
+            switch self {
+            case .command: return "command"
+            case .branch: return "arrow.triangle.branch"
+            case .file: return "doc.text"
+            case .pull: return "arrow.down"
+            case .push: return "arrow.up"
+            case .fetch: return "chevron.down.2"
+            case .folder: return "folder"
+            case .sparkles: return "sparkles"
+            }
+        }
+    }
+
+    private var commands: [PaletteItem] {
+        var items: [PaletteItem] = [
+            PaletteItem(title: "Refresh repository", detail: "Re-read status, refs and History", shortcut: "⌘R", icon: .command) {
                 Task { await model.refresh() }
             },
-            PaletteCommand(title: "抓取全部远端", detail: "git fetch --all --prune", shortcut: "⇧⌘F") {
+            PaletteItem(title: "Fetch all remotes", detail: "git fetch --all --prune", shortcut: "⇧⌘F", icon: .fetch) {
                 Task { await model.fetch() }
             },
-            PaletteCommand(title: "拉取", detail: "git pull", shortcut: "⇧⌘L") {
+            PaletteItem(title: "Pull", detail: "git pull", shortcut: "⇧⌘L", icon: .pull) {
                 Task { await model.pull() }
             },
-            PaletteCommand(title: "推送", detail: "git push", shortcut: "⇧⌘P") {
+            PaletteItem(title: "Push", detail: "git push", shortcut: "⇧⌘P", icon: .push) {
                 Task { await model.push() }
             },
-            PaletteCommand(title: "暂存全部变更", detail: "git add -A", shortcut: nil) {
+            PaletteItem(title: "Stage all changes", detail: "git add -A", shortcut: nil, icon: .command) {
                 Task { await model.stageAll() }
             },
-            PaletteCommand(title: "取消全部暂存", detail: "git restore --staged", shortcut: nil) {
+            PaletteItem(title: "Unstage all changes", detail: "git restore --staged", shortcut: nil, icon: .command) {
                 Task { await model.unstageAll() }
             },
-            PaletteCommand(title: "Stash 所有变更", detail: "git stash push", shortcut: nil) {
+            PaletteItem(title: "Stash all changes", detail: "git stash push", shortcut: nil, icon: .folder) {
                 Task { await model.stashChanges() }
             },
-            PaletteCommand(title: "新建分支…", detail: "git switch -c", shortcut: nil) {
+            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: "⌘B", icon: .branch) {
                 appModel.showNewBranchSheet = true
             },
-            PaletteCommand(title: "打开仓库…", detail: "选择本地仓库目录", shortcut: "⌘O") {
+            PaletteItem(title: "Open repository…", detail: "Choose a local folder", shortcut: "⌘O", icon: .folder) {
                 appModel.chooseRepository()
             },
-            PaletteCommand(title: "克隆仓库…", detail: "git clone", shortcut: "⌥⌘O") {
+            PaletteItem(title: "Clone repository…", detail: "git clone", shortcut: "⌥⌘O", icon: .folder) {
                 appModel.showCloneSheet = true
             },
-            PaletteCommand(title: "在 Finder 中显示仓库", detail: nil, shortcut: nil) {
+            PaletteItem(title: "Reveal repository in Finder", detail: nil, shortcut: nil, icon: .folder) {
                 NSWorkspace.shared.activateFileViewerSelecting([model.repositoryURL])
             },
         ]
 
         if !model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            items.insert(PaletteCommand(title: "提交", detail: "提交当前暂存内容", shortcut: "⌘↩") {
+            items.insert(PaletteItem(title: "Commit", detail: "Commit the staged changes", shortcut: "⌘↩", icon: .command) {
                 Task { await model.commit() }
             }, at: 0)
         }
+        return items
+    }
 
+    private var branches: [PaletteItem] {
+        model.snapshot.refs
+            .filter { $0.kind == .branch }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+            .map { ref in
+                PaletteItem(
+                    title: ref.shortName,
+                    detail: ref.isHead ? "Current branch" : "Switch to this branch",
+                    shortcut: ref.isHead ? "●" : nil,
+                    icon: .branch
+                ) {
+                    Task { await model.checkout(branch: ref.shortName) }
+                }
+            }
+    }
+
+    private var files: [PaletteItem] {
+        model.snapshot.status.entries.prefix(40).map { entry in
+            PaletteItem(
+                title: (entry.path as NSString).lastPathComponent,
+                detail: entry.path,
+                shortcut: entry.changeLabel,
+                icon: .file
+            ) {
+                Task { await model.select(path: entry.path, isStaged: entry.isStaged) }
+            }
+        }
+    }
+
+    private var items: [PaletteItem] {
+        var pool: [PaletteItem]
+        switch scope {
+        case .all: pool = commands + branches + files
+        case .commands: pool = commands
+        case .branches: pool = branches
+        case .files: pool = files
+        }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return items }
-        return items.filter {
+        guard !trimmed.isEmpty else { return pool }
+        return pool.filter {
             $0.title.localizedCaseInsensitiveContains(trimmed)
                 || ($0.detail?.localizedCaseInsensitiveContains(trimmed) ?? false)
         }
@@ -69,81 +146,206 @@ struct CommandPaletteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("搜索命令…", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .focused($focused)
-                    .onSubmit { runFirst() }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            searchHeader
+            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+            scopeBar
+            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
 
-            Divider()
-
-            if commands.isEmpty {
-                Text("没有匹配的命令")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 22)
+            if items.isEmpty {
+                VStack(spacing: 6) {
+                    Text("No matches")
+                        .font(.system(size: 13, weight: .medium))
+                    Text("Try a command, branch name or path.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 34)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(commands) { command in
-                            Button {
+                        ForEach(items) { item in
+                            PaletteRow(item: item, isSelected: selectedID == item.id) {
                                 dismiss()
-                                command.run()
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(command.title)
-                                            .font(.system(size: 12.5, weight: .medium))
-                                        if let detail = command.detail {
-                                            Text(detail)
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if let shortcut = command.shortcut {
-                                        Text(shortcut)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .contentShape(Rectangle())
+                                item.run()
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.vertical, 4)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: 340)
+            }
+
+            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+            footer
+        }
+        .frame(width: 600)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.12))
+        )
+        .shadow(color: .black.opacity(0.24), radius: 34, y: 14)
+        .onAppear {
+            focused = true
+            ensureSelection()
+        }
+        .onChange(of: query) { _, _ in ensureSelection() }
+        .onChange(of: scope) { _, _ in ensureSelection() }
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: moveSelection(-1)
+            case .down: moveSelection(1)
+            default: break
             }
         }
-        .frame(width: 560)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.12))
-        )
-        .shadow(color: .black.opacity(0.22), radius: 26, y: 10)
-        .onAppear { focused = true }
         .onExitCommand { dismiss() }
     }
 
-    private func runFirst() {
-        guard let first = commands.first else { return }
+    // MARK: - Header
+
+    private var searchHeader: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.secondary)
+            TextField("Search commands, branches or files…", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .focused($focused)
+                .onSubmit { runSelected() }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+            Text("esc")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+    }
+
+    private var scopeBar: some View {
+        HStack(spacing: 6) {
+            ForEach(PaletteScope.allCases) { item in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.12)) { scope = item }
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 11, weight: scope == item ? .semibold : .regular))
+                        .foregroundStyle(scope == item ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(scope == item ? Color.black.opacity(0.08) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+            Text("\(items.count)")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .padding(.trailing, 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            Label("Move", systemImage: "arrow.up.arrow.down")
+            Label("Run", systemImage: "return")
+            Label("Close", systemImage: "xmark")
+            Spacer()
+            Text("Knot Quick Action")
+                .foregroundStyle(.quaternary)
+        }
+        .font(.system(size: 9.5))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+    }
+
+    private func runSelected() {
+        let item = items.first { $0.id == selectedID } ?? items.first
+        guard let item else { return }
         dismiss()
-        first.run()
+        item.run()
+    }
+
+    private func ensureSelection() {
+        if !items.contains(where: { $0.id == selectedID }) {
+            selectedID = items.first?.id
+        }
+    }
+
+    private func moveSelection(_ delta: Int) {
+        guard !items.isEmpty else { return }
+        let current = items.firstIndex { $0.id == selectedID } ?? 0
+        let next = min(max(current + delta, 0), items.count - 1)
+        selectedID = items[next].id
     }
 
     private func dismiss() {
         model.showCommandPalette = false
+    }
+}
+
+// MARK: - Row
+
+private struct PaletteRow: View {
+    let item: CommandPaletteView.PaletteItem
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: item.icon.systemName)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.system(size: 12.5, weight: .medium))
+                    if let detail = item.detail {
+                        Text(detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let shortcut = item.shortcut {
+                    Text(shortcut)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: item.detail == nil ? 30 : 38)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(hovered || isSelected ? Color.black.opacity(0.055) : Color.clear)
+                    .padding(.horizontal, 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
     }
 }

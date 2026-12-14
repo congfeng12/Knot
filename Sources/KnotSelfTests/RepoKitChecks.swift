@@ -9,6 +9,8 @@ public enum RepoKitChecks {
         await graphLayoutChecks(c)
         await snapshotBasicsChecks(c)
         await sessionChecks(c)
+        await historyPaginationChecks(c)
+        await currentBranchOnlyChecks(c)
         await emptyRepositoryChecks(c)
         await watcherChecks(c)
         await graphEdgeChecks(c)
@@ -60,6 +62,7 @@ public enum RepoKitChecks {
             c.check("empty.remotes 为空", empty.remotes.isEmpty)
             c.check("empty.stashes 为空", empty.stashes.isEmpty)
             c.check("empty.graph 为空", empty.graph.isEmpty)
+            c.check("empty.hasMoreCommits 为 false", !empty.hasMoreCommits)
             c.check("empty.status 干净", empty.status.isClean)
             c.check("empty.operation 空闲", empty.operation.isIdle)
             c.equal("empty.loadedAt 为 distantPast", empty.loadedAt, Date.distantPast)
@@ -79,6 +82,9 @@ public enum RepoKitChecks {
             try await fixture.commitAll("second commit")
             try fixture.write("notes.txt", "notes\n")
             try await fixture.commitAll("third commit")
+            for index in 1...12 {
+                try await fixture.gitChecked(["tag", "tag-\(index)"])
+            }
 
             let repository = try await fixture.repository()
 
@@ -106,9 +112,29 @@ public enum RepoKitChecks {
 
             let initial = await session.snapshot
             c.equal("init 后已加载提交", initial.commits.count, 3)
+            c.equal(
+                "init 后只加载最新 10 个 tag",
+                initial.refs.filter { $0.kind == .tag }.count,
+                10
+            )
+            c.equal("init 后 tagCount 是总数", initial.tagCount, 12)
 
             let snapshot = try await session.refresh()
             c.equal("refresh 后 commits 数量", snapshot.commits.count, 3)
+            c.equal(
+                "refresh 仍只加载最新 10 个 tag",
+                snapshot.refs.filter { $0.kind == .tag }.count,
+                10
+            )
+            c.equal("refresh 后 tagCount 是总数", snapshot.tagCount, 12)
+
+            let allTags = try await session.loadAllTags()
+            c.equal(
+                "loadAllTags 加载全部 tag",
+                allTags.refs.filter { $0.kind == .tag }.count,
+                12
+            )
+            c.equal("loadAllTags 后 tagCount 是总数", allTags.tagCount, 12)
             c.equal("最新提交 subject", snapshot.commits.first?.subject, "third commit")
             c.equal("最旧提交 subject", snapshot.commits.last?.subject, "initial commit")
             c.equal("graph 与 commits 等长", snapshot.graph.count, snapshot.commits.count)
@@ -172,6 +198,90 @@ public enum RepoKitChecks {
                     throw error
                 }
             }
+        }
+    }
+
+    // MARK: - Bounded History pages
+
+    private static func historyPaginationChecks(_ c: Checker) async {
+        await c.run("RepoKit.HistoryPagination") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+
+            for index in 1...7 {
+                try fixture.write("page-\(index).txt", "page \(index)\n")
+                try await fixture.commitAll("commit \(index)")
+            }
+
+            let repository = try await fixture.repository()
+            let session = try await RepoSession(repository: repository, commitLimit: 3)
+            let first = await session.snapshot
+            c.equal("首页只显示设置数量", first.commits.count, 3)
+            c.check("首页之后仍有提交", first.hasMoreCommits)
+            c.equal("首页报告历史总数", first.totalCommits, 7)
+            c.equal("首页图行数等于提交数", first.graph.count, 3)
+            c.equal("首页最新提交", first.commits.first?.subject, "commit 7")
+            c.equal("首页最旧提交", first.commits.last?.subject, "commit 5")
+
+            let second = try await session.loadMoreCommits(pageSize: 3)
+            c.equal("继续加载追加一页", second.commits.count, 6)
+            c.check("第二页之后仍有提交", second.hasMoreCommits)
+            c.equal("第二页保留历史总数", second.totalCommits, 7)
+            c.equal("第二页最旧提交", second.commits.last?.subject, "commit 2")
+            c.equal("第二页图行数等于提交数", second.graph.count, 6)
+
+            let third = try await session.loadMoreCommits(pageSize: 3)
+            c.equal("最后一页只追加剩余提交", third.commits.count, 7)
+            c.check("到达历史末尾后不再显示继续加载", !third.hasMoreCommits)
+            c.equal("加载完毕总数为提交数", third.totalCommits, 7)
+            c.equal("最后一页最旧提交", third.commits.last?.subject, "commit 1")
+
+            let refreshed = try await session.refresh()
+            c.equal("刷新保留已加载页数", refreshed.commits.count, 7)
+            c.check("刷新后历史已完整", !refreshed.hasMoreCommits)
+
+            let reset = try await session.setCommitLimit(3)
+            c.equal("修改设置后回到第一页", reset.commits.count, 3)
+            c.check("缩小后重新出现更多提交", reset.hasMoreCommits)
+            c.equal("重置后仍报告历史总数", reset.totalCommits, 7)
+        }
+    }
+
+    private static func currentBranchOnlyChecks(_ c: Checker) async {
+        await c.run("RepoKit.HistoryCurrentBranchOnly") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+
+            let baseBranch = try await fixture.gitChecked(["symbolic-ref", "--short", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for index in 1...3 {
+                try fixture.write("main-\(index).txt", "main \(index)\n")
+                try await fixture.commitAll("main commit \(index)")
+            }
+            _ = try await fixture.gitChecked(["checkout", "-b", "feature"])
+            for index in 1...2 {
+                try fixture.write("feature-\(index).txt", "feature \(index)\n")
+                try await fixture.commitAll("feature commit \(index)")
+            }
+            _ = try await fixture.gitChecked(["checkout", baseBranch])
+
+            let repository = try await fixture.repository()
+            let session = try await RepoSession(repository: repository, commitLimit: 300)
+            let all = await session.snapshot
+            c.equal("未开启过滤时包含所有分支", all.commits.count, 5)
+
+            // Switching the filter must re-read from git, not trim the page.
+            let filtered = try await session.setHistoryCurrentBranchOnly(true)
+            c.equal("只看当前分支时只保留当前分支提交", filtered.commits.count, 3)
+            c.equal("过滤后总数按当前分支计算", filtered.totalCommits, 3)
+            c.check("过滤后没有其他分支的提交",
+                     !filtered.commits.contains { $0.subject.hasPrefix("feature commit") })
+            c.equal("过滤后最新的提交", filtered.commits.first?.subject, "main commit 3")
+
+            let unfiltered = try await session.setHistoryCurrentBranchOnly(false)
+            c.equal("关闭过滤后恢复全部提交", unfiltered.commits.count, 5)
+            c.equal("关闭过滤后总数恢复", unfiltered.totalCommits, 5)
         }
     }
 

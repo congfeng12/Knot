@@ -25,6 +25,7 @@ struct HistoryView: View {
 
     /// Commit currently under the pointer (subtle hover tint).
     @State private var hoveredOID: String?
+    @State private var isLoadMoreHovered = false
 
     private enum Metrics {
         /// Fixed Nimble row height.
@@ -60,12 +61,61 @@ struct HistoryView: View {
     // MARK: - Body
 
     var body: some View {
-        if model.snapshot.graph.isEmpty {
-            ContentUnavailableView(
-                "还没有提交",
-                systemImage: "clock.arrow.circlepath",
-                description: Text("提交之后历史会显示在这里。")
-            )
+        VStack(spacing: 0) {
+            historyList
+
+            if let commit = model.selectedCommit {
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(height: 1)
+
+                CommitDetailDrawer(model: model, commit: commit)
+                    .frame(height: 300)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: model.selectedCommit?.oid)
+        .background(KnotTheme.Colors.nimbleBackground)
+    }
+
+    @ViewBuilder
+    private var historyList: some View {
+        let graph = model.historyGraph
+
+        if graph.isEmpty {
+            VStack(spacing: 0) {
+                ContentUnavailableView {
+                    Label {
+                        if model.snapshot.hasMoreCommits {
+                            Text(model.historyCurrentBranchOnly
+                                 ? "当前页没有当前分支的提交"
+                                 : "当前页没有提交")
+                        } else {
+                            Text(model.historyCurrentBranchOnly ? "当前分支还没有提交" : "还没有提交")
+                        }
+                    } icon: {
+                        HistoryGraphGlyph(color: .secondary)
+                            .frame(width: 40, height: 40)
+                    }
+                } description: {
+                    if model.snapshot.hasMoreCommits {
+                        Text(model.historyCurrentBranchOnly
+                             ? "继续加载更早的提交，或关闭“只看当前分支”查看全部。"
+                             : "继续加载更早的提交。")
+                    } else {
+                        Text(model.historyCurrentBranchOnly
+                             ? "当前分支的历史会显示在这里。"
+                             : "提交之后历史会显示在这里。")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // A branch filter can hide every commit in the first page even
+                // though older commits exist further down the repository.
+                if model.snapshot.hasMoreCommits {
+                    loadMoreRow
+                }
+            }
         } else {
             let references = ReferenceIndex(
                 refs: model.snapshot.refs,
@@ -73,18 +123,87 @@ struct HistoryView: View {
             )
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(model.snapshot.graph.enumerated()), id: \.element.id) { index, row in
+                    ForEach(Array(graph.enumerated()), id: \.element.id) { index, row in
                         commitRow(
                             row,
                             isFirstRow: index == 0,
-                            isLastRow: index == model.snapshot.graph.count - 1,
+                            isLastRow: index == graph.count - 1
+                                && !model.snapshot.hasMoreCommits,
                             references: references
                         )
+                    }
+
+                    if model.snapshot.hasMoreCommits {
+                        loadMoreRow
                     }
                 }
                 .padding(.top, Metrics.topPadding)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    // MARK: - Load more
+
+    /// History is a bounded window: git is asked for one page at a time so a
+    /// repository with thousands of commits opens instantly. The footer only
+    /// exists while another page is available.
+    private var loadMoreRow: some View {
+        Button {
+            Task { await model.loadMoreHistory() }
+        } label: {
+            HStack(spacing: 6) {
+                if model.isLoadingMoreHistory {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 12, height: 12)
+                    Text("Loading…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Load more commits")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                if let total = model.snapshot.totalCommits, total > 0 {
+                    Text(verbatim: "·")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                    Text(verbatim: commitProgress(loaded: model.snapshot.commits.count, total: total))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background {
+                Capsule()
+                    .fill(
+                        isLoadMoreHovered
+                            ? KnotTheme.Colors.nimbleListHighlight.opacity(0.55)
+                            : Color.white
+                    )
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.6)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isLoadingMoreHistory)
+        .onHover { isLoadMoreHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isLoadMoreHovered)
+        .help(L10n.t("Load more commits"))
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
+    }
+
+    /// "200 / 1,284" — loaded rows against the whole history.
+    private func commitProgress(loaded: Int, total: Int) -> String {
+        "\(loaded.formatted()) / \(total.formatted())"
     }
 
     // MARK: - Row
@@ -241,17 +360,14 @@ private struct ReferenceIndex {
 
 // MARK: - Ref capsule
 
-/// Small branch/tag pill: 18pt high, ~7pt corner radius, 10pt semibold white.
+/// Small branch/tag pill: 18pt high, fully rounded ends, 10pt semibold white.
 ///
-/// The 1200×700 reference measures an 18pt band with 7pt side padding, so the
-/// label is a 10pt semibold string plus `7 / 3` padding.
+/// The 1200×700 reference measures an 18pt band with 7pt side padding; the
+/// ends are true semicircles, so the background is a `Capsule`.
 private struct RefCapsule: View {
     private enum Metrics {
         static let horizontalPadding: CGFloat = 7
         static let verticalPadding: CGFloat = 3
-        /// The measured corner profile follows a circle of radius ~7 (a capsule
-        /// would be rounder, a 4pt rounded rectangle visibly squarer).
-        static let cornerRadius: CGFloat = 7
     }
 
     let name: String
@@ -266,7 +382,7 @@ private struct RefCapsule: View {
             .padding(.horizontal, Metrics.horizontalPadding)
             .padding(.vertical, Metrics.verticalPadding)
             .background {
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .circular)
+                Capsule()
                     .fill(tint)
             }
             .fixedSize()
@@ -293,8 +409,8 @@ private struct CommitGraphGutter: View {
 
     private static let laneWidth: CGFloat = 16
     private static let padding: CGFloat = 9
-    private static let nodeRadius: CGFloat = 4
-    private static let strokeStyle = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+    private static let nodeRadius: CGFloat = 4.0
+    private static let strokeStyle = StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
 
     var body: some View {
         Canvas { context, size in
@@ -341,10 +457,12 @@ private struct CommitGraphGutter: View {
                     style: style, context: &context
                 )
             } else if row.incomingLanes.contains(lane) {
+                let startX = Self.laneX(lane)
+                let endX = nodeX + (startX < nodeX ? -Self.nodeRadius : Self.nodeRadius)
                 Self.stroke(
-                    Self.curve(
-                        from: CGPoint(x: Self.laneX(lane), y: 0),
-                        to: CGPoint(x: nodeX, y: midY)
+                    Self.incomingCurve(
+                        from: CGPoint(x: startX, y: 0),
+                        to: CGPoint(x: endX, y: midY)
                     ),
                    from: laneColor, to: nodeColor, y0: 0, y1: midY,
                     style: style, context: &context
@@ -402,10 +520,12 @@ private struct CommitGraphGutter: View {
                     style: style, context: &context
                 )
             } else {
+                let targetX = Self.laneX(lane)
+                let startX = nodeX + (targetX >= nodeX ? Self.nodeRadius : -Self.nodeRadius)
                 Self.stroke(
-                    Self.curve(
-                        from: CGPoint(x: nodeX, y: midY),
-                        to: CGPoint(x: Self.laneX(lane), y: height)
+                    Self.outgoingCurve(
+                        from: CGPoint(x: startX, y: midY),
+                        to: CGPoint(x: targetX, y: height)
                     ),
                     from: nodeColor, to: laneColor, y0: midY, y1: height,
                     style: style, context: &context
@@ -454,16 +574,75 @@ private struct CommitGraphGutter: View {
         return path
     }
 
+    /// Branch leaving a commit node: leaves the dot's side horizontally,
+    /// turns down through a rounded quarter-corner, then runs straight into
+    /// the destination lane. This is the orthogonal routing Nimble uses for
+    /// graph branches: a flat lead-out followed by a soft elbow, not an S-curve.
+    private static func outgoingCurve(from start: CGPoint, to end: CGPoint) -> Path {
+        var path = Path()
+        path.move(to: start)
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        guard abs(dx) > 0.01, abs(dy) > 0.01 else {
+            path.addLine(to: end)
+            return path
+        }
+
+        let direction: CGFloat = dx >= 0 ? 1 : -1
+        let radius = min(8.0, abs(dx))
+        let cornerStart = CGPoint(x: end.x - direction * radius, y: start.y)
+        let cornerEnd = CGPoint(x: end.x, y: start.y + radius)
+        let kappa: CGFloat = 0.552_284_75
+
+        path.addLine(to: cornerStart)
+        path.addCurve(
+            to: cornerEnd,
+            control1: CGPoint(x: cornerStart.x + direction * radius * kappa, y: cornerStart.y),
+            control2: CGPoint(x: cornerEnd.x, y: cornerEnd.y - radius * kappa)
+        )
+        path.addLine(to: end)
+        return path
+    }
+
+    /// A lane converging into a commit: comes straight down the lane, turns
+    /// through a rounded quarter-corner, then joins the dot horizontally.
+    private static func incomingCurve(from start: CGPoint, to end: CGPoint) -> Path {
+        var path = Path()
+        path.move(to: start)
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        guard abs(dx) > 0.01, abs(dy) > 0.01 else {
+            path.addLine(to: end)
+            return path
+        }
+
+        let direction: CGFloat = dx >= 0 ? 1 : -1
+        let radius = min(8.0, abs(dx))
+        let cornerStart = CGPoint(x: start.x, y: end.y - radius)
+        let cornerEnd = CGPoint(x: start.x + direction * radius, y: end.y)
+        let kappa: CGFloat = 0.552_284_75
+
+        path.addLine(to: cornerStart)
+        path.addCurve(
+            to: cornerEnd,
+            control1: CGPoint(x: cornerStart.x, y: cornerStart.y + radius * kappa),
+            control2: CGPoint(x: cornerEnd.x - direction * radius * kappa, y: cornerEnd.y)
+        )
+        path.addLine(to: end)
+        return path
+    }
+
     /// Smooth cubic between two edge ports; leaves and enters vertically so
-    /// bends look like flowing lanes instead of diagonals.
+    /// bends look like flowing lanes instead of diagonals. The controls sit
+    /// late/early so the middle never flattens into a horizontal shelf.
     private static func curve(from start: CGPoint, to end: CGPoint) -> Path {
         var path = Path()
         path.move(to: start)
-        let middleY = (start.y + end.y) / 2
+        let deltaY = end.y - start.y
         path.addCurve(
             to: end,
-            control1: CGPoint(x: start.x, y: middleY),
-            control2: CGPoint(x: end.x, y: middleY)
+            control1: CGPoint(x: start.x, y: start.y + deltaY * 0.75),
+            control2: CGPoint(x: end.x, y: end.y - deltaY * 0.75)
         )
         return path
     }

@@ -1,0 +1,1085 @@
+key,value
+A11Y_REF_BRANCH,Branch %@
+A11Y_REF_DETACHED_HEAD,Detached head
+A11Y_REF_OVERFLOW,%d more refs
+A11Y_REF_TAG,Tag %@
+ABORT_MERGE,Abort merge
+ACCESS_TOKEN_MESSAGE,"Nimble will save this token for %@ in your Keychain, so Git can authenticate over HTTPS without asking again. Create one in your Git host's developer settings (a token with repo access)."
+ACCESS_TOKEN_SAVE,Save token
+ACCESS_TOKEN_SAVE_FAILED_TITLE,Couldn't save token
+ACCESS_TOKEN_TITLE,Enter a personal access token
+ACCESS_TOKEN_TOKEN_PLACEHOLDER,Personal access token
+ACCESS_TOKEN_USERNAME_PLACEHOLDER,Username
+ACTIVATE,Activate
+ACTIVATED,Nimble activated
+ACTIVATION_ERROR,This license could not be activated.
+ACTIVATION_KEY,License key
+ACTIVATION_LIMIT_REACHED,"This license key has reached its two-Mac activation limit. Open Nimble on either active Mac, go to Settings, then License, and deactivate it before activating here."
+ACTIVATION_MESSAGE,Enter your license key below
+ACTIVATION_TITLE,Activate Nimble
+ADD,Add
+ADD_FOLDER,Add folder…
+ADD_REPO,Add repository…
+AGE_DAYS,%dd
+AGE_HOURS,%dh
+AGE_MINUTES,%dm
+AGE_MONTHS,%dmo
+AGE_NOW,now
+AGE_WEEKS,%dw
+AGE_YEARS,%dy
+AI_COMMIT_PUSH,AI commit and push
+AI_COMMIT_PUSH_ALL,AI commit and push all
+AI_GROUPING_RETRY_AS_ONE_MESSAGE,"Nimble asked AI to split the staged changes into several commits, but %@
+
+It can still write one commit message and continue. To get multiple AI commits, cancel and commit fewer files at a time."
+AI_GROUPING_RETRY_AS_ONE_TITLE,AI couldn't split this commit
+AI_GROUPING_SKIPPED_MESSAGE,"This change is too large for AI to split into separate commits, so it will be committed as one. Commit fewer files at a time to let AI group them."
+AI_GROUPING_SKIPPED_TITLE,Too large to split into commits
+AI_GROUP_COMMIT_PUSH_CONFIRM,Commit and push all
+AI_GROUP_COMMIT_PUSH_MESSAGE,"Nimble will stage every change across %ld repositories, write each commit message with AI, and push. Repos with no changes are skipped."
+AI_GROUP_COMMIT_PUSH_TITLE,Commit and push all repos in %@?
+AI_GROUP_RESULT_FAIL_LIST_HEADER,These didn't:
+AI_GROUP_RESULT_FAIL_TITLE,Some repositories couldn't be committed
+AI_GROUP_RESULT_SUMMARY,%1$ld of %2$ld repositories committed and pushed.
+AI_MESSAGE_NEEDS_BOX_MESSAGE,"Tab writes the AI commit message into the commit box. Turn the commit box back on in Settings to use it, or press Shift+Tab to commit, or Option+Shift+Tab to commit and push."
+AI_MESSAGE_NEEDS_BOX_TITLE,Commit box is hidden
+AI_REPO_COMMIT_PUSH_CONFIRM,Commit and push
+AI_REPO_COMMIT_PUSH_FAIL_TITLE,Couldn't commit and push
+AI_REPO_COMMIT_PUSH_MESSAGE,"Nimble will stage every change, write a commit message with AI, and push."
+AI_REPO_COMMIT_PUSH_TITLE,Commit and push %@?
+AI_STAGE_AND_COMMIT,AI stage and commit
+BACK,Back
+BITBUCKET_CLONE_MENU,Clone
+BITBUCKET_CLONING_ROW,Cloning…
+BITBUCKET_CREATE,Create
+BITBUCKET_CREATE_FAILED,Couldn't create the repository.
+BITBUCKET_FOLDER_INSIDE_REPO,"This folder is inside the existing repository ""%@"". Choose a folder that isn't already in a repository."
+BITBUCKET_MALFORMED,Bitbucket returned an unexpected response.
+BITBUCKET_NEW_REPO_CHOOSE_FOLDER,Choose a folder to publish
+BITBUCKET_NEW_REPO_DESCRIPTION,Description (optional)
+BITBUCKET_NEW_REPO_FOLDER,Publishing %@
+BITBUCKET_NEW_REPO_MENU,New repository
+BITBUCKET_NEW_REPO_NAME,Repository name
+BITBUCKET_NEW_REPO_PRIVATE,Private
+BITBUCKET_NEW_REPO_PROJECT,Project
+BITBUCKET_NEW_REPO_TITLE,New Bitbucket repository
+BITBUCKET_NOT_AUTHENTICATED,You are not connected to Bitbucket.
+BITBUCKET_NO_MATCHES,No matches
+BITBUCKET_NO_PROJECTS,No projects you can create repositories in.
+BITBUCKET_NO_REPOS,No repositories
+BITBUCKET_NO_REPOS_SUBTITLE,Repositories you can access on this Bitbucket host will show up here.
+BITBUCKET_OFFLINE,Couldn't reach the Bitbucket server. Check your connection and that the server URL is correct.
+BITBUCKET_PROJECT_COLLAPSE_HINT,Collapses this project's repositories
+BITBUCKET_PROJECT_EXPAND_HINT,Expands this project's repositories
+BITBUCKET_PROJECT_OTHER,Other
+BITBUCKET_PROJECT_REPO_COUNT_ONE,%d repository
+BITBUCKET_PROJECT_REPO_COUNT_OTHER,%d repositories
+BITBUCKET_PR_CREATE_FAILED,Couldn't create the pull request.
+BITBUCKET_PUBLISHING,Publishing %@
+BITBUCKET_PUBLISH_FAILED_TITLE,Couldn't publish repository
+BITBUCKET_REFRESH,Refresh
+BITBUCKET_TRANSPORT,Bitbucket request failed (%d).
+BITBUCKET_UNAUTHORIZED,Bitbucket rejected the token. Check that it is valid and has the right permissions.
+BRANCH,Branch
+BRANCHES,Branches
+BRANCH_FOLDER_COLLAPSE_HINT,Collapses this branch folder
+BRANCH_FOLDER_EXPAND_HINT,Expands this branch folder
+BRANCH_IN_WORKTREE,Checked out in a worktree
+BRANCH_LOCAL_AND_REMOTE,Local and remote branch
+BRANCH_LOCAL_ONLY,Local branch only
+BRANCH_NAME,branch-name
+BRANCH_NOT_SELECTED,not selected
+BRANCH_REMOTE_ONLY,Remote branch only
+BUTTON_APPLY,Apply
+BUTTON_COMMIT_AS_ONE,Commit as one
+BUTTON_CONTINUE,Continue
+BUTTON_DELETE_ALL_CHANGES,Discard all changes
+BUTTON_DONE,Done
+BUTTON_ENABLE,Turn on superpower
+BUTTON_ENTER_ACCESS_TOKEN,Enter access token...
+BUTTON_GIT_LFS_HELP,Git LFS Help
+BUTTON_OKAY,Okay
+BUTTON_PULL_AND_PUSH,Pull and push
+BUTTON_SEND_FEEDBACK,Send feedback
+BUY_ACTIVATION_KEY,Purchase
+CANCEL,Cancel
+CHANGES,Changes
+CHANGE_COMMIT_ERROR,You need to enter a commit message.
+CHECKING_OUT_BRANCH,Checking out...
+CHECKOUT,Checkout
+CHECKOUT_ANYWAY,Check out anyway
+CHECKOUT_BRANCH,Checkout branch
+CHECKOUT_TAG_MESSAGE,"Checking out %@ puts you on a commit instead of a branch. You can look around and build, but new commits wouldn't belong anywhere. Create a branch from it if you want to make changes."
+CHECKOUT_TAG_TITLE,Check out this tag?
+CHOOSE,Choose
+CHOOSE_IMAGE,Choose…
+CHOOSE_LOCATION,Choose location…
+CLEAR_RECENT_MENU,Clear menu
+CLOSE,Close
+COMMENT_TITLE,Comment
+COMMIT,Commit
+COMMITTED,Committed
+COMMITTED_AND_PUSHED,Committed and pushed
+COMMITTING,Committing...
+COMMIT_AND_PUSH,Commit and push
+COMMIT_BLOCKED_CONFLICT_MARKERS,"This commit still has unresolved conflict markers (<<<<<<<, =======, >>>>>>>). Resolve them before committing."
+COMMIT_BLOCKED_CONFLICT_MARKERS_TITLE,Can't commit conflict markers
+COMMIT_IDENTITY_PROMPT_MESSAGE,Git needs an author identity to make commits. This saves to your global Git config.
+COMMIT_IDENTITY_PROMPT_TITLE,Set your name and email to commit
+COMMIT_IN_PROGRESS_HELP,Commit in progress
+COMMIT_MESSAGE,Commit message
+COMMIT_MESSAGE_REQUIRED_HELP,Enter a commit message first
+COMMIT_READY_HELP,Commit staged changes
+COMMIT_STAGED_CHANGES_REQUIRED_HELP,Stage at least one change first
+COMMIT_WITH_MESSAGE,Stage and commit
+CONFIRM_BRANCHES_DELETE_TITLE,Delete selected branches?
+CONFIRM_BRANCH_DELETE_TITLE,Are you sure you want to delete the following branch?
+CONFIRM_DIFF_DELETE_ALL_TITLE,Are you sure you want to discard all code changes?
+CONFIRM_DIFF_DELETE_COUNT_TITLE,Are you sure you want to discard %d code changes?
+CONFIRM_DIFF_DELETE_TITLE,Are you sure you want to discard this code change?
+CONFIRM_DISCARD_HUNK_MESSAGE,The changes in this chunk will be removed from the working copy. You can undo this with Command Z.
+CONFIRM_DISCARD_HUNK_TITLE,Discard this chunk?
+CONFIRM_DISCARD_LINES_MESSAGE,The selected lines will be removed from the working copy. You can undo this with Command Z.
+CONFIRM_DISCARD_LINES_TITLE,Discard the selected lines?
+CONFIRM_DISCARD_LINE_MESSAGE,The selected line will be removed from the working copy. You can undo this with Command Z.
+CONFIRM_DISCARD_LINE_TITLE,Discard this line?
+CONFIRM_TAG_DELETE_REMOTE_TITLE,Delete this tag on the remote?
+CONFIRM_TAG_DELETE_TITLE,Delete this tag?
+CONTINUE,Continue
+COPY_COMMIT_SHA,Copy commit SHA
+COPY_FILE_NAME,Copy file name
+COPY_FILE_NAMES_COUNT,Copy %d file names
+COPY_FILE_PATH,Copy file path
+COPY_HUNK,Copy chunk
+COPY_LINE,Copy line
+COPY_LINES,Copy lines
+COPY_RELATIVE_FILE_PATH,Copy relative file path
+COPY_SHORT_COMMIT_SHA,Copy short SHA
+COPY_WHOLE_DIFF,Copy whole diff
+COVER_IMAGE,Cover image
+CREATE,Create
+CREATE_BRANCH,Create branch
+CREATE_BRANCH_ERROR,You need to enter a branch name.
+CREATE_BRANCH_FROM_LOG_MESSAGE,Create branch
+CREATE_BRANCH_FROM_TAG,Create branch here…
+CREATE_WORKTREE,Create worktree…
+CUSTOMIZE,Customize…
+DATE,Date
+DEACTIVATION_ERROR,This license could not be deactivated.
+DEACTIVATION_ERROR_MESSAGE,"Nimble couldn't deactivate this license seat. You can remove the license from this Mac, or manage your activations from your account."
+DEACTIVATION_ERROR_TITLE,Couldn't deactivate license
+DEACTIVATION_IN_PROGRESS,Deactivating
+DEACTIVATION_REMOVE_LOCALLY,Remove from this Mac
+DEACTIVATION_REMOVE_LOCAL_CONFIRM_MESSAGE,This does not free a license seat on the server. You can manage that seat from your Lemon Squeezy account.
+DEACTIVATION_REMOVE_LOCAL_CONFIRM_TITLE,Remove the license from this Mac?
+DEBUG_ICLOUD_PREVIEW_DISABLED,Sync off
+DEBUG_ICLOUD_PREVIEW_LIVE,Live iCloud status
+DEBUG_ICLOUD_PREVIEW_NEEDS_CHOICE,Settings choice required
+DEBUG_ICLOUD_PREVIEW_NO_ACCOUNT,No iCloud account
+DEBUG_ICLOUD_PREVIEW_OFFLINE,Offline
+DEBUG_ICLOUD_PREVIEW_RESTRICTED,iCloud restricted
+DEBUG_ICLOUD_PREVIEW_STARTING,Starting
+DEBUG_ICLOUD_PREVIEW_STORAGE_FULL,iCloud storage full
+DEBUG_ICLOUD_PREVIEW_SYNCED,Synced
+DEBUG_ICLOUD_PREVIEW_SYNCED_NOW,Last synced just now
+DEBUG_ICLOUD_PREVIEW_SYNCING,Syncing
+DEBUG_ICLOUD_PREVIEW_SYNCING_ONE,Syncing 1 change
+DEBUG_ICLOUD_PREVIEW_SYNCING_THREE,Syncing 3 changes
+DEBUG_ICLOUD_PREVIEW_TEMPORARY,Temporarily unavailable
+DEBUG_ICLOUD_PREVIEW_TITLE,Preview iCloud status
+DEBUG_ICLOUD_PREVIEW_UNAVAILABLE,Sync unavailable
+DEBUG_NIMBLE_AI_PREVIEW_ACTIVE,Active subscription
+DEBUG_NIMBLE_AI_PREVIEW_ACTIVE_25,"Active, 25% used"
+DEBUG_NIMBLE_AI_PREVIEW_ACTIVE_90,"Active, 90% used"
+DEBUG_NIMBLE_AI_PREVIEW_LIVE,Live Nimble AI account
+DEBUG_NIMBLE_AI_PREVIEW_SIGNED_OUT,Signed out
+DEBUG_NIMBLE_AI_PREVIEW_SIGNING_IN,Signing in
+DEBUG_NIMBLE_AI_PREVIEW_SIGN_IN_ERROR,Sign-in error
+DEBUG_NIMBLE_AI_PREVIEW_TITLE,Preview Nimble AI account
+DEBUG_NIMBLE_AI_PREVIEW_UNSUBSCRIBED,"Signed in, no subscription"
+DEBUG_NIMBLE_AI_PREVIEW_USAGE_FULL,"Active, usage full"
+DEBUG_PREVIEW_CHECKPOINTS_TITLE,Preview fake checkpoints
+DEFAULT_BRANCH,Default branch
+DELETE_ALL_CHANGES,Discard all changes
+DELETE_ALL_CHANGES_CONFIRMATION_MESSAGE,This will discard all work that hasn't been committed.
+DELETE_ALL_CHANGES_CONFIRMATION_TITLE,Discard all changes
+DELETE_ANYWAY,Delete anyway
+DELETE_BRANCH,Delete branch
+DELETE_BRANCHES,Delete branches
+DELETE_BRANCHES_MESSAGE,%d local branches will be deleted.
+DELETE_BRANCH_MESSAGE,"""%@"""
+DELETE_CHANGE,Discard changes
+DELETE_CHANGES_COUNT,Discard %d changes
+DELETE_GROUP,Delete group
+DELETE_GROUP_MESSAGE,This removes the group. The repositories themselves aren’t deleted.
+DELETE_GROUP_TITLE,Delete “%@”?
+DELETE_SELECTED_BRANCHES,Delete %d selected branches
+DELETE_TAG,Delete tag
+DELETE_TAG_MESSAGE,%@ will be removed from this repository. It stays on the remote until you delete it there too.
+DELETE_TAG_ON_REMOTE,Delete on remote
+DELETE_TAG_REMOTE_MESSAGE,%@ will be removed from the remote for everyone. Your local copy of the tag is kept.
+DIFF_MODE_CODE,Code
+DIFF_MODE_PREVIEW,Preview
+DIFF_SECTION_ALL,All
+DIFF_VIEW_MODE,View mode
+DISCARD,Discard
+DISCARD_FAILED_TITLE,Couldn’t discard changes
+DISCARD_HUNK,Discard chunk
+DISCARD_LINE,Discard line
+DISCARD_LINES,Discard lines
+DONE,Done
+DROPDOWN_NO_MATCHES,No matches
+DROP_CHECKOUT_MERGE_BUTTON,Check out and merge
+DROP_CHECKOUT_MERGE_MESSAGE_FMT,"%1$@ is not the current branch. Nimble will check it out first, then merge %2$@ into it. Uncommitted changes that would be overwritten stop the checkout."
+DROP_CHECKOUT_MERGE_TITLE_FMT,Check out %@ and merge %@ into it?
+DROP_INTEGRATE_MESSAGE_FMT,"You dropped %1$@ onto %2$@, the current branch. Merge %1$@ into %2$@, or rebase %2$@ onto %1$@."
+DROP_INTEGRATE_TITLE_FMT,Merge or rebase with %@?
+DROP_MERGE_BUTTON,Merge
+DROP_REBASE_BUTTON,Rebase
+DROP_TO_PIN,Pin
+EDIT,Edit
+EDIT_GROUP,Edit group
+EDIT_LOG_MESSAGE,Edit commit message
+EMPTY_LOGS_SUBTITLE,Looks like you haven't commited anything yet.
+EMPTY_LOGS_TITLE,No logs
+EMPTY_STAGING_SUBTITLE,Looks like you don't have anything to commit.
+EMPTY_STAGING_TITLE,No changes
+ERROR,"Error, try again."
+ERROR_CHECKOUT_BRANCH_TITLE,Checkout failed
+ERROR_COMMIT_TITLE,Couldn't commit changes
+ERROR_CREATE_BRANCH_TITLE,Create branch failed
+ERROR_DELETE_BRANCH_TITLE,Delete branch failed
+ERROR_EDITOR_NOT_FOUND_MESSAGE,"Choose an editor in Settings, then try again."
+ERROR_EDITOR_NOT_FOUND_TITLE,Couldn't find an editor
+ERROR_FAST_FORWARD_BRANCH_TITLE,Couldn't fast-forward branch
+ERROR_FAST_FORWARD_CHECKED_OUT_MESSAGE,This branch is checked out in a worktree. Switch to that worktree and pull it there.
+ERROR_FAST_FORWARD_DIVERGED_MESSAGE,The local and remote branches have diverged. Merge or rebase them before fast-forwarding.
+ERROR_FAST_FORWARD_NO_REMOTE_MESSAGE,This branch has no remote to fast-forward from.
+ERROR_FETCH_TITLE,Fetch failed
+ERROR_GENERATE_MESSAGE_TITLE,Couldn't generate commit message
+ERROR_MAIN_BRANCH_NOT_FOUND,"Nimble couldn't find a local or remote main branch. Fetch or create main, then try again."
+ERROR_MERGE_LOCAL_CHANGES_MESSAGE,You have files that aren't committed and would be overwritten by the merge. Commit or delete your changes and try again.
+ERROR_MERGE_MAIN_TITLE,Merge main failed
+ERROR_MERGE_TITLE,Merge failed
+ERROR_OPERATION_IN_PROGRESS_MESSAGE,Finish or abort the in-progress merge before switching branches.
+ERROR_OPERATION_TITLE,Git error
+ERROR_PULL_TITLE,Pull failed
+ERROR_PUSH_NEEDS_PULL_MESSAGE,"This branch has remote commits that are not on this Mac yet. Nimble can pull those changes and retry the push. If Git finds conflicting edits, you can resolve them in the changes view."
+ERROR_PUSH_NEEDS_PULL_TITLE,Remote changes need to be pulled
+ERROR_PUSH_TITLE,Push failed
+ERROR_REBASE_MAIN_TITLE,Rebase onto main failed
+ERROR_REPO_VERIFICATION_MESSAGE,The folder you've selected isn't a Git repository.
+ERROR_REPO_VERIFICATION_TITLE,Not a Git repository
+ERROR_STAGE_TITLE,Couldn't stage changes
+ERROR_STASH_BEFORE_SWITCH_TITLE,Couldn't stash your changes
+ERROR_TAG_CREATE_TITLE,Couldn't create the tag
+ERROR_TAG_DELETE_TITLE,Couldn't delete the tag
+ERROR_TAG_NO_REMOTE_MESSAGE,This repository has no remote to push to. Add one first.
+ERROR_TAG_PUSH_TITLE,Couldn't push tags
+ERROR_UNSTAGE_TITLE,Couldn't unstage changes
+ERROR_WORKTREE_ADD_TITLE,Couldn't add worktree
+ERROR_WORKTREE_REMOVE_TITLE,Couldn't remove worktree
+FAST_FORWARD_BRANCH,Fast-forward branch
+FEEDBACK,Send feedback
+FEEDBACK_EMAIL_ERROR,Enter a valid email.
+FEEDBACK_EMAIL_PLACEHOLDER,Email
+FEEDBACK_FEEDBACK_ERROR,Enter feedback.
+FEEDBACK_MESSAGE_PLACEHOLDER,Feedback
+FEEDBACK_SENT,Thank you for your feedback
+FETCH,Fetch
+FETCHING,Fetching...
+FILE_NAME,File name
+FILTER_HISTORY_TO_BRANCH,Filter History to this branch
+FIND_REPO,Find repo
+FOLDERS,Folders
+FORCE_DELETE_BRANCHES_MESSAGE,%d branches are not fully merged. Delete them anyway? This removes only local branch refs. Undo can recreate the local branches and restore their tracking metadata.
+FORCE_DELETE_BRANCHES_TITLE,Delete branches anyway?
+FORCE_DELETE_BRANCH_MESSAGE,"""%@"" is not fully merged. Delete it anyway? This removes only the local branch ref. Undo can recreate the local branch and restore its tracking metadata."
+FORCE_DELETE_BRANCH_TITLE,Delete branch anyway?
+GENERATE_COMMIT_MESSAGE,AI commit message
+GENERATE_MESSAGE,Generate message with AI
+GITHUB,GitHub
+GITHUB_ADD,New repository or clone
+GITHUB_API_MALFORMED,GitHub returned an unexpected response.
+GITHUB_API_NOT_AUTHENTICATED,You're not signed in to GitHub. Sign in from Settings.
+GITHUB_API_OFFLINE,No internet connection.
+GITHUB_API_RATE_LIMITED,GitHub's rate limit was reached. Try again later.
+GITHUB_API_RATE_LIMITED_UNTIL,GitHub's rate limit was reached. Try again after %@.
+GITHUB_API_TRANSPORT,GitHub request failed (status %d).
+GITHUB_API_UNAUTHORIZED,GitHub rejected the token. Sign out and sign in again from Settings.
+GITHUB_CHOOSE_CLONE_LOCATION,Choose where to clone
+GITHUB_CLONE,Clone
+GITHUB_CLONE_FAILED_TITLE,Couldn't clone repository
+GITHUB_CLONE_FROM_URL,Clone from URL
+GITHUB_CLONE_FROM_URL_MESSAGE,Paste an HTTPS or SSH git URL. You'll choose where to save it.
+GITHUB_CLONE_FROM_URL_PLACEHOLDER,https://github.com/owner/repo.git
+GITHUB_CLONE_FROM_URL_TITLE,Clone from URL
+GITHUB_CLONE_HELP,Clone repository
+GITHUB_CLONE_MENU,Clone…
+GITHUB_CLONE_SIGNIN_HINT,"If this is a private repository, sign in to GitHub in Settings first, then try again."
+GITHUB_CLONING,Cloning %@…
+GITHUB_CLONING_ROW,Cloning…
+GITHUB_CREATE,Create
+GITHUB_CREATE_FAILED,Couldn't create the repository on GitHub.
+GITHUB_CREDENTIAL_HELPER_FAILED,Couldn't connect GitHub to Git. Check macOS Keychain access and try again.
+GITHUB_FOLDER_INSIDE_REPO,This folder is inside an existing repository (%@). Open that repository and use Publish instead.
+GITHUB_LOAD_FAILED,Couldn't load repositories
+GITHUB_NEW_REPO_CHOOSE_FOLDER,Choose a folder to publish
+GITHUB_NEW_REPO_DESCRIPTION,Description (optional)
+GITHUB_NEW_REPO_FOLDER,Folder: %@
+GITHUB_NEW_REPO_MENU,New repository…
+GITHUB_NEW_REPO_NAME,Repository name
+GITHUB_NEW_REPO_PRIVATE,Private repository
+GITHUB_NEW_REPO_TITLE,New GitHub repository
+GITHUB_NO_MATCHES,No matches
+GITHUB_NO_REPOS,No repositories
+GITHUB_NO_REPOS_SUBTITLE,Repositories you own or can access will show up here. Use + to create a new one.
+GITHUB_OAUTH_DENIED,Authorization was denied. Sign in again to retry.
+GITHUB_OAUTH_EXPIRED,The code expired before you authorized. Sign in again to get a new one.
+GITHUB_OAUTH_MALFORMED,GitHub returned an unexpected response. Try again.
+GITHUB_OAUTH_NOT_CONFIGURED,No GitHub OAuth app is configured. Set your client ID in GitHubOAuth.swift.
+GITHUB_OAUTH_TRANSPORT,Couldn't reach GitHub. Check your connection and try again.
+GITHUB_OWNER_COLLAPSE_HINT,Collapses this owner's repositories
+GITHUB_OWNER_EXPAND_HINT,Expands this owner's repositories
+GITHUB_OWNER_REPO_COUNT_ONE,%d repository
+GITHUB_OWNER_REPO_COUNT_OTHER,%d repositories
+GITHUB_PR_CREATE_FAILED,Couldn't create the pull request.
+GITHUB_PR_CREATE_FAILED_TITLE,Couldn't create pull request
+GITHUB_PR_NONE,No open pull requests
+GITHUB_PUBLISH,Publish
+GITHUB_PUBLISHING,Publishing %@…
+GITHUB_PUBLISH_FAILED_TITLE,Couldn't publish to GitHub
+GITHUB_PUBLISH_HELP,Publish to GitHub
+GITHUB_PUBLISH_TITLE,Publish to GitHub
+GITHUB_REFRESH,Refresh
+GITHUB_SIGNIN_CONNECTING,Connecting to GitHub…
+GITHUB_SIGNIN_COPY_OPEN,Copy code and open GitHub
+GITHUB_SIGNIN_FINISHING,Finishing sign in…
+GITHUB_SIGNIN_INSTRUCTION,GitHub will ask for repo access. Enter this code to authorize Nimble:
+GITHUB_SIGNIN_PROMPT,Sign in to GitHub to see pull requests
+GITHUB_SIGNIN_RETRY,Try again
+GITHUB_SIGNIN_TITLE,Sign in with GitHub
+GITHUB_SIGNIN_WAITING,Waiting for authorization…
+GITHUB_STARS_ONE,%d star
+GITHUB_STARS_OTHER,%d stars
+GITHUB_TOKEN_SAVE_FAILED,Couldn't save the GitHub token. Sign in was not completed.
+GITHUB_TRY_AGAIN,Try again
+GLOBAL_COMMIT_CHANGES_TITLE,%@ files changed
+GLOBAL_COMMIT_CHANGE_TITLE,%@ file changed
+GLOBAL_COMMIT_HIDDEN_HINT,Press ⇥ to write & commit · ⇧⇥ to also push
+GROUPS,Groups
+GROUP_COLOR,Color
+GROUP_CUSTOM_COLOR,Custom color
+GROUP_ICON,Icon
+GROUP_NAME,Name
+GROUP_NAME_PLACEHOLDER,Group name
+GROUP_REPOS,Repositories
+GROUP_STATUS_TO_PUSH,%d to push
+GROUP_STATUS_UNCOMMITTED,%d uncommitted
+GROUP_STYLE_COVER,Cover
+GROUP_STYLE_ICON,Icon
+GROUP_USE_APP_ICONS,Use app icons
+GROUP_USE_APP_ICONS_HELP,"If repositories in this group contain apps, their app icons are tiled across the group cover using the color selected below. If no app icons are found, your custom cover is used."
+GROUP_USE_APP_ICONS_SUBTITLE,Tile the group's app icons over your chosen color.
+HIDE_PASSWORD,Hide password
+HISTORY,History
+HISTORY_CHECKPOINT_ACCESSIBILITY,Checkpoint
+HISTORY_FILTERED_TO_BRANCH,History filtered to %@
+HISTORY_LOADING,Loading commit history
+HISTORY_SHOW_ALL_COMMITS,Show all commits
+HISTORY_TODAY,"Today, %@"
+HISTORY_UNTITLED_COMMIT,Untitled commit
+HISTORY_YESTERDAY,"Yesterday, %@"
+HUNK,Chunk
+IGNORE,Ignore
+IGNORE_EXTENSION,Ignore all *.%@ files
+IGNORE_FILES,Ignore %d files
+IGNORE_FOLDER,Ignore folder
+IMAGE_DIFF_AFTER,After
+IMAGE_DIFF_BEFORE,Before
+IMAGE_DIFF_METADATA_FMT,"%1$ld × %2$ld, %3$@"
+IMAGE_DIFF_RESET_ZOOM,Reset zoom
+IMAGE_DIFF_UNAVAILABLE,Can't preview this image.
+INIT_REPO_CONFIRM,Initialize repository
+INIT_REPO_FAILED_TITLE,Couldn't initialize Git
+INIT_REPO_MESSAGE,Do you want to initialize a new git repository in this folder?
+INIT_REPO_TITLE,“%@” isn’t a git repository
+INTEGRATIONS,Integrations
+LICENSE_KEY_NOT_FOUND,License key does not exist.
+LICENSE_KEY_REQUIRED,Enter a license key.
+LICENSE_STATUS_CHECKING_ACCESSIBILITY,Checking license status
+LICENSE_STATUS_INSTANCE_BAD,"This Mac's activation is not recognized by the server, which is why it can't be deactivated. Use Remove from this Mac, then reactivate if you need to."
+LICENSE_STATUS_LINE_EXPIRES,Expires: %@
+LICENSE_STATUS_LINE_EXPIRES_NEVER,Does not expire
+LICENSE_STATUS_LINE_EXPIRY_UNKNOWN,Expiry date unavailable
+LICENSE_STATUS_MACS_ACTIVE,%d of %d Macs active
+LICENSE_STATUS_NONE,No license key is stored on this Mac.
+LICENSE_STATUS_UNREACHABLE,Couldn't reach the license server. Check your connection and try again.
+LICENSE_STATUS_UPDATED,License status updated
+LICENSE_STATUS_VALIDATED_NOW,License validated just now
+LINEAR_BRANCH_CHOOSE_FOLDER,Choose folder…
+LINEAR_BRANCH_CREATE_MENU,Create branch…
+LINEAR_BRANCH_ERROR_TITLE,Couldn't create branch
+LINEAR_BRANCH_SHEET_MESSAGE,Choose a repository to create the branch in.
+LINEAR_BRANCH_SHEET_TITLE,Create a branch for %@
+LINEAR_CONNECT_PROMPT,Connect Linear in Settings to create a branch from an issue.
+LINEAR_ERROR_AUTH,That Linear key was rejected. Check it and try again.
+LINEAR_ERROR_HTTP,Linear request failed (%d).
+LINEAR_ERROR_MALFORMED,Couldn't read Linear's response.
+LINEAR_ERROR_NOT_CONFIGURED,Linear isn't connected.
+LINEAR_LOADING,Loading issues…
+LINEAR_LOAD_FAILED,Couldn't load your Linear issues.
+LINEAR_NO_ISSUES,No matching issues.
+LINEAR_NO_ISSUES_EMPTY,No issues
+LINEAR_NO_ISSUES_SUBTITLE,Looks like you have no active Linear issues.
+LINEAR_OPEN_ISSUE,Open %@ in Linear
+LINEAR_OPEN_MENU,Open in Linear
+LINEAR_REFRESH,Refresh issues
+LINEAR_TRY_AGAIN,Try again
+LIST_GRID_TOGGLE,List / Grid
+LOCAL,Local
+LOGS,Logs
+MARK_RESOLVED,Mark resolved
+MARK_UNRESOLVED,Mark unresolved
+MENU_BAR_OPTIONS,Options
+MENU_CHANGES,Changes
+MENU_ENTER_FULL_SCREEN,Enter full screen
+MENU_QUICK_COMMIT,Quick commit
+MENU_REPOSITORY,Repository
+MERGE,Merge
+MERGED,Merged
+MERGE_DIRECTION,Merge the branch on the left into the branch on the right
+MERGE_FROM_BRANCH,Merge
+MERGE_INTO_BRANCH,Into
+MERGE_INTO_CURRENT,Merge into current branch
+MERGE_LATEST_MAIN,Merge main into branch
+MERGE_MESSAGE,Merge
+MERGE_WARNING,Experimental feature! Nimble can't handle merge conflicts.
+MERGING,Merging
+MOVE_PIN_DOWN,Move down
+MOVE_PIN_UP,Move up
+NEW_BRANCH_FROM_COMMIT_MESSAGE,Creates a new branch starting at this commit and switches to it.
+NEW_BRANCH_FROM_COMMIT_TITLE,New branch from %@
+NEW_GROUP,New group
+NEW_PULL_REQUEST,New pull request
+NEW_WORKTREE_PATH_PLACEHOLDER,Path to the new worktree folder
+NEW_WORKTREE_SUBTITLE,Check out %@ in a separate working directory. Nimble opens it in its own window.
+NEW_WORKTREE_TITLE,New worktree
+NEXT,Next
+NIMBLE,Nimble
+NIMBLE_AI_AUTH_ERROR_DISABLED,This account has been disabled.
+NIMBLE_AI_AUTH_ERROR_EMAIL_IN_USE,An account with this email already exists. Try signing in.
+NIMBLE_AI_AUTH_ERROR_GENERIC,Something went wrong. Please try again.
+NIMBLE_AI_AUTH_ERROR_INVALID_EMAIL,Enter a valid email address.
+NIMBLE_AI_AUTH_ERROR_INVALID_LOGIN,Incorrect email or password.
+NIMBLE_AI_AUTH_ERROR_NETWORK,Couldn't connect. Check your internet and try again.
+NIMBLE_AI_AUTH_ERROR_TOO_MANY,Too many attempts. Please wait a moment and try again.
+NIMBLE_AI_AUTH_ERROR_WEAK_PASSWORD,Choose a password with at least 6 characters.
+NIMBLE_COMMIT,"Stage, commit and push all changes"
+NOTIFICATION_AI_COMMIT_FAILED_BODY,%@ could not complete the AI commit.
+NOTIFICATION_AI_COMMIT_FAILED_TITLE,AI commit failed
+NOTIFICATION_AI_COMMIT_FINISHED_BODY,%@ committed AI-generated changes successfully.
+NOTIFICATION_AI_COMMIT_FINISHED_TITLE,AI commit finished
+NOTIFICATION_AI_COMMIT_PUSH_FAILED_BODY,%@ could not complete the AI commit and push.
+NOTIFICATION_AI_COMMIT_PUSH_FAILED_TITLE,AI commit and push failed
+NOTIFICATION_AI_COMMIT_PUSH_FINISHED_BODY,%@ committed and pushed AI-generated changes successfully.
+NOTIFICATION_AI_COMMIT_PUSH_FINISHED_TITLE,AI commit and push finished
+NOTIFICATION_AI_MESSAGE_FAILED_BODY,%@ could not generate a commit message.
+NOTIFICATION_AI_MESSAGE_FAILED_TITLE,Commit message failed
+NOTIFICATION_AI_MESSAGE_FINISHED_BODY,%@ has a generated commit message ready.
+NOTIFICATION_AI_MESSAGE_FINISHED_TITLE,Commit message ready
+NOTIFICATION_COMMIT_FAILED_BODY,%@ could not be committed.
+NOTIFICATION_COMMIT_FAILED_TITLE,Commit failed
+NOTIFICATION_COMMIT_FINISHED_BODY,%@ committed successfully.
+NOTIFICATION_COMMIT_FINISHED_TITLE,Commit finished
+NOTIFICATION_COMMIT_PUSH_FAILED_BODY,%@ could not be committed and pushed.
+NOTIFICATION_COMMIT_PUSH_FAILED_TITLE,Commit and push failed
+NOTIFICATION_COMMIT_PUSH_FINISHED_BODY,%@ committed and pushed successfully.
+NOTIFICATION_COMMIT_PUSH_FINISHED_TITLE,Commit and push finished
+NOTIFICATION_PUSH_FAILED_BODY,%@ could not be pushed.
+NOTIFICATION_PUSH_FAILED_TITLE,Push failed
+NOTIFICATION_PUSH_FINISHED_BODY,%@ pushed successfully.
+NOTIFICATION_PUSH_FINISHED_TITLE,Push finished
+NO_COMMANDS_FOUND_TITLE,No commands found
+NO_FILE,Renamed file
+NO_FILES,Select a log
+NO_GROUPS_PROMPT,Create a group to open several repos at once.
+NO_GROUPS_TITLE,No groups
+NO_HISTORY_RESULTS_TITLE,No matching commits or commands
+NO_HUNKS,Select a change
+NO_RECENT_FILES,No recent repositories
+NO_RECENT_FOLDERS_FOUND_TITLE,No recent repositories found
+NO_REMOTE_REPO,Create remote
+NO_REPOSITORIES,No repositories
+ONBOARDING_ACCESSIBILITY_GRANT,Grant access
+ONBOARDING_ACCESSIBILITY_GRANTED,Access granted
+ONBOARDING_ACCESSIBILITY_MESSAGE,Lets quick commit find the repository your active app has open.
+ONBOARDING_ACCESSIBILITY_OPEN,Accessibility settings
+ONBOARDING_ACCESSIBILITY_TITLE,Allow accessibility access
+ONBOARDING_AI_ENABLE,Turn on superpower
+ONBOARDING_AI_FEATURE_1,Write your commit messages
+ONBOARDING_AI_FEATURE_2,Groups related changes into separate commits
+ONBOARDING_AI_FEATURE_3,"Write, commit, and push in one shortcut"
+ONBOARDING_AI_MESSAGE,Let Nimble draft your commit messages from your changes. Press Tab to write and commit. Add your API key in Settings.
+ONBOARDING_AI_SCREEN_MESSAGE,"Nimble drafts your commit messages from your changes, so you can ship faster."
+ONBOARDING_AI_TITLE,Superpower your git flow
+ONBOARDING_DEV_FOLDER_CHANGE,Choose a different folder
+ONBOARDING_DEV_FOLDER_CHOOSE,Choose folder
+ONBOARDING_DEV_FOLDER_MESSAGE,Lists every repository inside it on your start screen.
+ONBOARDING_DEV_FOLDER_MESSAGE_NONE,Where you keep your projects.
+ONBOARDING_DEV_FOLDER_TITLE,Add your developer folder
+ONBOARDING_QUICK_COMMIT_MESSAGE,"Commit and push from anywhere, without leaving your editor."
+ONBOARDING_QUICK_COMMIT_TITLE,Quick commit menu shortcut
+ONBOARDING_STEPS_COMPLETE,%d / 3 steps complete
+ONBOARDING_WELCOME_MESSAGE,Let's set up a few things so you can start committing fast.
+ONBOARDING_WELCOME_TITLE,Welcome to Nimble
+OPENROUTER_ACCOUNT_SETTINGS,OpenRouter settings
+OPENROUTER_ADD_CREDITS,Add credits
+OPENROUTER_CALLBACK_FAILURE_MESSAGE,You can close this tab and try again in Nimble.
+OPENROUTER_CALLBACK_FAILURE_TITLE,Not connected
+OPENROUTER_CALLBACK_SUCCESS_MESSAGE,You can close this tab and go back to Nimble.
+OPENROUTER_CALLBACK_SUCCESS_TITLE,OpenRouter connected
+OPENROUTER_CHECK_STATUS,Check service status
+OPENROUTER_ERROR_AUTHENTICATION_MESSAGE,"Your OpenRouter key is invalid, expired or revoked. Reconnect OpenRouter or replace the key in Nimble's AI settings, then try again."
+OPENROUTER_ERROR_AUTHENTICATION_TITLE,OpenRouter couldn't verify your key
+OPENROUTER_ERROR_AUTHORIZATION,"OpenRouter couldn't authorize Nimble. Try connecting again, or paste an API key in Nimble's AI settings."
+OPENROUTER_ERROR_BAD_CALLBACK,The response from OpenRouter couldn't be read. Try again.
+OPENROUTER_ERROR_BROWSER,Nimble couldn't open your browser to connect OpenRouter. Paste an API key instead.
+OPENROUTER_ERROR_CONNECTION_MESSAGE,"The connection to OpenRouter failed or was interrupted. Check your internet connection and any VPN or proxy, then try again."
+OPENROUTER_ERROR_CONNECTION_TITLE,Couldn't connect to OpenRouter
+OPENROUTER_ERROR_CONTEXT_MESSAGE,"This request is too large for the selected OpenRouter model. Include fewer files at a time, or select a model with a larger context window in Nimble's AI settings."
+OPENROUTER_ERROR_CONTEXT_TITLE,Too much to summarize
+OPENROUTER_ERROR_CREDITS_MESSAGE,"There isn't enough OpenRouter credit available for this request. Add credits to your OpenRouter account, then try again. If you already have credit, check your API key's spending limit."
+OPENROUTER_ERROR_CREDITS_TITLE,Not enough OpenRouter credits
+OPENROUTER_ERROR_DENIED,"Access wasn't granted. Try again, or paste an API key instead."
+OPENROUTER_ERROR_EXCHANGE,"OpenRouter couldn't finish connecting. The authorization may have expired or been rejected. Try connecting again, or paste an API key in Nimble's AI settings."
+OPENROUTER_ERROR_INVALIDREQUEST_MESSAGE,"The selected model couldn't accept the request or the response format Nimble needs. Choose another model in Nimble's AI settings. If this keeps happening, update Nimble or contact support."
+OPENROUTER_ERROR_INVALIDREQUEST_TITLE,OpenRouter couldn't accept this request
+OPENROUTER_ERROR_INVALIDRESPONSE_MESSAGE,"The model returned an empty or unreadable draft. Try again, choose another model in Nimble's AI settings, or write the draft manually."
+OPENROUTER_ERROR_INVALIDRESPONSE_TITLE,OpenRouter returned an unusable response
+OPENROUTER_ERROR_LISTENER,Nimble couldn't open a local port to finish connecting. Paste an API key instead.
+OPENROUTER_ERROR_MODELUNAVAILABLE_MESSAGE,The selected model couldn't be found or isn't available to your account. Choose another model in Nimble's AI settings.
+OPENROUTER_ERROR_MODELUNAVAILABLE_TITLE,This OpenRouter model isn't available
+OPENROUTER_ERROR_OFFLINE_MESSAGE,"Nimble couldn't reach OpenRouter because your internet connection is unavailable. Check your connection, then try again."
+OPENROUTER_ERROR_OFFLINE_TITLE,No internet connection
+OPENROUTER_ERROR_OUTPUTLIMIT_MESSAGE,The selected model reached its output limit before finishing. Try fewer files or another model in Nimble's AI settings. Nimble hasn't used the incomplete response.
+OPENROUTER_ERROR_OUTPUTLIMIT_TITLE,The OpenRouter response was cut short
+OPENROUTER_ERROR_PERMISSION_MESSAGE,"Your OpenRouter account or key isn't allowed to make this request. Check your key permissions and account restrictions in OpenRouter, then try again."
+OPENROUTER_ERROR_PERMISSION_TITLE,OpenRouter access denied
+OPENROUTER_ERROR_POLICY_MESSAGE,OpenRouter or the selected model declined to process this content because of a policy or safety restriction. Review the changes and write the draft manually.
+OPENROUTER_ERROR_POLICY_TITLE,OpenRouter declined this request
+OPENROUTER_ERROR_RATELIMIT_MESSAGE,You've reached an OpenRouter or model provider request limit. Wait before trying again. Free models may have a daily limit.
+OPENROUTER_ERROR_RATELIMIT_TITLE,OpenRouter needs a pause
+OPENROUTER_ERROR_RETRY_AT,OpenRouter asks you to wait until %@ before retrying.
+OPENROUTER_ERROR_ROUTING_MESSAGE,"OpenRouter couldn't find a provider that meets this request's requirements. Check your provider and privacy preferences, or choose another model in Nimble's AI settings."
+OPENROUTER_ERROR_ROUTING_TITLE,No compatible OpenRouter provider
+OPENROUTER_ERROR_SECURECONNECTION_MESSAGE,"Nimble couldn't verify a secure connection to OpenRouter. Check your Mac's date and time and any VPN or proxy settings, then try again."
+OPENROUTER_ERROR_SECURECONNECTION_TITLE,Couldn't connect securely to OpenRouter
+OPENROUTER_ERROR_TIMED_OUT,The connection timed out. Try again.
+OPENROUTER_ERROR_TIMEOUT_MESSAGE,"OpenRouter didn't finish responding in time. Try again, or use fewer files or a faster model in Nimble's AI settings."
+OPENROUTER_ERROR_TIMEOUT_TITLE,OpenRouter took too long
+OPENROUTER_ERROR_TOKENBUDGET_MESSAGE,"This request exceeds a token or spending limit. Check your OpenRouter key's limits, or try fewer files. Your account may still have credits."
+OPENROUTER_ERROR_TOKENBUDGET_TITLE,OpenRouter's token limit was reached
+OPENROUTER_ERROR_UNAVAILABLE_MESSAGE,"OpenRouter or this model's provider is busy or unavailable. Try again later, or select another model in Nimble's AI settings. You can check OpenRouter's service status for updates."
+OPENROUTER_ERROR_UNAVAILABLE_TITLE,OpenRouter is temporarily unavailable
+OPENROUTER_ERROR_UNKNOWN_MESSAGE,"OpenRouter returned an unexpected error. Try again later. If it continues, check your OpenRouter account or contact support."
+OPENROUTER_ERROR_UNKNOWN_TITLE,OpenRouter couldn't complete the request
+OPENROUTER_MANAGE_KEYS,Manage API keys
+OPENROUTER_RETRY_DRAFT,Retry AI draft
+OPEN_ALL_REPOS,Open all repos
+OPEN_FILE,Open
+OPEN_FILES_COUNT,Open %d files
+OPEN_GROUP,Open
+OPEN_IN_EDITOR,Open in editor
+OPEN_IN_EDITOR_NAMED,Open in %@
+OPEN_IN_EDITOR_NAMED_COUNT,Open %d files in %@
+OPEN_IN_FINDER,Open in Finder
+OPEN_IN_TERMINAL,Open in terminal
+OPEN_IN_TERMINAL_NAMED,Open in %@
+OPEN_NIMBLE,Open Nimble
+OPEN_RECENT,Open recent
+OPEN_RECENT_REPO,Switch repository…
+OPEN_REPO,Open repository
+OPEN_REPOSITORY,Open repository
+OPEN_REPO_IN_WINDOW,Open repository in window
+OPEN_STARTUP,Open…
+OPEN_WITH,Open in
+OPEN_WITH_OTHER,Other…
+OPEN_WORKTREE,Open worktree
+OPEN_WORKTREE_NEW_WINDOW,Open in new window
+OR,or
+PALETTE_HINT_AI_COMMIT,Commit
+PALETTE_HINT_AI_COMMIT_PUSH,Commit and push
+PALETTE_HINT_AI_MESSAGE,Write message
+PALETTE_HINT_CHECKOUT_BRANCH,Check out
+PALETTE_HINT_CHECKOUT_PR,Check out PR
+PALETTE_HINT_CREATE_BRANCH,Create branch
+PALETTE_HINT_OPEN_ISSUE,Open issue
+PALETTE_HINT_OPEN_PR,Open PR
+PALETTE_NO_BRANCHES,No other branches
+PALETTE_PR_CONNECT,Connect an account to see pull requests
+PALETTE_SCOPE_BRANCHES,Branches
+PALETTE_SEARCH_BRANCHES,Search branches
+PALETTE_SEARCH_ISSUES,Search issues
+PALETTE_SEARCH_PRS,Search pull requests
+PASTE,Paste
+PIN,Pin to sidebar
+PINNED,Pinned
+PINNED_BRANCH_HINT,Checks out this branch.
+PINNED_BRANCH_SELECT_HINT,Selects this branch. Use the checkout branch action to switch branches.
+PINNED_GROUPS,Pinned Groups
+PINNED_ITEM_UNAVAILABLE_HINT,This pinned item is no longer available. You can unpin it.
+PINNED_KIND_BRANCH,Branch
+PINNED_KIND_STASH,Stash
+PINNED_KIND_TAG,Tag
+PINNED_KIND_WORKTREE,Worktree
+PINNED_REPOS,Pinned Repos
+PINNED_STASH_HINT,Applies this stash.
+PINNED_TAG_HINT,Shows this tag in History.
+PINNED_WORKTREE_HINT,Opens this worktree.
+PIN_A_REPO,Pin a repo
+POW_POW,"AI stage, commit, and push"
+PR_BASE,Base branch
+PR_BASE_PLACEHOLDER,Base branch
+PR_BRANCH_HAS_PR,Has open pull request
+PR_CREATE,Create pull request
+PR_CREATE_HELP,Create a pull request for this branch
+PR_CREATE_MENU,Create pull request
+PR_CREATE_PRECONDITION_FAILED,Couldn't start creating the pull request. The repository's remote or branch isn't available; try refreshing the repository.
+PR_DESCRIPTION_LABEL,Description
+PR_DESCRIPTION_PLACEHOLDER,Describe your changes (optional)
+PR_DRAFT,Create as draft
+PR_DRAFT_BADGE,Draft
+PR_NOT_CONNECTED,You are not connected to this repository's host.
+PR_NO_BASE,"No branch to open this pull request against. Fetch the repository, or switch to a feature branch first."
+PR_TITLE_LABEL,Title
+PR_TITLE_PLACEHOLDER,Pull request title
+PR_VIEW,View pull request
+PR_VIEW_HELP,View pull request #%d on GitHub
+PR_VIEW_NUMBER,#%d
+PR_WILL_PUSH,This branch will be pushed to the remote first.
+PULL,Pull
+PULLING,Pulling...
+PUSH,Push
+PUSHING,Pushing...
+PUSH_CHANGES,Push changes
+QUICK_ACTION,Quick action
+QUICK_ACTION_DESCRIPTION,"Search commands, branches, or enter a commit message..."
+QUICK_ACTION_HISTORY_DESCRIPTION,"Search commands, branches, or commit history..."
+QUICK_COMMIT_BUG,Commit bug fix
+QUICK_COMMIT_UI,Commit UI fix
+QUICK_COMMIT_WIP,Commit WIP
+QUICK_OPEN_DESCRIPTION,Search for recent repositories...
+QUIT_COMPLETELY,Quit Nimble completely
+QUIT_NIMBLE,Quit Nimble
+REBASE_BRANCH_ONTO_CURRENT,Rebase this branch onto current
+REBASE_CURRENT_ONTO_MAIN,Rebase branch onto main
+REBASE_ONTO_BRANCH,Rebase current branch onto this
+RECENT,Recent
+RECENT_REPOSITORIES,Recent repositories
+REFRESH,Refresh repository
+REFRESHED,Refreshed %@
+REFRESHING,Refreshing...
+REFRESH_FOLDER,Refresh
+REMOTE,Remote
+REMOTE_EDIT_MENU,Edit remote…
+REMOTE_EDIT_MESSAGE,"Change where this remote points, or switch it to SSH if you use an SSH key instead of a token."
+REMOTE_EDIT_TITLE,Edit remote
+REMOTE_NONE,This repository has no remotes.
+REMOTE_SAVE,Save
+REMOTE_SWITCH_FAILED_TITLE,Couldn't switch to SSH
+REMOTE_SWITCH_TO_SSH,Switch to SSH
+REMOTE_URL_PLACEHOLDER,Remote URL
+REMOVE,Remove
+REMOVE_ANYWAY,Remove anyway
+REMOVE_FOLDER,Remove folder
+REMOVE_FROM_GROUP,Remove from group
+REMOVE_FROM_RECENTS,Remove from recents
+REMOVE_IMAGE,Remove
+REMOVE_WORKTREE,Remove worktree
+REMOVE_WORKTREE_MESSAGE,This removes the worktree for %@ and deletes its working directory. Your branch and its commits are kept.
+REMOVE_WORKTREE_TITLE,Remove this worktree?
+REPO_COUNT_ONE,%d repo
+REPO_COUNT_OTHER,%d repos
+REPO_USE_APP_ICON,Use app icon
+REPO_USE_APP_ICON_HELP,Use the app's icon when available. Your custom style is kept for when this is switched off.
+RESET,Reset
+RESET_APPEARANCE,Reset appearance
+RESOLVE,Resolve
+RESOLVE_REMOVE_FILE,Remove file
+RESOLVE_USING_MINE,Use mine (ours)
+RESOLVE_USING_THEIRS,Use theirs
+REVEAL_IN_FINDER,Reveal in Finder
+REWORD_BLOCKED_MERGES,"Can't reword this commit: the history after it contains a merge. Reword it from the latest commit, or after rebasing out the merge."
+REWORD_BLOCKED_OTHER_BRANCH,Can't reword this commit: it isn't on the current branch. Check out the branch it belongs to first.
+REWORD_BODY_PLACEHOLDER,Description
+REWORD_COMMIT_TITLE,Reword commit %@
+REWORD_REWRITES_HISTORY,"This isn't the latest commit, so rewording it rewrites history for this and every newer commit."
+REWORD_SAVE,Reword
+REWORD_SUBJECT_PLACEHOLDER,Summary
+SAVE,Save
+SEARCH,Search
+SELECT,Select
+SELECT_REPO,Select repository
+SETTINGS,Settings
+SETTINGS_ABOUT,About
+SETTINGS_ABOUT_MESSAGE,Made by [Rob Swift](https://twitter.com/robswish)
+SETTINGS_ACTIVE_LICENSE_KEY,Active license key
+SETTINGS_AI,AI
+SETTINGS_AI_ACCESS_METHOD,AI service
+SETTINGS_AI_API_KEY,API key
+SETTINGS_AI_BRING_YOUR_OWN_KEY,Bring your own key
+SETTINGS_AI_CHATGPT_SIGNED_IN,Signed in with ChatGPT
+SETTINGS_AI_CHATGPT_SIGN_OUT,Sign out
+SETTINGS_AI_CONNECT_OPENROUTER,or Sign In
+SETTINGS_AI_CREDENTIALS_ERROR_MESSAGE,"Nimble couldn't read your saved credentials. Check that your Mac's keychain is unlocked, then try again."
+SETTINGS_AI_CREDENTIALS_ERROR_TITLE,Couldn't read saved credentials
+SETTINGS_AI_ENABLE_HINT,Enables AI-generated commit messages.
+SETTINGS_AI_ENABLE_TITLE,Generate commit messages with AI
+SETTINGS_AI_FETCH_MODELS,Fetching models
+SETTINGS_AI_KEY_MODAL_MESSAGE,Add your provider's API key and Nimble will draft commit messages from your staged changes.
+SETTINGS_AI_KEY_MODAL_TITLE,Turn on AI commit messages
+SETTINGS_AI_KEY_SAVED,API key saved
+SETTINGS_AI_LOADING_CREDENTIAL,Reading saved credentials
+SETTINGS_AI_MESSAGE,"Drafts a commit message from your staged changes. Press Tab in the commit box to generate one, Shift+Tab to stage, write the message, and commit, or Option+Shift+Tab to also push, like you have a superpower."
+SETTINGS_AI_MODEL,Model
+SETTINGS_AI_MODELS_CACHED,Couldn't refresh models. Showing the saved catalogue.
+SETTINGS_AI_MODELS_EMPTY,No compatible models are currently listed by OpenRouter.
+SETTINGS_AI_MODELS_FAILED,Couldn't fetch models. Check your connection and try again.
+SETTINGS_AI_MODEL_NOT_LISTED,Your selected model is no longer in the compatible catalogue. Your selection has been kept.
+SETTINGS_AI_PRIVACY,"Your API key stays in the Keychain. Nimble scans staged diffs and redacts .env files, API keys, and tokens before sending anything."
+SETTINGS_AI_PROVIDER,Provider
+SETTINGS_AI_RECOMMEND_HIDE_CONFIRM,Hide commit box
+SETTINGS_AI_RECOMMEND_HIDE_MESSAGE,"Nimble's AI writes your commit messages, so the commit box is optional. Hide it and press Tab to write and commit in one step."
+SETTINGS_AI_RECOMMEND_HIDE_TITLE,Hide the commit box?
+SETTINGS_AI_REMOVE_KEY,Remove key
+SETTINGS_AI_RETRY_MODELS,Try again
+SETTINGS_AI_SAVE_CREDENTIAL_ERROR,"Nimble couldn't save this key. Check that your Mac's keychain is unlocked, then try again."
+SETTINGS_AI_SIGN_IN_CHATGPT,Sign in with ChatGPT
+SETTINGS_ALTERNATE_MESSAGE,This layout allows you to change the width of the chunks and it's generally for people who like to view chunks. If you hide all of the options above it looks great.
+SETTINGS_ALTERNATE_TITLE,Alternate layout
+SETTINGS_APPEARANCE,Appearance
+SETTINGS_AUTHOR,Author
+SETTINGS_AUTHOR_EMAIL_PLACEHOLDER,you@example.com
+SETTINGS_AUTHOR_MESSAGE,"Your global Git identity, used by default to author commits in every repository."
+SETTINGS_AUTHOR_NAME_PLACEHOLDER,Your name
+SETTINGS_AUTHOR_REPO_MESSAGE,"When on, commits in %@ use this name and email instead of your global identity."
+SETTINGS_AUTHOR_REPO_OVERRIDE,Use a different identity for %@
+SETTINGS_AUTHOR_SAVE_HELP,Save your Git identity
+SETTINGS_AUTOMATICALLY_REFRESH_MESSAGE,"It's recommended that you keep this on, otherwise use Command+R or the quick action menu to refresh."
+SETTINGS_AUTOMATICALLY_REFRESH_TITLE,Automatically refresh changes
+SETTINGS_AUTO_STAGE_MESSAGE,"New, modified, and deleted files are added to the next commit as soon as Nimble notices them."
+SETTINGS_AUTO_STAGE_TITLE,Automatically stage changes
+SETTINGS_BEHAVIOUR,Behaviour
+SETTINGS_BITBUCKET,Bitbucket
+SETTINGS_BITBUCKET_CONNECT,Connect
+SETTINGS_BITBUCKET_DISCONNECT,Disconnect
+SETTINGS_BITBUCKET_FEATURE_AUTH,Authenticate HTTPS pull and push
+SETTINGS_BITBUCKET_FEATURE_CREATE_PR,Create pull requests from a branch
+SETTINGS_BITBUCKET_FEATURE_VIEW_PR,See open pull requests on your branches
+SETTINGS_BITBUCKET_HOST_PLACEHOLDER,Server URL (https://bitbucket.example.com)
+SETTINGS_BITBUCKET_INVALID_HOST,Enter a valid Bitbucket Server URL.
+SETTINGS_BITBUCKET_MESSAGE,Connect Bitbucket Server or Data Center to authenticate HTTPS remotes and view or create pull requests.
+SETTINGS_BITBUCKET_TOKEN_PLACEHOLDER,HTTP access token
+SETTINGS_DEACTIVATE_THIS_MAC,Deactivate this Mac
+SETTINGS_DEACTIVATE_THIS_MAC_CONFIRM_MESSAGE,This Mac will return to the activation screen and one license seat will become available.
+SETTINGS_DEACTIVATE_THIS_MAC_CONFIRM_TITLE,Deactivate Nimble on this Mac?
+SETTINGS_DIAGNOSTICS,Diagnostics
+SETTINGS_DIAGNOSTICS_MESSAGE,"This is opt-out and on by default. Nimble sends crash reports, handled error reports, and anonymous usage analytics unless you turn this switch off. Turning it off stops all Diagnostics reporting. Nimble does not collect personal data, file names, branch names, commit messages, repository contents, or code."
+SETTINGS_DIAGNOSTICS_TITLE,Share crash reports and anonymous usage analytics
+SETTINGS_DIFF_ZOOM_MESSAGE,"Adjust the text size in diffs. You can also use ⌘+ and ⌘− to zoom, or ⌘0 to reset."
+SETTINGS_DIFF_ZOOM_RESET,Reset zoom
+SETTINGS_DIFF_ZOOM_TITLE,Diff zoom
+SETTINGS_DISPLAY_DIFFS_GLOBAL_COMMIT_MESSAGE,Display your changes in the quick commit window so you can review and select what to commit.
+SETTINGS_DISPLAY_DIFFS_GLOBAL_COMMIT_TITLE,Include changes
+SETTINGS_DISPLAY_HUNKS_GLOBAL_COMMIT_TITLE,Include chunks
+SETTINGS_DISPLAY_STATUS_TITLE,Display refresh status
+SETTINGS_ENABLE_CONFETTI_MESSAGE,Give yourself a pat on the back when you merge with some confetti.
+SETTINGS_ENABLE_CONFETTI_TITLE,Confetti
+SETTINGS_EXTERNAL_EDITOR_AUTOMATIC_NAMED,Automatic (%@)
+SETTINGS_EXTERNAL_EDITOR_MESSAGE,Pick the app to open repositories and files in. Automatic uses the first installed editor Nimble recognizes.
+SETTINGS_EXTERNAL_EDITOR_NONE,Automatic
+SETTINGS_EXTERNAL_EDITOR_OTHER,Other…
+SETTINGS_EXTERNAL_EDITOR_TITLE,External editor
+SETTINGS_FEEDBACK,Feedback
+SETTINGS_FEEDBACK_MESSAGE,All of your feedback is greatly appreciated and I need it for Nimble to succeed and be the best that it can be for you! Thank you.
+SETTINGS_FEEDBACK_MESSAGE_POINT_1,Which features do you need that are missing?
+SETTINGS_FEEDBACK_MESSAGE_POINT_2,What do you like?
+SETTINGS_FEEDBACK_MESSAGE_POINT_3,What don't you like?
+SETTINGS_FEEDBACK_MESSAGE_POINT_4,Found a bug?
+SETTINGS_FEEDBACK_MESSAGE_POINT_5,Anything else?
+SETTINGS_GITHUB,GitHub
+SETTINGS_GITHUB_FEATURE_BROWSE,Browse and clone your repositories from the start screen
+SETTINGS_GITHUB_FEATURE_BROWSE_PR,"Type ""gh"" into the Command-K bar to browse open pull requests and switch to one"
+SETTINGS_GITHUB_FEATURE_CREATE_PR,Open a pull request for the current branch
+SETTINGS_GITHUB_FEATURE_PUBLISH,Publish a local repository to a new GitHub repo
+SETTINGS_GITHUB_FEATURE_VIEW_PR,Jump to a branch's open pull request on GitHub
+SETTINGS_GITHUB_MESSAGE,"With GitHub connected, you can:"
+SETTINGS_GITHUB_NOT_CONFIGURED,No GitHub OAuth app is configured. Set your OAuth app client ID in GitHubOAuth.swift to enable sign in.
+SETTINGS_GITHUB_SCOPE_MESSAGE,"Nimble asks GitHub for repo access so private repositories, clone, fetch, push, and pull requests work. Tokens are stored in the macOS Keychain."
+SETTINGS_GITHUB_SIGN_IN,Connect GitHub
+SETTINGS_GITHUB_SIGN_OUT,Disconnect
+SETTINGS_GLOBAL_COMMIT,Quick commit
+SETTINGS_GLOBAL_COMMIT_MESSAGE,Commit and push anywhere on your Mac with the Nimble quick commit window.
+SETTINGS_GROUP_DIFF_HISTORY,Diff and History
+SETTINGS_GROUP_EXTERNAL_TOOLS,External tools
+SETTINGS_GROUP_NOTIFICATIONS,Notifications
+SETTINGS_GROUP_REPOSITORY,Repository
+SETTINGS_GROUP_SIDEBAR_CHANGES,Sidebar and changes
+SETTINGS_GROUP_STARTUP,Startup and menu bar
+SETTINGS_GROUP_WINDOW,Window
+SETTINGS_HELP,Contact support
+SETTINGS_HIDE_AUTHOR_AVATARS,Hide author avatars
+SETTINGS_HIDE_AUTHOR_AVATARS_MESSAGE,"History looks up each author's picture from GitHub or Gravatar using the email on the commit, and falls back to their initials. Hiding avatars stops those lookups."
+SETTINGS_HIDE_COMMIT_AUTHOR,Hide commit author
+SETTINGS_HIDE_COMMIT_AUTHOR_MESSAGE,"Hide who made each commit in History, leaving just the time."
+SETTINGS_HIDE_COMMIT_BOX_MESSAGE,"If you'd rather commit straight from the ⌘K quick action menu or with the AI shortcuts (⇥, ⇧⇥, ⌥⇧⇥), hide the commit box for a cleaner, more minimal window."
+SETTINGS_HIDE_COMMIT_BOX_TITLE,Hide commit box
+SETTINGS_HIDE_FILE_PATH,Hide file paths
+SETTINGS_HIDE_FILE_PATH_MESSAGE,"Show only the file name in the changes list, instead of its full path."
+SETTINGS_HIGH_DENSITY_MESSAGE,"Tighter rows in the sidebar, the changes list, and History, so more fits on screen."
+SETTINGS_HIGH_DENSITY_TITLE,High density
+SETTINGS_ICLOUD,iCloud
+SETTINGS_ICLOUD_DATA_MESSAGE,"Your settings and sidebar pins sync across your Macs. License keys, passwords, API keys, and repository data stay on this Mac."
+SETTINGS_ICLOUD_ENABLE,Sync settings with iCloud
+SETTINGS_ICLOUD_LAST_SYNC,Last synced
+SETTINGS_ICLOUD_MANAGE_STORAGE,Manage iCloud storage
+SETTINGS_ICLOUD_MESSAGE_NEEDS_CHOICE,Nimble will not upload until you make a choice.
+SETTINGS_ICLOUD_MESSAGE_NO_ACCOUNT,Sign in to iCloud to sync settings between your Macs.
+SETTINGS_ICLOUD_MESSAGE_OFFLINE,Settings will sync when this Mac is online.
+SETTINGS_ICLOUD_MESSAGE_RESTRICTED,Allow Nimble to use iCloud to sync settings between your Macs.
+SETTINGS_ICLOUD_MESSAGE_RETRYING,Nimble will try again automatically.
+SETTINGS_ICLOUD_MESSAGE_STORAGE_FULL,"Free some iCloud storage, then retry."
+SETTINGS_ICLOUD_MESSAGE_UNAVAILABLE,"Check your iCloud settings, then retry."
+SETTINGS_ICLOUD_OPEN_SETTINGS,Open iCloud settings
+SETTINGS_ICLOUD_RECONCILE_MESSAGE,Settings on this Mac differ from those in iCloud. Choose which set to keep. Branch and tag pins are combined.
+SETTINGS_ICLOUD_RETRY,Retry
+SETTINGS_ICLOUD_STATUS_DISABLED,iCloud sync is off. Settings stay on this Mac.
+SETTINGS_ICLOUD_STATUS_NEEDS_CHOICE,Choose which settings to keep
+SETTINGS_ICLOUD_STATUS_NO_ACCOUNT,No iCloud account
+SETTINGS_ICLOUD_STATUS_OFFLINE,Waiting for a connection
+SETTINGS_ICLOUD_STATUS_RESTRICTED,iCloud is restricted
+SETTINGS_ICLOUD_STATUS_RETRYING,iCloud is temporarily unavailable
+SETTINGS_ICLOUD_STATUS_STARTING,Starting iCloud sync
+SETTINGS_ICLOUD_STATUS_STORAGE_FULL,iCloud storage is full
+SETTINGS_ICLOUD_STATUS_SYNCED,Synced
+SETTINGS_ICLOUD_STATUS_SYNCING,Syncing
+SETTINGS_ICLOUD_STATUS_SYNCING_CHANGES,Syncing %d changes
+SETTINGS_ICLOUD_STATUS_SYNCING_ONE_CHANGE,Syncing 1 change
+SETTINGS_ICLOUD_STATUS_UNAVAILABLE,iCloud sync is unavailable
+SETTINGS_ICLOUD_SUBTITLE,Nimble stores your settings in iCloud and syncs them with your other Macs.
+SETTINGS_ICLOUD_TITLE,Keep your settings in sync
+SETTINGS_ICLOUD_USE_CLOUD,Use iCloud
+SETTINGS_ICLOUD_USE_MAC,Use Mac
+SETTINGS_INACTIVE_LICENSE_KEY,Inactive license key
+SETTINGS_INTEGRATIONS,Integrations
+SETTINGS_LICENSE_KEY,License key
+SETTINGS_LICENSE_THANK_YOU,Thank you
+SETTINGS_LINEAR,Linear
+SETTINGS_LINEAR_CONNECT,Connect Linear
+SETTINGS_LINEAR_DISCONNECT,Disconnect
+SETTINGS_LINEAR_FEATURE_BRANCH,"Pick an issue to create a branch, named the way Linear suggests"
+SETTINGS_LINEAR_FEATURE_BROWSE,"Type ""ln"" into the Command-K bar to browse and search your Linear issues"
+SETTINGS_LINEAR_FEATURE_OPEN,Open the current branch's issue in Linear
+SETTINGS_LINEAR_GET_KEY,Get a key
+SETTINGS_LINEAR_KEY_PLACEHOLDER,Linear personal API key
+SETTINGS_LINEAR_MESSAGE,"With Linear connected, you can:"
+SETTINGS_MANAGED_AI,Managed AI
+SETTINGS_MANAGE_LICENSE_KEYS,Manage license key
+SETTINGS_MENU_BAR_MESSAGE,"Keep Nimble a click away in the menu bar: open it, jump straight to a repo, or fire off a quick commit without bringing the full window forward."
+SETTINGS_MENU_ITEM,Settings…
+SETTINGS_NAV_BACK,Back
+SETTINGS_NAV_FORWARD,Forward
+SETTINGS_NIMBLE_AI,Nimble AI
+SETTINGS_NIMBLE_AI_ACCOUNT,Managed AI
+SETTINGS_NIMBLE_AI_ACCOUNT_SUBTITLE,AI commit messages without a provider API key.
+SETTINGS_NIMBLE_AI_ADD_PROVIDER_KEY,Add provider credentials
+SETTINGS_NIMBLE_AI_AUTH_MODE,Account action
+SETTINGS_NIMBLE_AI_CONFIRM_PASSWORD,Confirm password
+SETTINGS_NIMBLE_AI_CREATE_AND_SUBSCRIBE,Create account and subscribe
+SETTINGS_NIMBLE_AI_EMAIL,Email
+SETTINGS_NIMBLE_AI_MANAGE,Manage subscription
+SETTINGS_NIMBLE_AI_NOT_SUBSCRIBED,You're signed in as %@ but don't have an active Nimble AI subscription.
+SETTINGS_NIMBLE_AI_PASSWORD,Password
+SETTINGS_NIMBLE_AI_SIGN_IN,Sign in
+SETTINGS_NIMBLE_AI_SIGN_OUT,Sign out
+SETTINGS_NIMBLE_AI_SIGN_OUT_CONFIRM_MESSAGE,Managed AI will stop on this Mac. iCloud settings sync and your Nimble license are not affected.
+SETTINGS_NIMBLE_AI_SIGN_OUT_CONFIRM_TITLE,Sign out of Nimble AI?
+SETTINGS_NIMBLE_AI_SIGN_UP,Sign up
+SETTINGS_NIMBLE_AI_SUBSCRIBE,Subscribe to Nimble AI
+SETTINGS_NIMBLE_AI_USAGE,Usage this month
+SETTINGS_OPEN_AT_LOGIN_MESSAGE,"Launch Nimble in the menu bar when you log in to your Mac, without showing its Dock icon."
+SETTINGS_OPEN_AT_LOGIN_TITLE,Open at login
+SETTINGS_PR_BUTTON_MESSAGE,Adds a button to the toolbar to create a pull request for the current branch. A button to view an existing pull request always shows.
+SETTINGS_PR_BUTTON_TITLE,Show pull request button
+SETTINGS_QUICK_COMMIT_ASSISTANT_MESSAGE,"When Nimble cannot tell which repository the app in front of you has open, it follows the project your Claude or Codex session is in. Reads folder names, message timestamps and Codex's project list, never the text of your messages."
+SETTINGS_QUICK_COMMIT_ASSISTANT_TITLE,Follow your Claude or Codex session
+SETTINGS_QUICK_COMMIT_WINDOW_MESSAGE,"Quick commit normally grows out of your Mac's notch, or from the top edge on displays without one. Turn this on to open it as a floating window in the middle of the screen instead."
+SETTINGS_QUICK_COMMIT_WINDOW_TITLE,Open in a window
+SETTINGS_QUIT_KEEPS_RUNNING_MESSAGE,"Command-Q closes Nimble's windows and hides its Dock icon instead of quitting, so the menu bar item and the Quick Commit shortcut keep working. Quit for real with Option-Command-Q, or from the menu bar item."
+SETTINGS_QUIT_KEEPS_RUNNING_TITLE,Keep Nimble in the menu bar when you quit
+SETTINGS_SHORTCUTS,Shortcuts
+SETTINGS_SHORTCUTS_MESSAGE,"Set your own keys for these actions. They work while Nimble is focused, and the menus and the quick action palette follow whatever you record here. Clear a recording to leave the action with no shortcut."
+SETTINGS_SHORTCUTS_RESET,Reset to defaults
+SETTINGS_SHOW_BRANCH_ICON_MESSAGE,Show a branch icon next to branches that exist both locally and on a remote. Local-only and remote-only branches already show their own icons.
+SETTINGS_SHOW_BRANCH_ICON_TITLE,Show branch icon
+SETTINGS_SHOW_CHECKPOINTS_MESSAGE,Show checkpoint commits in History. Checkpoints use a flag instead of a commit dot.
+SETTINGS_SHOW_CHECKPOINTS_TITLE,Show checkpoints
+SETTINGS_SHOW_FOLDER_TREE_MESSAGE,"Group the changes list into folders, like Finder. Click a folder to collapse or expand it."
+SETTINGS_SHOW_FOLDER_TREE_TITLE,Show folders in changes
+SETTINGS_SHOW_MENU_BAR_ICON_TITLE,Access Nimble from your menu bar
+SETTINGS_SHOW_NOTIFICATIONS_MESSAGE,"Notify you when a long-running commit, push, or AI commit finishes after you leave Nimble."
+SETTINGS_SHOW_NOTIFICATIONS_TITLE,Show completion notifications
+SETTINGS_SHOW_TOOLBAR_APP_ICON_MESSAGE,Display the repository’s app icon beside its name in the window toolbar.
+SETTINGS_SHOW_TOOLBAR_APP_ICON_TITLE,Show app icons in the top bar
+SETTINGS_SHOW_TOOLTIPS_MESSAGE,Show a hint when you hover over a button or a truncated label. Turn this off to hide every tooltip.
+SETTINGS_SHOW_TOOLTIPS_TITLE,Tooltips
+SETTINGS_SHOW_WHOLE_FILE_MESSAGE,Show the file's entire contents around each change instead of a few lines of context. Also on the View menu (⌥⌘E) and in the ⌘K palette.
+SETTINGS_SHOW_WHOLE_FILE_TITLE,Show whole file in diffs
+SETTINGS_SIDEBAR_ORDER_ALPHABETICAL,Alphabetical
+SETTINGS_SIDEBAR_ORDER_MESSAGE,"Choose how branches, stashes, tags, and worktrees are ordered."
+SETTINGS_SIDEBAR_ORDER_TIME,Most recent
+SETTINGS_SIDEBAR_ORDER_TITLE,Sidebar order
+SETTINGS_SINGLE_CLICK_CHECKOUT_MESSAGE,"Clicking a branch or worktree in the sidebar switches straight away. When off, double-click to switch."
+SETTINGS_SINGLE_CLICK_CHECKOUT_TITLE,Switch branches and worktrees with a single click
+SETTINGS_SPLIT_DIFF_MESSAGE,"Show the old file on the left and the new file on the right instead of one combined column. Long lines always pan sideways here, so wrapping applies to the combined view only."
+SETTINGS_SPLIT_DIFF_TITLE,Side by side diffs
+SETTINGS_SYNTAX_HIGHLIGHTING_MESSAGE,Colour the code in diffs by language.
+SETTINGS_SYNTAX_HIGHLIGHTING_TITLE,Syntax highlighting
+SETTINGS_TERMINAL_AGENT_CUSTOM_PLACEHOLDER,"Command to run, e.g. claude"
+SETTINGS_TERMINAL_AGENT_NONE,Plain terminal
+SETTINGS_TERMINAL_AGENT_OTHER,Other…
+SETTINGS_TERMINAL_CUSTOM,Custom…
+SETTINGS_TERMINAL_CUSTOM_HELP,For a terminal not listed above. Use {dir} for the repository path and {cmd} for the agent command. It runs through the shell.
+SETTINGS_TERMINAL_CUSTOM_PLACEHOLDER,"Launch command, e.g. wezterm start --cwd {dir} -- {cmd}"
+SETTINGS_TERMINAL_MESSAGE,"Open a repository in your terminal, optionally running an AI coding agent like Claude Code. It becomes the ""Open in terminal"" action in the Command-K palette and the File menu."
+SETTINGS_TERMINAL_TITLE,Terminal
+SETTINGS_TOGGLE_GLOBAL_COMMIT,Open quick commit window
+SETTINGS_WINDOW_TITLE,Settings
+SETTINGS_WRAP_DIFF_LINES_MESSAGE,Wrap lines wider than the diff pane onto new lines instead of scrolling sideways.
+SETTINGS_WRAP_DIFF_LINES_TITLE,Wrap long lines in diffs
+SHOW_CHANGES_ONLY,Show changes only
+SHOW_PASSWORD,Show password
+SHOW_WHOLE_FILE,Show whole file
+SIDEBAR_LAST_COMMIT,Last commit %@
+SIDEBAR_NOT_TRACKED_TITLE,This folder isn't tracked by Git yet
+SIDEBAR_NO_COMMITS_SUBTITLE,Make your first commit to create the main branch.
+SIDEBAR_NO_COMMITS_TITLE,No commits yet
+SIDEBAR_START_TRACKING,Start tracking
+SKIP,Skip
+STAGE,Stage
+STAGED,Staged
+STAGE_ALL,Stage all changes
+STAGE_AND_COMMIT_SELECTED_WITH_MESSAGE,Commit selected changes
+STAGE_AND_COMMIT_WITH_MESSAGE,Stage and commit all changes
+STAGE_COMMIT_AND_PUSH_SELECTED_WITH_MESSAGE,Commit and push selected changes
+STAGE_COMMIT_AND_PUSH_WITH_MESSAGE,"Stage, commit, and push all changes"
+STAGE_FILES,Stage %d files
+STAGE_HUNK,Stage chunk
+STAGE_LINE,Stage line
+STAGE_LINES,Stage lines
+STAGING,Staging
+STARTUP_TITLE,Welcome to Nimble
+STARTUP_WINDOW,Startup
+STASH,Stash
+STASHES,Stashes
+STASH_ALL_CHANGES,Stash all changes
+STASH_APPLY,Apply
+STASH_DELETE,Delete
+STASH_FILES,Stash %d files
+STASH_MESSAGE_WIP,Work in progress
+STASH_POP,Pop
+STAY_ON_BRANCH,Stay on current branch
+SWITCH_BRANCH,Switch branch
+SWITCH_BRANCH_BRING_MESSAGE,Your in-progress work will follow you to the branch you're switching to.
+SWITCH_BRANCH_BRING_MESSAGE_NEW,Your in-progress work will follow you to the new branch.
+SWITCH_BRANCH_BRING_TITLE,Bring my changes to %@
+SWITCH_BRANCH_LEAVE_MESSAGE,Your in-progress work will be stashed on this branch for you to return to later.
+SWITCH_BRANCH_LEAVE_TITLE,Leave my changes on %@
+SWITCH_BRANCH_PROMPT,You have changes on this branch. What would you like to do with them?
+TAGS,Tags
+TAG_CHECKOUT,Checkout
+TAG_COPY_NAME,Copy name
+TAG_CREATE,New tag…
+TAG_CREATE_CONFIRM,Create tag
+TAG_CREATE_MESSAGE,"A tag is a permanent name for one commit, so it always points at the same code. It is normally a release version. Leave the description empty for a simple tag."
+TAG_CREATE_TITLE,Tag commit %@
+TAG_CREATE_TITLE_HEAD,New tag
+TAG_DELETE,Delete
+TAG_DELETE_REMOTE,Delete on remote
+TAG_MENU_GROUP,Tag %@
+TAG_MESSAGE_PLACEHOLDER,Description (optional)
+TAG_NAME_INVALID,That is not a valid tag name. Avoid spaces and the characters ~ ^ : ? * [
+TAG_NAME_PLACEHOLDER,"Version, for example 1.0.0"
+TAG_NAME_TAKEN,A tag named %@ already exists.
+TAG_PUSH,Push tag
+TAG_PUSH_AFTER_CREATE,Push to remote
+TAG_PUSH_ALL,Push tags
+TAG_REVEAL,Show in history
+TOGGLE_SPLIT_DIFF,Toggle side by side diff
+TOOLBAR_BRANCH_COPIED,Copied
+TOOLBAR_COPY_BRANCH,Copy branch name
+TRIAL_BUY_CTA,Purchase Nimble
+TRIAL_DAYS_LEFT,Trial for %d days left
+TRIAL_ENDED_BODY,Purchase Nimble or enter your license key to keep using the app.
+TRIAL_ENDED_TITLE,Your trial has ended
+TRIAL_SEAL_BACK_MESSAGE,I hope you like it
+TRIAL_START_CTA,Start 14-day free trial
+TRIAL_START_MESSAGE,"Start a full-featured trial, or enter your license key below."
+UNDO,Undo
+UNDO_ACTION_FMT,Undo %@
+UNDO_COMMIT,Undo last commit
+UNDO_LABEL_AMEND,Amend commit
+UNDO_LABEL_APPLY_STASH,Apply stash
+UNDO_LABEL_CHECKOUT,Switch to %@
+UNDO_LABEL_CHERRY_PICK,Cherry-pick
+UNDO_LABEL_CLEAN,Remove untracked files
+UNDO_LABEL_COMMIT,Commit
+UNDO_LABEL_CREATE_BRANCH,Create branch %@
+UNDO_LABEL_CREATE_TAG,Create tag %@
+UNDO_LABEL_DELETE_BRANCH,Delete branch %@
+UNDO_LABEL_DELETE_BRANCHES,Delete %d branches
+UNDO_LABEL_DELETE_TAG,Delete tag %@
+UNDO_LABEL_DISCARD,Discard %@
+UNDO_LABEL_DISCARD_ALL,Discard all changes
+UNDO_LABEL_DISCARD_LINES,Discard lines in %@
+UNDO_LABEL_DISCARD_N,Discard %d files
+UNDO_LABEL_DROP_STASH,Delete stash
+UNDO_LABEL_IGNORE,Ignore files
+UNDO_LABEL_MERGE,Merge
+UNDO_LABEL_MERGE_MAIN,Merge main
+UNDO_LABEL_POP_STASH,Pop stash
+UNDO_LABEL_PULL,Pull
+UNDO_LABEL_RESET,Reset
+UNDO_LABEL_REVERT,Revert commit
+UNDO_LABEL_STAGE,Stage %@
+UNDO_LABEL_STAGE_ALL,Stage all changes
+UNDO_LABEL_STAGE_HUNK,Stage hunk
+UNDO_LABEL_STAGE_LINES,Stage lines
+UNDO_LABEL_STAGE_N,Stage %d files
+UNDO_LABEL_STASH,Stash changes
+UNDO_LABEL_UNSTAGE,Unstage %@
+UNDO_LABEL_UNSTAGE_ALL,Unstage all changes
+UNDO_LABEL_UNSTAGE_HUNK,Unstage hunk
+UNDO_LABEL_UNSTAGE_LINES,Unstage lines
+UNDO_LABEL_UNSTAGE_N,Unstage %d files
+UNDO_UNAVAILABLE_MESSAGE,"The repository changed outside Nimble since this action, so it can no longer be undone safely."
+UNDO_UNAVAILABLE_TITLE,Can't undo
+UNPIN,Unpin
+UNSTAGE,Unstage
+UNSTAGED,Unstaged
+UNSTAGE_ALL,Unstage all changes
+UNSTAGE_FILES,Unstage %d files
+UNSTAGE_HUNK,Unstage chunk
+UNSTAGE_LINE,Unstage line
+UNSTAGE_LINES,Unstage lines
+UNSTASH,Pop stash
+VERSION,Version %@
+VIEW,View
+VIEW_IN_FINDER,View in Finder
+WIP,WIP
+WORKTREES,Worktrees
+WORKTREE_LOCKED,Locked
+ZOOM_ACTUAL_SIZE_DIFF,Actual size
+ZOOM_IN_DIFF,Zoom in
+ZOOM_OUT_DIFF,Zoom out

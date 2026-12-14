@@ -1,0 +1,129 @@
+import DesignSystem
+import SwiftUI
+
+/// Typed-name confirmation for branch deletion. The destructive Git command is
+/// never run from the context menu directly; the user must reproduce the exact
+/// branch name (or `remote/branch`) before the Delete button becomes enabled.
+struct DeleteBranchSheet: View {
+    @ObservedObject var model: RepoViewModel
+    let request: RepoViewModel.BranchDeletionRequest
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var typedName = ""
+    @State private var isDeleting = false
+    @FocusState private var isNameFocused: Bool
+
+    private var isRemote: Bool { request.remoteName != nil }
+
+    private var title: String {
+        if isRemote { return L10n.t("删除远端分支？") }
+        return L10n.t("删除分支？")
+    }
+
+    private var explanation: String {
+        if let remote = request.remoteName, let branch = request.remoteBranchName {
+            return L10n.tFormat(
+                "将从远端“%@”删除分支“%@”。此操作会影响所有协作者，且无法撤销。",
+                remote,
+                branch
+            )
+        }
+        return L10n.tFormat("将删除本地分支“%@”。此操作无法撤销。", request.targetName)
+    }
+
+    private var deleteButtonTitle: String {
+        if isRemote { return L10n.t("删除远端分支") }
+        return L10n.t("删除分支")
+    }
+
+    private var canDelete: Bool {
+        typedName.trimmingCharacters(in: .whitespacesAndNewlines) == request.targetName
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 9) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+            }
+
+            Text(explanation)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(request.targetName)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.white.opacity(0.78),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                )
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(L10n.t("请输入完整分支名以确认："))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                TextField(request.targetName, text: $typedName)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isNameFocused)
+                    .onSubmit { deleteIfConfirmed() }
+            }
+
+            if let error = model.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                if isDeleting {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+                Button(L10n.t("取消")) { dismiss() }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isDeleting)
+
+                Button(deleteButtonTitle, role: .destructive) {
+                    deleteIfConfirmed()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.destructive))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canDelete || isDeleting)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear {
+            isNameFocused = true
+        }
+    }
+
+    private func deleteIfConfirmed() {
+        guard canDelete, !isDeleting else { return }
+        isDeleting = true
+        Task {
+            await model.confirmBranchDeletion(request)
+            isDeleting = false
+            if model.branchDeletionRequest == nil {
+                dismiss()
+            }
+        }
+    }
+}

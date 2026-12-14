@@ -31,7 +31,16 @@ extension GitRepository {
     private static let logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b%x1e"
 
     /// Loads commits (`git log`), newest first. `decorations` are populated from refs.
-    public func log(limit: Int = 300, all: Bool = true, path: String? = nil) async throws -> [Commit] {
+    /// Tags are capped for decorations so a repository with thousands of tags
+    /// does not pay to peel every tag object just to draw commit capsules.
+    public func log(
+        limit: Int = 300,
+        skip: Int = 0,
+        all: Bool = true,
+        revision: String? = nil,
+        path: String? = nil,
+        tagLimit: Int? = 10
+    ) async throws -> [Commit] {
         var arguments = [
             "log",
             "--date-order",
@@ -41,7 +50,17 @@ extension GitRepository {
         ]
         arguments.append("-n")
         arguments.append(String(max(0, limit)))
-        if all { arguments.append("--all") }
+        if skip > 0 {
+            arguments.append("--skip")
+            arguments.append(String(skip))
+        }
+        if let revision, !revision.isEmpty {
+            // Walk only what this revision reaches (e.g. HEAD for the
+            // "current branch only" filter).
+            arguments.append(revision)
+        } else if all {
+            arguments.append("--all")
+        }
         if let path, !path.isEmpty {
             arguments.append("--")
             arguments.append(path)
@@ -63,7 +82,7 @@ extension GitRepository {
         let commits = try LogParser.parse(result.stdout)
         guard !commits.isEmpty else { return [] }
 
-        let refs = try await refs()
+        let refs = try await refs(tagLimit: tagLimit)
         var decorationsByOID: [String: [String]] = [:]
         for ref in refs {
             let label: String
@@ -100,10 +119,62 @@ extension GitRepository {
 
     // MARK: - Refs / remotes / stashes
 
-    /// Loads branches, remote branches and tags.
-    public func refs() async throws -> [RefInfo] {
-        let format = "%(refname)%00%(objectname)%00%(objecttype)%00%(upstream:short)%00%(HEAD)%00%(subject)"
-        let result = try await runChecked(["for-each-ref", "--format=\(format)"])
+    private static let refFormat =
+        "%(refname)%00%(objectname)%00%(objecttype)%00%(upstream:short)%00%(HEAD)%00%(subject)%00%(upstream:track)"
+
+    /// Loads branches and remote branches, plus either the newest `tagLimit`
+    /// tags or every tag when `tagLimit` is nil.
+    ///
+    /// Tags are fetched separately because `--count` must not truncate local
+    /// branches. The tag list is sorted by creator date so the sidebar can
+    /// show the newest ten without peeking into every tag object.
+    public func refs(tagLimit: Int? = nil) async throws -> [RefInfo] {
+        async let branchRefs = refs(matching: ["refs/heads", "refs/remotes"])
+        async let tags = tagRefs(limit: tagLimit)
+        return try await branchRefs + tags
+    }
+
+    /// All tags, or the newest `limit` tags, newest first.
+    public func tagRefs(limit: Int? = nil) async throws -> [RefInfo] {
+        var arguments = [
+            "for-each-ref",
+            "--sort=-creatordate",
+            "--format=\(Self.refFormat)",
+        ]
+        if let limit {
+            arguments.append("--count=\(max(0, limit))")
+        }
+        arguments.append("refs/tags")
+        let result = try await runChecked(arguments)
+        return try RefParser.parse(result.stdout)
+    }
+
+    /// Number of commits reachable from every ref — the same revision set
+    /// `log(all: true)` walks, so it matches what History pages through.
+    public func commitCount(revision: String? = nil) async throws -> Int {
+        let target = (revision?.isEmpty == false) ? revision! : "--all"
+        let result = try await runChecked(["rev-list", "--count", target])
+        return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Total number of tags. Reads only ref names, not tag subjects or peeled
+    /// objects, so it stays cheap even in repositories with many tags.
+    public func tagCount() async throws -> Int {
+        let result = try await runChecked([
+            "for-each-ref",
+            "refs/tags",
+            "--format=%(refname)",
+        ])
+        return result.stdoutString
+            .components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .count
+    }
+
+    private func refs(matching patterns: [String]) async throws -> [RefInfo] {
+        let result = try await runChecked(
+            ["for-each-ref", "--format=\(Self.refFormat)"] + patterns
+        )
         return try RefParser.parse(result.stdout)
     }
 

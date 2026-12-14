@@ -7,6 +7,7 @@ import SwiftUI
 struct RepoView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.tooltips") private var tooltipsEnabled = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -18,20 +19,48 @@ struct RepoView: View {
                 .navigationTitle("")
                 .toolbar { toolbarContent }
                 .overlay(alignment: .top) {
-                    if model.showCommandPalette {
-                        CommandPaletteView(model: model)
-                            .padding(.top, 10)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    VStack(spacing: 8) {
+                        if model.showCommandPalette {
+                            CommandPaletteView(model: model)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                        if let panel = model.syncPanel {
+                            SyncProgressPopup(model: model, panel: panel)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                        if let notice = model.copyNotice {
+                            CopyNoticePopup(model: model, notice: notice)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
+                    .padding(.top, 10)
+                }
+                .onChange(of: appModel.toolbarHint) { _, hint in
+                    ToolbarHintPanel.shared.update(tooltipsEnabled ? hint : nil)
+                }
+                .onDisappear {
+                    ToolbarHintPanel.shared.update(nil)
+                }
+                .onChange(of: model.section) { _, _ in
+                    appModel.toolbarHint = nil
+                }
+                .onAppear {
+                    appModel.toolbarHint = nil
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .knotToggleSidebar)) { _ in
                     toggleSidebar()
                 }
-                .alert("出错了", isPresented: errorBinding) {
-                    Button("好", role: .cancel) {}
+                .alert("Error", isPresented: errorBinding) {
+                    Button("OK", role: .cancel) {}
                 } message: {
                     Text(model.errorMessage ?? "")
                 }
+        }
+        .background(ToolbarSystemChromeRemover())
+        .sheet(item: $model.branchDetailState, onDismiss: {
+            model.dismissBranchDetail()
+        }) { _ in
+            BranchDetailSheet(model: model)
         }
     }
 
@@ -52,72 +81,117 @@ struct RepoView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if columnVisibility == .detailOnly {
-            ToolbarItem(placement: .navigation) {
-                Button(action: toggleSidebar) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 13))
-                }
-                .help("Show Sidebar")
-            }
-        }
-
-        ToolbarItemGroup(placement: .navigation) {
+        // NavigationSplitView already contributes the single sidebar
+        // show/hide item. Do not add a second custom one here.
+        ToolbarItem(placement: .navigation) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.repositoryName)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.branch.displayName, forType: .string)
-                } label: {
-                    Text(model.branch.displayName)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .help("Copy branch name")
+                Text(model.branch.displayName)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(model.branch.displayName, forType: .string)
+                        model.notifyCopied(model.branch.displayName)
+                    }
+                    .help("Copy branch name")
+                    .accessibilityLabel(Text("Copy branch name"))
             }
             .fixedSize()
             .padding(.leading, 6)
         }
+        .knotToolbarSurface()
 
-        ToolbarItemGroup(placement: .primaryAction) {
-            HStack(spacing: 8) {
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: ToolbarMetrics.groupSpacing) {
+                if model.section == .history {
+                    ToolbarGroupCapsule {
+                        HistoryBranchFilterControl(model: model)
+                    }
+                }
+
                 ViewModeControl(model: model)
 
                 ToolbarGroupCapsule {
-                    ToolbarGlyphButton(help: "Branch", width: 36) {
+                    ToolbarGlyphButton(
+                        title: L10n.t("新建分支"),
+                        detail: L10n.t("从当前提交创建一个新分支，并立即切换过去。"),
+                        isSelected: appModel.showNewBranchSheet
+                    ) {
                         appModel.showNewBranchSheet = true
                     } label: {
-                        BranchPlusGlyph()
+                        BranchPlusGlyph(color: .primary)
                     }
-                    ToolbarGlyphButton(help: "Merge", width: 39) {} label: {
-                        BranchArrowGlyph()
+                    ToolbarGlyphButton(
+                        title: L10n.t("合并分支"),
+                        detail: L10n.t("把本地或远端分支合并进当前分支，可选择是否留在当前分支。"),
+                        isSelected: appModel.showMergeSheet
+                    ) {
+                        appModel.showMergeSheet = true
+                    } label: {
+                        BranchArrowGlyph(color: .primary)
                     }
-                    .disabled(true)
+                    .disabled(model.isBusy)
                 }
 
                 ToolbarGroupCapsule {
-                    ToolbarIconButton(systemName: "chevron.down.2", help: "Fetch (⇧⌘F)", width: 38) {
+                    ToolbarGlyphButton(
+                        title: L10n.t("获取远端更新（⇧⌘F）"),
+                        detail: L10n.t("下载远端的分支和提交，但不会改动本地分支和工作区。"),
+                        isSelected: model.activeSyncOperation == .fetch,
+                        isEnabled: !model.isBusy
+                    ) {
                         Task { await model.fetch() }
+                    } label: {
+                        if model.activeSyncOperation == .fetch {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            FetchGlyph(color: .primary)
+                        }
                     }
-                    .disabled(model.isBusy)
-
-                    ToolbarIconButton(systemName: "arrow.down", help: "Pull (⇧⌘L)", width: 37) {
+                    ToolbarGlyphButton(
+                        title: L10n.t("拉取（⇧⌘L）"),
+                        detail: L10n.t("获取远端更新并合并到当前分支，工作区有未提交改动时会先提示。"),
+                        isSelected: model.activeSyncOperation == .pull,
+                        isEnabled: !model.isBusy
+                    ) {
                         Task { await model.pull() }
+                    } label: {
+                        if model.activeSyncOperation == .pull {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            PullGlyph(color: .primary)
+                        }
                     }
-                    .disabled(model.isBusy)
-
-                    ToolbarIconButton(systemName: "arrow.up", help: "Push (⇧⌘P)", width: 43) {
+                    ToolbarGlyphButton(
+                        title: L10n.t("推送（⇧⌘P）"),
+                        detail: L10n.t("把本地已提交的内容推送到远端对应分支。"),
+                        isSelected: model.activeSyncOperation == .push,
+                        isEnabled: !model.isBusy
+                    ) {
                         Task { await model.push() }
+                    } label: {
+                        if model.activeSyncOperation == .push {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            PushGlyph(color: .primary)
+                        }
                     }
-                    .disabled(model.isBusy)
                 }
             }
         }
+        .knotToolbarSurface()
     }
 }
 
@@ -136,9 +210,9 @@ private struct MainAreaView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     ChangesListView(model: model)
-                        .frame(width: 350)
+                        .frame(width: KnotTheme.Metrics.changesWidth)
                     Rectangle()
-                        .fill(Color.black.opacity(0.08))
+                        .fill(KnotTheme.Colors.nimbleDivider)
                         .frame(width: 1)
                     DiffDetailView(model: model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,78 +232,604 @@ private struct MainAreaView: View {
 
 // MARK: - Toolbar pieces
 
-/// Two-segment control matching Nimble's View switcher: Changes (with count) and History.
-private struct ViewModeControl: View {
+/// Compact floating popup used by Fetch/Pull/Push. While running or after a
+/// success it stays small and shows a circular progress ring; only a failed
+/// operation expands to reveal Git's error output.
+private struct SyncProgressPopup: View {
     @ObservedObject var model: RepoViewModel
+    let panel: RepoViewModel.SyncState
+
+    private var isExpanded: Bool { panel.phase == .failure }
 
     var body: some View {
-        HStack(spacing: 0) {
-            segment(isSelected: model.section == .changes) {
-                model.section = .changes
+        VStack(alignment: .leading, spacing: isExpanded ? 10 : 0) {
+            HStack(spacing: 10) {
+                SyncProgressRing(
+                    phase: panel.phase,
+                    fraction: panel.fraction,
+                    operation: panel.operation
+                )
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: panel.heading)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(isExpanded ? 2 : 1)
+                    Text(verbatim: panel.message)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(panel.phase == .failure ? Color.red : Color.secondary)
+                        .lineLimit(isExpanded ? 2 : 1)
+                }
+
+                Spacer(minLength: 6)
+
+                Button {
+                    model.dismissSyncPanel()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(KnotCircleButtonStyle(diameter: 20))
+                .accessibilityLabel(Text(L10n.t("Close")))
+            }
+
+            if isExpanded {
+                Divider()
+                if let detail = panel.detail {
+                    ScrollView {
+                        Text(verbatim: detail)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Color.red)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 36, maxHeight: 126)
+                    .padding(7)
+                    .background(
+                        Color.red.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                }
+
+                HStack {
+                    Spacer()
+                    Button {
+                        model.dismissSyncPanel()
+                    } label: {
+                        Text(L10n.t("Done"))
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: isExpanded ? 420 : 300, alignment: .leading)
+        .background(
+            .regularMaterial,
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .animation(.easeInOut(duration: 0.18), value: panel.phase)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "\(panel.heading): \(panel.message)"))
+    }
+}
+
+/// Confirmation card shown after copying a branch name. It matches the sync
+/// popup's silhouette and disappears on its own after two seconds, while the
+/// close button lets people dismiss it immediately.
+private struct CopyNoticePopup: View {
+    @ObservedObject var model: RepoViewModel
+    let notice: RepoViewModel.CopyNotice
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(KnotTheme.Colors.actionPrimary.opacity(0.12))
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.actionPrimary)
+            }
+            .frame(width: 32, height: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("Branch name copied"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(verbatim: notice.branchName)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 6)
+
+            Button {
+                model.dismissCopyNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(KnotCircleButtonStyle(diameter: 20))
+            .accessibilityLabel(Text(L10n.t("Close")))
+        }
+        .padding(12)
+        .frame(width: 300, alignment: .leading)
+        .background(
+            .regularMaterial,
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "\(L10n.t("Branch name copied")): \(notice.branchName)"))
+    }
+}
+
+/// Circular progress with a determinate arc when Git reports a percentage,
+/// and an indeterminate rotating arc otherwise. The center icon identifies
+/// the operation, while success/failure swap the ring to a status color.
+private struct SyncProgressRing: View {
+    let phase: RepoViewModel.SyncPhase
+    let fraction: Double?
+    let operation: RepoViewModel.SyncOperation
+
+    @State private var rotation: Double = 0
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.black.opacity(0.10), lineWidth: 2.5)
+
+            if phase == .running {
+                if let fraction {
+                    Circle()
+                        .trim(from: 0, to: max(0.035, min(fraction, 1)))
+                        .stroke(
+                            ringColor,
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.18), value: fraction)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: 0.28)
+                        .stroke(
+                            ringColor,
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(rotation))
+                        .onAppear {
+                            rotation = 0
+                            withAnimation(
+                                .linear(duration: 1.05).repeatForever(autoreverses: false)
+                            ) {
+                                rotation = 360
+                            }
+                        }
+                }
+            } else {
+                Circle()
+                    .stroke(
+                        ringColor,
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+            }
+
+            centerContent
+        }
+    }
+
+    @ViewBuilder
+    private var centerContent: some View {
+        switch phase {
+        case .running:
+            if let fraction {
+                Text(verbatim: "\(Int((fraction * 100).rounded()))%")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(ringColor)
+            } else {
+                Image(systemName: operationSymbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ringColor)
+            }
+        case .success:
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(ringColor)
+        case .failure:
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(ringColor)
+        }
+    }
+
+    private var operationSymbol: String {
+        switch operation {
+        case .fetch: return "arrow.down"
+        case .pull: return "arrow.down.to.line"
+        case .push: return "arrow.up"
+        }
+    }
+
+    private var ringColor: Color {
+        switch phase {
+        case .running: return Color.accentColor
+        case .success: return Color(red: 0.10, green: 0.52, blue: 0.24)
+        case .failure: return Color.red
+        }
+    }
+}
+
+/// Two-segment control matching Nimble's View switcher.
+///
+/// The outer surface is a white, hairline-bordered capsule. The selected
+/// segment is a soft grey pill; hovering an unselected segment adds a very
+/// light wash, and pressing scales the label slightly.
+private struct ViewModeControl: View {
+    @ObservedObject var model: RepoViewModel
+    @StateObject private var press = ToolbarGroupPressState()
+
+    var body: some View {
+        HStack(spacing: ToolbarMetrics.buttonSpacing) {
+            ViewModeSegment(
+                isSelected: model.section == .changes,
+                width: ToolbarMetrics.buttonWidth,
+                title: L10n.t("变更"),
+                detail: L10n.t("查看工作区与暂存区的文件改动，可逐个文件暂存或提交。"),
+                accessibility: "Changes"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) { model.section = .changes }
             } label: {
                 Text("\(model.snapshot.status.entries.count)")
                     .font(.system(size: 11, weight: .semibold))
             }
-            segment(isSelected: model.section == .history) {
-                model.section = .history
+
+            ViewModeSegment(
+                isSelected: model.section == .history,
+                width: ToolbarMetrics.buttonWidth,
+                title: L10n.t("历史"),
+                detail: L10n.t("查看提交记录、分支合并线，点击提交可展开改动文件与详情。"),
+                accessibility: "History"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) { model.section = .history }
             } label: {
-                HistoryGraphGlyph(color: model.section == .history ? .primary : .secondary)
+                HistoryGraphGlyph(color: .primary)
             }
         }
-        .padding(2)
-        .background(Color.black.opacity(0.045), in: Capsule())
+        .padding(ToolbarMetrics.groupPadding)
+        .background(
+            Capsule()
+                .fill(press.isPressed ? Color.black.opacity(0.05) : Color.white)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    Color.black.opacity(press.isPressed ? 0.14 : 0.08),
+                    lineWidth: 0.6
+                )
+        )
+        .shadow(
+            color: .black.opacity(press.isPressed ? 0.012 : 0.03),
+            radius: press.isPressed ? 0.5 : 1,
+            y: 0.5
+        )
+        .scaleEffect(press.isPressed ? 0.985 : 1)
+        .animation(.easeOut(duration: 0.12), value: press.isPressed)
+        .environment(\.toolbarGroupPress, press)
+    }
+}
+
+/// A compact icon toggle in the History toolbar: restrict the graph to commits
+/// reachable from the checked-out branch. It shares the exact 34×30 footprint
+/// of every other toolbar button; the green dot and selected wash show its on
+/// state without widening the group.
+private struct HistoryBranchFilterControl: View {
+    @ObservedObject var model: RepoViewModel
+
+    private var detail: String {
+        model.branch.isDetached
+            ? L10n.t("当前处于 detached HEAD，无法按分支筛选。")
+            : L10n.t("History 只保留当前分支可达的提交，隐藏其他分支的记录。")
     }
 
-    private func segment<Label: View>(
-        isSelected: Bool,
-        action: @escaping () -> Void,
-        @ViewBuilder label: () -> Label
-    ) -> some View {
-        Button(action: action) {
-            label()
-                .frame(width: 41, height: 32)
-                .contentShape(Rectangle())
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isSelected ? Color.black.opacity(0.09) : Color.clear)
+    var body: some View {
+        ToolbarGlyphButton(
+            title: L10n.t("只看当前分支"),
+            detail: detail,
+            isSelected: model.historyCurrentBranchOnly,
+            isEnabled: !model.branch.isDetached
+        ) {
+            Task { await model.setHistoryCurrentBranchOnly(!model.historyCurrentBranchOnly) }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                BranchGlyph(
+                    color: model.historyCurrentBranchOnly
+                        ? KnotTheme.Colors.nimblePositive
+                        : Color(nsColor: .secondaryLabelColor)
                 )
+                .frame(width: 16, height: 16)
+
+                if model.historyCurrentBranchOnly {
+                    Circle()
+                        .fill(KnotTheme.Colors.nimblePositive)
+                        .frame(width: 4.5, height: 4.5)
+                        .offset(x: 1, y: 1)
+                }
+            }
+            .frame(width: 16, height: 16)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+        .accessibilityValue(Text(model.historyCurrentBranchOnly ? "开启" : "关闭"))
+    }
+}
+
+private struct ViewModeSegment<Label: View>: View {
+    let isSelected: Bool
+    let width: CGFloat
+    let title: String
+    let detail: String
+    let accessibility: LocalizedStringKey
+    let action: () -> Void
+    @ViewBuilder let label: Label
+    @State private var isHovered = false
+    @State private var hintTask: Task<Void, Never>?
+    @State private var anchor: CGRect = .zero
+    @Environment(\.toolbarGroupPress) private var groupPress
+    @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.tooltips") private var tooltipsEnabled = true
+
+    private var hintID: String { "mode-\(accessibility)" }
+
+    var body: some View {
+        Button {
+            appModel.toolbarHint = nil
+            action()
+        } label: {
+            label
+                .frame(width: width, height: ToolbarMetrics.buttonHeight)
+                .contentShape(Rectangle())
+                .background(Capsule().fill(fill))
+        }
+        .buttonStyle(
+            PressReportingButtonStyle { pressed in
+                groupPress?.set(pressed, id: hintID)
+            }
+        )
+        .background(ToolbarAnchorReader { anchor = $0 })
+        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.78))
+        .onHover { inside in
+            isHovered = inside
+            updateHint(inside)
+        }
+        .onDisappear {
+            hintTask?.cancel()
+            dismissHint()
+        }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .accessibilityLabel(Text(accessibility))
+    }
+
+    private func updateHint(_ inside: Bool) {
+        hintTask?.cancel()
+        guard inside, tooltipsEnabled else {
+            dismissHint()
+            return
+        }
+        let hint = ToolbarHint(
+            id: hintID,
+            title: title,
+            detail: detail,
+            anchor: anchor == .zero ? ToolbarHint.cursorAnchor() : anchor
+        )
+        hintTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: ToolbarHintTiming.delayNanoseconds)
+            guard !Task.isCancelled else { return }
+            appModel.toolbarHint = hint
+        }
+    }
+
+    private func dismissHint() {
+        guard appModel.toolbarHint?.id == hintID else { return }
+        appModel.toolbarHint = nil
+    }
+
+    private var fill: Color {
+        if isSelected { return Color.black.opacity(0.10) }
+        return isHovered ? Color.black.opacity(0.035) : .clear
     }
 }
 
 private struct ToolbarGlyphButton<Label: View>: View {
-    let help: String
-    var width: CGFloat = 34
+    /// Button name shown as the hint card's headline.
+    let title: String
+    /// One sentence explaining what the button does.
+    let detail: String
+    var width: CGFloat = ToolbarMetrics.buttonWidth
+    var isSelected = false
+    var isEnabled = true
     let action: () -> Void
     @ViewBuilder let label: () -> Label
+    @State private var isHovered = false
+    @State private var hintTask: Task<Void, Never>?
+    @State private var anchor: CGRect = .zero
+    @Environment(\.toolbarGroupPress) private var groupPress
+    @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.tooltips") private var tooltipsEnabled = true
+
+    private var hintID: String { "toolbar-\(title)" }
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            guard isEnabled else { return }
+            appModel.toolbarHint = nil
+            action()
+        } label: {
             label()
-                .frame(width: width, height: 30)
+                .frame(width: width, height: ToolbarMetrics.buttonHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(help)
+        .buttonStyle(
+            ToolbarGlyphButtonStyle(
+                isHovered: isHovered && isEnabled,
+                isSelected: isSelected,
+                isEnabled: isEnabled,
+                onPressChange: { pressed in
+                    groupPress?.set(pressed, id: hintID)
+                }
+            )
+        )
+        .background(ToolbarAnchorReader { anchor = $0 })
+        .onHover { inside in
+            isHovered = inside
+            updateHint(inside)
+        }
+        .onDisappear {
+            hintTask?.cancel()
+            dismissHint()
+        }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(Text(detail))
+    }
+
+    private func updateHint(_ inside: Bool) {
+        hintTask?.cancel()
+        guard inside, tooltipsEnabled else {
+            dismissHint()
+            return
+        }
+        let hint = ToolbarHint(
+            id: hintID,
+            title: title,
+            detail: detail,
+            anchor: anchor == .zero ? ToolbarHint.cursorAnchor() : anchor
+        )
+        hintTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: ToolbarHintTiming.delayNanoseconds)
+            guard !Task.isCancelled else { return }
+            appModel.toolbarHint = hint
+        }
+    }
+
+    private func dismissHint() {
+        guard appModel.toolbarHint?.id == hintID else { return }
+        appModel.toolbarHint = nil
     }
 }
 
-private struct ToolbarIconButton: View {
-    let systemName: String
-    let help: String
-    var width: CGFloat = 34
-    let action: () -> Void
+/// Nimble's `HoverHighlightButtonStyle` equivalent. The outer toolbar groups
+/// are capsules, so the hover/selected fill uses the same capsule silhouette
+/// instead of an unrelated small rounded rectangle. Colors follow History's
+/// row highlight: a soft wash on hover and `nimbleListHighlight` when selected.
+private struct ToolbarGlyphButtonStyle: ButtonStyle {
+    let isHovered: Bool
+    let isSelected: Bool
+    var isEnabled = true
+    var onPressChange: (Bool) -> Void = { _ in }
 
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 13, weight: .regular))
-                .frame(width: width, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, pressed in
+                onPressChange(pressed)
+            }
+            .background(
+                Capsule()
+                    .fill(fill(isPressed: configuration.isPressed))
+            )
+            .opacity(
+                (isEnabled || isSelected)
+                    ? (configuration.isPressed ? 0.92 : 1)
+                    : 0.42
+            )
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
+
+    private func fill(isPressed: Bool) -> Color {
+        if isSelected || isPressed {
+            return KnotTheme.Colors.nimbleListHighlight
+        }
+        return isHovered
+            ? KnotTheme.Colors.nimbleListHighlight.opacity(0.45)
+            : .clear
+    }
+}
+
+/// Hides the macOS 26 shared Liquid Glass capsule that the system otherwise
+/// draws around every toolbar item. Knot's own capsules are the only surfaces
+/// we want, matching Nimble's flat toolbar.
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func knotToolbarSurface() -> some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+
+/// macOS 26 wraps every custom toolbar item in its own white capsule even after
+/// `sharedBackgroundVisibility` hides the shared glass. Clearing the matching
+/// `NSToolbarItem.isBordered` flag removes that last system bezel so Knot's own
+/// capsules match Nimble's flat toolbar exactly.
+private struct ToolbarSystemChromeRemover: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ChromeRemovalView() }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? ChromeRemovalView)?.scheduleApply()
+    }
+}
+
+private final class ChromeRemovalView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        scheduleApply()
+    }
+
+    func scheduleApply() {
+        apply()
+        DispatchQueue.main.async { [weak self] in self?.apply() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.apply() }
+        // Switching between History and Changes rebuilds toolbar items; keep
+        // the icon-only header free of the stock display-mode menu.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.apply() }
+    }
+
+    private func apply() {
+        guard let toolbar = window?.toolbar else { return }
+        for item in toolbar.items where item.isBordered {
+            item.isBordered = false
+        }
+        toolbar.showsBaselineSeparator = false
+        // Knot draws its own header controls, so the stock "icon and text /
+        // icon only" context menu would only fight the design. Force icon-only
+        // and drop the menu the toolbar installs on its background view.
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        if let content = window?.contentView?.superview {
+            Self.removeToolbarMenu(in: content)
+        }
+    }
+
+    /// The display-mode menu lives on AppKit's private `NSToolbarView`, so it
+    /// has to be cleared from the view tree rather than the `NSToolbar` API.
+    private static func removeToolbarMenu(in view: NSView) {
+        if String(describing: type(of: view)) == "NSToolbarView" {
+            view.menu = nil
+        }
+        for sub in view.subviews { removeToolbarMenu(in: sub) }
+    }
+
 }

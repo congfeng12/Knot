@@ -3,65 +3,423 @@ import DesignSystem
 import GitKit
 import SwiftUI
 
-/// Branch-only sidebar matching Nimble: local branches grouped into a
-/// `/`-separated folder tree, no section chrome for a single worktree.
+/// Branch/tag sidebar matching Nimble: root `Branches` and `Tags` sections,
+/// local branches grouped by their `/`-separated folder path, and tags shown
+/// flat. Both root sections start collapsed.
 ///
-/// Single click selects (highlight), double click checks out. Remote-only
-/// branches are intentionally never rendered.
+/// Single click selects a branch, double click asks before checking out a
+/// branch that is not currently checked out.
 struct SidebarView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
 
-    /// Branch tree folders the user collapsed. Nimble starts with folders collapsed.
+    @State private var searchText = ""
+    @State private var branchesExpanded: Bool = {
+        #if DEBUG
+        // UI review hook (KNOT_SNAPSHOT): start with the branch tree open.
+        return ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCHES"] == "1"
+        #else
+        return false
+        #endif
+    }()
+    @State private var tagsExpanded = false
+    /// Number of tags shown when the Tags section is opened normally. Searching
+    /// and “Load more” bypass this small window.
+    @State private var tagDisplayLimit = 10
+
+    /// Branch tree folders the user collapsed. All folders start collapsed.
     @State private var collapsedFolders: Set<String> = []
     @State private var didPrepareFolders = false
 
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Normal `Branches` content is local refs/heads only. During a search the
+    /// list intentionally widens to remote-tracking refs, so a branch that has
+    /// not been checked out locally is still findable.
     private var localBranches: [RefInfo] {
         model.snapshot.refs.filter { $0.kind == .branch }
     }
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if localBranches.isEmpty {
-                    emptyHint("No local branches")
-                } else {
-                    BranchTreeView(model: model, collapsedFolders: $collapsedFolders)
-                }
-            }
-            .padding(.bottom, 12)
-        }
-        .background(Color(red: 0.929, green: 0.929, blue: 0.922))
-        .overlay(alignment: .topTrailing) {
-            Button {
-                NotificationCenter.default.post(name: .knotToggleSidebar, object: nil)
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.85), in: Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Hide Sidebar")
-            .padding(.top, 6)
-            .padding(.trailing, 8)
-        }
-        .onAppear {
-            guard !didPrepareFolders else { return }
-            didPrepareFolders = true
-            collapsedFolders = BranchTreeBuilder.folderIDs(from: localBranches)
+    private var filteredBranches: [RefInfo] {
+        guard !query.isEmpty else { return localBranches }
+        return model.snapshot.refs.filter { ref in
+            let isBranch = ref.kind == .branch
+            let isRemote = ref.kind == .remoteBranch && !ref.shortName.hasSuffix("/HEAD")
+            guard isBranch || isRemote else { return false }
+            return ref.shortName.localizedCaseInsensitiveContains(query)
         }
     }
 
-    private func emptyHint(_ text: String) -> some View {
+    /// Tags arrive newest-first from Git; keep that order so the first ten are
+    /// the newest ten. Searching filters the same full (loaded) collection.
+    private var tags: [RefInfo] {
+        model.snapshot.refs.filter { $0.kind == .tag }
+    }
+
+    private var filteredTags: [RefInfo] {
+        guard !query.isEmpty else { return tags }
+        return tags.filter {
+            $0.shortName.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Ten tags by default; all matching tags while searching, so a tag outside
+    /// the newest-ten window is still findable.
+    private var visibleTags: [RefInfo] {
+        guard query.isEmpty else { return filteredTags }
+        return Array(tags.prefix(tagDisplayLimit))
+    }
+
+    private var tagSectionCount: Int {
+        query.isEmpty ? model.snapshot.tagCount : filteredTags.count
+    }
+
+    private var canLoadMoreTags: Bool {
+        query.isEmpty && model.snapshot.tagCount > visibleTags.count
+    }
+
+    private var currentBranchName: String? {
+        localBranches.first(where: \.isHead)?.shortName
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            sidebarHeader
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        SidebarSectionRow(
+                            title: "Branches",
+                            count: filteredBranches.count,
+                            icon: .branches,
+                            isExpanded: branchesExpanded
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                branchesExpanded.toggle()
+                            }
+                        }
+                        .id("sidebar-branches")
+
+                        if branchesExpanded {
+                            if filteredBranches.isEmpty {
+                                emptyHint(query.isEmpty ? "No local branches" : "No matching branches")
+                            } else {
+                                BranchTreeView(
+                                    model: model,
+                                    collapsedFolders: $collapsedFolders,
+                                    branches: filteredBranches,
+                                    forceExpanded: !query.isEmpty,
+                                    depthOffset: 1
+                                )
+                            }
+                        }
+
+                        SidebarSectionRow(
+                            title: "Tags",
+                            count: tagSectionCount,
+                            icon: .tags,
+                            isExpanded: tagsExpanded
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                tagsExpanded.toggle()
+                            }
+                        }
+
+                        if tagsExpanded {
+                            if query.isEmpty && tags.isEmpty {
+                                emptyHint("No tags")
+                            } else if !query.isEmpty && filteredTags.isEmpty && !model.isLoadingAllTags {
+                                emptyHint("No matching tags")
+                            } else {
+                                ForEach(visibleTags) { tag in
+                                    SidebarTagRow(tag: tag)
+                                }
+                            }
+
+                            if model.isLoadingAllTags {
+                                SidebarTagLoadMoreRow(isLoading: true, action: {})
+                            } else if canLoadMoreTags {
+                                SidebarTagLoadMoreRow(isLoading: false) {
+                                    loadMoreTags()
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                }
+                .onChange(of: searchText) { _, newValue in
+                    let text = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+
+                    // Search both sections at once. Loading the full tag list
+                    // makes tags outside the newest-ten window searchable; the
+                    // normal sidebar view still shows only ten until it is
+                    // explicitly expanded with “Load more”.
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        branchesExpanded = true
+                        tagsExpanded = true
+                    }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("sidebar-branches", anchor: .top)
+                    }
+                    if model.snapshot.tagCount > tags.count {
+                        Task { await model.loadAllTags() }
+                    }
+                }
+            }
+        }
+        .background(KnotTheme.Colors.nimbleSidebar)
+        .onAppear {
+            prepareFolders()
+            #if DEBUG
+            // UI review hook (KNOT_SNAPSHOT): reveal the checked-out branch.
+            if ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCHES"] == "1" {
+                branchesExpanded = true
+                expandCurrentBranchFolder()
+            }
+            #endif
+        }
+        .onChange(of: branchesExpanded) { _, isExpanded in
+            guard isExpanded else { return }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                expandCurrentBranchFolder()
+            }
+        }
+        .onChange(of: currentBranchName) { _, _ in
+            guard didPrepareFolders, branchesExpanded else { return }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                expandCurrentBranchFolder()
+            }
+        }
+        .sheet(
+            item: $model.branchDeletionRequest,
+            onDismiss: { model.dismissBranchDeletion() }
+        ) { request in
+            DeleteBranchSheet(model: model, request: request)
+        }
+    }
+
+    // MARK: - Header
+
+    private var sidebarHeader: some View {
+        // The window toolbar already provides the one sidebar show/hide
+        // control. Keeping another button beside the search field duplicated
+        // it, so the header now contains only the combined branch/tag search.
+        searchField
+            .padding(.horizontal, 8)
+            .padding(.top, 7)
+            .padding(.bottom, 5)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.tertiary)
+
+            TextField("Search branches and tags", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .accessibilityLabel(Text("Search branches and tags"))
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+        )
+    }
+
+    // MARK: - Folders
+
+    private func prepareFolders() {
+        guard !didPrepareFolders else { return }
+        didPrepareFolders = true
+        collapsedFolders = BranchTreeBuilder.folderIDs(from: localBranches)
+    }
+
+    /// Previous accepted behavior: once `Branches` is opened, expand the path
+    /// to the checked-out branch so HEAD is visible without extra clicks.
+    private func expandCurrentBranchFolder() {
+        guard let currentBranchName else { return }
+        collapsedFolders.subtract(
+            BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
+        )
+    }
+
+    private func loadMoreTags() {
+        guard !model.isLoadingAllTags else { return }
+        Task {
+            if model.snapshot.tagCount > tags.count {
+                guard await model.loadAllTags() else { return }
+            }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                tagDisplayLimit = Int.max
+            }
+        }
+    }
+
+    private func emptyHint(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(.system(size: 11.5))
             .foregroundStyle(.tertiary)
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.leading, 30)
+            .padding(.trailing, 12)
+            .padding(.vertical, 8)
+    }
+}
+
+// MARK: - Root section row
+
+private enum SidebarRootIcon {
+    case branches
+    case tags
+}
+
+/// Root section disclosure row (`Branches` / `Tags`), with a count and a
+/// chevron that is always visible so the collapsed state is obvious.
+private struct SidebarSectionRow: View {
+    let title: LocalizedStringKey
+    let count: Int
+    let icon: SidebarRootIcon
+    let isExpanded: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            iconView
+                .frame(width: 16, height: 16)
+
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            Text("\(count)")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .frame(width: 12, height: 12)
+        }
+        .sidebarRowHighlight(depth: 0, height: 32, isHovered: hovered)
+        .onHover { hovered = $0 }
+        .onTapGesture(perform: action)
+        .animation(.easeInOut(duration: 0.12), value: hovered)
+        .accessibilityLabel(Text(title))
+    }
+
+    @ViewBuilder
+    private var iconView: some View {
+        switch icon {
+        case .branches:
+            BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
+        case .tags:
+            Image(systemName: "tag")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .frame(width: 16, height: 16)
+        }
+    }
+}
+
+// MARK: - Tag row
+
+private struct SidebarTagRow: View {
+    let tag: RefInfo
+
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "tag")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .frame(width: 16, height: 16)
+
+            Text(tag.shortName)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 4)
+        }
+        .sidebarRowHighlight(depth: 1, height: 30, isHovered: hovered)
+        .onHover { hovered = $0 }
+        .contextMenu {
+            Button("复制标签名") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(tag.shortName, forType: .string)
+            }
+        }
+        .help(tag.fullName)
+    }
+}
+
+// MARK: - Tag load more
+
+private struct SidebarTagLoadMoreRow: View {
+    let isLoading: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 16, height: 16)
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .frame(width: 16, height: 16)
+                }
+
+                Text(verbatim: L10n.t(isLoading ? "正在加载标签…" : "Load more"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+            }
+            .sidebarRowHighlight(depth: 1, height: 28, isHovered: hovered)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading)
+        .onHover { hovered = $0 }
     }
 }
 
@@ -84,7 +442,7 @@ extension View {
                     .fill(
                         isSelected
                             ? Color(red: 0.851, green: 0.851, blue: 0.847)
-                            : (isHovered ? Color.black.opacity(0.04) : Color.clear)
+                            : (isHovered ? Color.black.opacity(0.035) : Color.clear)
                     )
                     .padding(.horizontal, 5)
             }

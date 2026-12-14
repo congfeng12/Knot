@@ -34,10 +34,11 @@ enum BranchTreeBuilder {
         let ref: RefInfo
     }
 
-    /// Builds the folder tree from local branches only (`kind == .branch`).
+    /// Builds the folder tree from local branches, plus remote branches when the
+/// sidebar passes search results containing both.
     static func build(from refs: [RefInfo]) -> [BranchTreeNode] {
         let pending = refs
-            .filter { $0.kind == .branch }
+            .filter { $0.kind == .branch || $0.kind == .remoteBranch }
             .map { ref in
                 Pending(
                     components: ref.shortName
@@ -105,6 +106,25 @@ enum BranchTreeBuilder {
         return result
     }
 
+    /// Ancestor folder identifiers for a branch name (`dev/test` -> `dev`).
+    ///
+    /// Used when opening a repository: all folders start collapsed except the
+    /// path to HEAD, so the checked-out branch is visible immediately.
+    static func ancestorFolderIDs(forBranchNamed name: String) -> Set<String> {
+        let components = name
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard components.count > 1 else { return [] }
+
+        var result: Set<String> = []
+        var path = ""
+        for component in components.dropLast() {
+            path = path.isEmpty ? component : "\(path)/\(component)"
+            result.insert(path)
+        }
+        return result
+    }
+
     /// Every folder identifier in the tree, used to start with all folders collapsed.
     static func folderIDs(from refs: [RefInfo]) -> Set<String> {
         func collect(_ nodes: [BranchTreeNode]) -> Set<String> {
@@ -127,14 +147,22 @@ enum BranchTreeBuilder {
 
 /// Renders local branches grouped into a `/`-separated folder tree.
 ///
-/// Folders start expanded; `collapsedFolders` stores the expanded-state overrides.
+/// Folders start collapsed; `collapsedFolders` stores the collapsed-state overrides.
 struct BranchTreeView: View {
     @ObservedObject var model: RepoViewModel
     @Binding var collapsedFolders: Set<String>
+    /// Branches to render after the sidebar's search filter.
+    let branches: [RefInfo]
+    /// A search query reveals the whole matching tree rather than respecting
+    /// the user's collapsed-folder overrides.
+    let forceExpanded: Bool
+    /// Indent for rows below the root `Branches` section.
+    let depthOffset: Int
 
     private var rows: [BranchTreeNode] {
-        let tree = BranchTreeBuilder.build(from: model.snapshot.refs)
-        return BranchTreeBuilder.flatten(tree, collapsed: collapsedFolders)
+        let tree = BranchTreeBuilder.build(from: branches)
+        let collapsed = forceExpanded ? [] : collapsedFolders
+        return BranchTreeBuilder.flatten(tree, collapsed: collapsed)
     }
 
     var body: some View {
@@ -144,13 +172,14 @@ struct BranchTreeView: View {
                     model: model,
                     branch: branch,
                     displayName: node.name,
-                    depth: node.depth
+                    depth: node.depth + depthOffset
                 )
             } else {
                 SidebarFolderRow(
                     node: node,
-                    isCollapsed: collapsedFolders.contains(node.id),
-                    onToggle: { toggle(node.id) }
+                    depth: node.depth + depthOffset,
+                    isCollapsed: forceExpanded ? false : collapsedFolders.contains(node.id),
+                    onToggle: { if !forceExpanded { toggle(node.id) } }
                 )
             }
         }
@@ -170,29 +199,31 @@ struct BranchTreeView: View {
 /// A folder of the branch tree: toggles its children, never checks anything out.
 struct SidebarFolderRow: View {
     let node: BranchTreeNode
+    let depth: Int
     let isCollapsed: Bool
     let onToggle: () -> Void
 
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .frame(width: 10, alignment: .leading)
-            Image(systemName: "folder")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
+        HStack(spacing: 6) {
+            FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
+                .frame(width: 16, height: 16)
             Text(node.name)
                 .font(.system(size: 12.5))
                 .lineLimit(1)
             Spacer(minLength: 0)
+            if hovered {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .transition(.opacity)
+            }
         }
-        .sidebarRowHighlight(depth: node.depth, height: 32, isHovered: hovered)
+        .sidebarRowHighlight(depth: depth, height: 32, isHovered: hovered)
         .onHover { hovered = $0 }
         .onTapGesture(perform: onToggle)
+        .animation(.easeInOut(duration: 0.12), value: hovered)
         .help(isCollapsed ? "展开 \(node.name)" : "收起 \(node.name)")
         .accessibilityLabel("文件夹 \(node.name)")
     }
@@ -200,7 +231,9 @@ struct SidebarFolderRow: View {
 
 // MARK: - Branch row
 
-/// A local branch leaf: single click selects, double click checks out.
+/// A branch leaf: local branches participate in selection/checkout, while
+/// remote branches are read-only search results that can be checked out as a
+/// local tracking branch.
 struct SidebarBranchRow: View {
     @ObservedObject var model: RepoViewModel
     let branch: RefInfo
@@ -209,35 +242,188 @@ struct SidebarBranchRow: View {
     let depth: Int
 
     @State private var hovered = false
+    @State private var showCheckoutConfirmation = false
+    @State private var remoteSelected = false
 
     private var isCurrent: Bool { branch.isHead }
-    private var isSelected: Bool { model.selectedBranchName == branch.shortName }
+    private var isRemote: Bool { branch.kind == .remoteBranch }
+    private var isSelected: Bool { model.selectedBranchNames.contains(branch.shortName) }
+    private var isRowSelected: Bool { isRemote ? remoteSelected : isSelected }
+    private var remoteLocalName: String? { model.localBranchName(forRemoteBranch: branch) }
+    private var remoteLocalExists: Bool {
+        guard let remoteLocalName else { return false }
+        return model.localBranchExists(named: remoteLocalName)
+    }
+    private var contextBranchNames: [String] {
+        model.branchContextSelection(for: branch.shortName)
+    }
+
+    private var isProtectedForDeletion: Bool {
+        model.isProtectedBranchName(branch.shortName)
+    }
+
+    /// Remote branches that can be removed for this local branch. Main branches
+    /// are filtered out here; the model also rejects them as a second guard.
+    private var remoteDeletionTargets: [RepoViewModel.RemoteBranchTarget] {
+        model.remoteDeletionTargets(forLocalBranch: branch.shortName)
+            .filter { !BranchProtection.isProtectedRemoteBranch($0.branchName) }
+    }
+
+    private var hasTrackingDivergence: Bool {
+        branch.ahead > 0 || branch.behind > 0
+    }
+
+    /// Every row uses the same branch glyph; the checked-out branch simply
+    /// turns it green and draws it a touch heavier. Selected rows are
+    /// communicated by the dark row highlight alone.
+    private var branchRowIcon: some View {
+        BranchGlyph(
+            color: isCurrent
+                ? KnotTheme.Colors.nimblePositive
+                : Color(nsColor: .secondaryLabelColor),
+            weight: isCurrent ? 2.15 : 1.75
+        )
+        .frame(width: 14, height: 14)
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+    }
+
+    /// Compact “↑2 / ↓3” badges. ↑ means local commits not pushed; ↓ means
+    /// commits on the upstream branch that have not been pulled. Green and
+    /// orange mirror the action each badge is asking for: push vs pull.
+    private var trackingBadges: some View {
+        HStack(spacing: 3) {
+            if branch.ahead > 0 {
+                trackingBadge(
+                    "↑\(branch.ahead)",
+                    color: KnotTheme.Colors.nimblePositive
+                )
+            }
+            if branch.behind > 0 {
+                trackingBadge(
+                    "↓\(branch.behind)",
+                    color: KnotTheme.Colors.nimbleGroupOrange
+                )
+            }
+        }
+    }
+
+    private func trackingBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .foregroundStyle(color)
+            .padding(.horizontal, 4)
+            .frame(height: 16)
+            .background(color.opacity(0.10), in: Capsule())
+    }
+
+    private var checkoutAlertTitle: String {
+        if isRemote {
+            return L10n.t(remoteLocalExists ? "切换到本地分支？" : "检出远端分支？")
+        }
+        return L10n.t("切换到该分支？")
+    }
+
+    private var checkoutAlertMessage: String {
+        if isRemote {
+            guard let remoteLocalName else {
+                return L10n.tFormat("将基于远端分支“%@”创建并切换到本地分支。", branch.shortName)
+            }
+            if remoteLocalExists {
+                return L10n.tFormat("将切换到已存在的本地分支“%@”。", remoteLocalName)
+            }
+            return L10n.tFormat(
+                "将基于远端分支“%@”创建并切换到本地分支“%@”。",
+                branch.shortName,
+                remoteLocalName
+            )
+        }
+        return L10n.tFormat("“%@”尚未在当前工作区检出，是否在本地切换到该分支？", branch.shortName)
+    }
+
+    private var checkoutActionTitle: String {
+        if isRemote {
+            return L10n.t(remoteLocalExists ? "切换" : "创建并切换")
+        }
+        return L10n.t("切换")
+    }
+
+    private var remoteBadge: some View {
+        Text(L10n.t("远端"))
+            .font(.system(size: 9, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .frame(height: 16)
+            .background(Color.black.opacity(0.05), in: Capsule())
+    }
+
+    private var rowHelp: String {
+        var lines = [isRemote ? L10n.tFormat("远端分支 %@", branch.shortName) : branch.shortName]
+        if branch.ahead > 0 {
+            lines.append(L10n.tFormat("本地领先远端 %d 个提交", branch.ahead))
+        }
+        if branch.behind > 0 {
+            lines.append(L10n.tFormat("远端领先本地 %d 个提交", branch.behind))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var pushActionTitle: String {
+        contextBranchNames.count > 1
+            ? L10n.tFormat("Push %d branches", contextBranchNames.count)
+            : L10n.t("Push")
+    }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: isCurrent ? "seal" : "arrow.triangle.branch")
-                .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
-                .foregroundStyle(Color.secondary)
-                .frame(width: 14)
+        HStack(spacing: 4) {
+            branchRowIcon
             Text(displayName)
                 .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
+            if isRemote {
+                remoteBadge
+            } else if hasTrackingDivergence {
+                trackingBadges
+            }
             if hovered {
                 branchMenuButton
             }
         }
-        .sidebarRowHighlight(depth: depth, height: 32, isSelected: isSelected, isHovered: hovered)
+        .sidebarRowHighlight(depth: depth, height: 32, isSelected: isRowSelected, isHovered: hovered)
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) {
-            Task { await model.checkout(branch: branch.shortName) }
+            guard !isCurrent, !NSEvent.modifierFlags.contains(.command) else { return }
+            showCheckoutConfirmation = true
+        }
+        .alert(Text(checkoutAlertTitle), isPresented: $showCheckoutConfirmation) {
+            Button(checkoutActionTitle) {
+                Task {
+                    if isRemote {
+                        await model.checkout(remoteBranch: branch)
+                    } else {
+                        await model.checkout(branch: branch.shortName)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(checkoutAlertMessage)
         }
         .onTapGesture {
-            model.selectBranch(branch.shortName)
+            if isRemote {
+                remoteSelected.toggle()
+                return
+            }
+            if NSEvent.modifierFlags.contains(.command) {
+                model.toggleBranchSelection(branch.shortName)
+            } else {
+                model.selectBranch(branch.shortName)
+            }
         }
         .contextMenu { branchActions }
-        .help(branch.shortName)
+        .help(rowHelp)
     }
 
     // MARK: Row trailing menu
@@ -260,24 +446,70 @@ struct SidebarBranchRow: View {
 
     @ViewBuilder
     private var branchActions: some View {
+        if isRemote {
+            Button(remoteLocalExists ? L10n.t("切换到本地分支") : L10n.t("检出为本地分支")) {
+                showCheckoutConfirmation = true
+            }
+            Divider()
+            Button(L10n.t("复制远端分支名")) {
+                Self.copyToPasteboard(branch.shortName)
+                model.notifyCopied(branch.shortName)
+            }
+        } else {
+            localBranchActions
+        }
+    }
+
+    @ViewBuilder
+    private var localBranchActions: some View {
+        Button {
+            Task { await model.loadBranchDetail(branch: branch.shortName) }
+        } label: {
+            Text(L10n.t("分支详情"))
+        }
+
+        Divider()
+
         if !isCurrent {
             Button("切换到此分支") {
                 Task { await model.checkout(branch: branch.shortName) }
             }
             Divider()
         }
-        Button("复制分支名") {
-            Self.copyToPasteboard(branch.shortName)
+
+        Button(L10n.t("Pull")) {
+            Task { await model.pull(branch: branch.shortName) }
+        }
+        Button(pushActionTitle) {
+            Task { await model.push(branches: contextBranchNames) }
         }
         Divider()
+
+        Button("复制分支名") {
+            Self.copyToPasteboard(branch.shortName)
+            model.notifyCopied(branch.shortName)
+        }
+
+        if !remoteDeletionTargets.isEmpty {
+            Divider()
+            ForEach(remoteDeletionTargets) { target in
+                Button(
+                    L10n.tFormat("删除远端分支 %@", target.displayName),
+                    role: .destructive
+                ) {
+                    model.requestDeleteRemoteBranch(
+                        forLocalBranch: branch.shortName,
+                        target: target
+                    )
+                }
+            }
+        }
+
+        Divider()
         Button("删除分支") {
-            Task { await model.deleteBranch(name: branch.shortName, force: false) }
+            model.requestDeleteBranch(name: branch.shortName)
         }
-        .disabled(isCurrent)
-        Button("强制删除", role: .destructive) {
-            Task { await model.deleteBranch(name: branch.shortName, force: true) }
-        }
-        .disabled(isCurrent)
+        .disabled(isProtectedForDeletion)
     }
 
     private static func copyToPasteboard(_ string: String) {

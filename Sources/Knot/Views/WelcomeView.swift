@@ -1,96 +1,301 @@
+import AppKit
+import DesignSystem
 import SwiftUI
 
+/// Nimble's Startup window: a repository sidebar, a grid/list of recent
+/// repositories and a footer with the three ways to add a repository.
+///
+/// The window is shown whenever no repository is open; opening one swaps the
+/// root view to `RepoView` without a second window.
 struct WelcomeView: View {
     @EnvironmentObject private var appModel: AppModel
+    @State private var hoveredURL: URL?
+    @State private var isList = false
+    @State private var appeared = false
+
+    private let sidebarWidth: CGFloat = 220
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(nsColor: .windowBackgroundColor), Color(nsColor: .underPageBackgroundColor)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 40)
-
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(LinearGradient(
-                        colors: [Color.accentColor, Color.accentColor.opacity(0.55)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ))
-                    .padding(.bottom, 14)
-
-                Text("Knot")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                Text("原生、快速、开源的 macOS Git 客户端")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 6)
-                    .padding(.bottom, 26)
-
-                HStack(spacing: 12) {
-                    primaryButton(title: "打开仓库", systemImage: "folder") {
-                        appModel.chooseRepository()
-                    }
-                    secondaryButton(title: "克隆仓库", systemImage: "square.and.arrow.down") {
-                        appModel.showCloneSheet = true
-                    }
-                    secondaryButton(title: "初始化仓库", systemImage: "plus.rectangle.on.folder") {
-                        appModel.chooseNewRepositoryLocation()
-                    }
-                }
-
-                Spacer(minLength: 26)
-
-                if !appModel.recentRepositories.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("最近打开")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-
-                        VStack(spacing: 2) {
-                            ForEach(appModel.recentRepositories, id: \.self) { url in
-                                recentRow(url)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: 520)
-                }
-
-                Spacer(minLength: 30)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "terminal")
-                    Text(appModel.gitExecutablePath)
-                    if !appModel.gitVersion.isEmpty {
-                        Text("· \(appModel.gitVersion)")
-                    }
-                }
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 16)
-            }
-            .padding(.horizontal, 40)
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: sidebarWidth)
+            Rectangle()
+                .fill(Color.black.opacity(0.06))
+                .frame(width: 1)
+            detail
+        }
+        .frame(minWidth: KnotTheme.Metrics.windowMin.width, minHeight: KnotTheme.Metrics.windowMin.height)
+        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.22)) { appeared = true }
         }
     }
 
-    private func recentRow(_ url: URL) -> some View {
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Repositories")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    appModel.chooseRepository()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open repository")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
+
+            if appModel.recentRepositories.isEmpty {
+                Text("No repositories yet")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(appModel.recentRepositories, id: \.self) { url in
+                            sidebarRow(url)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 12)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                appModel.chooseNewRepositoryLocation()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 11))
+                    Text("New repository")
+                        .font(.system(size: 11.5))
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .frame(height: 34)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 8)
+        }
+        .background(KnotTheme.Colors.nimbleSidebar)
+    }
+
+    private func sidebarRow(_ url: URL) -> some View {
+        Button {
+            Task { await appModel.openRepository(at: url) }
+        } label: {
+            HStack(spacing: 7) {
+                FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
+                    .frame(width: 16, height: 16)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(url.lastPathComponent)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(url.deletingLastPathComponent().path)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 2)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(hoveredURL == url ? Color.black.opacity(0.045) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
+        .contextMenu {
+            Button("Open in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            Button("Remove from list") { appModel.removeRecent(url) }
+        }
+    }
+
+    // MARK: - Detail
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+
+            HStack(spacing: 8) {
+                Text("Recent")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                listToggle
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 26)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                if isList {
+                    LazyVStack(spacing: 6) {
+                        ForEach(appModel.recentRepositories, id: \.self) { url in
+                            listRow(url)
+                        }
+                        addRepositoryRow
+                    }
+                    .padding(.horizontal, 36)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 12)],
+                        alignment: .leading,
+                        spacing: 12
+                    ) {
+                        ForEach(appModel.recentRepositories, id: \.self) { url in
+                            tile(url)
+                        }
+                        addTile
+                    }
+                    .padding(.horizontal, 36)
+                }
+            }
+            .padding(.bottom, 8)
+
+            if !appModel.gitAvailable {
+                gitBanner
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 10)
+            }
+
+            footer
+        }
+        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [Color(red: 0.0, green: 0.36, blue: 1.0), Color(red: 0.35, green: 0.65, blue: 1.0)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ))
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 40, height: 40)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Welcome to Knot")
+                        .font(.system(size: 24, weight: .semibold))
+                    Text("Native, fast and open-source Git for macOS")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 36)
+        .padding(.top, 42)
+    }
+
+    private var listToggle: some View {
+        HStack(spacing: 0) {
+            toggleSegment(selected: !isList, systemImage: "square.grid.2x2") { isList = false }
+            toggleSegment(selected: isList, systemImage: "list.bullet") { isList = true }
+        }
+        .padding(2)
+        .background(Color.black.opacity(0.045), in: Capsule())
+    }
+
+    private func toggleSegment(selected: Bool, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { action() }
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(selected ? Color.black.opacity(0.08) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isList ? "List" : "Grid")
+    }
+
+    private func tile(_ url: URL) -> some View {
+        Button {
+            Task { await appModel.openRepository(at: url) }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                repoIcon(url)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(url.lastPathComponent)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(url.deletingLastPathComponent().path)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(height: 94)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(hoveredURL == url ? Color.black.opacity(0.14) : Color.black.opacity(0.06))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
+        .animation(.easeInOut(duration: 0.12), value: hoveredURL)
+        .contextMenu {
+            Button("Open in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            Button("Remove from list") { appModel.removeRecent(url) }
+        }
+    }
+
+    private func listRow(_ url: URL) -> some View {
         Button {
             Task { await appModel.openRepository(at: url) }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "folder.fill")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 13))
-                VStack(alignment: .leading, spacing: 1) {
+                repoIcon(url)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(url.lastPathComponent)
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
                     Text(url.deletingLastPathComponent().path)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
@@ -99,39 +304,150 @@ struct WelcomeView: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.quaternary)
             }
-            .padding(.vertical, 7)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
+            .frame(height: 52)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
-        .contextMenu {
-            Button("从列表移除") { appModel.removeRecent(url) }
-        }
     }
 
-    private func primaryButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 12.5, weight: .medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
+    private var addTile: some View {
+        Button {
+            appModel.chooseRepository()
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .medium))
+                Text("Open repository")
+                    .font(.system(size: 12))
+            }
+            .foregroundStyle(.secondary)
+            .frame(height: 94)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(0.45))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .buttonStyle(.plain)
     }
 
-    private func secondaryButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 12.5))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+    private var addRepositoryRow: some View {
+        Button {
+            appModel.chooseRepository()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                Text("Open another repository")
+                    .font(.system(size: 12))
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(Color.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
+        .buttonStyle(.plain)
+    }
+
+    private func repoIcon(_ url: URL) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color(red: 0.92, green: 0.93, blue: 0.95))
+            Text(String(url.lastPathComponent.prefix(2)).uppercased())
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Color(red: 0.34, green: 0.37, blue: 0.44))
+        }
+        .frame(width: 38, height: 38)
+    }
+
+    private var gitBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(KnotTheme.Colors.actionDestructive)
+            Text(L10n.t("GitNotAvailable"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button {
+                Task { await appModel.bootstrap(force: true) }
+            } label: {
+                Text(L10n.t("Retry"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            KnotTheme.Colors.actionDestructive.opacity(0.07),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.actionDestructive.opacity(0.22), lineWidth: 0.7)
+        )
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.black.opacity(0.07))
+                .frame(height: 1)
+            HStack(spacing: 10) {
+                Button {
+                    appModel.chooseRepository()
+                } label: {
+                    Label("Open…", systemImage: "folder")
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .large))
+
+                Button {
+                    appModel.showCloneSheet = true
+                } label: {
+                    Label("Clone…", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .large))
+
+                Button {
+                    appModel.chooseNewRepositoryLocation()
+                } label: {
+                    Label("New…", systemImage: "plus.rectangle.on.folder")
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .large))
+
+                Spacer()
+
+                if appModel.isWorking {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                HStack(spacing: 5) {
+                    Image(systemName: "terminal")
+                    Text(appModel.gitExecutablePath)
+                    if !appModel.gitVersion.isEmpty {
+                        Text("· \(appModel.gitVersion)")
+                    }
+                }
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 36)
+            .frame(height: 60)
+        }
     }
 }
