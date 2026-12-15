@@ -9,9 +9,14 @@ import SwiftUI
 /// root view to `RepoView` without a second window.
 struct WelcomeView: View {
     @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredURL: URL?
     @State private var isList = false
     @State private var appeared = false
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     private let sidebarWidth: CGFloat = 220
 
@@ -27,6 +32,7 @@ struct WelcomeView: View {
         .frame(minWidth: KnotTheme.Metrics.windowMin.width, minHeight: KnotTheme.Metrics.windowMin.height)
         .background(Color(red: 0.98, green: 0.98, blue: 0.98))
         .opacity(appeared ? 1 : 0)
+        .environment(\.locale, appLocale)
         .onAppear {
             withAnimation(.easeOut(duration: 0.22)) { appeared = true }
         }

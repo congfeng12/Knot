@@ -67,7 +67,7 @@ struct FileDiffView: View {
     var body: some View {
         content
         .confirmationDialog(
-            "Discard this chunk?",
+            Text(L10n.t("放弃此代码块？")),
             isPresented: Binding(
                 get: { hunkToDiscard != nil },
                 set: { if !$0 { hunkToDiscard = nil } }

@@ -53,10 +53,17 @@ final class AppModel: ObservableObject {
     @Published var showCloneSheet = false
     @Published var showNewBranchSheet = false
     @Published var showMergeSheet = false
+    /// The new-tab chooser lists already open and recent projects before
+    /// offering a folder picker. It is a sheet so both the tab strip and the
+    /// ⌘T menu command share the same flow.
+    @Published var showNewTabSheet = false
+    /// Mirrors `NavigationSplitView`'s sidebar state so the View menu can say
+    /// “Hide Sidebar” while the sidebar is visible.
+    @Published var isSidebarVisible = true
     /// Hover hint currently shown under a toolbar control, if any.
     @Published var toolbarHint: ToolbarHint?
     @Published private(set) var gitAvailable = true
-    @Published private(set) var gitExecutablePath = "未找到"
+    @Published private(set) var gitExecutablePath = L10n.t("未找到")
     /// The startup fetch is tracked so closing/switching repositories cannot
     /// leave a background refresh running against the old repository.
     private var fetchOnOpenTask: Task<Void, Never>?
@@ -110,6 +117,7 @@ final class AppModel: ObservableObject {
                 gitExecutablePath = located.executor.executableURL.path
                 gitVersion = located.version.raw
                 gitAvailable = true
+                KnotLog.info(.app, "git located at \(located.executor.executableURL.path), version \(located.version.raw)")
                 // A previous failure must not leave a stale alert behind.
                 if isGitMissingError { errorMessage = nil }
                 return true
@@ -125,6 +133,7 @@ final class AppModel: ObservableObject {
         // the welcome screen reports the state instead, and any action that
         // needs git asks again (and then shows the alert if it really is gone).
         gitAvailable = false
+        KnotLog.warning(.app, "git executable not found after three attempts")
         return false
     }
 
@@ -209,6 +218,7 @@ final class AppModel: ObservableObject {
             }
             try await activate(repository: repository)
             trace("opened repository: \(repository.rootURL.path)")
+            KnotLog.info(.app, "repository opened: \(repository.rootURL.path)")
             #if DEBUG
             // UI review hook (KNOT_SNAPSHOT): open a branch detail sheet.
             if let name = DebugFlags.string("KNOT_PREVIEW_BRANCH_DETAIL"),
@@ -238,6 +248,7 @@ final class AppModel: ObservableObject {
         } catch {
             errorMessage = describe(error)
             trace("open failed: \(describe(error))")
+            KnotLog.error(.app, "repository open failed at \(url.path): \(describe(error))")
         }
     }
 
@@ -350,9 +361,20 @@ final class AppModel: ObservableObject {
         isShowingHome = true
     }
 
-    /// Opens the repository picker and adds the choice as another tab.
+    /// Shows the in-app chooser first. Opening a folder picker immediately
+    /// hides the projects that are already available in other tabs.
     func chooseRepositoryForNewTab() {
-        chooseRepository()
+        showNewTabSheet = true
+    }
+
+    /// Called from the new-tab chooser after the user explicitly asks for a
+    /// project that is not in the recent/open lists.
+    func chooseRepositoryFromNewTab() {
+        showNewTabSheet = false
+        // Let the sheet finish dismissing before NSOpenPanel becomes modal.
+        DispatchQueue.main.async { [weak self] in
+            self?.chooseRepository()
+        }
     }
 
     func closeActiveTab() {
@@ -362,8 +384,10 @@ final class AppModel: ObservableObject {
 
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let closedURL = tabs[index].url
         let wasActive = activeTabID == id
         tabs.remove(at: index)
+        KnotLog.info(.app, "repository tab closed: \(closedURL.path)")
         if wasActive {
             stopActiveMonitoring()
             if tabs.isEmpty {
@@ -423,7 +447,7 @@ final class AppModel: ObservableObject {
         guard !repository.isBare else {
             throw GitError.invalidOutput(
                 command: "open",
-                detail: "暂不支持裸仓库（bare repository），请打开带工作区的仓库。"
+                detail: L10n.t("暂不支持裸仓库（bare repository），请打开带工作区的仓库。")
             )
         }
 
@@ -553,7 +577,7 @@ final class AppModel: ObservableObject {
     /// Debug tracing enabled with KNOT_DEBUG=1 (used by smoke tests).
     private func trace(_ message: String) {
         guard DebugFlags.string("KNOT_DEBUG") == "1" else { return }
-        KnotLog.app.debug("\(message, privacy: .public)")
+        KnotLog.debug(.app, message)
     }
 
     func describe(_ error: Error) -> String {

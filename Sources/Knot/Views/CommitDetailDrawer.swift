@@ -57,7 +57,7 @@ struct CommitDetailDrawer: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(commit.subject.isEmpty ? "(无提交信息)" : commit.subject)
+                    Text(commit.subject.isEmpty ? L10n.t("(无提交信息)") : commit.subject)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(2)
@@ -136,7 +136,7 @@ struct CommitDetailDrawer: View {
 
             if files.isEmpty {
                 Text(model.commitDetailError
-                     ?? (model.isLoadingCommit ? "正在加载提交…" : "此提交没有可显示的文本修改"))
+                     ?? L10n.t(model.isLoadingCommit ? "正在加载提交…" : "此提交没有可显示的文本修改"))
                     .font(.system(size: 11))
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -175,9 +175,9 @@ struct CommitDetailDrawer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView(
-                model.commitDetailError == nil ? "No file changes" : "Commit diff failed",
+                L10n.t(model.commitDetailError == nil ? "No file changes" : "Commit diff failed"),
                 systemImage: "doc.text.magnifyingglass",
-                description: Text(model.commitDetailError ?? "This commit has no text changes to show.")
+                description: Text(model.commitDetailError ?? L10n.t("This commit has no text changes to show."))
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -8,9 +8,15 @@ struct RepoView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
     @AppStorage("settings.tooltips") private var tooltipsEnabled = true
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
+
     var body: some View {
+        let _ = appLanguage
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(model: model)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
@@ -57,6 +63,13 @@ struct RepoView: View {
                 }
         }
         .background(ToolbarSystemChromeRemover())
+        .environment(\.locale, appLocale)
+        .onAppear {
+            appModel.isSidebarVisible = columnVisibility != .detailOnly
+        }
+        .onChange(of: columnVisibility) { _, newValue in
+            appModel.isSidebarVisible = newValue != .detailOnly
+        }
     }
 
     private var errorBinding: Binding<Bool> {
@@ -67,8 +80,10 @@ struct RepoView: View {
     }
 
     private func toggleSidebar() {
+        let next: NavigationSplitViewVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
         withAnimation(.easeInOut(duration: 0.18)) {
-            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            columnVisibility = next
+            appModel.isSidebarVisible = next != .detailOnly
         }
     }
 
@@ -581,7 +596,7 @@ private struct HistoryBranchFilterControl: View {
             }
             .frame(width: 16, height: 16)
         }
-        .accessibilityValue(Text(model.historyCurrentBranchOnly ? "开启" : "关闭"))
+        .accessibilityValue(Text(L10n.t(model.historyCurrentBranchOnly ? "开启" : "关闭")))
     }
 }
 

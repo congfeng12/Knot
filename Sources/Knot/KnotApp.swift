@@ -38,12 +38,14 @@ struct KnotCommands: Commands {
     // Menu titles use `L10n.t`, not LocalizedStringKey. Observing the stored
     // language makes SwiftUI rebuild the command tree on a language switch.
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage("settings.showTabBar") private var showTabBar = true
 
     private var model: RepoViewModel? { appModel.viewModel }
     private var hasRepo: Bool { model != nil }
     private var repoURL: URL? { model?.repositoryURL }
 
     var body: some Commands {
+        let _ = appLanguage
         CommandGroup(replacing: .appInfo) {
             Button(L10n.t("About Knot")) {
                 NSApplication.shared.orderFrontStandardAboutPanel(nil)
@@ -96,9 +98,9 @@ struct KnotCommands: Commands {
                 .keyboardShortcut("w", modifiers: [.command])
                 .disabled(!hasRepo)
 
-            Button(L10n.t("Show Tab Bar")) { appModel.toggleTabBar() }
+            Button(L10n.t(showTabBar ? "Hide Tab Bar" : "Show Tab Bar")) { appModel.toggleTabBar() }
 
-            Button(L10n.t("Show Sidebar")) {
+            Button(L10n.t(appModel.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar")) {
                 NotificationCenter.default.post(name: .knotToggleSidebar, object: nil)
             }
             .disabled(!hasRepo)

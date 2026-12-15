@@ -12,6 +12,11 @@ import SwiftUI
 struct SidebarView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     @State private var searchText = ""
     @State private var branchesExpanded = true
@@ -166,6 +171,7 @@ struct SidebarView: View {
             }
         }
         .background(KnotTheme.Colors.nimbleSidebar)
+        .environment(\.locale, appLocale)
         .onAppear {
             prepareFolders()
             expandCurrentBranchFolder()

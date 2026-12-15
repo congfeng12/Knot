@@ -16,8 +16,14 @@ struct WorkspaceTabBar: View {
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredTabID: UUID?
     @State private var isAddHovered = false
+    @State private var languageRevision = 0
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     var body: some View {
+        let _ = languageRevision
         VStack(spacing: 0) {
             header
             Rectangle()
@@ -65,6 +71,10 @@ struct WorkspaceTabBar: View {
             .help(L10n.t("新建标签页"))
         }
         .background(KnotTheme.Colors.nimbleSidebar)
+        .environment(\.locale, appLocale)
+        .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
+            languageRevision &+= 1
+        }
     }
 
     private var header: some View {

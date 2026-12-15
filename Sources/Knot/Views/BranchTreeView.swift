@@ -230,8 +230,8 @@ struct SidebarFolderRow: View {
         .onHover { hovered = $0 }
         .onTapGesture(perform: onToggle)
         .animation(.easeInOut(duration: 0.12), value: hovered)
-        .help(isCollapsed ? "展开 \(node.name)" : "收起 \(node.name)")
-        .accessibilityLabel("文件夹 \(node.name)")
+        .help(Text(L10n.tFormat(isCollapsed ? "展开 %@" : "收起 %@", node.name)))
+        .accessibilityLabel(Text(L10n.tFormat("文件夹 %@", node.name)))
     }
 }
 

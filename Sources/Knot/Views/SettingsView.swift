@@ -14,6 +14,7 @@ struct SettingsView: View {
     @EnvironmentObject private var appModel: AppModel
     @State private var pane: SettingsPane = SettingsPane.previewInitial
     @State private var diagnosticsMessage = L10n.t("No issues found")
+    @State private var logConfigurationError: String?
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     private var appLocale: Locale {
@@ -53,6 +54,18 @@ struct SettingsView: View {
         }
         .onChange(of: showWholeFileDefault) { _, _ in
             Task { await appModel.viewModel?.applyDiffPreferences() }
+        }
+        .onAppear {
+            applyLoggingSettings()
+        }
+        .onChange(of: localLoggingEnabled) { _, _ in
+            applyLoggingSettings()
+        }
+        .onChange(of: localLogPath) { _, _ in
+            applyLoggingSettings()
+        }
+        .onChange(of: localLogRetentionDays) { _, _ in
+            applyLoggingSettings()
         }
     }
 
@@ -251,6 +264,38 @@ struct SettingsView: View {
 
     private var diagnosticsPane: some View {
         VStack(alignment: .leading, spacing: 18) {
+            settingsSection("Local logs") {
+                SettingsCard(
+                    "Enable local logging",
+                    description: "Write app and Git operation logs to a daily file. Knot creates the folder and file automatically.",
+                    isOn: $localLoggingEnabled
+                )
+                SettingsLogPathRow(
+                    path: $localLogPath,
+                    choose: chooseLogFolder
+                )
+                SettingsLogRetentionRow(
+                    value: $localLogRetentionDays
+                )
+                if let logConfigurationError {
+                    Text(verbatim: logConfigurationError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.red.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(L10n.tFormat(
+                        "每天生成一个 %@YYYY-MM-DD.log 文件，最多保留 %d 天。",
+                        KnotLog.filePrefix,
+                        localLogRetentionDays
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             settingsSection("Tools") {
                 SettingsActionRow(title: "Reveal log folder", systemImage: "folder") {
                     revealLogFolder()
@@ -371,9 +416,41 @@ struct SettingsView: View {
     }
 
     private func revealLogFolder() {
-        let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/Knot")
+        let folder = URL(
+            fileURLWithPath: (localLogPath as NSString).expandingTildeInPath,
+            isDirectory: true
+        )
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(folder)
+    }
+
+    private func chooseLogFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("选择")
+        panel.message = L10n.t("选择日志文件保存目录")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        localLogPath = url.path
+    }
+
+    /// Applies the same values the logger reads at launch. A malformed path is
+    /// surfaced here instead of failing silently on the first Git command.
+    private func applyLoggingSettings() {
+        let days = min(max(localLogRetentionDays, 1), KnotLog.maximumRetentionDays)
+        if days != localLogRetentionDays {
+            localLogRetentionDays = days
+        }
+        let error = KnotLog.configure(
+            enabled: localLoggingEnabled,
+            directoryPath: localLogPath,
+            retentionDays: days
+        )
+        logConfigurationError = error.map {
+            L10n.tFormat("无法启用本地日志：%@", $0)
+        }
     }
 
     // MARK: - Stored settings
@@ -392,6 +469,9 @@ struct SettingsView: View {
     @AppStorage("settings.historyPageSize") private var historyPageSize = HistoryPagination.defaultPageSize
     @AppStorage("settings.confirmDiscard") private var confirmDiscard = true
     @AppStorage("settings.fetchOnOpen") private var fetchOnOpen = true
+    @AppStorage("settings.localLoggingEnabled") private var localLoggingEnabled = false
+    @AppStorage("settings.localLogPath") private var localLogPath = KnotLog.defaultDirectoryPath
+    @AppStorage("settings.localLogRetentionDays") private var localLogRetentionDays = KnotLog.defaultRetentionDays
     @AppStorage("settings.authorName") private var authorName = ""
     @AppStorage("settings.authorEmail") private var authorEmail = ""
     private static let aiKeychain = KeychainStore(service: "com.knot.gitclient.ai")
@@ -403,6 +483,9 @@ struct SettingsView: View {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("settings.") {
             defaults.removeObject(forKey: key)
         }
+        localLoggingEnabled = false
+        localLogPath = KnotLog.defaultDirectoryPath
+        localLogRetentionDays = KnotLog.defaultRetentionDays
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
 
@@ -891,6 +974,97 @@ private struct SettingsPickerRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Destination folder for daily log files. The field commits on Return or
+/// focus loss so typing a path does not create half-named folders per keystroke.
+private struct SettingsLogPathRow: View {
+    @Binding var path: String
+    let choose: () -> Void
+
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Log folder")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("The folder is created automatically. Existing files older than the retention period are removed.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.t("选择…")) {
+                    focused = false
+                    commit()
+                    choose()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+
+            TextField("", text: $draft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .padding(.horizontal, 9)
+                .frame(height: 27)
+                .background(
+                    Color.black.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .focused($focused)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { commit() }
+                }
+        }
+        .padding(14)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onAppear { draft = path }
+        .onChange(of: path) { _, newValue in
+            if !focused, draft != newValue { draft = newValue }
+        }
+    }
+
+    private func commit() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? KnotLog.defaultDirectoryPath : trimmed
+        draft = value
+        if path != value { path = value }
+    }
+}
+
+/// Retention is intentionally capped at 30 days so a forgotten switch cannot
+/// grow a support directory without bound.
+private struct SettingsLogRetentionRow: View {
+    @Binding var value: Int
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Keep log files")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("Older daily files are deleted automatically. Maximum: 30 days.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Stepper(value: $value, in: 1...KnotLog.maximumRetentionDays) {
+                Text(L10n.tFormat("%d 天", value))
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .frame(minWidth: 46, alignment: .trailing)
+            }
+            .controlSize(.small)
+            .fixedSize()
+        }
+        .padding(14)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

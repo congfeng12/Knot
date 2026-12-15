@@ -38,6 +38,25 @@ struct HistoryView: View {
         var id: String { "\(commit.oid)-\(mode.rawValue)" }
     }
 
+    /// Resolves one palette slot per visible author so two people never share
+    /// a capsule colour by accident. Hashing gives a stable starting slot;
+    /// linear probing only resolves collisions within the current author set.
+    private var authorColors: [String: Color] {
+        var used: Set<Int> = []
+        var result: [String: Color] = [:]
+        for author in model.historyAuthors {
+            let identity = author.email.isEmpty ? author.name : author.email
+            let key = AuthorBadgeStyle.key(identity)
+            var index = AuthorBadgeStyle.index(for: key)
+            while used.contains(index) && used.count < AuthorBadgeStyle.paletteCount {
+                index = (index + 1) % AuthorBadgeStyle.paletteCount
+            }
+            used.insert(index)
+            result[key] = AuthorBadgeStyle.color(at: index)
+        }
+        return result
+    }
+
     private enum Metrics {
         /// Fixed Nimble row height.
         static let rowHeight: CGFloat = 30
@@ -94,7 +113,7 @@ struct HistoryView: View {
         .animation(.easeOut(duration: 0.18), value: model.selectedCommit?.oid)
         .background(KnotTheme.Colors.nimbleBackground)
         .confirmationDialog(
-            resetTitle,
+            Text(L10n.t(resetTitle)),
             isPresented: Binding(
                 get: { pendingReset != nil },
                 set: { if !$0 { pendingReset = nil } }
@@ -129,11 +148,14 @@ struct HistoryView: View {
         let short = pending.commit.shortOID
         switch pending.mode {
         case .soft:
-            return "HEAD 将移动到 \(short)，暂存区和工作区改动会保留。"
+            return L10n.tFormat("HEAD 将移动到 %@，暂存区和工作区改动会保留。", short)
         case .mixed:
-            return "HEAD 将移动到 \(short)，暂存区会重置，工作区改动会保留。"
+            return L10n.tFormat("HEAD 将移动到 %@，暂存区会重置，工作区改动会保留。", short)
         case .hard:
-            return "HEAD 将移动到 \(short)，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。"
+            return L10n.tFormat(
+                "HEAD 将移动到 %@，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。",
+                short
+            )
         }
     }
 
@@ -232,11 +254,13 @@ struct HistoryView: View {
                 ContentUnavailableView {
                     Label {
                         if model.snapshot.hasMoreCommits {
-                            Text(model.historyCurrentBranchOnly
+                            Text(L10n.t(model.historyCurrentBranchOnly
                                  ? "当前页没有当前分支的提交"
-                                 : "当前页没有提交")
+                                 : "当前页没有提交"))
                         } else {
-                            Text(model.historyCurrentBranchOnly ? "当前分支还没有提交" : "还没有提交")
+                            Text(L10n.t(model.historyCurrentBranchOnly
+                                 ? "当前分支还没有提交"
+                                 : "还没有提交"))
                         }
                     } icon: {
                         HistoryGraphGlyph(color: .secondary)
@@ -244,13 +268,13 @@ struct HistoryView: View {
                     }
                 } description: {
                     if model.snapshot.hasMoreCommits {
-                        Text(model.historyCurrentBranchOnly
+                        Text(L10n.t(model.historyCurrentBranchOnly
                              ? "继续加载更早的提交，或关闭“只看当前分支”查看全部。"
-                             : "继续加载更早的提交。")
+                             : "继续加载更早的提交。"))
                     } else {
-                        Text(model.historyCurrentBranchOnly
+                        Text(L10n.t(model.historyCurrentBranchOnly
                              ? "当前分支的历史会显示在这里。"
-                             : "提交之后历史会显示在这里。")
+                             : "提交之后历史会显示在这里。"))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -390,7 +414,7 @@ struct HistoryView: View {
 
             refCapsules(for: commit, tint: nodeColor, references: references)
 
-            Text(commit.subject.isEmpty ? "(无提交信息)" : commit.subject)
+            Text(commit.subject.isEmpty ? L10n.t("(无提交信息)") : commit.subject)
                 .font(KnotTheme.Fonts.nimbleHistoryTitle)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .lineLimit(1)
@@ -399,15 +423,22 @@ struct HistoryView: View {
                 .padding(.leading, Metrics.titleLeading)
 
             if !hideCommitAuthor, !commit.authorName.isEmpty {
+                let authorKey = AuthorBadgeStyle.key(
+                    commit.authorEmail.isEmpty ? commit.authorName : commit.authorEmail
+                )
+                let tint = authorColors[authorKey] ?? AuthorBadgeStyle.color(for: authorKey)
                 Text(commit.authorName)
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                    .foregroundStyle(tint)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
-                        Capsule().fill(Color.black.opacity(0.045))
+                        Capsule().fill(tint.opacity(0.10))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(tint.opacity(0.16), lineWidth: 0.5)
                     )
                     .padding(.leading, 6)
                     .help(commit.authorEmail)
@@ -562,6 +593,52 @@ private struct RefCapsule: View {
             }
             .fixedSize()
             .help(name)
+    }
+}
+
+// MARK: - Author badge
+
+/// Stable per-person tint for the compact author capsule in History.
+///
+/// `Swift.Hashable` is seeded per process, so it must not be used here: the
+/// same author would change colour after relaunching Knot. FNV-1a over the
+/// author's e-mail (or name when the e-mail is empty) gives a deterministic
+/// index into a small, readable palette.
+private enum AuthorBadgeStyle {
+    private static let palette: [Color] = [
+        Color(red: 0.16, green: 0.38, blue: 0.78),
+        Color(red: 0.12, green: 0.48, blue: 0.30),
+        Color(red: 0.68, green: 0.38, blue: 0.08),
+        Color(red: 0.49, green: 0.29, blue: 0.72),
+        Color(red: 0.68, green: 0.20, blue: 0.34),
+        Color(red: 0.08, green: 0.45, blue: 0.52),
+        Color(red: 0.34, green: 0.34, blue: 0.68),
+        Color(red: 0.55, green: 0.31, blue: 0.17),
+        Color(red: 0.72, green: 0.24, blue: 0.44),
+        Color(red: 0.58, green: 0.22, blue: 0.58),
+    ]
+
+    static let paletteCount = palette.count
+
+    static func key(_ identity: String) -> String {
+        identity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func index(for key: String) -> Int {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return Int(hash % UInt64(palette.count))
+    }
+
+    static func color(at index: Int) -> Color {
+        palette[index % palette.count]
+    }
+
+    static func color(for identity: String) -> Color {
+        color(at: index(for: key(identity)))
     }
 }
 

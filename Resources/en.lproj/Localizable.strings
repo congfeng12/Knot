@@ -48,7 +48,6 @@
 "此分支合并进其他分支的直接合并记录" = "Direct merges of this branch into other branches";
 "没有发现合并记录" = "No merge records found";
 "根据 Git 合并记录计算" = "Based on Git merge history";
-"分支详情" = "Branch Details";
 "推断分支切出点" = "Finding the fork point";
 "对比远端分支" = "Comparing remote branches";
 "整理被合并的分支" = "Collecting merged-in branches";
@@ -123,7 +122,6 @@
 "Clear selection" = "Clear selection";
 
 /* Toolbar hover hints */
-"新建分支" = "New branch";
 "从当前提交创建一个新分支，并立即切换过去。" = "Create a branch from the current commit and switch to it right away.";
 "合并分支" = "Merge branches";
 "把本地或远端分支合并进当前分支，可选择是否留在当前分支。" = "Merge a local or remote branch into the current one; optionally stay on the current branch.";
@@ -320,12 +318,12 @@
 "正在克隆…" = "Cloning…";
 "选择…" = "Choose…";
 "重置" = "Reset";
-"Close Tab" = "关闭标签页";
-"New Tab" = "新建标签页";
-"Open recent" = "打开最近";
-"Repository" = "仓库";
-"Show Home" = "回到首页";
-"Show Tab Bar" = "显示标签页栏";
+"Close Tab" = "Close Tab";
+"New Tab" = "New Tab";
+"Open recent" = "Open recent";
+"Repository" = "Repository";
+"Show Home" = "Show Home";
+"Show Tab Bar" = "Show Tab Bar";
 "上下拖动调整提交详情高度" = "Drag to resize commit details";
 "下载 %@" = "Download %@";
 "全部作者" = "All authors";
@@ -392,3 +390,67 @@
 "Choose a folder to initialize as a Git repository" = "Choose a folder to initialize as a Git repository";
 "Choose the parent folder for the clone" = "Choose the parent folder for the clone";
 "这是远端主线分支，没有更早的切出点" = "This is the remote mainline; no earlier fork point exists.";
+
+/* New-tab chooser */
+"选择一个已打开或最近使用过的项目，也可以打开新的项目。" = "Choose an open or recent project, or open a new one.";
+"已打开的项目" = "Open projects";
+"最近打开" = "Recent";
+"已打开" = "Open";
+"还没有最近打开的项目" = "No recent projects yet";
+"打开一个新项目后，它会出现在这里。" = "Open a project and it will appear here.";
+"打开新项目…" = "Open New Project…";
+
+/* Local logs */
+"Local logs" = "Local logs";
+"Enable local logging" = "Enable local logging";
+"Write app and Git operation logs to a daily file. Knot creates the folder and file automatically." = "Write app and Git operation logs to a daily file. Knot creates the folder and file automatically.";
+"Log folder" = "Log folder";
+"The folder is created automatically. Existing files older than the retention period are removed." = "The folder is created automatically. Files older than the retention period are removed.";
+"选择" = "Choose";
+"选择日志文件保存目录" = "Choose a folder for log files";
+"Keep log files" = "Keep log files";
+"Older daily files are deleted automatically. Maximum: 30 days." = "Older daily files are deleted automatically. Maximum: 30 days.";
+"%d 天" = "%d days";
+"每天生成一个 %@YYYY-MM-DD.log 文件，最多保留 %d 天。" = "Creates one %@YYYY-MM-DD.log file per day and keeps it for up to %d days.";
+"无法启用本地日志：%@" = "Could not enable local logging: %@";
+
+/* Dynamic View menu */
+"Hide Tab Bar" = "Hide Tab Bar";
+"Hide Sidebar" = "Hide Sidebar";
+
+/* Dynamic text used by branch tree and discard dialogs */
+"展开 %@" = "Expand %@";
+"收起 %@" = "Collapse %@";
+"文件夹 %@" = "Folder %@";
+"放弃对“%@”的更改？" = "Discard changes to “%@”?";
+"放弃此代码块？" = "Discard this chunk?";
+"选择目录…" = "Choose a folder…";
+
+/* Misc UI labels */
+"Connect" = "Connect";
+"Connected" = "Connected";
+"Error" = "Error";
+"Search commands, branches or files…" = "Search commands, branches or files…";
+"重置到此提交" = "Reset to this commit";
+
+/* Added during the December 2026 localization audit. */
+"(无提交信息)" = "(No commit message)";
+"正在加载提交…" = "Loading commit…";
+"此提交没有可显示的文本修改" = "This commit has no text changes to show.";
+"开启" = "On";
+"关闭" = "Off";
+"重置到此提交？" = "Reset to this commit?";
+"Soft 重置到此提交？" = "Soft reset to this commit?";
+"Mixed 重置到此提交？" = "Mixed reset to this commit?";
+"Hard 重置到此提交？" = "Hard reset to this commit?";
+"当前分支还没有提交" = "No commits on this branch yet";
+"当前分支的历史会显示在这里。" = "This branch's history will appear here.";
+"未找到" = "Not found";
+"暂不支持裸仓库（bare repository），请打开带工作区的仓库。" = "Bare repositories aren't supported; open a repository with a working tree.";
+"HEAD 将移动到 %@，暂存区和工作区改动会保留。" = "HEAD will move to %@; staged and working tree changes are kept.";
+"HEAD 将移动到 %@，暂存区会重置，工作区改动会保留。" = "HEAD will move to %@; the index is reset and working tree changes are kept.";
+"HEAD 将移动到 %@，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。" = "HEAD will move to %@; every uncommitted staged and working tree change will be discarded. This cannot be undone.";
+"No file changes" = "No file changes";
+"Commit diff failed" = "Commit diff failed";
+"This commit has no text changes to show." = "This commit has no text changes to show.";
+"No file selected" = "No file selected";

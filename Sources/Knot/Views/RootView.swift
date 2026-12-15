@@ -4,19 +4,22 @@ struct RootView: View {
     @EnvironmentObject private var appModel: AppModel
     @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    /// Incremented by the language notification. Reading it in `body` forces
+    /// this window to rebuild even when it is not the window that changed the
+    /// preference.
+    @State private var languageRevision = 0
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
     }
 
     var body: some View {
+        let _ = languageRevision
         HStack(spacing: 0) {
             if showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome) {
                 WorkspaceTabBar()
                     .frame(width: 184)
-                Rectangle()
-                    .fill(Color.black.opacity(0.07))
-                    .frame(width: 1)
+                WorkspaceColumnDivider()
             }
 
             Group {
@@ -60,8 +63,14 @@ struct RootView: View {
             guard let urls = notification.object as? [URL] else { return }
             openFolders(urls)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
+            languageRevision &+= 1
+        }
         .sheet(isPresented: $appModel.showCloneSheet) {
             CloneSheet()
+        }
+        .sheet(isPresented: $appModel.showNewTabSheet) {
+            NewTabSheet()
         }
         .sheet(isPresented: $appModel.showNewBranchSheet) {
             NewBranchSheet()
@@ -96,6 +105,29 @@ struct RootView: View {
             get: { appModel.errorMessage != nil },
             set: { if !$0 { appModel.errorMessage = nil } }
         )
+    }
+}
+
+/// A visible but quiet boundary between the project strip and the branch/tag
+/// sidebar. Both columns use the same grey background, so a flat 0.07-alpha
+/// hairline was effectively invisible.
+private struct WorkspaceColumnDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.08),
+                        Color.black.opacity(0.20),
+                        Color.black.opacity(0.08),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .frame(width: 1)
+            .shadow(color: .black.opacity(0.035), radius: 1.5, x: 0.5)
+            .accessibilityHidden(true)
     }
 }
 

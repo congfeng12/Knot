@@ -1,4 +1,5 @@
 import AppKit
+import GitKit
 
 extension Notification.Name {
     /// Posted when Finder (or `open -a Knot <dir>`) asks Knot to open folders.
@@ -18,6 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        KnotLog.bootstrapFromDefaults()
+        // GitKit has no dependency on the executable target; install the
+        // bridge once so every git invocation can reach the same daily file.
+        GitLog.setSink { message in
+            KnotLog.info(.git, message)
+        }
+        KnotLog.info(.app, "Knot launched, macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+
         NSApplication.shared.setActivationPolicy(.regular)
         // The design is a Nimble-inspired light UI with opaque white cards;
         // pin AppKit and SwiftUI to Aqua so dark mode cannot produce
@@ -37,10 +46,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Prefer the single repository window. Falling back to the first
         // arbitrary window can surface Settings or a stale sheet instead.
         let mainIdentifier = NSUserInterfaceItemIdentifier("knot.main")
+        let settingsIdentifier = NSUserInterfaceItemIdentifier("com_apple_SwiftUI_Settings_window")
         let candidate = NSApp.windows.first {
             $0.identifier == mainIdentifier && $0.isVisible
-        } ?? NSApp.mainWindow ?? NSApp.windows.first {
-            $0.isVisible && $0.canBecomeMain && !($0 is NSPanel)
+        } ?? NSApp.mainWindow.flatMap {
+            $0.identifier == settingsIdentifier ? nil : $0
+        } ?? NSApp.windows.first {
+            $0.isVisible
+                && $0.canBecomeMain
+                && !($0 is NSPanel)
+                && $0.identifier != settingsIdentifier
         }
         if let candidate {
             if candidate.isMiniaturized { candidate.deminiaturize(nil) }

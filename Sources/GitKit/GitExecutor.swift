@@ -123,6 +123,9 @@ public final class GitExecutor: @unchecked Sendable {
         // A hung git process (network mount, credential helper) should not
         // leave the UI waiting forever. Long operations pass a larger timeout.
         let effectiveTimeout = options.timeout ?? 300
+        let startedAt = Date()
+        let loggedCommand = Self.loggedCommand(arguments)
+        GitLog.record("start git \(loggedCommand) in \(directory.path)")
         let state = ProcessState()
         let group = DispatchGroup()
         let termination = TerminationStatus()
@@ -163,6 +166,7 @@ public final class GitExecutor: @unchecked Sendable {
                     group.leave()
                     stdoutReader.cancel()
                     stderrReader.cancel()
+                    GitLog.record("git launch failed \(loggedCommand): \(SecretRedactor.redact(error.localizedDescription))")
                     state.finishWithFailure(GitError.io("无法启动 git：\(error.localizedDescription)"))
                     return
                 }
@@ -218,10 +222,26 @@ public final class GitExecutor: @unchecked Sendable {
                     let stderr = stderrReader.collectedData
                     if state.isFinished { return }
                     let exitCode = termination.value ?? -1
+                    let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
+                    let truncated = stdoutReader.truncated || stderrReader.truncated
+                    let outcome: String
+                    if truncated {
+                        outcome = "output-truncated"
+                    } else if state.cancelled, exitCode != 0 {
+                        outcome = "cancelled"
+                    } else if state.timedOut, exitCode != 0 {
+                        outcome = "timeout"
+                    } else {
+                        outcome = "exit=\(exitCode)"
+                    }
+                    GitLog.record("finish git \(loggedCommand) \(outcome) \(elapsedMS)ms")
+                    if exitCode != 0, !stderr.isEmpty {
+                        GitLog.record("git stderr \(loggedCommand): \(Self.stderrSummary(stderr))")
+                    }
                     // A process that already exited successfully must not be
                     // reported as cancelled/timed out just because the signal
                     // arrived in the narrow window before pipes reached EOF.
-                    if stdoutReader.truncated || stderrReader.truncated {
+                    if truncated {
                         state.finishWithFailure(GitError.invalidOutput(
                             command: arguments.first ?? "git",
                             detail: "输出超过 \(PipeReader.maxBytes / (1024 * 1024)) MB 上限，已中止"
@@ -248,6 +268,27 @@ public final class GitExecutor: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Compact, redacted command text for the local log. Arguments are quoted so
+/// a path with spaces or an empty argument remains readable.
+    private static func loggedCommand(_ arguments: [String]) -> String {
+        let quoted = arguments.map { argument -> String in
+            if argument.isEmpty { return "\"\"" }
+            if argument.contains(where: { $0.isWhitespace || $0 == "\"" }) {
+                return "\"\(argument.replacingOccurrences(of: "\"", with: "\\\""))\""
+            }
+            return argument
+        }
+        return SecretRedactor.redact(quoted.joined(separator: " "))
+    }
+
+    /// Git errors can include a remote URL with credentials. Keep the first
+    /// 2 KB for diagnosis and redact it before it reaches the file sink.
+    private static func stderrSummary(_ data: Data) -> String {
+        let text = String(decoding: data.prefix(2_048), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return SecretRedactor.redact(text)
     }
 
     /// SIGTERM first, SIGKILL after two seconds if git ignores it.

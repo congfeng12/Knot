@@ -39,6 +39,11 @@ private enum NimblePalette {
 /// selected row gets an #ECECEC rounded highlight.
 struct ChangesListView: View {
     @ObservedObject var model: RepoViewModel
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     /// Checkbox selections are separate from the diff selection: the checkbox
     /// chooses files for the Stage / Unstage buttons, while clicking the row
@@ -121,6 +126,7 @@ struct ChangesListView: View {
             .padding(.bottom, 8)
         }
         .background(NimblePalette.listBackground)
+        .environment(\.locale, appLocale)
         .onChange(of: model.branch.displayName) { _, _ in
             selectedUnstaged.removeAll()
             selectedStaged.removeAll()
@@ -377,7 +383,7 @@ struct ChangeRow: View {
             }
         }
         .confirmationDialog(
-            "Discard changes to “\(fileName)”?",
+            Text(L10n.tFormat("放弃对“%@”的更改？", fileName)),
             isPresented: $isConfirmingDiscard,
             titleVisibility: .visible
         ) {
