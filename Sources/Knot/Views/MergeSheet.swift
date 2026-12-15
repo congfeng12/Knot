@@ -83,11 +83,16 @@ struct MergeSheet: View {
         return !sameBranch
     }
 
-    private var sourceBranches: [RefInfo] {
+    private struct BranchMatches {
+        let items: [RefInfo]
+        let total: Int
+    }
+
+    private var sourceMatches: BranchMatches {
         branches(for: sourceQuery, selectedID: sourceID)
     }
 
-    private var targetBranches: [RefInfo] {
+    private var targetMatches: BranchMatches {
         branches(for: targetQuery, selectedID: targetID)
     }
 
@@ -107,7 +112,8 @@ struct MergeSheet: View {
                 MergeBranchPane(
                     title: L10n.t("合并来源"),
                     placeholder: L10n.t("搜索来源分支"),
-                    branches: sourceBranches,
+                    branches: sourceMatches.items,
+                    totalMatches: sourceMatches.total,
                     selectedID: sourceID,
                     query: $sourceQuery,
                     onSelect: { sourceID = $0.id }
@@ -125,7 +131,8 @@ struct MergeSheet: View {
                 MergeBranchPane(
                     title: L10n.t("合并目标"),
                     placeholder: L10n.t("搜索目标分支"),
-                    branches: targetBranches,
+                    branches: targetMatches.items,
+                    totalMatches: targetMatches.total,
                     selectedID: targetID,
                     query: $targetQuery,
                     onSelect: { targetID = $0.id }
@@ -202,18 +209,21 @@ struct MergeSheet: View {
     /// Empty search = local branches only. A search query widens the pane to
     /// remote-tracking refs too. A previously selected remote ref remains
     /// visible after clearing the query so the selected side never looks blank.
-    private func branches(for query: String, selectedID: String) -> [RefInfo] {
+    private func branches(for query: String, selectedID: String) -> BranchMatches {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var result: [RefInfo]
+        var total: Int
         if trimmed.isEmpty {
             result = localBranches
+            total = result.count
         } else {
-            guard let model else { return [] }
+            guard let model else { return BranchMatches(items: [], total: 0) }
             let matches = model.snapshot.refs.filter {
                 ($0.kind == .branch
                     || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
                     && $0.shortName.localizedCaseInsensitiveContains(trimmed)
             }
+            total = matches.count
             result = Array(matches.sorted(by: branchOrder).prefix(150))
         }
 
@@ -222,8 +232,9 @@ struct MergeSheet: View {
            selected.kind == .remoteBranch,
            !result.contains(where: { $0.id == selected.id }) {
             result.insert(selected, at: 0)
+            total = max(total, result.count)
         }
-        return result
+        return BranchMatches(items: result, total: total)
     }
 
     private func merge() {
@@ -252,6 +263,7 @@ private struct MergeBranchPane: View {
     let title: String
     let placeholder: String
     let branches: [RefInfo]
+    let totalMatches: Int
     let selectedID: String
     @Binding var query: String
     let onSelect: (RefInfo) -> Void
@@ -308,6 +320,17 @@ private struct MergeBranchPane: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
             )
+
+            if totalMatches > branches.count {
+                Text(verbatim: L10n.tFormat(
+                    "仅显示前 %d 个匹配项（共 %d 个）",
+                    branches.count,
+                    totalMatches
+                ))
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+            }
         }
     }
 

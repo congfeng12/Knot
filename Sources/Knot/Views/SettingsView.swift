@@ -759,8 +759,7 @@ struct SettingsView: View {
         ProjectGitIdentityStore.save([])
         githubToken = ""
         refreshStoredGitHubState()
-        UserDefaults.standard.removeObject(forKey: "knot.recentRepositories")
-        UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
+        appModel.clearPersistedSession()
         appModel.clearRecentRepositories()
         diagnosticsMessage = L10n.t("已清除本地数据。")
     }

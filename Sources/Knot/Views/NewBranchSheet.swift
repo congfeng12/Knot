@@ -70,7 +70,7 @@ struct NewBranchSheet: View {
         !resolvedBaseBranch.isEmpty && resolvedBaseBranch == currentBranchName
     }
 
-    private var filteredStartPoints: [RefInfo] {
+    private var filteredStartPoints: (items: [RefInfo], total: Int) {
         let query = baseSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             var result = localBranches
@@ -78,16 +78,16 @@ struct NewBranchSheet: View {
                !result.contains(where: { $0.id == selected.id }) {
                 result.insert(selected, at: 0)
             }
-            return result
+            return (result, result.count)
         }
-        guard let model else { return [] }
+        guard let model else { return ([], 0) }
         let matches = model.snapshot.refs.filter { ref in
             guard ref.kind == .branch || ref.kind == .remoteBranch || ref.kind == .tag else {
                 return false
             }
             return ref.shortName.localizedCaseInsensitiveContains(query)
         }
-        return Array(matches.prefix(100))
+        return (Array(matches.prefix(100)), matches.count)
     }
 
     var body: some View {
@@ -218,8 +218,8 @@ struct NewBranchSheet: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let points = filteredStartPoints
-                    if points.isEmpty {
+                    let result = filteredStartPoints
+                    if result.items.isEmpty {
                         Text(L10n.t(
                             baseSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ? "No local branches"
@@ -231,8 +231,20 @@ struct NewBranchSheet: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 12)
                     } else {
-                        ForEach(points) { ref in
+                        ForEach(result.items) { ref in
                             basePickerRow(ref)
+                        }
+                        if result.total > result.items.count {
+                            Text(verbatim: L10n.tFormat(
+                                "仅显示前 %d 个匹配项（共 %d 个）",
+                                result.items.count,
+                                result.total
+                            ))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
                         }
                     }
                 }
@@ -241,6 +253,14 @@ struct NewBranchSheet: View {
             .frame(width: 300, height: 240)
         }
         .padding(10)
+        .onChange(of: baseSearch) { _, newValue in
+            let query = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty, let model else { return }
+            let loadedTags = model.snapshot.refs.filter { $0.kind == .tag }.count
+            if model.snapshot.tagCount > loadedTags {
+                Task { await model.loadAllTags() }
+            }
+        }
     }
 
     private func basePickerRow(_ ref: RefInfo) -> some View {

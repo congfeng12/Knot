@@ -77,11 +77,14 @@ enum GitHubAuthError: LocalizedError, Sendable {
 /// Verifies a token with GitHub's REST API. This is deliberately read-only:
 /// it never creates, edits, or deletes anything on the account.
 enum GitHubAccountService {
-    private static let endpoint = URL(string: "https://api.github.com/user")!
+    private static let endpoint: URL? = URLComponents(
+        string: "https://api.github.com/user"
+    )?.url
 
     static func verify(token: String) async throws -> GitHubAccount {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw GitHubAuthError.notConfigured }
+        guard let endpoint else { throw GitHubAuthError.invalidResponse }
 
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"

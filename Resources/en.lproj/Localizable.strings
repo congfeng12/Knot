@@ -563,3 +563,8 @@
 "%d 次提交" = "%d commits";
 "根据 Git 历史统计" = "Based on Git history";
 "选择分支" = "Select branch";
+"无法访问远端仓库" = "Cannot reach the remote repository";
+"无法读取项目详情" = "Could not load project details";
+"无法读取提交所属分支。" = "Could not load the branches containing this commit.";
+"无法读取提交统计信息。" = "Could not load commit statistics.";
+"仅显示前 %d 个匹配项（共 %d 个）" = "Showing the first %d of %d matches";

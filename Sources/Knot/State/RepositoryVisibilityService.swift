@@ -10,20 +10,46 @@ enum RepositoryVisibility: Equatable, Sendable {
 
 struct RepositoryVisibilityResult: Sendable {
     let visibility: RepositoryVisibility
-    /// Optional explanation shown in the project details card.
-    let note: String?
+    /// Localization key (not a translated string) so the overlay can re-render
+    /// the note if the interface language changes while it is open.
+    let noteKey: String?
 
-    static let unknown = RepositoryVisibilityResult(visibility: .unknown, note: nil)
+    static let unknown = RepositoryVisibilityResult(visibility: .unknown, noteKey: nil)
+}
+
+/// Restricts redirects to the same host so a repo-controlled URL cannot bounce
+/// an unauthenticated probe toward another internal service.
+private final class SameHostRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let allowedHost: String
+
+    init(allowedHost: String) {
+        self.allowedHost = allowedHost.lowercased()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let host = request.url?.host?.lowercased(), host == allowedHost else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
 }
 
 /// Detects whether a remote is public or private.
 ///
 /// GitHub remotes use the REST API (with the stored token when present) so
 /// private repositories are reported exactly. Other hosts fall back to a
-/// best-effort web probe: a successful repository page is public, while an
-/// auth/not-found response or a redirect to a login page means private.
+/// bounded web probe: a successful repository page is public, while an
+/// auth/not-found response or a login page means private.
 enum RepositoryVisibilityService {
     private static let userAgent = "Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")"
+    private static let maxProbeBytes = 4096
 
     static func detect(remoteURL: String?, token: String? = GitHubCredentialStore.token()) async -> RepositoryVisibilityResult {
         guard let remoteURL,
@@ -33,6 +59,7 @@ enum RepositoryVisibilityService {
         if location.host.lowercased() == "github.com" {
             return await detectGitHub(location: location, token: token)
         }
+        guard !isPrivateHost(location.host) else { return .unknown }
         return await detectViaWeb(location: location)
     }
 
@@ -43,7 +70,7 @@ enum RepositoryVisibilityService {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.github.com"
-        components.path = "/repos/\(location.path)"
+        components.percentEncodedPath = "/repos/\(encodedPath(location.path))"
         guard let url = components.url else { return .unknown }
 
         var request = URLRequest(url: url)
@@ -52,6 +79,7 @@ enum RepositoryVisibilityService {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let hasToken = token?.isEmpty == false
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -67,20 +95,26 @@ enum RepositoryVisibilityService {
                 }
                 return RepositoryVisibilityResult(
                     visibility: isPrivate ? .privateRepo : .publicRepo,
-                    note: nil
+                    noteKey: nil
                 )
             case 404:
-                // Anonymous GitHub hides private repositories behind 404, so an
-                // unauthenticated 404 most likely means the repo is private.
+                // Anonymous GitHub hides private repositories behind 404. With
+                // a token the repository may simply not exist or be renamed.
                 return RepositoryVisibilityResult(
-                    visibility: .privateRepo,
-                    note: L10n.t("仓库不存在或无权访问")
+                    visibility: hasToken ? .unknown : .privateRepo,
+                    noteKey: "仓库不存在或无权访问"
                 )
             default:
-                return .unknown
+                return RepositoryVisibilityResult(
+                    visibility: .unknown,
+                    noteKey: "无法访问远端仓库"
+                )
             }
         } catch {
-            return .unknown
+            return RepositoryVisibilityResult(
+                visibility: .unknown,
+                noteKey: "无法访问远端仓库"
+            )
         }
     }
 
@@ -91,33 +125,131 @@ enum RepositoryVisibilityService {
         request.timeoutInterval = 8
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .unknown }
+            let (data, http) = try await limitedBody(
+                for: request,
+                allowedHost: location.host
+            )
             let finalPath = (http.url?.path ?? "").lowercased()
-            let loginHints = ["/login", "/sign_in", "/signin", "/users/sign_in", "/auth/"]
+            let loginHints = [
+                "/login", "/sign_in", "/signin", "/users/sign_in", "/auth/",
+                "/account/login", "/session/new",
+            ]
             let redirectedToLogin = loginHints.contains { finalPath.contains($0) }
             if redirectedToLogin {
-                return RepositoryVisibilityResult(visibility: .privateRepo, note: nil)
+                return RepositoryVisibilityResult(visibility: .privateRepo, noteKey: nil)
             }
             switch http.statusCode {
             case 200..<300:
                 // Some hosts serve a login form with a 200 status instead of a
-                // redirect; a short HTML sniff catches that case.
-                let html = String(decoding: data.prefix(4096), as: UTF8.self).lowercased()
-                let looksLikeLogin = html.contains("sign in") && html.contains("password")
+                // redirect; a short multilingual HTML sniff catches that case.
+                let html = String(decoding: data, as: UTF8.self).lowercased()
+                let hasLoginWord = html.contains("sign in")
+                    || html.contains("signin")
+                    || html.contains("log in")
+                    || html.contains("登录")
+                    || html.contains("登入")
+                let hasPasswordWord = html.contains("password")
+                    || html.contains("passwd")
+                    || html.contains("密码")
+                let looksLikeLogin = hasLoginWord && hasPasswordWord
                 return RepositoryVisibilityResult(
                     visibility: looksLikeLogin ? .privateRepo : .publicRepo,
-                    note: nil
+                    noteKey: nil
                 )
             case 401, 403, 404:
-                return RepositoryVisibilityResult(visibility: .privateRepo, note: nil)
+                return RepositoryVisibilityResult(visibility: .privateRepo, noteKey: nil)
             default:
-                return .unknown
+                return RepositoryVisibilityResult(
+                    visibility: .unknown,
+                    noteKey: "无法访问远端仓库"
+                )
             }
         } catch {
-            return .unknown
+            return RepositoryVisibilityResult(
+                visibility: .unknown,
+                noteKey: "无法访问远端仓库"
+            )
         }
+    }
+
+    /// Streams at most `maxProbeBytes` of the response body and rejects
+    /// cross-host redirects. The session is invalidated before returning so
+    /// the remaining body is never downloaded.
+    private static func limitedBody(
+        for request: URLRequest,
+        allowedHost: String
+    ) async throws -> (Data, HTTPURLResponse) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = request.timeoutInterval
+        configuration.timeoutIntervalForResource = max(request.timeoutInterval, 1) + 2
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        let guardDelegate = SameHostRedirectGuard(allowedHost: allowedHost)
+        let session = URLSession(
+            configuration: configuration,
+            delegate: guardDelegate,
+            delegateQueue: nil
+        )
+        defer { session.invalidateAndCancel() }
+
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        var data = Data()
+        data.reserveCapacity(maxProbeBytes)
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= maxProbeBytes { break }
+        }
+        return (data, http)
+    }
+
+    /// Avoid probing loopback, link-local and private network literals that a
+    /// repository's remote config could point at.
+    static func isPrivateHost(_ host: String) -> Bool {
+        let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if lower == "localhost" || lower.hasSuffix(".local") || lower.hasSuffix(".localdomain") {
+            return true
+        }
+        if lower == "::1" || lower == "0.0.0.0" {
+            return true
+        }
+        if lower.contains(":") {
+            if lower.hasPrefix("fc") || lower.hasPrefix("fd") || lower.hasPrefix("fe80:") {
+                return true
+            }
+            return false
+        }
+        let parts = lower.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        var octets: [Int] = []
+        for part in parts {
+            guard let value = Int(part), (0...255).contains(value) else { return false }
+            octets.append(value)
+        }
+        switch octets[0] {
+        case 0, 10, 127:
+            return true
+        case 100:
+            return (64...127).contains(octets[1])
+        case 169:
+            return octets[1] == 254
+        case 172:
+            return (16...31).contains(octets[1])
+        case 192:
+            return octets[1] == 168
+        default:
+            return octets[0] >= 224
+        }
+    }
+
+    private static func encodedPath(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: false)
+            .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+            .joined(separator: "/")
     }
 }

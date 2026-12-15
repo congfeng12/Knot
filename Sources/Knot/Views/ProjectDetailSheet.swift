@@ -15,6 +15,7 @@ struct ProjectDetailSheet: View {
     static let contentWidth: CGFloat = 560
     static let contentHeight: CGFloat = 620
     static let compactHeight: CGFloat = 240
+    static let errorHeight: CGFloat = 320
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -24,6 +25,8 @@ struct ProjectDetailSheet: View {
             Group {
                 if state.isLoadingSummary {
                     loadingView
+                } else if let error = state.summaryError {
+                    errorView(error)
                 } else {
                     content
                 }
@@ -90,6 +93,26 @@ struct ProjectDetailSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func errorView(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.t("无法读取项目详情"))
+                .font(.system(size: 12.5, weight: .semibold))
+            Text(verbatim: message)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                model.loadProjectDetail()
+            } label: {
+                Text(L10n.t("Retry"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(12)
+    }
+
     // MARK: - Content
 
     private var content: some View {
@@ -154,8 +177,8 @@ struct ProjectDetailSheet: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(presentation.color)
                 }
-                if let note = state.visibilityNote, !note.isEmpty {
-                    Text(verbatim: note)
+                if let noteKey = state.visibilityNoteKey, !noteKey.isEmpty {
+                    Text(verbatim: L10n.t(noteKey))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                 }
@@ -243,36 +266,33 @@ struct ProjectDetailSheet: View {
                         Spacer(minLength: 8)
                     }
 
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVGrid(
-                            columns: [
-                                GridItem(.flexible(minimum: 140), spacing: 8, alignment: .leading),
-                                GridItem(.flexible(minimum: 140), spacing: 8, alignment: .leading),
-                            ],
-                            alignment: .leading,
-                            spacing: 6
-                        ) {
-                            ForEach(contributors) { contributor in
-                                HStack(spacing: 7) {
-                                    ContributorAvatar(contributor: contributor)
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(verbatim: contributor.displayName)
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                        Text(verbatim: L10n.tFormat("%d 次提交", contributor.commitCount))
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.tertiary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(minimum: 140), spacing: 8, alignment: .leading),
+                            GridItem(.flexible(minimum: 140), spacing: 8, alignment: .leading),
+                        ],
+                        alignment: .leading,
+                        spacing: 6
+                    ) {
+                        ForEach(contributors) { contributor in
+                            HStack(spacing: 7) {
+                                ContributorAvatar(contributor: contributor)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(verbatim: contributor.displayName)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text(verbatim: L10n.tFormat("%d 次提交", contributor.commitCount))
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
                                 }
-                                .help(contributor.email.isEmpty ? contributor.displayName : contributor.email)
+                                Spacer(minLength: 0)
                             }
+                            .help(contributor.email.isEmpty ? contributor.displayName : contributor.email)
                         }
                     }
-                    .frame(maxHeight: 176)
                 }
             }
         }

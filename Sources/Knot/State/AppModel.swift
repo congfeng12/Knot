@@ -84,7 +84,13 @@ final class AppModel: ObservableObject {
     private var bootstrapTask: Task<Bool, Never>?
     private var watcher: RepoWatcher?
     private var scheduledRefresh: Task<Void, Never>?
+    private var refreshExecutionTask: Task<Void, Never>?
+    private var pendingRefreshGit = false
+    private var pendingRefreshWorktree = false
     private var periodicRefresh: Task<Void, Never>?
+    /// While restoring saved tabs, intermediate opens must not overwrite the
+    /// persisted tab list or start monitoring/fetch work for every tab.
+    private var isRestoringTabs = false
     #if DEBUG
     private var previewWindow: NSWindow?
     #endif
@@ -208,12 +214,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func openRepository(at url: URL) async {
+    func openRepository(at url: URL, selectAfterOpen: Bool = true) async {
         // Clicking a tab or an already-open recent repository must never create
         // a second session for the same directory.
         if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
-            recentRepositories = store.add(existing.url)
-            selectTab(existing.id)
+            if selectAfterOpen { selectTab(existing.id) }
             return
         }
         guard let executor = await resolvedExecutor() else { return }
@@ -226,10 +231,10 @@ final class AppModel: ObservableObject {
             guard generation == openGeneration else { return }
             // A concurrent open may have won while this one was resolving.
             if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
-                selectTab(existing.id)
+                if selectAfterOpen { selectTab(existing.id) }
                 return
             }
-            try await activate(repository: repository)
+            try await activate(repository: repository, selectAfterOpen: selectAfterOpen)
             trace("opened repository: \(repository.rootURL.path)")
             KnotLog.info(.app, "repository opened: \(repository.rootURL.path)")
             #if DEBUG
@@ -275,7 +280,6 @@ final class AppModel: ObservableObject {
             let repository = try await GitRepository.initialize(at: url, executor: executor)
             guard generation == openGeneration else { return }
             try await activate(repository: repository)
-            recentRepositories = store.add(repository.rootURL)
         } catch {
             errorMessage = describe(error)
         }
@@ -338,7 +342,6 @@ final class AppModel: ObservableObject {
             errorMessage = message
             return false
         }
-        recentRepositories = store.add(repository.rootURL)
         showCloneSheet = false
         return true
     }
@@ -435,6 +438,7 @@ final class AppModel: ObservableObject {
     /// was showing. Called after every tab mutation so quitting without a
     /// separate termination callback still restores the session.
     private func persistTabState() {
+        guard !isRestoringTabs else { return }
         let defaults = UserDefaults.standard
         let paths = tabs.map { Self.normalizedPath($0.url) }
         defaults.set(paths, forKey: Self.openTabPathsKey)
@@ -449,8 +453,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private static func normalizedPath(_ url: URL) -> String {
+    nonisolated private static func normalizedPath(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Removes persisted tab/session state so the next launch starts clean.
+    /// Used by the Settings “clear local data” action.
+    func clearPersistedSession() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.openTabPathsKey)
+        defaults.removeObject(forKey: Self.activeTabPathKey)
+        defaults.removeObject(forKey: Self.tabsShowingHomeKey)
+        defaults.removeObject(forKey: "settings.lastRepositoryPath")
     }
 
     func toggleTabBar() {
@@ -470,36 +484,45 @@ final class AppModel: ObservableObject {
         let defaults = UserDefaults.standard
         let behaviour = defaults.string(forKey: "settings.startupBehavior")
             ?? StartupBehavior.restoreLast.rawValue
-        guard behaviour == StartupBehavior.restoreLast.rawValue else { return }
+        let wantsHome = behaviour == StartupBehavior.home.rawValue
 
         let showTabBar = defaults.object(forKey: "settings.showTabBar") as? Bool ?? true
         if showTabBar, let storedPaths = defaults.stringArray(forKey: Self.openTabPathsKey) {
             let activePath = defaults.string(forKey: Self.activeTabPathKey)
             let wasShowingHome = defaults.bool(forKey: Self.tabsShowingHomeKey)
-            let existingPaths = storedPaths.filter {
-                !$0.isEmpty && FileManager.default.fileExists(atPath: $0)
+            var seen = Set<String>()
+            let existingPaths = storedPaths.filter { path in
+                guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
+                let normalized = Self.normalizedPath(URL(fileURLWithPath: path))
+                return seen.insert(normalized).inserted
             }
-            if storedPaths.isEmpty || existingPaths.isEmpty {
-                persistTabState()
-                return
-            }
+            // No tabs to restore (or the stored volumes are temporarily
+            // missing): stay on Home without erasing the saved paths.
+            guard !existingPaths.isEmpty else { return }
+
+            isRestoringTabs = true
             for path in existingPaths {
-                await openRepository(at: URL(fileURLWithPath: path))
+                await openRepository(at: URL(fileURLWithPath: path), selectAfterOpen: false)
             }
-            if wasShowingHome {
+            isRestoringTabs = false
+            guard !tabs.isEmpty else { return }
+
+            let activeTab = activePath.flatMap { path in
+                let normalized = Self.normalizedPath(URL(fileURLWithPath: path))
+                return tabs.first { Self.normalizedPath($0.url) == normalized }
+            } ?? tabs.first
+
+            if wantsHome || wasShowingHome {
+                activeTabID = activeTab?.id
                 showHome()
-            } else if let activePath,
-                      let tab = tabs.first(where: {
-                          Self.normalizedPath($0.url) == Self.normalizedPath(URL(fileURLWithPath: activePath))
-                      }) {
-                selectTab(tab.id)
-            } else if let first = tabs.first {
-                selectTab(first.id)
+            } else if let activeTab {
+                selectTab(activeTab.id)
             }
             return
         }
 
-        guard let path = defaults.string(forKey: "settings.lastRepositoryPath"),
+        guard !wantsHome,
+              let path = defaults.string(forKey: "settings.lastRepositoryPath"),
               !path.isEmpty,
               FileManager.default.fileExists(atPath: path)
         else { return }
@@ -516,7 +539,7 @@ final class AppModel: ObservableObject {
         recentRepositories = []
     }
 
-    private func activate(repository: GitRepository) async throws {
+    private func activate(repository: GitRepository, selectAfterOpen: Bool = true) async throws {
         guard !repository.isBare else {
             throw GitError.invalidOutput(
                 command: "open",
@@ -544,23 +567,41 @@ final class AppModel: ObservableObject {
         )
         let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model)
         tabs.append(tab)
-        recentRepositories = store.add(repository.rootURL)
-        UserDefaults.standard.set(repository.rootURL.path, forKey: "settings.lastRepositoryPath")
-        selectTab(tab.id)
-        #if DEBUG
-        await applyDebugUIState(to: model)
-        #endif
+        if selectAfterOpen {
+            selectTab(tab.id)
+            #if DEBUG
+            await applyDebugUIState(to: model)
+            #endif
+        }
     }
 
     private func startMonitoring(for tab: RepoTab) {
         let repository = tab.model.session.repository
+        let gitRoot = Self.normalizedPath(repository.gitDirectoryURL)
         let watcher = RepoWatcher(
-            watchPaths: [repository.rootURL, repository.gitDirectoryURL]
-        ) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.scheduleRefresh()
+            watchPaths: [repository.rootURL, repository.gitDirectoryURL],
+            pathsHandler: { [weak self] paths in
+                let normalized = paths.map {
+                    Self.normalizedPath(URL(fileURLWithPath: $0))
+                }
+                let gitChanged: Bool
+                let worktreeChanged: Bool
+                if normalized.isEmpty {
+                    gitChanged = true
+                    worktreeChanged = true
+                } else {
+                    gitChanged = normalized.contains { path in
+                        path == gitRoot || path.hasPrefix(gitRoot + "/")
+                    }
+                    worktreeChanged = normalized.contains { path in
+                        !(path == gitRoot || path.hasPrefix(gitRoot + "/"))
+                    }
+                }
+                Task { @MainActor [weak self] in
+                    self?.scheduleRefresh(gitChanged: gitChanged, worktreeChanged: worktreeChanged)
+                }
             }
-        }
+        )
         self.watcher = watcher
         watcher.start()
         startPeriodicRefresh()
@@ -576,10 +617,15 @@ final class AppModel: ObservableObject {
     }
 
     private func stopActiveMonitoring() {
+        viewModel?.dismissProjectDetail()
         scheduledRefresh?.cancel()
+        refreshExecutionTask?.cancel()
         periodicRefresh?.cancel()
         fetchOnOpenTask?.cancel()
         scheduledRefresh = nil
+        refreshExecutionTask = nil
+        pendingRefreshGit = false
+        pendingRefreshWorktree = false
         periodicRefresh = nil
         fetchOnOpenTask = nil
         watcher?.stop()
@@ -645,32 +691,56 @@ final class AppModel: ObservableObject {
     }
     #endif
 
-    private func scheduleRefresh() {
+    private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool) {
         let autoRefresh = UserDefaults.standard.object(
             forKey: "settings.autoRefresh"
         ) as? Bool ?? true
         guard autoRefresh else { return }
 
+        pendingRefreshGit = pendingRefreshGit || gitChanged
+        pendingRefreshWorktree = pendingRefreshWorktree || worktreeChanged
         scheduledRefresh?.cancel()
         scheduledRefresh = Task { @MainActor [weak self] in
             // The watcher already coalesces bursts; only a tiny yield is
             // needed before reading status so editing a file shows up almost
             // instantly in the Changes list.
             try? await Task.sleep(nanoseconds: 30_000_000)
-            guard !Task.isCancelled,
-                  let self,
-                  let model = self.viewModel,
-                  !model.isBusy else { return }
-            await model.refreshStatus(showError: false)
             guard !Task.isCancelled else { return }
+            self?.startPendingRefreshIfNeeded()
+        }
+    }
 
-            // A trailing full refresh picks up branch/tag/stash changes made
-            // by other tools without delaying the fast status update.
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled,
-                  let model = self.viewModel,
-                  !model.isBusy else { return }
-            await model.refresh(showError: false)
+    /// Runs at most one refresh at a time. A new watcher event only updates
+    /// pending flags/debounce; it never cancels Git work that is already in
+    /// flight (cancelling `git diff` would otherwise surface as an error).
+    private func startPendingRefreshIfNeeded() {
+        guard refreshExecutionTask == nil, let model = viewModel else { return }
+        guard !model.isBusy else {
+            scheduledRefresh?.cancel()
+            scheduledRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                self?.startPendingRefreshIfNeeded()
+            }
+            return
+        }
+        guard pendingRefreshGit || pendingRefreshWorktree else { return }
+        let gitChanged = pendingRefreshGit
+        let worktreeChanged = pendingRefreshWorktree
+        pendingRefreshGit = false
+        pendingRefreshWorktree = false
+
+        refreshExecutionTask = Task { @MainActor [weak self] in
+            if gitChanged {
+                await model.refresh(showError: false)
+            } else if worktreeChanged {
+                await model.refreshStatus(showError: false)
+            }
+            guard let self else { return }
+            self.refreshExecutionTask = nil
+            if self.pendingRefreshGit || self.pendingRefreshWorktree {
+                self.startPendingRefreshIfNeeded()
+            }
         }
     }
 

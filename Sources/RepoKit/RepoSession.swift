@@ -104,21 +104,25 @@ public actor RepoSession {
     /// the upstream branch moved, this transparently falls back to a full
     /// refresh so history and decorations stay in sync.
     public func refreshStatus() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
-        let status = try await repository.status()
-        let previous = snapshot.status.branch
-        let current = status.branch
-        let headChanged = current.oid != previous.oid
-            || current.headline != previous.headline
-            || current.upstream != previous.upstream
-        if headChanged {
-            let refreshed = try await refresh()
-            return (refreshed, true)
+        try await withMutation {
+            try Task.checkCancellation()
+            let status = try await repository.status()
+            try Task.checkCancellation()
+            let previous = snapshot.status.branch
+            let current = status.branch
+            let headChanged = current.oid != previous.oid
+                || current.headline != previous.headline
+                || current.upstream != previous.upstream
+            if headChanged {
+                let refreshed = try await refresh()
+                return (refreshed, true)
+            }
+            var updated = snapshot
+            updated.status = status
+            updated.loadedAt = Date()
+            snapshot = updated
+            return (updated, false)
         }
-        var updated = snapshot
-        updated.status = status
-        updated.loadedAt = Date()
-        snapshot = updated
-        return (updated, false)
     }
 
     /// Reloads status, history, refs, remotes, stashes, operation state and the

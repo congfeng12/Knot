@@ -16,7 +16,7 @@ public final class RepoWatcher: @unchecked Sendable {
     private let watchPaths: [String]
     private let latency: TimeInterval
     private let debounce: TimeInterval
-    private let handler: @Sendable () -> Void
+    private let handler: @Sendable ([String]) -> Void
 
     /// Serial queue used both as the FSEvents delivery queue and for debouncing.
     private let queue = DispatchQueue(label: "com.knot.repowatcher", qos: .utility)
@@ -25,18 +25,35 @@ public final class RepoWatcher: @unchecked Sendable {
 
     private var stream: FSEventStreamRef?
     private var pendingNotification: DispatchWorkItem?
+    private var pendingPaths: Set<String> = []
     private var active = false
 
-    public init(
+    public convenience init(
         watchPaths: [URL],
         latency: TimeInterval = 0.1,
         debounce: TimeInterval = 0.05,
         handler: @escaping @Sendable () -> Void
     ) {
+        self.init(
+            watchPaths: watchPaths,
+            latency: latency,
+            debounce: debounce,
+            pathsHandler: { _ in handler() }
+        )
+    }
+
+    /// Variant that receives the coalesced set of changed paths so callers can
+    /// distinguish `.git` metadata changes from work-tree edits.
+    public init(
+        watchPaths: [URL],
+        latency: TimeInterval = 0.1,
+        debounce: TimeInterval = 0.05,
+        pathsHandler: @escaping @Sendable ([String]) -> Void
+    ) {
         self.watchPaths = watchPaths.map { $0.standardizedFileURL.path }
         self.latency = max(latency, 0)
         self.debounce = max(debounce, 0)
-        self.handler = handler
+        self.handler = pathsHandler
         queue.setSpecific(key: queueKey, value: 1)
     }
 
@@ -115,6 +132,9 @@ public final class RepoWatcher: @unchecked Sendable {
         lock.unlock()
 
         pending?.cancel()
+        lock.lock()
+        pendingPaths.removeAll()
+        lock.unlock()
         guard let stream else { return }
         // Calling `queue.sync` from the FSEvents callback queue deadlocks.
         // If we are already on that queue, append the teardown behind the
@@ -141,10 +161,11 @@ public final class RepoWatcher: @unchecked Sendable {
 
     /// C callback trampoline. `info` points at a retained `ContextBox`; the
     /// box's weak watcher may already be nil during shutdown.
-    private static let eventCallback: FSEventStreamCallback = { _, info, _, _, _, _ in
+    private static let eventCallback: FSEventStreamCallback = { _, info, _, eventPaths, _, _ in
         guard let info else { return }
         let box = Unmanaged<ContextBox>.fromOpaque(info).takeUnretainedValue()
-        box.watcher?.scheduleNotification()
+        let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
+        box.watcher?.scheduleNotification(paths: paths)
     }
 
     private static func tearDown(_ stream: FSEventStreamRef) {
@@ -154,13 +175,14 @@ public final class RepoWatcher: @unchecked Sendable {
     }
 
     /// Coalesces a burst of events into one trailing-edge handler call.
-    private func scheduleNotification() {
+    private func scheduleNotification(paths: [String]) {
         lock.lock()
         guard active else {
             lock.unlock()
             return
         }
         pendingNotification?.cancel()
+        pendingPaths.formUnion(paths)
         let workItem = DispatchWorkItem { [weak self] in
             self?.fireNotification()
         }
@@ -177,8 +199,10 @@ public final class RepoWatcher: @unchecked Sendable {
             return
         }
         pendingNotification = nil
+        let paths = Array(pendingPaths)
+        pendingPaths.removeAll()
         lock.unlock()
-        handler()
+        handler(paths)
     }
 }
 

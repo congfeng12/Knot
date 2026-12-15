@@ -23,8 +23,12 @@ public enum BranchName {
         guard name.rangeOfCharacter(from: forbidden) == nil else {
             throw GitError.invalidOutput(command: "branch", detail: "分支名包含空格或非法字符：\(name)")
         }
-        guard !name.split(separator: "/").contains(where: { $0.hasSuffix(".lock") }) else {
+        let components = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.contains(where: { $0.hasSuffix(".lock") }) else {
             throw GitError.invalidOutput(command: "branch", detail: "分支名包含 .lock 组件：\(name)")
+        }
+        guard !components.contains(where: { $0.hasPrefix(".") || $0.hasSuffix(".") }) else {
+            throw GitError.invalidOutput(command: "branch", detail: "分支名的路径组件不能以 . 开头或结尾：\(name)")
         }
     }
 

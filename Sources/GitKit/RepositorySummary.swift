@@ -57,6 +57,11 @@ public struct RemoteRepositoryLocation: Sendable, Hashable {
     public let host: String
     /// Repository path without a leading slash or trailing `.git`.
     public let path: String
+    /// Original remote scheme (`http`, `https`, `ssh`, `git`).
+    public let scheme: String
+    /// Explicit port for http/https remotes; nil when the remote did not
+    /// specify one or used a transport other than http/https.
+    public let port: Int?
 
     public init?(remoteURL: String) {
         let trimmed = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,6 +76,8 @@ public struct RemoteRepositoryLocation: Sendable, Hashable {
             guard !cleaned.isEmpty else { return nil }
             self.host = host
             self.path = cleaned
+            self.scheme = scheme
+            self.port = (scheme == "http" || scheme == "https") ? components.port : nil
             return
         }
 
@@ -85,18 +92,24 @@ public struct RemoteRepositoryLocation: Sendable, Hashable {
         guard !host.isEmpty, !cleaned.isEmpty else { return nil }
         self.host = host
         self.path = cleaned
+        self.scheme = "ssh"
+        self.port = nil
     }
 
     public var webURL: URL? {
         var components = URLComponents()
-        components.scheme = "https"
+        components.scheme = scheme == "http" ? "http" : "https"
         components.host = host
+        components.port = port
         components.path = "/" + path
         return components.url
     }
 
     public var displayName: String {
-        "\(host)/\(path)"
+        if let port {
+            return "\(host):\(port)/\(path)"
+        }
+        return "\(host)/\(path)"
     }
 
     private static func cleanPath(_ raw: String) -> String {
@@ -112,11 +125,17 @@ public struct RemoteRepositoryLocation: Sendable, Hashable {
 
 public extension GitRepository {
     /// Aggregates contributors, language bytes and other overview data without
-    /// touching the working tree or refs.
-    func repositorySummary() async -> RepositorySummary {
+    /// touching the working tree or refs. Git failures are propagated so the
+    /// UI can distinguish an empty repository from a broken query.
+    func repositorySummary() async throws -> RepositorySummary {
+        let head = try await run(["rev-parse", "--verify", "HEAD"])
+        guard head.exitCode == 0 else {
+            // Unborn HEAD: a valid repository with no commits yet.
+            return .empty
+        }
         async let contributors = contributorSummary()
         async let languages = languageBreakdown()
-        let (authors, languageResult) = await (contributors, languages)
+        let (authors, languageResult) = try await (contributors, languages)
         return RepositorySummary(
             contributors: authors,
             languages: languageResult.languages,
@@ -125,17 +144,19 @@ public extension GitRepository {
     }
 
     /// Authors across the current HEAD history, newest counts first.
-    func contributorSummary() async -> [RepositoryContributor] {
-        let result: GitProcessResult
-        do {
-            result = try await run([
-                "-c", "i18n.logOutputEncoding=UTF-8",
-                "shortlog", "-sne", "--no-color", "HEAD"
-            ])
-        } catch {
-            return []
+    func contributorSummary() async throws -> [RepositoryContributor] {
+        let arguments = [
+            "-c", "i18n.logOutputEncoding=UTF-8",
+            "shortlog", "-sne", "--no-color", "HEAD"
+        ]
+        let result = try await run(arguments)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
         }
-        guard result.exitCode == 0 else { return [] }
 
         var byIdentity: [String: RepositoryContributor] = [:]
         for rawLine in result.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
@@ -179,14 +200,16 @@ public extension GitRepository {
 
     /// Language share by tracked blob size at HEAD. Binary/unknown files are
     /// excluded so the percentages always add up to 100% of recognized code.
-    func languageBreakdown() async -> (languages: [RepositoryLanguage], totalBytes: Int) {
-        let result: GitProcessResult
-        do {
-            result = try await run(["ls-tree", "-r", "-l", "-z", "HEAD"])
-        } catch {
-            return ([], 0)
+    func languageBreakdown() async throws -> (languages: [RepositoryLanguage], totalBytes: Int) {
+        let arguments = ["ls-tree", "-r", "-l", "-z", "HEAD"]
+        let result = try await run(arguments)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
         }
-        guard result.exitCode == 0 else { return ([], 0) }
 
         var bytesByLanguage: [String: Int] = [:]
         for record in result.stdout.split(separator: UInt8(0)) {

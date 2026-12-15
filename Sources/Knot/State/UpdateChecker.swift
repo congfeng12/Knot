@@ -17,9 +17,12 @@ struct AppUpdateInfo: Identifiable, Equatable, Sendable {
 /// from the Settings view makes the behaviour testable and lets automatic
 /// checks stay silent when offline.
 enum UpdateChecker {
-    private static let endpoint = URL(string: "https://api.github.com/repos/congfeng12/Knot/releases/latest")!
+    private static let endpoint: URL? = URLComponents(
+        string: "https://api.github.com/repos/congfeng12/Knot/releases/latest"
+    )?.url
 
     static func latestRelease(token: String? = nil) async throws -> AppUpdateInfo? {
+        guard let endpoint else { return nil }
         var request = URLRequest(url: endpoint)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")", forHTTPHeaderField: "User-Agent")

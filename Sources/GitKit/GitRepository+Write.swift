@@ -140,6 +140,7 @@ extension GitRepository {
 
     public func createBranch(_ name: String, startPoint: String? = nil, checkout: Bool = true) async throws {
         try BranchName.validate(name)
+        try await BranchName.gitCheck(name, repository: self)
         var arguments = checkout ? ["switch", "-c", name] : ["branch", name]
         if let startPoint, !startPoint.isEmpty { arguments.append(startPoint) }
         try await runChecked(arguments)
@@ -152,6 +153,7 @@ extension GitRepository {
             throw GitError.invalidOutput(command: "switch --track", detail: "本地或远端分支名为空")
         }
         try BranchName.validate(localName)
+        try await BranchName.gitCheck(localName, repository: self)
         try await runChecked(["switch", "-c", localName, "--track", remoteRef])
     }
 
@@ -378,6 +380,7 @@ extension GitRepository {
 
     public func renameBranch(_ old: String, to new: String) async throws {
         try BranchName.validate(new)
+        try await BranchName.gitCheck(new, repository: self)
         try await runChecked(["branch", "-m", old, new])
     }
 

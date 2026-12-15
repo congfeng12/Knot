@@ -369,6 +369,13 @@ public enum RepoKitChecks {
             c.equal("SSH 远程地址解析 path", ssh?.path, "owner/repo")
             c.check("空远程地址解析失败", RemoteRepositoryLocation(remoteURL: "") == nil)
 
+            let httpLocal = RemoteRepositoryLocation(remoteURL: "http://git.example.com:3000/team/repo.git")
+            c.equal("HTTP 远程地址保留 scheme", httpLocal?.scheme, "http")
+            c.equal("HTTP 远程地址保留端口", httpLocal?.port, 3000)
+            c.equal("HTTP 远程地址 webURL", httpLocal?.webURL?.absoluteString, "http://git.example.com:3000/team/repo")
+            c.check("点开头分支名被拒绝", (try? BranchName.validate(".hidden")) == nil)
+            c.check("中间点开头分支组件被拒绝", (try? BranchName.validate("feature/.hidden")) == nil)
+
             let fixture = try await GitFixture.make()
             defer { fixture.destroy() }
 
@@ -395,7 +402,7 @@ public enum RepoKitChecks {
             ])
 
             let repository = try await fixture.repository()
-            let summary = await repository.repositorySummary()
+            let summary = try await repository.repositorySummary()
             c.equal("贡献者数量", summary.contributors.count, 2)
             c.equal("贡献者按提交数排序首位", summary.contributors.first?.displayName, "Knot Tests")
             c.check(

@@ -145,7 +145,7 @@ struct CommitDetailDrawer: View {
                         .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                         .lineLimit(3)
                         .textSelection(.enabled)
-                        .help(body)
+                        .help(Self.tooltipText(body))
                 }
             }
 
@@ -239,6 +239,13 @@ struct CommitDetailDrawer: View {
     private func chooseFirstFile() {
         guard !files.contains(where: { $0.id == selectedFileID }) else { return }
         selectedFileID = files.first?.id
+    }
+
+    /// Keeps the hover tooltip bounded so a huge merge/commit body cannot
+    /// inflate layout or accessibility text.
+    private static func tooltipText(_ body: String, limit: Int = 240) -> String {
+        guard body.count > limit else { return body }
+        return String(body.prefix(limit)) + "…"
     }
 }
 

@@ -73,6 +73,8 @@ final class RepoViewModel: ObservableObject {
         var statistics: CommitStatistics?
         var isLoading = true
         var error: String?
+        /// Non-fatal partial failure, e.g. branches loaded but statistics failed.
+        var notice: String?
     }
 
     /// Project overview opened from the repository name in the toolbar.
@@ -84,9 +86,10 @@ final class RepoViewModel: ObservableObject {
         var remoteURL: String?
         var isLoadingSummary = true
         var summary: RepositorySummary?
+        var summaryError: String?
         var isLoadingVisibility = true
         var visibility: RepositoryVisibility?
-        var visibilityNote: String?
+        var visibilityNoteKey: String?
 
         init(remoteName: String? = nil, remoteURL: String? = nil) {
             self.id = UUID()
@@ -413,6 +416,7 @@ final class RepoViewModel: ObservableObject {
                 await loadCommit(commit)
             }
         } catch {
+            guard !self.isCancellation(error) else { return }
             if showError { errorMessage = describe(error) }
         }
     }
@@ -433,8 +437,17 @@ final class RepoViewModel: ObservableObject {
                 await loadCommit(commit)
             }
         } catch {
+            guard !self.isCancellation(error) else { return }
             if showError { errorMessage = describe(error) }
         }
+    }
+
+    /// Cancellation from a superseded background refresh is expected and must
+    /// never surface as a user-facing error alert.
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let gitError = error as? GitError, case .cancelled = gitError { return true }
+        return false
     }
 
     /// Quiet timer refresh used by the repository window. It fetches remote
@@ -518,6 +531,7 @@ final class RepoViewModel: ObservableObject {
             guard requestID == diffRequestID else { return }
             selectedDiff = diff
         } catch {
+            guard !self.isCancellation(error) else { return }
             guard requestID == diffRequestID else { return }
             errorMessage = describe(error)
         }
@@ -536,6 +550,7 @@ final class RepoViewModel: ObservableObject {
             commitDetailDiffs = diffs
             commitDetailError = nil
         } catch {
+            guard !self.isCancellation(error) else { return }
             guard requestID == commitRequestID else { return }
             commitDetailDiffs = []
             commitDetailError = describe(error)
@@ -1277,19 +1292,31 @@ final class RepoViewModel: ObservableObject {
         commitSummaryTask = Task { [weak self] in
             guard let self else { return }
             let repository = self.session.repository
-            async let branchesResult = try? repository.branchesContaining(commit: commit.oid)
-            async let statisticsResult = try? repository.commitStatistics(oid: commit.oid)
+            async let branchesResult = Self.captureResult {
+                try await repository.branchesContaining(commit: commit.oid)
+            }
+            async let statisticsResult = Self.captureResult {
+                try await repository.commitStatistics(oid: commit.oid)
+            }
             let (branches, statistics) = await (branchesResult, statisticsResult)
             guard !Task.isCancelled,
                   var current = self.commitDetailState,
                   current.id == request.id else { return }
-            current.branches = branches ?? []
-            current.statistics = statistics
+            current.branches = branches.value ?? []
+            current.statistics = statistics.value
             current.isLoading = false
-            // A missing branch list alone is normal for commits only reachable
-            // from a remote ref; only report an error when Git returned neither.
-            if branches == nil && statistics == nil {
+            if branches.value == nil && statistics.value == nil {
                 current.error = L10n.t("无法读取提交详情。")
+            } else if branches.value == nil {
+                current.notice = L10n.t("无法读取提交所属分支。")
+            } else if statistics.value == nil {
+                current.notice = L10n.t("无法读取提交统计信息。")
+            }
+            if let error = branches.error {
+                KnotLog.warning(.git, "commit detail branches failed: \(error)")
+            }
+            if let error = statistics.error {
+                KnotLog.warning(.git, "commit detail statistics failed: \(error)")
             }
             self.commitDetailState = current
         }
@@ -1318,13 +1345,27 @@ final class RepoViewModel: ObservableObject {
 
         projectDetailSummaryTask = Task { [weak self] in
             guard let self else { return }
-            let summary = await self.session.repository.repositorySummary()
-            guard !Task.isCancelled,
-                  var current = self.projectDetailState,
-                  current.id == request.id else { return }
-            current.isLoadingSummary = false
-            current.summary = summary
-            self.projectDetailState = current
+            do {
+                let summary = try await self.session.repository.repositorySummary()
+                guard !Task.isCancelled,
+                      var current = self.projectDetailState,
+                      current.id == request.id else { return }
+                current.isLoadingSummary = false
+                current.summary = summary
+                current.summaryError = nil
+                self.projectDetailState = current
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled,
+                      var current = self.projectDetailState,
+                      current.id == request.id else { return }
+                let message = self.describe(error)
+                current.isLoadingSummary = false
+                current.summaryError = message
+                self.projectDetailState = current
+                KnotLog.warning(.git, "project summary failed: \(message)")
+            }
         }
 
         projectDetailVisibilityTask = Task { [weak self] in
@@ -1335,7 +1376,7 @@ final class RepoViewModel: ObservableObject {
                   current.id == request.id else { return }
             current.isLoadingVisibility = false
             current.visibility = result.visibility
-            current.visibilityNote = result.note
+            current.visibilityNoteKey = result.noteKey
             self.projectDetailState = current
         }
     }
@@ -1346,6 +1387,21 @@ final class RepoViewModel: ObservableObject {
         projectDetailVisibilityTask?.cancel()
         projectDetailVisibilityTask = nil
         projectDetailState = nil
+    }
+
+    /// Runs one Git query while preserving its error instead of collapsing it
+    /// into an empty value, so partial failures can surface in the UI.
+    nonisolated private static func captureResult<T: Sendable>(
+        _ operation: @Sendable () async throws -> T
+    ) async -> (value: T?, error: String?) {
+        do {
+            return (try await operation(), nil)
+        } catch is CancellationError {
+            return (nil, nil)
+        } catch {
+            let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return (nil, SecretRedactor.redact(text))
+        }
     }
 
     /// Loads every tag once. The sidebar normally only receives the newest ten;

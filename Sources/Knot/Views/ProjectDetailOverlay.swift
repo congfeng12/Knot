@@ -7,9 +7,9 @@ struct ProjectDetailOverlay: View {
     @ObservedObject var model: RepoViewModel
 
     private func targetHeight(_ state: RepoViewModel.ProjectDetailState) -> CGFloat {
-        state.isLoadingSummary
-            ? ProjectDetailSheet.compactHeight
-            : ProjectDetailSheet.contentHeight
+        if state.isLoadingSummary { return ProjectDetailSheet.compactHeight }
+        if state.summaryError != nil { return ProjectDetailSheet.errorHeight }
+        return ProjectDetailSheet.contentHeight
     }
 
     @ViewBuilder

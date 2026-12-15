@@ -123,6 +123,9 @@ struct CommitDetailSheet: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 summaryCard
+                if let notice = state.notice, !notice.isEmpty {
+                    noticeCard(notice)
+                }
                 if !commitBody.isEmpty {
                     bodyCard
                 }
@@ -132,6 +135,35 @@ struct CommitDetailSheet: View {
 
     private var commitBody: String {
         commit.body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func noticeCard(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
+            Text(verbatim: message)
+                .font(.system(size: 10.5))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button {
+                model.loadCommitDetail(commit)
+            } label: {
+                Text(L10n.t("Retry"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleGroupOrange.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleGroupOrange.opacity(0.22), lineWidth: 0.6)
+        )
     }
 
     private var summaryCard: some View {
