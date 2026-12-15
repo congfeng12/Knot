@@ -31,7 +31,6 @@ struct HistoryView: View {
     @State private var hoveredOID: String?
     @State private var isLoadMoreHovered = false
     @State private var pendingReset: PendingReset?
-    @State private var commitDrawerHeight: CGFloat = 300
     @Environment(\.colorScheme) private var colorScheme
 
     private struct PendingReset: Identifiable {
@@ -126,49 +125,53 @@ struct HistoryView: View {
         CommitDetailPosition(rawValue: commitDetailPosition) ?? .bottom
     }
 
-    /// Bottom drawer. Kept as a plain conditional instead of a
-    /// transition-driven insertion: selecting a commit already changes the
-    /// list layout, and animating both edges made the panel visibly flash.
-    private var bottomLayout: some View {
+    /// The history column shared by both detail presentations. Keeping the
+    /// filter bar and list together lets the native split view resize the
+    /// drawer without rebuilding either pane on every drag event.
+    private var historyContent: some View {
         VStack(spacing: 0) {
             historyFilterBar
             historyList
+        }
+    }
 
-            if let commit = model.selectedCommit {
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(height: 1)
-
-                VStack(spacing: 0) {
-                    CommitDrawerResizeHandle(
-                        height: $commitDrawerHeight,
-                        minimum: 180,
-                        maximum: 620
-                    )
-                    CommitDetailDrawer(model: model, commit: commit)
-                }
-                .frame(height: commitDrawerHeight)
-            }
+    /// Bottom drawer. `ResizableSplitView` performs the drag in AppKit and
+    /// sizes its panes by frame, so changing the height no longer re-evaluates
+    /// the SwiftUI history list on every mouse event (the source of the flash).
+    @ViewBuilder
+    private var bottomLayout: some View {
+        if let commit = model.selectedCommit {
+            ResizableSplitView(
+                axis: .horizontal,
+                primary: historyContent,
+                secondary: CommitDetailDrawer(model: model, commit: commit),
+                initialSecondarySize: 300,
+                minimumSecondarySize: 180,
+                maximumSecondarySize: 620,
+                primaryMinimumSize: 160,
+                showsResizeHandle: true
+            )
+        } else {
+            historyContent
         }
     }
 
     /// Full-height inspector beside the commit list, with the same file list
     /// and read-only diff used by the bottom presentation.
+    @ViewBuilder
     private var trailingLayout: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                historyFilterBar
-                historyList
-            }
-
-            if let commit = model.selectedCommit {
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(width: 1)
-
-                CommitDetailDrawer(model: model, commit: commit, isCompact: true)
-                    .frame(width: 420)
-            }
+        if let commit = model.selectedCommit {
+            ResizableSplitView(
+                axis: .vertical,
+                primary: historyContent,
+                secondary: CommitDetailDrawer(model: model, commit: commit, isCompact: true),
+                initialSecondarySize: 420,
+                minimumSecondarySize: 380,
+                maximumSecondarySize: 720,
+                primaryMinimumSize: 320
+            )
+        } else {
+            historyContent
         }
     }
 
@@ -1015,46 +1018,5 @@ struct RelativeCommitDateFormatter {
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         let day = sameYear ? monthDay.string(from: date) : monthDayYear.string(from: date)
         return L10n.tFormat("%@ at %@", day, clock)
-    }
-}
-
-/// Drag handle on the top edge of the commit-detail drawer.
-private struct CommitDrawerResizeHandle: View {
-    @Binding var height: CGFloat
-    let minimum: CGFloat
-    let maximum: CGFloat
-    @State private var dragStartHeight: CGFloat?
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(Color.clear)
-            Capsule()
-                .fill(KnotTheme.Colors.nimbleTextTertiary.opacity(0.55))
-                .frame(width: 32, height: 4)
-        }
-        .frame(height: 10)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering {
-                NSCursor.resizeUpDown.set()
-            } else {
-                NSCursor.arrow.set()
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 1)
-                .onChanged { value in
-                    if dragStartHeight == nil { dragStartHeight = height }
-                    guard let start = dragStartHeight else { return }
-                    height = min(max(start - value.translation.height, minimum), maximum)
-                }
-                .onEnded { _ in
-                    dragStartHeight = nil
-                    NSCursor.arrow.set()
-                }
-        )
-        .help(L10n.t("上下拖动调整提交详情高度"))
-        .accessibilityLabel(Text("调整提交详情高度"))
     }
 }
