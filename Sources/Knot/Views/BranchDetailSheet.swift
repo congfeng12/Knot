@@ -221,6 +221,7 @@ struct BranchDetailSheet: View {
         case .readingTip: return L10n.t("读取分支信息")
         case .origin: return L10n.t("推断分支切出点")
         case .remoteOrigin: return L10n.t("对比远端分支")
+        case .statistics: return L10n.t("统计远端分支变更")
         case .mergedIn: return L10n.t("整理被合并的分支")
         case .mergedInto: return L10n.t("整理合并去向")
         case .finished: return L10n.t("读取完成")
@@ -261,6 +262,9 @@ struct BranchDetailSheet: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 originSection(details)
+                if let statistics = details.remoteStatistics {
+                    statisticsSection(details, statistics: statistics)
+                }
                 relationshipSection(
                     title: L10n.t("被合并过哪些分支"),
                     subtitle: L10n.t("合并进此分支的直接合并记录"),
@@ -345,6 +349,28 @@ struct BranchDetailSheet: View {
                         .lineLimit(2)
                 }
 
+                // The local reflog records when this working copy created the branch,
+                // which is the most precise “cut from” time. A remote-only
+                // lineage falls back to the fork commit's date.
+                let branchedAt = local.createdAt ?? primary.createdAt
+                if let branchedAt {
+                    HStack(spacing: 6) {
+                        Text(L10n.t("切出时间"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        Text(branchedAt, format: .dateTime
+                            .year().month(.abbreviated).day()
+                            .hour().minute())
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    if local.createdAt == nil, primary.confidence != .reflog {
+                        Text(L10n.t("时间取自切出提交的提交时间，仅供参考"))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
                 if remote != nil {
                     if primary.confidence == .inferred {
                         Text(L10n.t("根据远端分支合并历史推断，仅供参考"))
@@ -396,6 +422,80 @@ struct BranchDetailSheet: View {
     private func remoteLeaf(_ name: String?) -> String? {
         guard let name, let slash = name.firstIndex(of: "/") else { return name }
         return String(name[name.index(after: slash)...])
+    }
+
+    /// Summary of the tracked remote branch since the fork point. The figures are
+    /// intentionally shown as a separate card from the merge relationships:
+    /// they answer “how much work is on this branch”, not “where did it go”.
+    private func statisticsSection(
+        _ details: BranchDetails,
+        statistics: BranchStatistics
+    ) -> some View {
+        detailCard(icon: "chart.bar.doc.horizontal", title: L10n.t("远端分支统计")) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Text(verbatim: details.upstreamName ?? details.branchName)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(L10n.t("自切出点以来"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                }
+
+                HStack(spacing: 8) {
+                    statisticsMetric(
+                        title: L10n.t("提交"),
+                        value: statistics.commitCount,
+                        color: KnotTheme.Colors.nimbleModified
+                    )
+                    statisticsMetric(
+                        title: L10n.t("新增文件"),
+                        value: statistics.addedFiles,
+                        color: KnotTheme.Colors.nimblePositive
+                    )
+                    statisticsMetric(
+                        title: L10n.t("删除文件"),
+                        value: statistics.deletedFiles,
+                        color: KnotTheme.Colors.nimbleNegative
+                    )
+                    statisticsMetric(
+                        title: L10n.t("修改文件"),
+                        value: statistics.modifiedFiles,
+                        color: KnotTheme.Colors.nimbleGroupOrange
+                    )
+                }
+
+                if let tip = details.remoteTipOID {
+                    Text(verbatim: "\(L10n.t("远端最新提交")) \(shortOID(tip))")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    private func statisticsMetric(title: String, value: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: "\(value)")
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(verbatim: title)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            color.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
     }
 
     private func relationshipSection(

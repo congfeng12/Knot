@@ -12,10 +12,31 @@ extension Notification.Name {
 /// SwiftUI scene is ready to consume them.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static var pendingURLs: [URL] = []
+    private let singleInstanceLock = SingleInstanceLock()
 
     static func consumePendingURLs() -> [URL] {
         defer { pendingURLs.removeAll() }
         return pendingURLs
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard singleInstanceLock.acquire() else {
+            // A second copy was launched (often by `open -n` or from a
+            // different build directory). Bring the existing app forward and
+            // leave before SwiftUI creates another window.
+            activateExistingInstance()
+            NSApp.terminate(nil)
+            exit(EXIT_SUCCESS)
+        }
+    }
+
+    private func activateExistingInstance() {
+        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let existing = NSRunningApplication
+            .runningApplications(withBundleIdentifier: bundleIdentifier)
+            .first { $0.processIdentifier != currentPID }
+        _ = existing?.activate(options: [.activateAllWindows])
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -66,6 +87,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // No window exists (for example after Close): let SwiftUI recreate it.
         return true
+    }
+
+    /// The main scene is a single `Window`, so restoring old window state can
+    /// only produce duplicate or stale repository windows. Start from the
+    /// stored startup preference instead.
+    func applicationShouldRestoreSecureApplicationState(_ app: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldSaveSecureApplicationState(_ app: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        false
+    }
+
+    /// A plain launch should show the existing main window (or the welcome
+    /// screen), never an extra untitled document window.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        false
     }
 }
 

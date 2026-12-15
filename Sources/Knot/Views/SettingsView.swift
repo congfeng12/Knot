@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import GitKit
 import PlatformKit
 import RepoKit
 import SwiftUI
@@ -127,6 +128,7 @@ struct SettingsView: View {
         case .behaviour: behaviourPane
         case .shortcuts: shortcutsPane
         case .author: authorPane
+        case .github: githubPane
         case .diagnostics: diagnosticsPane
         case .about: aboutPane
         }
@@ -255,29 +257,247 @@ struct SettingsView: View {
             settingsSection("Global identity") {
                 SettingsFieldRow(title: "Name", placeholder: L10n.t("Your name"), text: $authorName)
                 SettingsFieldRow(title: "Email", placeholder: L10n.t("you@example.com"), text: $authorEmail)
+                HStack(spacing: 10) {
+                    Button(L10n.t("保存到全局 Git 配置")) {
+                        Task { await applyGlobalIdentity() }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                    .disabled(authorName.trimmingCharacters(in: .whitespaces).isEmpty
+                        || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if !identityMessage.isEmpty {
+                        Text(LocalizedStringKey(identityMessage))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
             }
+
+            settingsSection("Project identities") {
+                SettingsInfoCard(
+                    title: "Per-repository overrides",
+                    description: "Write a different name and email into a project's .git/config. Command-line Git uses the same identity."
+                )
+
+                ForEach(projectIdentities) { entry in
+                    projectIdentityRow(entry)
+                }
+
+                if isAddingProjectIdentity {
+                    projectIdentityEditor
+                } else {
+                    HStack(spacing: 10) {
+                        Button(L10n.t("添加项目…")) {
+                            beginAddingProjectIdentity()
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+
+                        if let repository = appModel.viewModel?.session.repository {
+                            Button(L10n.t("使用当前项目")) {
+                                beginAddingProjectIdentity(at: repository.rootURL)
+                            }
+                            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                        }
+
+                        if !projectIdentityMessage.isEmpty {
+                            Text(LocalizedStringKey(projectIdentityMessage))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                }
+            }
+        }
+        .task { await prefillGlobalIdentityIfNeeded() }
+    }
+
+    private func projectIdentityRow(_ entry: ProjectGitIdentity) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder")
+                .font(.system(size: 12))
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .frame(width: 16)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: (entry.path as NSString).lastPathComponent)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Text(verbatim: entry.displayPath)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(verbatim: entry.name)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+                Text(verbatim: entry.email)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Button(L10n.t("重新应用")) {
+                Task { await applyProjectIdentity(entry) }
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+
+            Button {
+                Task { await removeProjectIdentity(entry) }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(KnotCircleButtonStyle(diameter: 24))
+            .help(L10n.t("移除项目身份覆盖"))
+        }
+        .padding(12)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private var projectIdentityEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button("保存到全局 Git 配置") {
-                    Task { await applyGlobalIdentity() }
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 12))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(verbatim: draftProjectURL?.lastPathComponent ?? L10n.t("未选择项目"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                if let url = draftProjectURL {
+                    Text(verbatim: (url.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Button(L10n.t("选择项目…")) {
+                    chooseProjectForIdentity()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+            .padding(.horizontal, 14)
+
+            SettingsFieldRow(title: "Name", placeholder: L10n.t("Your name"), text: $draftProjectName)
+            SettingsFieldRow(title: "Email", placeholder: L10n.t("you@example.com"), text: $draftProjectEmail)
+
+            HStack(spacing: 10) {
+                Button(L10n.t("保存项目身份")) {
+                    Task { await saveDraftProjectIdentity() }
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.primary))
-                .disabled(authorName.trimmingCharacters(in: .whitespaces).isEmpty
-                    || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty)
-                if !identityMessage.isEmpty {
-                    Text(LocalizedStringKey(identityMessage))
+                .disabled(draftProjectURL == nil
+                    || draftProjectName.trimmingCharacters(in: .whitespaces).isEmpty
+                    || draftProjectEmail.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                Button(L10n.t("取消")) {
+                    cancelProjectIdentityEditor()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+
+                if !projectIdentityMessage.isEmpty {
+                    Text(LocalizedStringKey(projectIdentityMessage))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            settingsSection("Repositories") {
+            .padding(.horizontal, 14)
+        }
+        .padding(.vertical, 10)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+    }
+
+    private var githubPane: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            settingsSection("GitHub account") {
                 SettingsInfoCard(
-                    title: "Per-repository overrides",
-                    description: "A repository can store its own author identity in .git/config. Knot reads it automatically."
+                    title: "Personal access token",
+                    description: "Create a fine-grained token with read-only repository access, then paste it here. Knot stores it in the macOS Keychain."
+                )
+
+                SettingsFieldRow(
+                    title: "Token",
+                    placeholder: hasStoredGitHubToken ? L10n.t("已保存，输入新令牌可替换") : "ghp_…",
+                    text: $githubToken,
+                    secure: true
+                )
+
+                HStack(spacing: 10) {
+                    Button(L10n.t("保存令牌")) {
+                        Task { await saveGitHubToken() }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                    .disabled(githubToken.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    Button(L10n.t("验证连接")) {
+                        Task { await verifyGitHubToken() }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                    .disabled((!hasStoredGitHubToken && githubToken.trimmingCharacters(in: .whitespaces).isEmpty)
+                        || isVerifyingGitHub)
+
+                    if isVerifyingGitHub {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    if hasStoredGitHubToken {
+                        Button(L10n.t("移除令牌")) {
+                            removeGitHubToken()
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+
+                if hasStoredGitHubToken, !githubLogin.isEmpty {
+                    SettingsInfoRow(title: "Connected account", value: "@\(githubLogin)")
+                }
+
+                if !githubMessage.isEmpty {
+                    Text(LocalizedStringKey(githubMessage))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            settingsSection("How it is used") {
+                SettingsInfoCard(
+                    title: "API authentication",
+                    description: "The token authenticates GitHub API requests such as update checks and account verification. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper."
+                )
+                SettingsInfoCard(
+                    title: "Unchanged Git configuration",
+                    description: "Knot never writes the token into a repository or the global Git config, and removing it only deletes the Keychain item."
                 )
             }
         }
-        .task { await prefillGlobalIdentityIfNeeded() }
+        .task { refreshStoredGitHubState() }
     }
 
     private var diagnosticsPane: some View {
@@ -495,6 +715,18 @@ struct SettingsView: View {
     private static let aiKeychain = KeychainStore(service: "com.knot.gitclient.ai")
 
     @State private var identityMessage = ""
+    @State private var projectIdentities = ProjectGitIdentityStore.load()
+    @State private var isAddingProjectIdentity = false
+    @State private var draftProjectURL: URL?
+    @State private var draftProjectName = ""
+    @State private var draftProjectEmail = ""
+    @State private var projectIdentityMessage = ""
+
+    @State private var githubToken = ""
+    @State private var hasStoredGitHubToken = false
+    @State private var githubLogin = GitHubCredentialStore.login ?? ""
+    @State private var githubMessage = ""
+    @State private var isVerifyingGitHub = false
 
     private func resetAllSettings() {
         let defaults = UserDefaults.standard
@@ -504,6 +736,9 @@ struct SettingsView: View {
         localLoggingEnabled = false
         localLogPath = KnotLog.defaultDirectoryPath
         localLogRetentionDays = KnotLog.defaultRetentionDays
+        projectIdentities = []
+        ProjectGitIdentityStore.save([])
+        refreshStoredGitHubState()
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
 
@@ -513,12 +748,17 @@ struct SettingsView: View {
     private func clearLocalDataWithConfirmation() {
         let alert = NSAlert()
         alert.messageText = L10n.t("清除本地数据？")
-        alert.informativeText = L10n.t("将删除 AI 密钥和最近项目列表，不会删除磁盘上的仓库。")
+        alert.informativeText = L10n.t("将删除 AI 密钥、GitHub 令牌、项目身份列表和最近项目列表，不会删除磁盘上的仓库。")
         alert.alertStyle = .warning
         alert.addButton(withTitle: L10n.t("清除"))
         alert.addButton(withTitle: L10n.t("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Self.aiKeychain.remove(account: "apiKey")
+        GitHubCredentialStore.remove()
+        projectIdentities = []
+        ProjectGitIdentityStore.save([])
+        githubToken = ""
+        refreshStoredGitHubState()
         UserDefaults.standard.removeObject(forKey: "knot.recentRepositories")
         UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
         appModel.clearRecentRepositories()
@@ -549,8 +789,8 @@ struct SettingsView: View {
     private func prefillGlobalIdentityIfNeeded() async {
         guard authorName.trimmingCharacters(in: .whitespaces).isEmpty
             || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty,
-            let repository = appModel.viewModel?.session.repository,
-            let identity = await repository.globalIdentity()
+            let executor = await appModel.settingsGitExecutor(),
+            let identity = await GitRepository.globalIdentity(using: executor)
         else { return }
         if authorName.trimmingCharacters(in: .whitespaces).isEmpty {
             authorName = identity.name
@@ -561,16 +801,199 @@ struct SettingsView: View {
     }
 
     private func applyGlobalIdentity() async {
-        guard let repository = appModel.viewModel?.session.repository else {
-            identityMessage = L10n.t("请先打开一个仓库。")
+        guard let executor = await appModel.settingsGitExecutor() else {
+            identityMessage = L10n.t("GitNotAvailable")
             return
         }
         do {
-            try await repository.setGlobalIdentity(name: authorName, email: authorEmail)
+            try await GitRepository.setGlobalIdentity(
+                name: authorName,
+                email: authorEmail,
+                using: executor
+            )
             identityMessage = L10n.t("已写入全局 Git 配置。")
         } catch {
             identityMessage = SecretRedactor.redact(error.localizedDescription)
         }
+    }
+
+    private func beginAddingProjectIdentity() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("选择")
+        panel.message = L10n.t("选择要单独设置提交身份的项目")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        beginAddingProjectIdentity(at: url)
+    }
+
+    private func beginAddingProjectIdentity(at url: URL) {
+        draftProjectURL = url.standardizedFileURL
+        draftProjectName = authorName
+        draftProjectEmail = authorEmail
+        isAddingProjectIdentity = true
+        projectIdentityMessage = ""
+    }
+
+    private func chooseProjectForIdentity() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("选择")
+        panel.message = L10n.t("选择要单独设置提交身份的项目")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        draftProjectURL = url.standardizedFileURL
+        if draftProjectName.trimmingCharacters(in: .whitespaces).isEmpty {
+            draftProjectName = authorName
+        }
+        if draftProjectEmail.trimmingCharacters(in: .whitespaces).isEmpty {
+            draftProjectEmail = authorEmail
+        }
+    }
+
+    private func cancelProjectIdentityEditor() {
+        isAddingProjectIdentity = false
+        draftProjectURL = nil
+        draftProjectName = ""
+        draftProjectEmail = ""
+        projectIdentityMessage = ""
+    }
+
+    private func saveDraftProjectIdentity() async {
+        guard let url = draftProjectURL else { return }
+        guard let executor = await appModel.settingsGitExecutor() else {
+            projectIdentityMessage = L10n.t("GitNotAvailable")
+            return
+        }
+        do {
+            let repository = try await GitRepository.open(at: url, executor: executor)
+            let name = draftProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let email = draftProjectEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await repository.setLocalIdentity(name: name, email: email)
+
+            let entry = ProjectGitIdentity(
+                path: repository.rootURL.path,
+                name: name,
+                email: email
+            )
+            var updated = projectIdentities.filter { $0.path != entry.path }
+            updated.append(entry)
+            updated.sort {
+                $0.displayPath.localizedStandardCompare($1.displayPath) == .orderedAscending
+            }
+            projectIdentities = updated
+            ProjectGitIdentityStore.save(updated)
+
+            draftProjectURL = nil
+            draftProjectName = ""
+            draftProjectEmail = ""
+            isAddingProjectIdentity = false
+            projectIdentityMessage = L10n.tFormat("已为 %@ 写入项目身份。", entry.displayPath)
+        } catch {
+            projectIdentityMessage = SecretRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    private func applyProjectIdentity(_ entry: ProjectGitIdentity) async {
+        guard FileManager.default.fileExists(atPath: entry.path) else {
+            projectIdentityMessage = L10n.t("项目目录已不存在，请移除这条记录。")
+            return
+        }
+        guard let executor = await appModel.settingsGitExecutor() else {
+            projectIdentityMessage = L10n.t("GitNotAvailable")
+            return
+        }
+        do {
+            let repository = try await GitRepository.open(
+                at: URL(fileURLWithPath: entry.path),
+                executor: executor
+            )
+            try await repository.setLocalIdentity(name: entry.name, email: entry.email)
+            projectIdentityMessage = L10n.tFormat("已重新应用 %@ 的项目身份。", entry.displayPath)
+        } catch {
+            projectIdentityMessage = SecretRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    private func removeProjectIdentity(_ entry: ProjectGitIdentity) async {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("移除项目身份覆盖？")
+        alert.informativeText = L10n.tFormat(
+            "将从 %@ 的 .git/config 中删除 user.name 和 user.email，并恢复使用全局身份。",
+            entry.displayPath
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L10n.t("移除"))
+        alert.addButton(withTitle: L10n.t("取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        if FileManager.default.fileExists(atPath: entry.path),
+           let executor = await appModel.settingsGitExecutor() {
+            do {
+                let repository = try await GitRepository.open(
+                    at: URL(fileURLWithPath: entry.path),
+                    executor: executor
+                )
+                try await repository.clearLocalIdentity()
+            } catch {
+                projectIdentityMessage = SecretRedactor.redact(error.localizedDescription)
+                return
+            }
+        }
+
+        let updated = projectIdentities.filter { $0.path != entry.path }
+        projectIdentities = updated
+        ProjectGitIdentityStore.save(updated)
+        projectIdentityMessage = L10n.tFormat("已移除 %@ 的项目身份覆盖。", entry.displayPath)
+    }
+
+    private func refreshStoredGitHubState() {
+        hasStoredGitHubToken = GitHubCredentialStore.token() != nil
+        githubLogin = GitHubCredentialStore.login ?? ""
+    }
+
+    private func saveGitHubToken() async {
+        do {
+            try GitHubCredentialStore.save(token: githubToken)
+            // A replacement token has not been verified yet, so any previously
+            // displayed account name no longer describes what is stored.
+            GitHubCredentialStore.login = nil
+            githubToken = ""
+            refreshStoredGitHubState()
+            githubMessage = L10n.t("GitHub 令牌已保存，请验证连接。")
+        } catch {
+            githubMessage = SecretRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    private func verifyGitHubToken() async {
+        let typed = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Prefer the token currently in the field: the user may be checking a
+        // replacement before saving it. Fall back to the Keychain value when
+        // the field is empty.
+        guard let token = typed.isEmpty ? GitHubCredentialStore.token() : typed else {
+            githubMessage = L10n.t("请先保存 GitHub 访问令牌。")
+            return
+        }
+        isVerifyingGitHub = true
+        defer { isVerifyingGitHub = false }
+        do {
+            let account = try await GitHubAccountService.verify(token: token)
+            GitHubCredentialStore.login = account.login
+            refreshStoredGitHubState()
+            githubMessage = L10n.tFormat("已连接 GitHub 账号 @%@。", account.login)
+        } catch {
+            githubMessage = SecretRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    private func removeGitHubToken() {
+        GitHubCredentialStore.remove()
+        githubToken = ""
+        refreshStoredGitHubState()
+        githubMessage = L10n.t("已移除 GitHub 令牌。")
     }
 
 }
@@ -589,12 +1012,12 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         return .appearance
     }
 
-    case appearance, behaviour, shortcuts, author, diagnostics, about
+    case appearance, behaviour, shortcuts, author, github, diagnostics, about
 
     /// 0.2.0 ships only panes whose settings have a real consumer. Panes
     /// without a backend were removed rather than left as no-op switches.
     static let visibleCases: [SettingsPane] = [
-        .appearance, .behaviour, .shortcuts, .author, .diagnostics, .about,
+        .appearance, .behaviour, .shortcuts, .author, .github, .diagnostics, .about,
     ]
 
     var id: String { rawValue }
@@ -604,7 +1027,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .behaviour: return "Behaviour"
         case .shortcuts: return "Shortcuts"
-        case .author: return "Author"
+        case .author: return "Git identity"
+        case .github: return "GitHub"
         case .diagnostics: return "Diagnostics"
         case .about: return "About"
         }
@@ -616,6 +1040,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .behaviour: return "slider.horizontal.3"
         case .shortcuts: return "command"
         case .author: return "person.crop.circle"
+        case .github: return "chevron.left.forwardslash.chevron.right"
         case .diagnostics: return "gauge"
         case .about: return "info.circle"
         }

@@ -225,11 +225,30 @@ extension GitRepository {
 
     /// Reads the global author identity, if configured.
     public func globalIdentity() async -> (name: String, email: String)? {
+        await Self.globalIdentity(using: executor)
+    }
+
+    /// Reads the global identity through any executor. Settings needs this
+    /// before a repository is open, so it cannot depend on an instance.
+    public static func globalIdentity(
+        using executor: GitExecutor
+    ) async -> (name: String, email: String)? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
         guard
-            let name = try? await output(["config", "--global", "--get", "user.name"]),
-            let email = try? await output(["config", "--global", "--get", "user.email"]),
-            !name.isEmpty, !email.isEmpty
+            let nameResult = try? await executor.run(
+                ["config", "--global", "--get", "user.name"],
+                in: home
+            ),
+            nameResult.exitCode == 0,
+            let emailResult = try? await executor.run(
+                ["config", "--global", "--get", "user.email"],
+                in: home
+            ),
+            emailResult.exitCode == 0
         else { return nil }
+        let name = nameResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = emailResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !email.isEmpty else { return nil }
         return (name, email)
     }
 
@@ -240,21 +259,120 @@ extension GitRepository {
     /// write fails after the name write, the previous name is restored so a
     /// failed save does not leave a half-applied identity behind.
     public func setGlobalIdentity(name: String, email: String) async throws {
+        try await Self.setGlobalIdentity(name: name, email: email, using: executor)
+    }
+
+    public static func setGlobalIdentity(
+        name: String,
+        email: String,
+        using executor: GitExecutor
+    ) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !email.isEmpty, !name.hasPrefix("-"), !email.hasPrefix("-") else {
             throw GitError.invalidOutput(command: "config", detail: "姓名或邮箱为空/非法")
         }
-        let previous = await globalIdentity()
-        try await runChecked(["config", "--global", "user.name", name])
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let previous = await globalIdentity(using: executor)
+        try await runGlobalConfig(
+            ["config", "--global", "user.name", name],
+            using: executor,
+            in: home
+        )
         do {
-            try await runChecked(["config", "--global", "user.email", email])
+            try await runGlobalConfig(
+                ["config", "--global", "user.email", email],
+                using: executor,
+                in: home
+            )
         } catch {
             if let previous {
-                _ = try? await runChecked(["config", "--global", "user.name", previous.name])
-                _ = try? await runChecked(["config", "--global", "user.email", previous.email])
+                _ = try? await runGlobalConfig(
+                    ["config", "--global", "user.name", previous.name],
+                    using: executor,
+                    in: home
+                )
+                _ = try? await runGlobalConfig(
+                    ["config", "--global", "user.email", previous.email],
+                    using: executor,
+                    in: home
+                )
+            } else {
+                // There was no previous pair; remove the half-applied name
+                // instead of leaving a global identity without an email.
+                _ = try? await runGlobalConfig(
+                    ["config", "--global", "--unset-all", "user.name"],
+                    using: executor,
+                    in: home
+                )
             }
             throw error
+        }
+    }
+
+    private static func runGlobalConfig(
+        _ arguments: [String],
+        using executor: GitExecutor,
+        in home: URL
+    ) async throws {
+        let result = try await executor.run(arguments, in: home)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+    }
+
+    /// Reads the repository-local author identity from `.git/config`.
+    public func localIdentity() async -> (name: String, email: String)? {
+        guard
+            let name = try? await output(["config", "--local", "--get", "user.name"]),
+            let email = try? await output(["config", "--local", "--get", "user.email"]),
+            !name.isEmpty, !email.isEmpty
+        else { return nil }
+        return (name, email)
+    }
+
+    /// Writes `user.name` and `user.email` into this repository's config.
+    /// The previous pair is restored if the second write fails.
+    public func setLocalIdentity(name: String, email: String) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !email.isEmpty, !name.hasPrefix("-"), !email.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "config --local", detail: "姓名或邮箱为空/非法")
+        }
+
+        let previous = await localIdentity()
+        try await runChecked(["config", "--local", "user.name", name])
+        do {
+            try await runChecked(["config", "--local", "user.email", email])
+        } catch {
+            if let previous {
+                _ = try? await runChecked(["config", "--local", "user.name", previous.name])
+                _ = try? await runChecked(["config", "--local", "user.email", previous.email])
+            } else {
+                _ = try? await run(["config", "--local", "--unset-all", "user.name"])
+            }
+            throw error
+        }
+    }
+
+    /// Removes the local override so the repository inherits the global
+    /// identity again. Missing keys are not an error.
+    public func clearLocalIdentity() async throws {
+        for key in ["user.name", "user.email"] {
+            let arguments = ["config", "--local", "--unset-all", key]
+            let result = try await run(arguments)
+            // 5 means "key not found"; any other non-zero result is real.
+            guard result.exitCode == 0 || result.exitCode == 5 else {
+                throw GitError.commandFailed(
+                    arguments: arguments,
+                    exitCode: result.exitCode,
+                    message: result.stderrString
+                )
+            }
         }
     }
 

@@ -19,10 +19,14 @@ struct AppUpdateInfo: Identifiable, Equatable, Sendable {
 enum UpdateChecker {
     private static let endpoint = URL(string: "https://api.github.com/repos/congfeng12/Knot/releases/latest")!
 
-    static func latestRelease() async throws -> AppUpdateInfo? {
+    static func latestRelease(token: String? = nil) async throws -> AppUpdateInfo? {
         var request = URLRequest(url: endpoint)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")", forHTTPHeaderField: "User-Agent")
+        if let token, !token.isEmpty {
+            // An authenticated request avoids the low anonymous rate limit.
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.timeoutInterval = 15
 
         let (data, response) = try await URLSession.shared.data(for: request)

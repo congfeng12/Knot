@@ -145,6 +145,12 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    /// Settings needs Git for global config even when the home screen is
+    /// showing. Expose the same executor without leaking the bootstrap task.
+    func settingsGitExecutor() async -> GitExecutor? {
+        await resolvedExecutor()
+    }
+
     // MARK: - Updates
 
     /// Checks GitHub Releases. Automatic checks stay silent when offline; a
@@ -155,7 +161,7 @@ final class AppModel: ObservableObject {
         defer { isCheckingForUpdates = false }
 
         do {
-            let release = try await UpdateChecker.latestRelease()
+            let release = try await UpdateChecker.latestRelease(token: GitHubCredentialStore.token())
             let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
             if let release, UpdateChecker.isNewer(release.version, than: current) {
                 availableUpdate = release

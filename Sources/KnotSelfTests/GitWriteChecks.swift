@@ -13,6 +13,7 @@ public enum GitWriteChecks {
         await checkCommit(c)
         await checkBranches(c)
         await checkBranchDetails(c)
+        await checkIdentities(c)
         await checkTags(c)
         await checkStash(c)
         await checkResetAndDetached(c)
@@ -649,10 +650,78 @@ private extension GitWriteChecks {
                 remoteTopic.remoteOrigin?.confidence,
                 .inferred
             )
+            c.equal("详情：远端统计的提交数", remoteTopic.remoteStatistics?.commitCount, 1)
+            c.equal("详情：远端统计的新增文件数", remoteTopic.remoteStatistics?.addedFiles, 1)
+            c.equal("详情：远端统计的删除文件数", remoteTopic.remoteStatistics?.deletedFiles, 0)
+            c.equal("详情：远端统计的修改文件数", remoteTopic.remoteStatistics?.modifiedFiles, 0)
+            c.equal("详情：远端统计对应远端尖端", remoteTopic.remoteTipOID, topicTip)
+            c.check("详情：本地切出时间来自 reflog", remoteTopic.origin.createdAt != nil)
+            c.check("详情：远端切出时间有值", remoteTopic.remoteOrigin?.createdAt != nil)
             c.check(
                 "详情：没有远端对应分支时不编造远端来源",
                 main.upstreamName == nil && main.remoteOrigin == nil
             )
+        }
+    }
+
+    // MARK: Tags
+
+    static func checkIdentities(_ c: Checker) async {
+        await c.run("GitWrite identities") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            let repo = try await fixture.repository()
+
+            let initialIdentity = await repo.localIdentity()
+            c.equal(
+                "身份：fixture 初始本地身份",
+                initialIdentity?.name,
+                "Knot Tests"
+            )
+
+            try await repo.setLocalIdentity(name: "Project Author", email: "project@knot.local")
+            let projectIdentity = await repo.localIdentity()
+            c.equal(
+                "身份：写入项目级姓名",
+                projectIdentity?.name,
+                "Project Author"
+            )
+            c.equal(
+                "身份：写入项目级邮箱",
+                projectIdentity?.email,
+                "project@knot.local"
+            )
+
+            try await repo.clearLocalIdentity()
+            let clearedIdentity = await repo.localIdentity()
+            c.check("身份：清除后不再有项目级覆盖", clearedIdentity == nil)
+
+            // Restore the fixture identity so later commit-based tests remain
+            // independent of the machine's global Git configuration.
+            try await repo.setLocalIdentity(name: "Knot Tests", email: "tests@knot.local")
+
+            // Exercise the settings-only global path without touching the
+            // developer's real ~/.gitconfig by pointing Git at a temp file.
+            let globalURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-global-\(UUID().uuidString).gitconfig")
+            defer { try? FileManager.default.removeItem(at: globalURL) }
+            let isolatedExecutor = GitExecutor(
+                executableURL: repo.executor.executableURL,
+                baseEnvironment: [
+                    "GIT_CONFIG_GLOBAL": globalURL.path,
+                    "GIT_CONFIG_SYSTEM": "/dev/null",
+                ]
+            )
+            let absent = await GitRepository.globalIdentity(using: isolatedExecutor)
+            c.check("身份：隔离的全局配置初始为空", absent == nil)
+            try await GitRepository.setGlobalIdentity(
+                name: "Global Author",
+                email: "global@knot.local",
+                using: isolatedExecutor
+            )
+            let global = await GitRepository.globalIdentity(using: isolatedExecutor)
+            c.equal("身份：写入隔离的全局姓名", global?.name, "Global Author")
+            c.equal("身份：写入隔离的全局邮箱", global?.email, "global@knot.local")
         }
     }
 

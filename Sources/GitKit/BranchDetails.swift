@@ -18,6 +18,7 @@ public struct BranchDetailProgress: Sendable, Equatable {
         case readingTip
         case origin
         case remoteOrigin
+        case statistics
         case mergedIn
         case mergedInto
         case finished
@@ -38,17 +39,48 @@ public struct BranchOrigin: Sendable, Hashable {
     public let commitOID: String?
     public let commitSubject: String?
     public let confidence: BranchOriginConfidence
+    /// When the branch was actually created (reflog timestamp), or the fork
+    /// commit's author date when Git no longer has a creation reflog entry.
+    public let createdAt: Date?
 
     public init(
         branchName: String?,
         commitOID: String?,
         commitSubject: String?,
-        confidence: BranchOriginConfidence
+        confidence: BranchOriginConfidence,
+        createdAt: Date? = nil
     ) {
         self.branchName = branchName
         self.commitOID = commitOID
         self.commitSubject = commitSubject
         self.confidence = confidence
+        self.createdAt = createdAt
+    }
+}
+
+/// Change summary for the tracked remote branch, calculated from its fork
+/// point to the remote tip. Counts are unique paths in the final tree diff;
+/// a rename is reported as a modification rather than as an add plus delete.
+public struct BranchStatistics: Sendable, Hashable {
+    public let commitCount: Int
+    public let addedFiles: Int
+    public let deletedFiles: Int
+    public let modifiedFiles: Int
+
+    public init(
+        commitCount: Int,
+        addedFiles: Int,
+        deletedFiles: Int,
+        modifiedFiles: Int
+    ) {
+        self.commitCount = max(0, commitCount)
+        self.addedFiles = max(0, addedFiles)
+        self.deletedFiles = max(0, deletedFiles)
+        self.modifiedFiles = max(0, modifiedFiles)
+    }
+
+    public var totalFiles: Int {
+        addedFiles + deletedFiles + modifiedFiles
     }
 }
 
@@ -82,6 +114,11 @@ public struct BranchDetails: Sendable {
     public let upstreamName: String?
     /// Where that remote branch was cut from, computed against remote refs.
     public let remoteOrigin: BranchOrigin?
+    /// The remote tip these statistics describe, so the UI can show which ref
+    /// was measured even before the next fetch moves it.
+    public let remoteTipOID: String?
+    /// Commits and file changes on the tracked remote branch since its fork.
+    public let remoteStatistics: BranchStatistics?
     /// Branches that were merged into this branch (direct first-parent merges
     /// made after the branch was created).
     public let mergedIn: [BranchRelation]
@@ -97,6 +134,8 @@ public struct BranchDetails: Sendable {
         origin: BranchOrigin,
         upstreamName: String? = nil,
         remoteOrigin: BranchOrigin? = nil,
+        remoteTipOID: String? = nil,
+        remoteStatistics: BranchStatistics? = nil,
         mergedIn: [BranchRelation],
         mergedInto: [BranchRelation]
     ) {
@@ -107,6 +146,8 @@ public struct BranchDetails: Sendable {
         self.origin = origin
         self.upstreamName = upstreamName
         self.remoteOrigin = remoteOrigin
+        self.remoteTipOID = remoteTipOID
+        self.remoteStatistics = remoteStatistics
         self.mergedIn = mergedIn
         self.mergedInto = mergedInto
     }
@@ -155,13 +196,20 @@ extension GitRepository {
             localOrigin: origin
         )
 
+        progress?(BranchDetailProgress(phase: .statistics, fraction: 0.50))
+        let remote = await remoteBranchStatistics(
+            target: target,
+            refs: refs,
+            forkOID: remoteOrigin?.commitOID ?? forkOID
+        )
+
         // Every merge check below needs `merge-base target branch`. Compute it
         // once per branch instead of once per merge record; a long-lived branch
         // with hundreds of merges used to run the same command hundreds of
         // times and turned a two-second answer into half a minute.
+        progress?(BranchDetailProgress(phase: .mergedIn, fraction: 0.62))
         let mergeBases = await branchMergeBases(target: target, branches: branches)
 
-        progress?(BranchDetailProgress(phase: .mergedIn, fraction: 0.62))
         let mergedIn = await findMergedIn(
             target: target,
             branches: branches,
@@ -169,7 +217,7 @@ extension GitRepository {
             mergeBases: mergeBases
         )
 
-        progress?(BranchDetailProgress(phase: .mergedInto, fraction: 0.82))
+        progress?(BranchDetailProgress(phase: .mergedInto, fraction: 0.84))
         let mergedInto = await findMergedInto(
             target: target,
             branches: branches,
@@ -187,6 +235,8 @@ extension GitRepository {
             origin: origin,
             upstreamName: target.upstream,
             remoteOrigin: remoteOrigin,
+            remoteTipOID: remote?.tipOID,
+            remoteStatistics: remote?.statistics,
             mergedIn: mergedIn,
             mergedInto: mergedInto
         )
@@ -199,6 +249,7 @@ private extension GitRepository {
     struct ReflogEntry {
         let oid: String
         let message: String
+        let date: Date?
     }
 
     func resolveOrigin(
@@ -217,7 +268,8 @@ private extension GitRepository {
                         targetName: name
                     ),
                     commitOID: creation.oid,
-                    confidence: .reflog
+                    confidence: .reflog,
+                    createdAt: creation.date
                 )
             }
 
@@ -233,7 +285,8 @@ private extension GitRepository {
                         targetName: name
                     ),
                     commitOID: creation.oid,
-                    confidence: .reflog
+                    confidence: .reflog,
+                    createdAt: creation.date
                 )
             }
 
@@ -243,7 +296,8 @@ private extension GitRepository {
                 return await origin(
                     branchName: nil,
                     commitOID: source,
-                    confidence: .reflog
+                    confidence: .reflog,
+                    createdAt: creation.date
                 )
             }
         }
@@ -279,7 +333,7 @@ private extension GitRepository {
     func creationEntry(for branch: String) async -> ReflogEntry? {
         let ref = "refs/heads/\(branch)"
         guard let raw = try? await output([
-            "reflog", "show", "--format=%H%x09%gs", ref
+            "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", ref
         ]) else {
             return nil
         }
@@ -301,7 +355,7 @@ private extension GitRepository {
         targetBranch: String
     ) async -> String? {
         guard let raw = try? await output([
-            "reflog", "show", "--format=%H%x09%gs", "HEAD"
+            "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", "HEAD"
         ]) else {
             return nil
         }
@@ -550,17 +604,23 @@ private extension GitRepository {
     func origin(
         branchName: String?,
         commitOID: String?,
-        confidence: BranchOriginConfidence
+        confidence: BranchOriginConfidence,
+        createdAt: Date? = nil
     ) async -> BranchOrigin {
         var subject: String?
+        var date = createdAt
         if let commitOID {
             subject = await commitSubject(for: commitOID)
+            if date == nil {
+                date = await commitDate(for: commitOID)
+            }
         }
         return BranchOrigin(
             branchName: branchName,
             commitOID: commitOID,
             commitSubject: subject,
-            confidence: confidence
+            confidence: confidence,
+            createdAt: date
         )
     }
 
@@ -612,12 +672,32 @@ private extension GitRepository {
     }
 
     func parseReflogLine(_ line: String) -> ReflogEntry? {
-        guard let tab = line.firstIndex(of: "\t") else { return nil }
-        let oid = String(line[..<tab])
+        let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        guard fields.count >= 2 else { return nil }
+        let oid = String(fields[0])
         guard Self.looksLikeHash(oid) else { return nil }
-        let message = String(line[line.index(after: tab)...])
+
+        var messageIndex = 1
+        var date: Date?
+        if fields.count == 3 {
+            let selector = String(fields[1])
+            if let open = selector.lastIndex(of: "{"),
+               let close = selector.lastIndex(of: "}"),
+               open < close {
+                let rawDate = String(selector[selector.index(after: open)..<close])
+                date = try? Date(rawDate, strategy: .iso8601)
+            }
+            messageIndex = 2
+        } else if fields.count == 2 {
+            // Older call sites formatted only OID and subject.
+            messageIndex = 1
+        } else {
+            return nil
+        }
+
+        let message = String(fields[messageIndex])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return ReflogEntry(oid: oid, message: message)
+        return ReflogEntry(oid: oid, message: message, date: date)
     }
 }
 
@@ -962,6 +1042,103 @@ private extension GitRepository {
         }
         let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func commitDate(for oid: String) async -> Date? {
+        guard !oid.isEmpty,
+              let raw = try? await output(["log", "-1", "--format=%at", oid]),
+              let timestamp = TimeInterval(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
+        return Date(timeIntervalSince1970: timestamp)
+    }
+
+    /// Statistics for the branch's configured upstream. A branch without an
+    /// upstream, or one whose fork point is not an ancestor of the remote tip,
+    /// has no meaningful "since fork" range and returns nil.
+    func remoteBranchStatistics(
+        target: RefInfo,
+        refs: [RefInfo],
+        forkOID: String?
+    ) async -> (tipOID: String, statistics: BranchStatistics)? {
+        guard let upstreamName = target.upstream, !upstreamName.isEmpty,
+              let upstream = refs.first(where: {
+                  $0.kind == .remoteBranch
+                      && ($0.shortName == upstreamName
+                          || $0.fullName == "refs/remotes/\(upstreamName)")
+              }),
+              let forkOID,
+              await isAncestor(forkOID, upstream.oid)
+        else {
+            return nil
+        }
+
+        let commitCount: Int
+        if forkOID == upstream.oid {
+            commitCount = 0
+        } else {
+            guard let measured = await revListCount(from: forkOID, to: upstream.oid) else {
+                return nil
+            }
+            commitCount = measured
+        }
+        guard let changed = await nameStatusCounts(from: forkOID, to: upstream.oid) else {
+            return nil
+        }
+        return (
+            upstream.oid,
+            BranchStatistics(
+                commitCount: commitCount,
+                addedFiles: changed.added,
+                deletedFiles: changed.deleted,
+                modifiedFiles: changed.modified
+            )
+        )
+    }
+
+    func nameStatusCounts(
+        from base: String,
+        to tip: String
+    ) async -> (added: Int, deleted: Int, modified: Int)? {
+        guard let raw = try? await output([
+            "diff", "--name-status", "-z", "--find-renames", "\(base)..\(tip)"
+        ]) else {
+            return nil
+        }
+
+        // `--name-status -z` emits a status token followed by one path, or by
+        // the old and new paths for a rename/copy. Renames are counted as one
+        // modified file; copies are counted as an added file.
+        let fields = raw.split(separator: "\0", omittingEmptySubsequences: true)
+        var added = 0
+        var deleted = 0
+        var modified = 0
+        var index = 0
+        while index < fields.count {
+            let status = String(fields[index])
+            index += 1
+            switch status.first {
+            case "A":
+                added += 1
+                index += 1
+            case "D":
+                deleted += 1
+                index += 1
+            case "R":
+                modified += 1
+                index += 2
+            case "C":
+                added += 1
+                index += 2
+            case "M", "T", "U":
+                modified += 1
+                index += 1
+            default:
+                modified += 1
+                index += 1
+            }
+        }
+        return (added, deleted, modified)
     }
 
     func mergeBase(_ lhs: String, _ rhs: String) async -> String? {
