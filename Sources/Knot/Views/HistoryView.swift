@@ -26,6 +26,13 @@ struct HistoryView: View {
     /// Commit currently under the pointer (subtle hover tint).
     @State private var hoveredOID: String?
     @State private var isLoadMoreHovered = false
+    @State private var pendingReset: PendingReset?
+
+    private struct PendingReset: Identifiable {
+        let commit: Commit
+        let mode: ResetMode
+        var id: String { "\(commit.oid)-\(mode.rawValue)" }
+    }
 
     private enum Metrics {
         /// Fixed Nimble row height.
@@ -76,6 +83,45 @@ struct HistoryView: View {
         }
         .animation(.easeOut(duration: 0.18), value: model.selectedCommit?.oid)
         .background(KnotTheme.Colors.nimbleBackground)
+        .confirmationDialog(
+            resetTitle,
+            isPresented: Binding(
+                get: { pendingReset != nil },
+                set: { if !$0 { pendingReset = nil } }
+            ),
+            presenting: pendingReset
+        ) { pending in
+            Button("重置", role: .destructive) {
+                let commit = pending.commit
+                let mode = pending.mode
+                pendingReset = nil
+                Task { await model.reset(to: commit, mode: mode) }
+            }
+            Button("取消", role: .cancel) { pendingReset = nil }
+        } message: { pending in
+            Text(resetMessage(for: pending))
+        }
+    }
+
+    private var resetTitle: String {
+        guard let pending = pendingReset else { return "重置到此提交？" }
+        switch pending.mode {
+        case .soft: return "Soft 重置到此提交？"
+        case .mixed: return "Mixed 重置到此提交？"
+        case .hard: return "Hard 重置到此提交？"
+        }
+    }
+
+    private func resetMessage(for pending: PendingReset) -> String {
+        let short = pending.commit.shortOID
+        switch pending.mode {
+        case .soft:
+            return "HEAD 将移动到 \(short)，暂存区和工作区改动会保留。"
+        case .mixed:
+            return "HEAD 将移动到 \(short)，暂存区会重置，工作区改动会保留。"
+        case .hard:
+            return "HEAD 将移动到 \(short)，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。"
+        }
     }
 
     @ViewBuilder
@@ -114,6 +160,8 @@ struct HistoryView: View {
                 // though older commits exist further down the repository.
                 if model.snapshot.hasMoreCommits {
                     loadMoreRow
+                } else if model.snapshot.historyLimitReached {
+                    historyLimitRow
                 }
             }
         } else {
@@ -135,6 +183,8 @@ struct HistoryView: View {
 
                     if model.snapshot.hasMoreCommits {
                         loadMoreRow
+                    } else if model.snapshot.historyLimitReached {
+                        historyLimitRow
                     }
                 }
                 .padding(.top, Metrics.topPadding)
@@ -148,6 +198,17 @@ struct HistoryView: View {
     /// History is a bounded window: git is asked for one page at a time so a
     /// repository with thousands of commits opens instantly. The footer only
     /// exists while another page is available.
+    private var historyLimitRow: some View {
+        Text(L10n.tFormat(
+            "已加载上限 %@ 条提交；更多历史请在仓库中按文件或分支筛选。",
+            String(HistoryPagination.maxLoadedCommits)
+        ))
+        .font(.system(size: 11.5))
+        .foregroundStyle(Color(knotHex: 0x878B91))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+    }
+
     private var loadMoreRow: some View {
         Button {
             Task { await model.loadMoreHistory() }
@@ -279,7 +340,7 @@ struct HistoryView: View {
             Menu("重置到此提交") {
                 ForEach(ResetMode.allCases, id: \.self) { mode in
                     Button(mode.displayName) {
-                        Task { await model.reset(to: commit, mode: mode) }
+                        pendingReset = PendingReset(commit: commit, mode: mode)
                     }
                 }
             }
@@ -676,8 +737,8 @@ private struct CommitGraphGutter: View {
 /// * `Nov 27 at 15:15`
 /// * `Nov 27, 2024 at 15:15` for dates from another year
 ///
-/// English month names and a 24-hour clock are forced because that is what the
-/// Nimble reference window shows regardless of the system locale.
+/// The month name and relative words follow the app language; the clock stays
+/// 24-hour to match the compact Nimble reference layout.
 struct RelativeCommitDateFormatter {
     private let calendar: Calendar
     private let time: DateFormatter
@@ -687,7 +748,7 @@ struct RelativeCommitDateFormatter {
     init(calendar: Calendar = .autoupdatingCurrent) {
         self.calendar = calendar
 
-        let locale = Locale(identifier: "en_US")
+        let locale = L10n.current.locale
         func formatter(_ format: String) -> DateFormatter {
             let formatter = DateFormatter()
             formatter.locale = locale
@@ -702,14 +763,14 @@ struct RelativeCommitDateFormatter {
     func string(for date: Date, relativeTo now: Date = Date()) -> String {
         let clock = time.string(from: date)
         if calendar.isDate(date, inSameDayAs: now) {
-            return "Today, \(clock)"
+            return L10n.tFormat("Today, %@", clock)
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday) {
-            return "Yesterday, \(clock)"
+            return L10n.tFormat("Yesterday, %@", clock)
         }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         let day = sameYear ? monthDay.string(from: date) : monthDayYear.string(from: date)
-        return "\(day) at \(clock)"
+        return L10n.tFormat("%@ at %@", day, clock)
     }
 }

@@ -40,12 +40,14 @@ public enum GitExecutableLocator {
 
     /// Locates git and verifies it can actually run (Command Line Tools installed).
     public static func locateWorking(environment: [String: String] = ProcessInfo.processInfo.environment) async -> (executor: GitExecutor, version: GitVersion)? {
+        #if DEBUG
         // Testing hook: lets the UI review the "git is missing" state on a
         // machine that does have git installed.
         if environment["KNOT_SIMULATE_NO_GIT"] == "1" {
             record("simulated missing git")
             return nil
         }
+        #endif
         for url in candidates(environment: environment) where FileManager.default.isExecutableFile(atPath: url.path) {
             let executor = GitExecutor(executableURL: url)
             switch await probe(using: executor) {
@@ -97,7 +99,11 @@ public enum GitExecutableLocator {
 
     private static func record(_ message: String) {
         logger.info("\(message, privacy: .public)")
+        #if DEBUG
         guard let logPath = ProcessInfo.processInfo.environment["KNOT_GIT_LOG"], !logPath.isEmpty else { return }
+        #else
+        return
+        #endif
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "[\(stamp)] \(message)\n"
         if let handle = FileHandle(forWritingAtPath: logPath) {

@@ -3,8 +3,6 @@ import SwiftUI
 /// Shared visual language for Knot, aligned with Nimble's light palette.
 public enum KnotTheme {
     public enum Colors {
-        /// Control accent (checkboxes, selection, buttons).
-        public static let accent = Color(red: 0.04, green: 0.52, blue: 1.0) // #0A84FF
         public static let sidebarBackground = Color(red: 0.965, green: 0.965, blue: 0.972)
         public static let contentBackground = Color.white
         public static let listHighlight = Color(red: 0.94, green: 0.94, blue: 0.96) // #F0F0F5
@@ -41,7 +39,8 @@ public enum KnotTheme {
         ]
 
         public static func graphColor(_ index: Int) -> Color {
-            graphPalette[abs(index) % graphPalette.count]
+            // `abs(Int.min)` traps; modulo-first handles every Int value.
+            graphPalette[((index % graphPalette.count) + graphPalette.count) % graphPalette.count]
         }
     }
 
@@ -87,6 +86,10 @@ public extension KnotTheme.Colors {
     static let nimbleNegative = Color(red: 0xD8 / 255.0, green: 0x48 / 255.0, blue: 0x48 / 255.0)
     static let nimbleModified = Color(red: 0x00 / 255.0, green: 0x5C / 255.0, blue: 0xFF / 255.0)
     static let nimbleUntracked = Color(red: 0x96 / 255.0, green: 0x58 / 255.0, blue: 0xF0 / 255.0)
+    static let nimbleRenamed = Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0)
+    static let nimbleNeutralFill = Color(red: 0xE6 / 255.0, green: 0xE6 / 255.0, blue: 0xE6 / 255.0)
+    static let nimbleAdditionHighlight = Color(red: 0xE1 / 255.0, green: 0xF0 / 255.0, blue: 0xE4 / 255.0)
+    static let nimbleDeletionHighlight = Color(red: 0xFA / 255.0, green: 0xE6 / 255.0, blue: 0xE6 / 255.0)
     static let nimblePinned = Color(red: 0xE3 / 255.0, green: 0xA8 / 255.0, blue: 0x00 / 255.0)
     static let nimbleGroupOrange = Color(red: 0xFF / 255.0, green: 0x8E / 255.0, blue: 0x00 / 255.0)
     static let nimbleGroupPink = Color(red: 0xFF / 255.0, green: 0x3A / 255.0, blue: 0x98 / 255.0)
@@ -130,7 +133,7 @@ public extension KnotTheme.Colors {
     static let nimbleGraphPalette: [Color] = Array(branchPalette.prefix(3))
 
     static func nimbleGraphColor(_ index: Int) -> Color {
-        nimbleGraphPalette[abs(index) % nimbleGraphPalette.count]
+        nimbleGraphPalette[((index % nimbleGraphPalette.count) + nimbleGraphPalette.count) % nimbleGraphPalette.count]
     }
 }
 
@@ -143,4 +146,17 @@ public extension KnotTheme.Fonts {
     static let nimbleHistoryDate = Font.system(size: 12)
     /// Branch/tag capsule label (Nimble: 10pt semibold, white).
     static let nimbleRefCapsule = Font.system(size: 10, weight: .semibold)
+}
+
+
+public extension Color {
+    /// Single shared hex parser for design-system and feature palettes.
+    init(knotHex hex: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
 }

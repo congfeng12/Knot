@@ -54,12 +54,29 @@ public struct KeychainStore {
         }
     }
 
-    /// Reads the stored value, or `nil` when the item does not exist.
-    public func value(for account: String) -> String? {
-        if let value = copyValue(account: account, dataProtection: true) {
-            return value
+    /// Reads the stored value and distinguishes "not found" from a real
+    /// Keychain failure. Callers that can show an error (Settings, AI setup)
+    /// should use this method instead of the convenience `value(for:)`.
+    public func read(for account: String) throws -> String? {
+        var firstError: KeychainError?
+        for dataProtection in [true, false] {
+            do {
+                if let value = try copyValue(account: account, dataProtection: dataProtection) {
+                    return value
+                }
+            } catch let error as KeychainError {
+                firstError = firstError ?? error
+            }
         }
-        return copyValue(account: account, dataProtection: false)
+        if let firstError { throw firstError }
+        return nil
+    }
+
+    /// Convenience wrapper for callers that only need best-effort reads.
+    /// It returns `nil` for both "not found" and read failures; do not use it
+    /// when the UI must explain a Keychain problem.
+    public func value(for account: String) -> String? {
+        (try? read(for: account)) ?? nil
     }
 
     /// Removes the stored value. Missing items are ignored.
@@ -84,14 +101,20 @@ public struct KeychainStore {
         return query
     }
 
-    private func copyValue(account: String, dataProtection: Bool) -> String? {
+    private func copyValue(account: String, dataProtection: Bool) throws -> String? {
         var query = baseQuery(account: account, dataProtection: dataProtection)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else {
+            throw KeychainError(status: status, operation: "读取")
+        }
+        guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw KeychainError(status: errSecDecode, operation: "读取")
+        }
+        return value
     }
 }

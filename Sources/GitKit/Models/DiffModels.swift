@@ -12,12 +12,22 @@ public struct DiffLine: Sendable, Hashable {
     public let text: String
     public let oldLineNumber: Int?
     public let newLineNumber: Int?
+    /// The source line had no trailing newline (`\ No newline at end of file`).
+    /// The marker belongs after this specific line when rebuilding a patch.
+    public let hasNoNewlineAtEOF: Bool
 
-    public init(kind: Kind, text: String, oldLineNumber: Int? = nil, newLineNumber: Int? = nil) {
+    public init(
+        kind: Kind,
+        text: String,
+        oldLineNumber: Int? = nil,
+        newLineNumber: Int? = nil,
+        hasNoNewlineAtEOF: Bool = false
+    ) {
         self.kind = kind
         self.text = text
         self.oldLineNumber = oldLineNumber
         self.newLineNumber = newLineNumber
+        self.hasNoNewlineAtEOF = hasNoNewlineAtEOF
     }
 }
 
@@ -67,12 +77,29 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
     public let newPath: String
     public let kind: Kind
     public let hunks: [DiffHunk]
+    /// Git file modes (`100644`, `100755`, `120000`, `160000`) when present.
+    /// A normal chmod has both; a creation/deletion only has one.
+    public let oldMode: String?
+    public let newMode: String?
+    /// Human-readable explanation for binary/skipped files or a symlink target.
+    public let notice: String?
 
-    public init(oldPath: String, newPath: String, kind: Kind, hunks: [DiffHunk]) {
+    public init(
+        oldPath: String,
+        newPath: String,
+        kind: Kind,
+        hunks: [DiffHunk],
+        oldMode: String? = nil,
+        newMode: String? = nil,
+        notice: String? = nil
+    ) {
         self.oldPath = oldPath
         self.newPath = newPath
         self.kind = kind
         self.hunks = hunks
+        self.oldMode = oldMode
+        self.newMode = newMode
+        self.notice = notice
     }
 
     public var id: String { "\(oldPath)→\(newPath)" }

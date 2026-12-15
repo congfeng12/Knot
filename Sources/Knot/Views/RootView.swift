@@ -12,14 +12,15 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 1080, minHeight: 680)
+        .preferredColorScheme(.light)
         .task {
             await appModel.bootstrap()
             openFolders(AppDelegate.consumePendingURLs())
-            if let path = ProcessInfo.processInfo.environment["KNOT_OPEN_REPO"], !path.isEmpty {
+            if let path = DebugFlags.string("KNOT_OPEN_REPO"), !path.isEmpty {
                 await appModel.openRepository(at: URL(fileURLWithPath: path))
             }
             #if DEBUG
-            if ProcessInfo.processInfo.environment["KNOT_PREVIEW_SETTINGS"] == "1" {
+            if DebugFlags.string("KNOT_PREVIEW_SETTINGS") == "1" {
                 SettingsPreviewWindow.show(appModel: appModel)
             }
             #endif

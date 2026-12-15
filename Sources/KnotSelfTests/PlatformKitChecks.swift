@@ -16,7 +16,6 @@ public enum PlatformKitChecks {
 
     public static func run(_ c: Checker) async {
         await redactorChecks(c)
-        await promptChecks(c)
         await keychainChecks(c)
     }
 
@@ -86,54 +85,6 @@ public enum PlatformKitChecks {
                 SecretRedactor.knownTokenPrefixes.contains("ghp_")
                     && SecretRedactor.knownTokenPrefixes.contains("AKIA")
                     && SecretRedactor.knownTokenPrefixes.contains("sk-")
-            )
-        }
-    }
-
-    // MARK: - CommitMessagePrompt
-
-    private static func promptChecks(_ c: Checker) async {
-        await c.run("PlatformKit.Prompt") {
-            let longDiff = (1...400)
-                .map { "+ line \($0): some code that should be truncated eventually" }
-                .joined(separator: "\n")
-
-            let truncated = CommitMessagePrompt.truncateDiff(longDiff, maxCharacters: 500)
-            c.check("长 diff 被截断", truncated.count <= 500)
-            c.check("截断包含 truncated 标记", truncated.contains("truncated"))
-            c.check("截断后不包含末尾内容", !truncated.contains("line 400:"))
-            c.equal(
-                "短 diff 原样返回",
-                CommitMessagePrompt.truncateDiff("+a\n+b", maxCharacters: 1000),
-                "+a\n+b"
-            )
-            c.check("空 diff 返回空字符串", CommitMessagePrompt.truncateDiff("", maxCharacters: 10).isEmpty)
-            c.check("maxCharacters 为 0 返回空", CommitMessagePrompt.truncateDiff("abc", maxCharacters: 0).isEmpty)
-
-            let prompt = CommitMessagePrompt.build(
-                diff: longDiff,
-                recentSubjects: ["feat: 新增登录页", "fix: 修复崩溃"],
-                maxCharacters: 400
-            )
-            c.check("prompt 要求 JSON 输出", prompt.contains("JSON"))
-            c.check("prompt 包含 type 字段", prompt.contains("\"type\""))
-            c.check("prompt 包含 subject 字段", prompt.contains("\"subject\""))
-            c.check("prompt 包含 body 字段", prompt.contains("\"body\""))
-            c.check("prompt 使用中文", prompt.contains("提交信息"))
-            c.check("prompt 包含最近提交风格", prompt.contains("feat: 新增登录页"))
-            c.check("prompt 内 diff 已截断", prompt.contains("truncated"))
-            c.check("prompt 比原始 diff 短", prompt.count < longDiff.count)
-
-            let shortPrompt = CommitMessagePrompt.build(diff: "+a\n+b", recentSubjects: [])
-            c.check("无最近提交时也可构建", shortPrompt.contains("+a"))
-            c.check("prompt 包含 diff 分隔标记", shortPrompt.contains("<diff>") && shortPrompt.contains("</diff>"))
-
-            let trimmed = CommitMessagePrompt.trimToTokenBudget(longDiff, maxCharacters: 200)
-            c.check("trimToTokenBudget 不超限", trimmed.count <= 200)
-            c.equal(
-                "trimToTokenBudget 短文本原样返回",
-                CommitMessagePrompt.trimToTokenBudget("short", maxCharacters: 100),
-                "short"
             )
         }
     }

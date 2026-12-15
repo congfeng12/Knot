@@ -1,11 +1,12 @@
 import AppKit
+import GitKit
 import SwiftUI
 
 @main
 struct KnotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appModel = AppModel()
-    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.english.rawValue
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -44,8 +45,6 @@ struct KnotCommands: Commands {
             Button("About Knot") {
                 NSApplication.shared.orderFrontStandardAboutPanel(nil)
             }
-            Button("Check for Updates…") {}
-                .disabled(true)
         }
 
         // MARK: File
@@ -79,7 +78,6 @@ struct KnotCommands: Commands {
             Button("Close") { appModel.closeRepository() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("Close All") { appModel.closeRepository() }
                 .disabled(!hasRepo)
         }
 
@@ -99,18 +97,6 @@ struct KnotCommands: Commands {
             Button("History") { model?.section = .history }
                 .keyboardShortcut("2")
                 .disabled(!hasRepo)
-
-            Divider()
-
-            Button("Zoom in") {}
-                .keyboardShortcut("+")
-                .disabled(true)
-            Button("Zoom out") {}
-                .keyboardShortcut("-")
-                .disabled(true)
-            Button("Actual size") {}
-                .keyboardShortcut("0")
-                .disabled(true)
 
             Divider()
 
@@ -174,17 +160,21 @@ struct KnotCommands: Commands {
             Divider()
 
             Button("Branch") { appModel.showNewBranchSheet = true }
+                .keyboardShortcut("b", modifiers: [.command, .option])
                 .disabled(!hasRepo)
-            Button("Merge") {}
-                .disabled(true)
-            Button("Merge main into branch") {}
-                .disabled(true)
-            Button("Rebase branch onto main") {}
-                .disabled(true)
-            Button("Filter History to this branch") {}
-                .disabled(true)
-            Button("Fast-forward branch") {}
-                .disabled(true)
+            Button("Copy Branch Name") {
+                guard let model, !model.branch.displayName.isEmpty else { return }
+                model.notifyCopied(model.branch.displayName)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(!hasRepo || model?.branch.displayName.isEmpty != false)
+            Button("Merge…") { appModel.showMergeSheet = true }
+                .disabled(!hasRepo)
+            Button("Filter History to this branch") {
+                model?.section = .history
+                Task { await model?.setHistoryCurrentBranchOnly(true) }
+            }
+            .disabled(!hasRepo || model?.historyCurrentBranchOnly == true)
 
             Divider()
 
@@ -197,12 +187,6 @@ struct KnotCommands: Commands {
 
             Divider()
 
-            Button("New tag…") {}
-                .disabled(true)
-            Button("Push tags") {}
-                .disabled(true)
-            Button("Edit remote…") {}
-                .disabled(true)
         }
 
         // MARK: Help
@@ -224,16 +208,52 @@ struct KnotCommands: Commands {
     }
 
     private func openInEditor() {
-        guard let url = repoURL,
-              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        guard let url = repoURL else { return }
+        guard let app = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.microsoft.VSCode"
+        ) else {
+            presentMissingApplicationAlert("Visual Studio Code")
+            return
+        }
+        NSWorkspace.shared.open(
+            [url],
+            withApplicationAt: app,
+            configuration: NSWorkspace.OpenConfiguration()
+        ) { _, error in
+            if let error { presentOpenError(error) }
+        }
     }
 
     private func openInTerminal() {
         guard let url = repoURL else { return }
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        guard FileManager.default.fileExists(atPath: terminal.path) else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        guard FileManager.default.fileExists(atPath: terminal.path) else {
+            presentMissingApplicationAlert("Terminal")
+            return
+        }
+        NSWorkspace.shared.open(
+            [url],
+            withApplicationAt: terminal,
+            configuration: NSWorkspace.OpenConfiguration()
+        ) { _, error in
+            if let error { presentOpenError(error) }
+        }
+    }
+
+    private func presentMissingApplicationAlert(_ name: String) {
+        let alert = NSAlert()
+        alert.messageText = L10n.tFormat("未找到 %@", name)
+        alert.informativeText = L10n.t("请先安装该应用，或在系统设置中指定默认打开方式。")
+        alert.alertStyle = .informational
+        alert.runModal()
+    }
+
+    private func presentOpenError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("无法打开仓库")
+        alert.informativeText = SecretRedactor.redact(error.localizedDescription)
+        alert.alertStyle = .warning
+        alert.runModal()
     }
 
     private func discardAllChanges() {

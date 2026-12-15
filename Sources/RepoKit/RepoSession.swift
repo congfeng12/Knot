@@ -1,6 +1,25 @@
 import Foundation
 import GitKit
 
+/// Result of a commit mutation.
+///
+/// `git commit` and the follow-up snapshot refresh are reported separately:
+/// a commit that succeeded must still be pushable when a transient refresh
+/// failure prevents the UI from reloading status/history.
+public struct CommitOutcome: Sendable {
+    public let committed: Bool
+    public let oid: String?
+    public let snapshot: RepoSnapshot?
+    public let refreshError: String?
+
+    public init(committed: Bool, oid: String?, snapshot: RepoSnapshot?, refreshError: String?) {
+        self.committed = committed
+        self.oid = oid
+        self.snapshot = snapshot
+        self.refreshError = refreshError
+    }
+}
+
 /// A per-repository session actor.
 ///
 /// Every git invocation for a repository flows through one `RepoSession`
@@ -43,9 +62,8 @@ public actor RepoSession {
         self.commitLimit = HistoryPagination.normalized(commitLimit)
         self.historyCurrentBranchOnly = historyCurrentBranchOnly
 
-        let head = try await repository.run(["rev-parse", "--verify", "--quiet", "HEAD"])
-        guard head.exitCode == 0 else { return }
-
+        // An unborn HEAD is valid: status/refs/stashes still load, only the
+        // commit list is empty. Let `loadSnapshot` handle both cases.
         self.snapshot = try await RepoSession.loadSnapshot(
             repository: repository,
             commitLimit: self.commitLimit,
@@ -104,7 +122,8 @@ public actor RepoSession {
             skip: offset,
             all: !historyCurrentBranchOnly,
             revision: historyCurrentBranchOnly ? "HEAD" : nil,
-            tagLimit: tagLimit
+            tagLimit: tagLimit,
+            knownRefs: snapshot.refs
         )
         let nextCommits = Array(page.prefix(pageSize))
         var merged = snapshot.commits
@@ -112,18 +131,23 @@ public actor RepoSession {
         for commit in nextCommits where seen.insert(commit.oid).inserted {
             merged.append(commit)
         }
+        let limitReached = merged.count >= HistoryPagination.maxLoadedCommits
+        if limitReached {
+            merged = Array(merged.prefix(HistoryPagination.maxLoadedCommits))
+        }
 
         var refreshed = snapshot
         refreshed.commits = merged
         refreshed.graph = CommitGraphLayout.layout(commits: merged)
-        refreshed.hasMoreCommits = page.count > pageSize
+        refreshed.hasMoreCommits = page.count > pageSize && !limitReached
+        refreshed.historyLimitReached = limitReached
         if refreshed.hasMoreCommits {
             if refreshed.totalCommits == nil {
                 refreshed.totalCommits = try? await repository.commitCount(
                     revision: historyCurrentBranchOnly ? "HEAD" : nil
                 )
             }
-        } else {
+        } else if !limitReached {
             // The whole history is on screen now; the counter is exact.
             refreshed.totalCommits = merged.count
         }
@@ -177,9 +201,44 @@ public actor RepoSession {
         return try await refresh()
     }
 
-    public func commit(message: String, amend: Bool = false) async throws -> RepoSnapshot {
-        try await repository.commit(message: message, amend: amend)
+    public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
+        try await repository.discard(hunk: hunk, in: file)
         return try await refresh()
+    }
+
+    /// Creates the commit and reports the refresh result independently.
+    /// A refresh failure does **not** turn a successful commit into a failed
+    /// one; callers can still push and show a warning.
+    public func commitOutcome(message: String, amend: Bool = false) async throws -> CommitOutcome {
+        try await repository.commit(message: message, amend: amend)
+        let oid = try? await repository.output(["rev-parse", "--verify", "HEAD"])
+        do {
+            let refreshed = try await refresh()
+            return CommitOutcome(
+                committed: true,
+                oid: oid,
+                snapshot: refreshed,
+                refreshError: nil
+            )
+        } catch {
+            return CommitOutcome(
+                committed: true,
+                oid: oid,
+                snapshot: nil,
+                refreshError: error.localizedDescription
+            )
+        }
+    }
+
+    /// Compatibility wrapper for callers that require the refreshed snapshot.
+    /// Prefer `commitOutcome(message:amend:)` when a refresh failure must not
+    /// hide a successful commit.
+    public func commit(message: String, amend: Bool = false) async throws -> RepoSnapshot {
+        let outcome = try await commitOutcome(message: message, amend: amend)
+        guard let snapshot = outcome.snapshot else {
+            throw GitError.io(outcome.refreshError ?? "提交已创建，但刷新仓库状态失败")
+        }
+        return snapshot
     }
 
     public func checkout(branch: String) async throws -> RepoSnapshot {
@@ -234,10 +293,14 @@ public actor RepoSession {
     /// Reads a branch's creation point and direct merge relationships without
     /// changing the repository. Uses the refs from the latest snapshot so the
     /// detail view matches the branch list the user just clicked.
-    public func branchDetails(name: String) async throws -> BranchDetails {
+    public func branchDetails(
+        name: String,
+        progress: (@Sendable (BranchDetailProgress) -> Void)? = nil
+    ) async throws -> BranchDetails {
         return try await repository.branchDetails(
             forBranch: name,
-            refs: snapshot.refs
+            refs: snapshot.refs,
+            progress: progress
         )
     }
 
@@ -316,27 +379,25 @@ public actor RepoSession {
         currentBranchOnly: Bool
     ) async throws -> RepoSnapshot {
         async let status = repository.status()
-        // One extra row tells the UI whether another page exists without a
-        // second `rev-list --count` process.
-        async let commits = repository.log(
-            limit: commitLimit + 1,
-            all: !currentBranchOnly,
-            revision: currentBranchOnly ? "HEAD" : nil,
-            tagLimit: tagLimit
-        )
         async let refs = repository.refs(tagLimit: tagLimit)
         async let remotes = repository.remotes()
         async let stashes = repository.stashes()
         async let operation = repository.operationState()
 
-        let (
-            loadedStatus,
-            loadedCommits,
-            loadedRefs,
-            loadedRemotes,
-            loadedStashes,
-            loadedOperation
-        ) = try await (status, commits, refs, remotes, stashes, operation)
+        // Reuse one ref read for both the sidebar and commit decorations;
+        // `git log` would otherwise spawn an identical `for-each-ref`.
+        let loadedRefs = try await refs
+        // One extra row tells the UI whether another page exists without a
+        // second `rev-list --count` process.
+        let loadedCommits = try await repository.log(
+            limit: commitLimit + 1,
+            all: !currentBranchOnly,
+            revision: currentBranchOnly ? "HEAD" : nil,
+            tagLimit: tagLimit,
+            knownRefs: loadedRefs
+        )
+        let (loadedStatus, loadedRemotes, loadedStashes, loadedOperation) =
+            try await (status, remotes, stashes, operation)
 
         let hasMoreCommits = loadedCommits.count > commitLimit
         let visibleCommits = hasMoreCommits

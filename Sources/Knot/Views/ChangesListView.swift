@@ -7,48 +7,27 @@ import SwiftUI
 
 /// Nimble 0.0.49 light palette for the Changes mode views.
 ///
-/// Kept file-local so these views stay self-contained while the shared palette
-/// lands in `DesignSystem`; values are sampled from Nimble's `Assets.car`.
+/// Feature-level names aliasing the shared Nimble tokens in `DesignSystem`.
+/// Values are sampled from Nimble's `Assets.car`; keep new colors there.
 private enum NimblePalette {
     /// Window / content background behind the diff.
-    static let background = Color(hex: 0xFAFAFA)
-    /// Change list column background.
-    static let listBackground = Color.white
-    /// Selected change row.
-    static let selection = Color(hex: 0xECECEC)
-    /// Accent: modified badge and checked boxes.
-    static let accent = Color(hex: 0x005CFF)
-    /// Enabled commit button, matching the app-wide primary action blue.
-    static let buttonFill = Color(hex: 0x265BF6)
-    /// Added / positive.
-    static let positive = Color(hex: 0x009E66)
-    /// Deleted / negative.
-    static let negative = Color(hex: 0xD84848)
-    /// Untracked.
-    static let untracked = Color(hex: 0x9658F0)
-    /// Renamed.
-    static let renamed = Color(hex: 0x9848ED)
-    static let textPrimary = Color(hex: 0x272A2F)
-    static let textSecondary = Color(hex: 0x494D53)
-    static let textTertiary = Color(hex: 0x878B91)
-    /// 1pt rules and card borders.
+    static let background = KnotTheme.Colors.nimbleBackground
+    static let listBackground = KnotTheme.Colors.contentBackground
+    static let selection = KnotTheme.Colors.nimbleListHighlight
+    static let accent = KnotTheme.Colors.nimbleModified
+    static let buttonFill = KnotTheme.Colors.actionPrimary
+    static let positive = KnotTheme.Colors.nimblePositive
+    static let negative = KnotTheme.Colors.nimbleNegative
+    static let untracked = KnotTheme.Colors.nimbleUntracked
+    static let renamed = KnotTheme.Colors.nimbleRenamed
+    static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
+    static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
+    static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
     static let divider = Color.black.opacity(0.08)
-    /// Unchecked checkbox fill — Nimble draws a filled grey square, no stroke.
-    static let checkboxFill = Color(hex: 0xE6E6E6)
-    /// Disabled commit button fill.
-    static let disabledFill = Color(hex: 0xE6E6E6)
+    static let checkboxFill = KnotTheme.Colors.nimbleNeutralFill
+    static let disabledFill = KnotTheme.Colors.nimbleNeutralFill
 }
 
-private extension Color {
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
-    }
-}
 
 // MARK: - Changes list
 
@@ -219,6 +198,7 @@ struct ChangesListView: View {
             .disabled(entries.isEmpty || model.isBusy)
             .help(Text(L10n.t(allSelected ? "Clear selection" : "Select all")))
             .accessibilityLabel(Text("All"))
+            .accessibilityValue(Text(L10n.t(allSelected ? "Selected" : "Not selected")))
 
             Button {
                 performBatch(isStaged: isStaged)
@@ -346,6 +326,12 @@ struct ChangeRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(Text(L10n.t(entry.isConflict ? "Mark as resolved" : "Select file")))
+                .accessibilityLabel(Text(L10n.t(entry.isConflict ? "Mark as resolved" : "Select file")))
+                .accessibilityValue(Text(L10n.t(
+                    entry.isConflict
+                        ? (entry.isStaged ? "Resolved" : "Unresolved")
+                        : (isChecked ? "Selected" : "Not selected")
+                )))
                 .padding(.leading, 16)
                 .padding(.trailing, 8)
 
@@ -371,6 +357,9 @@ struct ChangeRow: View {
                 .onTapGesture {
                     Task { await model.select(path: entry.path, isStaged: isStaged) }
                 }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(Text(entry.path))
+                .accessibilityValue(Text(L10n.t(isSelected ? "Selected" : "Not selected")))
                 .padding(.trailing, 12)
             }
             .frame(height: 36)
@@ -408,7 +397,14 @@ struct ChangeRow: View {
             }
             if canDiscard {
                 Button("Discard changes…", role: .destructive) {
-                    isConfirmingDiscard = true
+                    let confirms = UserDefaults.standard.object(
+                        forKey: "settings.confirmDiscard"
+                    ) as? Bool ?? true
+                    if confirms {
+                        isConfirmingDiscard = true
+                    } else {
+                        Task { await model.discard(entry: entry) }
+                    }
                 }
             }
             Divider()

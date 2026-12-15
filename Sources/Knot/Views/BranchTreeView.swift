@@ -51,13 +51,16 @@ enum BranchTreeBuilder {
     }
 
     /// Depth-first flattening that skips the children of collapsed folders.
+    /// Uses an explicit stack so a pathological branch name with hundreds of
+    /// `/` components cannot overflow the call stack.
     static func flatten(_ nodes: [BranchTreeNode], collapsed: Set<String>) -> [BranchTreeNode] {
         var flattened: [BranchTreeNode] = []
         flattened.reserveCapacity(nodes.count)
-        for node in nodes {
+        var stack = Array(nodes.reversed())
+        while let node = stack.popLast() {
             flattened.append(node)
             if node.isFolder, !collapsed.contains(node.id) {
-                flattened.append(contentsOf: flatten(node.children, collapsed: collapsed))
+                stack.append(contentsOf: node.children.reversed())
             }
         }
         return flattened
@@ -159,14 +162,10 @@ struct BranchTreeView: View {
     /// Indent for rows below the root `Branches` section.
     let depthOffset: Int
 
-    private var rows: [BranchTreeNode] {
-        let tree = BranchTreeBuilder.build(from: branches)
-        let collapsed = forceExpanded ? [] : collapsedFolders
-        return BranchTreeBuilder.flatten(tree, collapsed: collapsed)
-    }
+    @State private var cachedRows: [BranchTreeNode] = []
 
     var body: some View {
-        ForEach(rows) { node in
+        ForEach(cachedRows) { node in
             if let branch = node.branch {
                 SidebarBranchRow(
                     model: model,
@@ -183,6 +182,18 @@ struct BranchTreeView: View {
                 )
             }
         }
+        .onAppear(perform: rebuildRows)
+        .onChange(of: branches) { _, _ in rebuildRows() }
+        .onChange(of: collapsedFolders) { _, _ in rebuildRows() }
+        .onChange(of: forceExpanded) { _, _ in rebuildRows() }
+    }
+
+    /// Building and flattening the tree walks every ref. Cache the result and
+    /// rebuild only when the refs or collapse state actually change.
+    private func rebuildRows() {
+        let tree = BranchTreeBuilder.build(from: branches)
+        let collapsed = forceExpanded ? [] : collapsedFolders
+        cachedRows = BranchTreeBuilder.flatten(tree, collapsed: collapsed)
     }
 
     private func toggle(_ folderID: String) {
@@ -463,7 +474,7 @@ struct SidebarBranchRow: View {
     @ViewBuilder
     private var localBranchActions: some View {
         Button {
-            Task { await model.loadBranchDetail(branch: branch.shortName) }
+            Task { model.loadBranchDetail(branch: branch.shortName) }
         } label: {
             Text(L10n.t("分支详情"))
         }

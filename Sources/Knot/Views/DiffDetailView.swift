@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import GitKit
 import SwiftUI
 
@@ -7,29 +8,19 @@ import SwiftUI
 /// Nimble 0.0.49 light palette for the diff pane. File-local copy of the
 /// Changes-mode tokens so the pane stays self-contained.
 private enum NimblePalette {
-    static let background = Color(hex: 0xFAFAFA)
-    static let accent = Color(hex: 0x005CFF)
-    static let positive = Color(hex: 0x009E66)
-    static let negative = Color(hex: 0xD84848)
-    static let textPrimary = Color(hex: 0x272A2F)
-    static let textSecondary = Color(hex: 0x494D53)
-    static let textTertiary = Color(hex: 0x878B91)
+    static let background = KnotTheme.Colors.nimbleBackground
+    static let accent = KnotTheme.Colors.nimbleModified
+    static let positive = KnotTheme.Colors.nimblePositive
+    static let negative = KnotTheme.Colors.nimbleNegative
+    static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
+    static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
+    static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
     static let divider = Color.black.opacity(0.08)
-    static let additionHighlight = Color(hex: 0xE1F0E4)
-    static let deletionHighlight = Color(hex: 0xFAE6E6)
-    static let badgeFill = Color(hex: 0xECECEC)
+    static let additionHighlight = KnotTheme.Colors.nimbleAdditionHighlight
+    static let deletionHighlight = KnotTheme.Colors.nimbleDeletionHighlight
+    static let badgeFill = KnotTheme.Colors.nimbleListHighlight
 }
 
-private extension Color {
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
-    }
-}
 
 // MARK: - Diff detail
 
@@ -103,13 +94,13 @@ struct FileDiffView: View {
             unavailable(
                 "Binary file",
                 systemImage: "doc.zipper",
-                description: "No text diff is available for this file."
+                description: file.notice ?? "No text diff is available for this file."
             )
         } else if file.hunks.isEmpty {
             unavailable(
                 "No differences",
                 systemImage: "equal.circle",
-                description: "The file matches the repository version."
+                description: file.notice ?? "The file matches the repository version."
             )
         } else if model.diffLayout == .sideBySide {
             sideBySideContent
@@ -158,10 +149,34 @@ struct FileDiffView: View {
             let columnWidth = max(minimumColumn, sideWidths.old, sideWidths.new)
             let contentWidth = columnWidth * 2 + 1
             ScrollView([.vertical, .horizontal]) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(file.hunks.indices, id: \.self) { index in
-                        sideBySideChunk(index: index, columnWidth: columnWidth)
-                            .padding(.top, index == 0 ? 22 : 14)
+                // One flat lazy list instead of a VStack per hunk. A large
+                // hunk now only creates the rows near the viewport.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(sideBySideItems) { item in
+                        switch item {
+                        case .header(let hunk, let index):
+                            chunkHeader(hunk, index: index)
+                                .padding(.top, index == 0 ? 22 : 14)
+                        case .row(let row):
+                            HStack(spacing: 0) {
+                                SideBySideCell(
+                                    line: row.left,
+                                    side: .old,
+                                    width: columnWidth,
+                                    language: language
+                                )
+                                Rectangle()
+                                    .fill(NimblePalette.divider)
+                                    .frame(width: 1)
+                                SideBySideCell(
+                                    line: row.right,
+                                    side: .new,
+                                    width: columnWidth,
+                                    language: language
+                                )
+                            }
+                            .frame(height: 22)
+                        }
                     }
                 }
                 .padding(.bottom, 16)
@@ -170,22 +185,27 @@ struct FileDiffView: View {
         }
     }
 
-    private func sideBySideChunk(index: Int, columnWidth: CGFloat) -> some View {
-        let hunk = file.hunks[index]
-        let rows = Self.alignedRows(for: hunk)
-        return VStack(alignment: .leading, spacing: 0) {
-            chunkHeader(hunk, index: index)
-            ForEach(rows) { row in
-                HStack(spacing: 0) {
-                    SideBySideCell(line: row.left, side: .old, width: columnWidth, language: language)
-                    Rectangle()
-                        .fill(NimblePalette.divider)
-                        .frame(width: 1)
-                    SideBySideCell(line: row.right, side: .new, width: columnWidth, language: language)
-                }
-                .frame(height: 22)
+    private enum SideBySideItem: Identifiable {
+        case header(DiffHunk, Int)
+        case row(AlignedDiffRow)
+
+        var id: String {
+            switch self {
+            case .header(let hunk, let index):
+                return "h-\(index)-\(hunk.id)"
+            case .row(let row):
+                return "r-\(row.id)"
             }
         }
+    }
+
+    private var sideBySideItems: [SideBySideItem] {
+        var items: [SideBySideItem] = []
+        for (index, hunk) in file.hunks.enumerated() {
+            items.append(.header(hunk, index))
+            items.append(contentsOf: Self.alignedRows(for: hunk).map(SideBySideItem.row))
+        }
+        return items
     }
 
     // MARK: Chunk header

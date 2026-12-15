@@ -10,6 +10,29 @@ public enum BranchOriginConfidence: String, Sendable, Hashable {
     case unknown
 }
 
+/// Coarse progress for the branch-relationship computation. Large repositories
+/// can take a few seconds, so the sheet shows which step is running instead of
+/// an opaque spinner.
+public struct BranchDetailProgress: Sendable, Equatable {
+    public enum Phase: Int, Sendable {
+        case readingTip
+        case origin
+        case remoteOrigin
+        case mergedIn
+        case mergedInto
+        case finished
+    }
+
+    public let phase: Phase
+    /// Monotonic 0...1 estimate across the whole computation.
+    public let fraction: Double
+
+    public init(phase: Phase, fraction: Double) {
+        self.phase = phase
+        self.fraction = min(max(fraction, 0), 1)
+    }
+}
+
 public struct BranchOrigin: Sendable, Hashable {
     public let branchName: String?
     public let commitOID: String?
@@ -101,7 +124,8 @@ extension GitRepository {
     /// from `main` from claiming every historical merge on `main`.
     public func branchDetails(
         forBranch name: String,
-        refs: [RefInfo]
+        refs: [RefInfo],
+        progress: (@Sendable (BranchDetailProgress) -> Void)? = nil
     ) async throws -> BranchDetails {
         let branches = refs
             .filter { $0.kind == .branch }
@@ -113,28 +137,47 @@ extension GitRepository {
             )
         }
 
+        progress?(BranchDetailProgress(phase: .readingTip, fraction: 0.04))
         let tipSubject = await commitSubject(for: target.oid)
+
+        progress?(BranchDetailProgress(phase: .origin, fraction: 0.12))
         let origin = await resolveOrigin(
             name: name,
             targetOID: target.oid,
             branches: branches
         )
+        let forkOID = origin.commitOID
+
+        progress?(BranchDetailProgress(phase: .remoteOrigin, fraction: 0.38))
         let remoteOrigin = await resolveRemoteOrigin(
             target: target,
             refs: refs,
             localOrigin: origin
         )
-        let forkOID = origin.commitOID
+
+        // Every merge check below needs `merge-base target branch`. Compute it
+        // once per branch instead of once per merge record; a long-lived branch
+        // with hundreds of merges used to run the same command hundreds of
+        // times and turned a two-second answer into half a minute.
+        let mergeBases = await branchMergeBases(target: target, branches: branches)
+
+        progress?(BranchDetailProgress(phase: .mergedIn, fraction: 0.62))
         let mergedIn = await findMergedIn(
             target: target,
             branches: branches,
-            forkOID: forkOID
+            forkOID: forkOID,
+            mergeBases: mergeBases
         )
+
+        progress?(BranchDetailProgress(phase: .mergedInto, fraction: 0.82))
         let mergedInto = await findMergedInto(
             target: target,
             branches: branches,
-            forkOID: forkOID
+            forkOID: forkOID,
+            mergeBases: mergeBases
         )
+
+        progress?(BranchDetailProgress(phase: .finished, fraction: 1))
 
         return BranchDetails(
             branchName: name,
@@ -291,16 +334,47 @@ private extension GitRepository {
         // guessing one from a child branch would be backwards.
         guard !Self.mainlineNames.contains(name.lowercased()) else { return nil }
 
+        struct Probe: Sendable {
+            let name: String
+            let oid: String
+            let base: String?
+        }
+
+        // Probing every branch used to take three serial git calls per branch.
+        // Only the merge base is per-branch: the distance is per *base* (many
+        // branches share the same mainline fork point) and "is ancestor" comes
+        // free from the merge base.
+        let probes = await concurrentMap(
+            branches.filter { $0.shortName != name },
+            limit: 6
+        ) { candidate in
+            Probe(
+                name: candidate.shortName,
+                oid: candidate.oid,
+                base: await self.mergeBase(targetOID, candidate.oid)
+            )
+        }
+
+        let bases = Array(Set(probes.compactMap(\.base))).filter { $0 != targetOID }
+        let measured = await concurrentMap(bases, limit: 6) { base in
+            (base, await self.revListCount(from: base, to: targetOID))
+        }
+        var distanceByBase: [String: Int] = [:]
+        for (base, distance) in measured {
+            if let distance { distanceByBase[base] = distance }
+        }
+
         var best: (name: String, base: String, score: OriginScore)?
 
-        for candidate in branches where candidate.shortName != name {
-            guard let base = await mergeBase(targetOID, candidate.oid),
-                  base != targetOID else { continue }
-            guard let distance = await revListCount(from: base, to: targetOID),
-                  distance > 0 else { continue }
+        for probe in probes {
+            guard let base = probe.base, base != targetOID else { continue }
+            guard let distance = distanceByBase[base], distance > 0 else { continue }
 
-            let candidateIsAncestor = await isAncestor(candidate.oid, targetOID)
-            let mainline = Self.mainlineNames.contains(candidate.shortName.lowercased())
+            // `merge-base(target, candidate) == candidate` means the candidate
+            // tip is an ancestor of the target, which is what the previous
+            // separate `merge-base --is-ancestor` call checked.
+            let candidateIsAncestor = base == probe.oid
+            let mainline = Self.mainlineNames.contains(probe.name.lowercased())
             let score = OriginScore(
                 // A source branch is usually an ancestor of the target. If it
                 // has moved on, the graph relationship is still enough to rank
@@ -308,11 +382,11 @@ private extension GitRepository {
                 ancestorRank: candidateIsAncestor ? 0 : 1,
                 distance: distance,
                 mainlineRank: mainline ? 0 : 1,
-                name: candidate.shortName
+                name: probe.name
             )
 
-            if best == nil || score < best!.score {
-                best = (candidate.shortName, base, score)
+            if best.map({ score < $0.score }) ?? true {
+                best = (probe.name, base, score)
             }
         }
 
@@ -382,32 +456,47 @@ private extension GitRepository {
             let mainline: Bool
         }
 
+        struct BaseProbe: Sendable {
+            let name: String
+            let oid: String
+            let base: String?
+            let matchedLocal: Bool
+            let mainline: Bool
+        }
+
+        // Merge bases are per candidate, but distances are per base: remote
+        // branches cut from the same mainline share one `rev-list --count`.
+        let baseProbes = await concurrentMap(Array(ranked), limit: 8) { candidate in
+            BaseProbe(
+                name: candidate.shortName,
+                oid: candidate.oid,
+                base: await self.mergeBase(upstream.oid, candidate.oid),
+                matchedLocal: Self.matchesLocal(candidate.shortName, localOrigin.branchName),
+                mainline: Self.isMainlineRemote(candidate.shortName)
+            )
+        }
+
+        let bases = Array(Set(baseProbes.compactMap(\.base))).filter { $0 != upstream.oid }
+        let measured = await concurrentMap(bases, limit: 8) { base in
+            (base, await self.revListCount(from: base, to: upstream.oid))
+        }
+        var distanceByBase: [String: Int] = [:]
+        for (base, distance) in measured {
+            if let distance { distanceByBase[base] = distance }
+        }
+
         var probes: [Probe] = []
-        await withTaskGroup(of: Probe?.self) { group in
-            for candidate in ranked {
-                let name = candidate.shortName
-                let oid = candidate.oid
-                let matchedLocal = Self.matchesLocal(name, localOrigin.branchName)
-                let mainline = Self.isMainlineRemote(name)
-                group.addTask { [weak self] in
-                    guard let self,
-                          let base = await self.mergeBase(upstream.oid, oid),
-                          base != upstream.oid,
-                          let distance = await self.revListCount(from: base, to: upstream.oid),
-                          distance > 0 else { return nil }
-                    return Probe(
-                        name: name,
-                        oid: oid,
-                        base: base,
-                        distance: distance,
-                        matchedLocal: matchedLocal,
-                        mainline: mainline
-                    )
-                }
-            }
-            for await probe in group {
-                if let probe { probes.append(probe) }
-            }
+        for probe in baseProbes {
+            guard let base = probe.base, base != upstream.oid,
+                  let distance = distanceByBase[base], distance > 0 else { continue }
+            probes.append(Probe(
+                name: probe.name,
+                oid: probe.oid,
+                base: base,
+                distance: distance,
+                matchedLocal: probe.matchedLocal,
+                mainline: probe.mainline
+            ))
         }
 
         var best: (name: String, base: String, score: OriginScore)?
@@ -418,7 +507,7 @@ private extension GitRepository {
                 mainlineRank: probe.mainline ? 0 : 1,
                 name: probe.name
             )
-            if best == nil || score < best!.score {
+            if best.map({ score < $0.score }) ?? true {
                 best = (probe.name, probe.base, score)
             }
         }
@@ -544,7 +633,8 @@ private extension GitRepository {
     func findMergedIn(
         target: RefInfo,
         branches: [RefInfo],
-        forkOID: String?
+        forkOID: String?,
+        mergeBases: [String: String]
     ) async -> [BranchRelation] {
         var range: String?
         if let forkOID {
@@ -601,14 +691,20 @@ private extension GitRepository {
         // With a custom/empty merge message and an advanced source branch, use
         // the merge base only when exactly one local branch points at it. This
         // avoids listing every branch that happens to share the same base.
+        //
+        // The merge base used to be recomputed inside this triple loop: every
+        // custom merge message × every parent × every branch spawned the same
+        // `git merge-base target <branch>` again. On a long-lived release
+        // branch that was hundreds of identical commands; the map makes it
+        // zero.
+        var branchesByBase: [String: [RefInfo]] = [:]
+        for branch in branches where branch.shortName != target.shortName {
+            guard let base = mergeBases[branch.shortName] else { continue }
+            branchesByBase[base, default: []].append(branch)
+        }
         for record in records where mergedBranchNames(from: record.subject).isEmpty {
             for parent in record.parents.dropFirst() {
-                var candidates: [RefInfo] = []
-                for branch in branches where branch.shortName != target.shortName {
-                    if await mergeBase(target.oid, branch.oid) == parent {
-                        candidates.append(branch)
-                    }
-                }
+                let candidates = branchesByBase[parent] ?? []
                 guard candidates.count == 1, let candidate = candidates.first,
                       byName[candidate.shortName] == nil else { continue }
                 byName[candidate.shortName] = BranchRelation(
@@ -627,44 +723,47 @@ private extension GitRepository {
     func findMergedInto(
         target: RefInfo,
         branches: [RefInfo],
-        forkOID: String?
+        forkOID: String?,
+        mergeBases: [String: String]
     ) async -> [BranchRelation] {
-        var byName: [String: BranchRelation] = [:]
+        let others = branches.filter { $0.shortName != target.shortName }
 
-        for branch in branches where branch.shortName != target.shortName {
-            guard let base = await mergeBase(target.oid, branch.oid) else { continue }
+        // Each destination branch needs a merge-base check plus a merge-log
+        // read; on a repository with dozens of branches those calls are
+        // independent, so probe them in small parallel batches.
+        let found = await concurrentMap(others, limit: 6) { branch -> [String: BranchRelation] in
+            guard let base = mergeBases[branch.shortName] else { return [:] }
 
             // A merge base at (or before) the target's fork point is shared
             // history, not proof that this branch was merged into the other
             // branch.
             if let forkOID {
-                if base == forkOID { continue }
-                if await isAncestor(base, forkOID) { continue }
+                if base == forkOID { return [:] }
+                if await self.isAncestor(base, forkOID) { return [:] }
             }
 
             let range: String?
             if let forkOID {
-                range = await isAncestor(forkOID, branch.oid)
+                range = await self.isAncestor(forkOID, branch.oid)
                     ? "\(forkOID)..\(branch.oid)"
                     : nil
             } else {
                 range = nil
             }
-            let records = await mergeRecords(for: branch.oid, range: range)
+            let records = await self.mergeRecords(for: branch.oid, range: range)
 
             // Prefer the branch named by Git's merge message. It remains correct
             // when the target advanced after the merge.
             if let record = records.first(where: { record in
-                mergedBranchNames(from: record.subject).contains { name in
-                    canonicalBranchName(name, localBranches: branches) == target.shortName
+                self.mergedBranchNames(from: record.subject).contains { name in
+                    self.canonicalBranchName(name, localBranches: branches) == target.shortName
                 }
             }) {
-                byName[branch.shortName] = BranchRelation(
+                return [branch.shortName: BranchRelation(
                     name: branch.shortName,
                     oid: record.oid,
                     subject: record.subject
-                )
-                continue
+                )]
             }
 
             // Exact parent tip catches custom merge messages when the target
@@ -672,32 +771,37 @@ private extension GitRepository {
             // names another branch: a lookalike branch can share the same
             // commit without ever having been merged.
             if let record = records.first(where: { record in
-                mergedBranchNames(from: record.subject).isEmpty
+                self.mergedBranchNames(from: record.subject).isEmpty
                     && record.parents.dropFirst().contains(target.oid)
             }) {
-                byName[branch.shortName] = BranchRelation(
+                return [branch.shortName: BranchRelation(
                     name: branch.shortName,
                     oid: record.oid,
                     subject: record.subject
-                )
-                continue
+                )]
             }
 
             // Fall back to the merge base only for custom/empty messages. A
             // custom message on a merge of some other branch that shares the
             // same base is not enough evidence that this target was merged.
             if let record = records.first(where: { record in
-                mergedBranchNames(from: record.subject).isEmpty
+                self.mergedBranchNames(from: record.subject).isEmpty
                     && record.parents.dropFirst().contains(base)
             }) {
-                byName[branch.shortName] = BranchRelation(
+                return [branch.shortName: BranchRelation(
                     name: branch.shortName,
                     oid: record.oid,
                     subject: record.subject
-                )
+                )]
             }
+
+            return [:]
         }
 
+        var byName: [String: BranchRelation] = [:]
+        for partial in found {
+            byName.merge(partial) { current, _ in current }
+        }
         return byName.values.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
@@ -785,8 +889,8 @@ private extension GitRepository {
             name = String(name.dropFirst("refs/remotes/".count))
         }
 
-        if name.hasPrefix("origin/") || name.hasPrefix("upstream/") {
-            let prefixEnd = name.firstIndex(of: "/")!
+        if name.hasPrefix("origin/") || name.hasPrefix("upstream/"),
+           let prefixEnd = name.firstIndex(of: "/") {
             let rest = String(name[name.index(after: prefixEnd)...])
             if localBranches.contains(where: { $0.shortName == rest }) {
                 name = rest
@@ -809,6 +913,48 @@ private extension GitRepository {
 // MARK: - Small git helpers
 
 private extension GitRepository {
+    /// Runs `transform` over the elements in small batches. Probing a large
+    /// repository one branch at a time is slow; launching every branch at once
+    /// thrashes the CPU, so batches of six keep both latency and load sane.
+    func concurrentMap<Element: Sendable, Result: Sendable>(
+        _ elements: [Element],
+        limit: Int = 6,
+        _ transform: @Sendable @escaping (Element) async -> Result
+    ) async -> [Result] {
+        guard !elements.isEmpty else { return [] }
+        let batchSize = max(1, limit)
+        var results: [Result] = []
+        results.reserveCapacity(elements.count)
+        var start = 0
+        while start < elements.count {
+            let end = min(start + batchSize, elements.count)
+            let batch = Array(elements[start..<end])
+            let partial = await withTaskGroup(of: Result.self) { group -> [Result] in
+                for element in batch {
+                    group.addTask { await transform(element) }
+                }
+                var values: [Result] = []
+                for await value in group { values.append(value) }
+                return values
+            }
+            results.append(contentsOf: partial)
+            start = end
+        }
+        return results
+    }
+
+    /// One `merge-base` per local branch, shared by both merge directions.
+    func branchMergeBases(target: RefInfo, branches: [RefInfo]) async -> [String: String] {
+        let pairs = await concurrentMap(branches, limit: 6) { branch in
+            (branch.shortName, await self.mergeBase(target.oid, branch.oid))
+        }
+        var result: [String: String] = [:]
+        for (name, base) in pairs {
+            if let base { result[name] = base }
+        }
+        return result
+    }
+
     func commitSubject(for oid: String) async -> String? {
         guard !oid.isEmpty,
               let subject = try? await output(["log", "-1", "--format=%s", oid]) else {

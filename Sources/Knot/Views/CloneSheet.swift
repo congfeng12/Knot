@@ -8,6 +8,7 @@ struct CloneSheet: View {
     @State private var remoteURL = ""
     @State private var destination = ""
     @State private var isCloning = false
+    @State private var cloneTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -48,7 +49,10 @@ struct CloneSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button("取消") {
+                    cloneTask?.cancel()
+                    dismiss()
+                }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary))
                     .keyboardShortcut(.cancelAction)
                 Button("克隆") { startClone() }
@@ -59,6 +63,7 @@ struct CloneSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .onDisappear { cloneTask?.cancel() }
     }
 
     private var canClone: Bool {
@@ -85,12 +90,12 @@ struct CloneSheet: View {
         let name = repositoryName(from: url)
         let target = parent.appendingPathComponent(name, isDirectory: true)
         isCloning = true
-        Task {
-            await appModel.clone(remote: url, destination: target)
+        cloneTask?.cancel()
+        cloneTask = Task {
+            let succeeded = await appModel.clone(remote: url, destination: target)
+            guard !Task.isCancelled else { return }
             isCloning = false
-            if appModel.errorMessage == nil {
-                dismiss()
-            }
+            if succeeded { dismiss() }
         }
     }
 

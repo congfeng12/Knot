@@ -44,6 +44,12 @@ public struct SecretRedactor {
         regex(#"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}"#),
     ]
 
+    /// Credentials embedded in an HTTP(S) URL: `https://user:token@host/repo`.
+    /// The scheme is kept so the redacted text still reads like a URL.
+    private static let urlUserInfo = regex(
+        #"(https?://)[^/\s:@]+:[^/\s@]+@"#
+    )
+
     /// `.env` / shell style assignment: keep the key, redact the value.
     /// Anchored to the start of a line so ordinary expressions such as
     /// `let password = ...` are not touched.
@@ -59,6 +65,7 @@ public struct SecretRedactor {
 
         result = replaceMatches(of: privateKeyBlock, in: result)
         result = replaceMatches(of: privateKeyOrphan, in: result)
+        result = replaceMatches(of: urlUserInfo, in: result, template: "$1***@")
         for pattern in tokenPatterns {
             result = replaceMatches(of: pattern, in: result)
         }
@@ -78,17 +85,22 @@ public struct SecretRedactor {
         let range = NSRange(text.startIndex..., in: text)
         if privateKeyBlock.firstMatch(in: text, range: range) != nil { return true }
         if privateKeyOrphan.firstMatch(in: text, range: range) != nil { return true }
+        if urlUserInfo.firstMatch(in: text, range: range) != nil { return true }
         if tokenPatterns.contains(where: { $0.firstMatch(in: text, range: range) != nil }) { return true }
         return envAssignment.firstMatch(in: text, range: range) != nil
     }
 
     // MARK: - Internals
 
-    private static func replaceMatches(of regex: NSRegularExpression, in text: String) -> String {
+    private static func replaceMatches(
+        of regex: NSRegularExpression,
+        in text: String,
+        template: String = replacement
+    ) -> String {
         regex.stringByReplacingMatches(
             in: text,
             range: NSRange(text.startIndex..., in: text),
-            withTemplate: replacement
+            withTemplate: template
         )
     }
 
@@ -99,8 +111,8 @@ public struct SecretRedactor {
         if let compiled = try? NSRegularExpression(pattern: pattern, options: options) {
             return compiled
         }
-        // A malformed built-in pattern is a programming error; degrade to a
-        // never-matching expression instead of crashing the app.
-        return try! NSRegularExpression(pattern: #"[^\s\S]"#)
+        // A malformed built-in pattern is a programming error; use an empty
+        // expression (matches nothing) instead of crashing the app.
+        return NSRegularExpression()
     }
 }

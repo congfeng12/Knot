@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Options for a single git invocation.
@@ -69,10 +70,33 @@ public final class GitExecutor: @unchecked Sendable {
             "GIT_MERGE_AUTOEDIT": "no",
             "TERM": "dumb",
         ]
-        // ssh-agent socket is inherited from the launching process when available.
+        // Inherit only the network/credential variables a normal `git` run
+        // needs. Do not pass GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE: they could
+        // silently point every command at the wrong repository.
+        let inheritedKeys = [
+            "SSH_AUTH_SOCK",
+            "TMPDIR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "all_proxy",
+            "GIT_SSH_COMMAND",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "GIT_SSL_CAINFO",
+        ]
         let processEnv = ProcessInfo.processInfo.environment
-        if let ssh = processEnv["SSH_AUTH_SOCK"] { env["SSH_AUTH_SOCK"] = ssh }
-        if let tmp = processEnv["TMPDIR"] { env["TMPDIR"] = tmp }
+        for key in inheritedKeys {
+            if let value = processEnv[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
         return env
     }
 
@@ -96,6 +120,9 @@ public final class GitExecutor: @unchecked Sendable {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
+        // A hung git process (network mount, credential helper) should not
+        // leave the UI waiting forever. Long operations pass a larger timeout.
+        let effectiveTimeout = options.timeout ?? 300
         let state = ProcessState()
         let group = DispatchGroup()
         let termination = TerminationStatus()
@@ -139,6 +166,12 @@ public final class GitExecutor: @unchecked Sendable {
                     return
                 }
                 state.setProcess(process)
+                // Cancellation may have arrived between `run()` starting and
+                // `setProcess`; `onCancel` could not see the process then.
+                if state.cancelled {
+                    process.terminate()
+                    Self.forceKillIfNeeded(process)
+                }
 
                 // The parent must drop its copies of the write ends, otherwise the
                 // readers never observe EOF after the child exits.
@@ -146,24 +179,34 @@ public final class GitExecutor: @unchecked Sendable {
                 try? stderrPipe.fileHandleForWriting.close()
 
                 if let input = options.standardInput, let stdinPipe, !input.isEmpty {
+                    let writeHandle = stdinPipe.fileHandleForWriting
+                    // A child that exits before reading stdin closes the read end.
+                    // Without this, the parent receives SIGPIPE and the whole app
+                    // dies (exit 141) before Swift can report the git failure.
+                    if fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1) != 0 {
+                        signal(SIGPIPE, SIG_IGN)
+                    }
                     DispatchQueue.global(qos: .utility).async {
-                        stdinPipe.fileHandleForWriting.write(input)
-                        try? stdinPipe.fileHandleForWriting.close()
+                        defer { try? writeHandle.close() }
+                        do {
+                            try writeHandle.write(contentsOf: input)
+                        } catch {
+                            // EPIPE is expected when the child exits early (hooks,
+                            // invalid revision, cancelled clone). The termination
+                            // handler below still reports the real git error.
+                        }
                     }
                 }
 
                 stdoutReader.start()
                 stderrReader.start()
 
-                if let timeout = options.timeout {
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak state] in
+                if effectiveTimeout > 0 {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + effectiveTimeout) { [weak state] in
                         guard let state, !state.isFinished, process.isRunning else { return }
                         state.markTimedOut()
                         process.terminate()
-                        // Escalate if the child ignores SIGTERM.
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
-                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                        }
+                        Self.forceKillIfNeeded(process)
                     }
                 }
 
@@ -174,7 +217,7 @@ public final class GitExecutor: @unchecked Sendable {
                     if state.cancelled {
                         state.finishWithFailure(GitError.cancelled(arguments: arguments))
                     } else if state.timedOut {
-                        state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: options.timeout ?? 0))
+                        state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: effectiveTimeout))
                     } else {
                         let result = GitProcessResult(
                             arguments: arguments,
@@ -190,7 +233,15 @@ public final class GitExecutor: @unchecked Sendable {
             state.cancel()
             if let process = state.process, process.isRunning {
                 process.terminate()
+                Self.forceKillIfNeeded(process)
             }
+        }
+    }
+
+    /// SIGTERM first, SIGKILL after two seconds if git ignores it.
+    private static func forceKillIfNeeded(_ process: Process) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
     }
 

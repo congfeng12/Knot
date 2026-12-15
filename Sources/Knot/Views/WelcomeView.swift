@@ -98,6 +98,17 @@ struct WelcomeView: View {
         .background(KnotTheme.Colors.nimbleSidebar)
     }
 
+    private func isMissing(_ url: URL) -> Bool {
+        !FileManager.default.fileExists(atPath: url.path)
+    }
+
+    private func repoSubtitle(_ url: URL) -> String {
+        if isMissing(url) {
+            return L10n.t("已移动或缺失") + " · " + url.deletingLastPathComponent().path
+        }
+        return url.deletingLastPathComponent().path
+    }
+
     private func sidebarRow(_ url: URL) -> some View {
         Button {
             Task { await appModel.openRepository(at: url) }
@@ -110,9 +121,9 @@ struct WelcomeView: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(url.deletingLastPathComponent().path)
+                    Text(repoSubtitle(url))
                         .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -257,9 +268,9 @@ struct WelcomeView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(url.deletingLastPathComponent().path)
+                    Text(repoSubtitle(url))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
                         .lineLimit(2)
                         .truncationMode(.middle)
                     Spacer(minLength: 0)

@@ -18,11 +18,14 @@ public enum GitError: Error, LocalizedError, Sendable, Equatable {
         case .notARepository(let path):
             return "\(path) 不是一个 Git 仓库"
         case .commandFailed(let arguments, let exitCode, let message):
-            let command = (["git"] + arguments).joined(separator: " ")
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            let command = SecretRedactor.redact((["git"] + arguments).joined(separator: " "))
+            let trimmed = SecretRedactor.redact(
+                message.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
             return "git 命令失败（退出码 \(exitCode)）：\(command)\n\(trimmed)"
         case .timedOut(let arguments, let seconds):
-            return "git 操作超时（\(Int(seconds))s）：\((["git"] + arguments).joined(separator: " "))"
+            let command = SecretRedactor.redact((["git"] + arguments).joined(separator: " "))
+            return "git 操作超时（\(Int(seconds))s）：\(command)"
         case .cancelled:
             return "git 操作已取消"
         case .invalidOutput(let command, let detail):

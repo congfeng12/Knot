@@ -7,6 +7,7 @@ import RepoKit
 public enum RepoKitChecks {
     public static func run(_ c: Checker) async {
         await graphLayoutChecks(c)
+        await logParserChecks(c)
         await snapshotBasicsChecks(c)
         await sessionChecks(c)
         await historyPaginationChecks(c)
@@ -14,6 +15,40 @@ public enum RepoKitChecks {
         await emptyRepositoryChecks(c)
         await watcherChecks(c)
         await graphEdgeChecks(c)
+    }
+
+    // MARK: - Log parser (NUL-safe)
+
+    private static func logParserChecks(_ c: Checker) async {
+        await c.run("GitKit.LogParser.NUL") {
+            let oid = String(repeating: "a", count: 40)
+            let short = String(oid.prefix(7))
+            let timestamp = "1700000000"
+            let body = "line one\u{1e}keeps separator\n\nline three "
+            let record = [oid, short, "", "A U Thor", "a@example.com", timestamp, "subject", body]
+                .joined(separator: "\0")
+            do {
+                let commits = try LogParser.parse(Data((record + "\0").utf8))
+                c.equal("NUL 记录数量", commits.count, 1)
+                c.equal("NUL 正文完整保留", commits.first?.body, body)
+                c.equal("NUL 空 parents 保留", commits.first?.parents.count, 0)
+            } catch {
+                c.check("NUL 记录解析不抛错：\(error)", false)
+            }
+
+            let emptyBody = [oid, short, "", "A U Thor", "a@example.com", timestamp, "subject", ""]
+                .joined(separator: "\0")
+            let second = String(repeating: "b", count: 40)
+            let secondRecord = [second, String(second.prefix(7)), "", "B", "b@example.com", timestamp, "second", ""]
+                .joined(separator: "\0")
+            do {
+                let commits = try LogParser.parse(Data((emptyBody + "\0\0" + secondRecord + "\0").utf8))
+                c.equal("空正文仍按 8 字段解析", commits.count, 2)
+                c.equal("空正文第二条 subject", commits.last?.subject, "second")
+            } catch {
+                c.check("空正文记录解析不抛错：\(error)", false)
+            }
+        }
     }
 
     // MARK: - Commit graph layout (pure, no git required)

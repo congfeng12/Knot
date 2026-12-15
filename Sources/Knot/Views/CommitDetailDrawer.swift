@@ -135,7 +135,8 @@ struct CommitDetailDrawer: View {
             .frame(height: 30)
 
             if files.isEmpty {
-                Text(model.isBusy ? "正在加载提交…" : "此提交没有可显示的文本修改")
+                Text(model.commitDetailError
+                     ?? (model.isLoadingCommit ? "正在加载提交…" : "此提交没有可显示的文本修改"))
                     .font(.system(size: 11))
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -168,15 +169,15 @@ struct CommitDetailDrawer: View {
     private var detail: some View {
         if let file = selectedFile {
             FileDiffView(model: model, file: file, showsHunkActions: false)
-        } else if model.isBusy {
+        } else if model.isLoadingCommit {
             ProgressView("正在加载提交…")
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView(
-                "No file changes",
+                model.commitDetailError == nil ? "No file changes" : "Commit diff failed",
                 systemImage: "doc.text.magnifyingglass",
-                description: Text("This commit has no text changes to show.")
+                description: Text(model.commitDetailError ?? "This commit has no text changes to show.")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

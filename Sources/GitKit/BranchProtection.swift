@@ -12,15 +12,29 @@ public enum BranchProtection {
     /// component (`origin/main`, `upstream/release/master`, ...).
     public static let protectedShortNames: Set<String> = ["main", "master", "trunk"]
 
-    public static func isProtectedLocalBranch(_ name: String) -> Bool {
-        protectedShortNames.contains(name.lowercased())
+    public static func isProtectedLocalBranch(
+        _ name: String,
+        defaultBranch: String? = nil
+    ) -> Bool {
+        if let defaultBranch,
+           name.caseInsensitiveCompare(defaultBranch) == .orderedSame {
+            return true
+        }
+        return protectedShortNames.contains(name.lowercased())
     }
 
-    public static func isProtectedRemoteBranch(_ name: String) -> Bool {
+    public static func isProtectedRemoteBranch(
+        _ name: String,
+        defaultBranch: String? = nil
+    ) -> Bool {
         let leaf = name
             .split(separator: "/", omittingEmptySubsequences: true)
             .last
             .map(String.init) ?? name
+        if let defaultBranch,
+           leaf.caseInsensitiveCompare(defaultBranch) == .orderedSame {
+            return true
+        }
         return protectedShortNames.contains(leaf.lowercased())
     }
 }

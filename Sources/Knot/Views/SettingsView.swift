@@ -1,19 +1,23 @@
 import AppKit
 import DesignSystem
+import PlatformKit
 import RepoKit
 import SwiftUI
 
 /// Nimble-style preferences window: 144 pt navigation sidebar plus card-based
-/// panes in an 800×600 window. Every pane is present so the window never falls
+/// panes in an 820×640 window. Every pane is present so the window never falls
 /// back to a "not wired up" placeholder.
 struct SettingsView: View {
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    }
     @EnvironmentObject private var appModel: AppModel
     @State private var pane: SettingsPane = SettingsPane.previewInitial
     @State private var diagnosticsMessage = "No issues found"
     @State private var licenseMessage: String?
     @State private var updateMessage = ""
     @State private var feedbackSent = false
-    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.english.rawValue
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -47,6 +51,8 @@ struct SettingsView: View {
         .onChange(of: historyPageSize) { _, newValue in
             Task { await appModel.applyHistoryPageSize(newValue) }
         }
+        .onAppear(perform: loadAIKey)
+        .onChange(of: aiAPIKey) { _, _ in scheduleAIKeySave() }
     }
 
     /// Mirrors the repository window: a slim header row with the pane title,
@@ -68,7 +74,7 @@ struct SettingsView: View {
     private var settingsSidebar: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsPane.allCases) { item in
+                ForEach(SettingsPane.visibleCases) { item in
                     SettingsSidebarRow(
                         item: item,
                         isSelected: pane == item
@@ -113,19 +119,9 @@ struct SettingsView: View {
 
             settingsSection("Window") {
                 SettingsCard(
-                    "Show app icons in the top bar",
-                    description: "Display the repository's app icon beside its name in the window toolbar.",
-                    isOn: $showAppIcons
-                )
-                SettingsCard(
                     "Hide commit box",
                     description: "Commit straight from the quick action menu or hide the composer for a cleaner window.",
                     isOn: $hideCommitBox
-                )
-                SettingsCard(
-                    "High density",
-                    description: "Tighter rows in the sidebar, the changes list, and History, so more fits on screen.",
-                    isOn: $highDensity
                 )
                 SettingsCard(
                     "Tooltips",
@@ -136,29 +132,6 @@ struct SettingsView: View {
                     value: $toolbarHintDelayMS,
                     enabled: tooltips
                 )
-                SettingsCard(
-                    "Confetti",
-                    description: "Give yourself a pat on the back when you commit.",
-                    isOn: $confetti
-                )
-            }
-
-            settingsSection("Sidebar and changes") {
-                SettingsCard(
-                    "Show branch icon",
-                    description: "Show a branch icon next to branches that are not checked out.",
-                    isOn: $showBranchIcon
-                )
-                SettingsCard(
-                    "Show folders in changes",
-                    description: "Group the changes list into folders, like the Finder.",
-                    isOn: $showFoldersInChanges
-                )
-                SettingsCard(
-                    "Hide file paths",
-                    description: "Show only the file name in the changes list.",
-                    isOn: $hideFilePaths
-                )
             }
 
             settingsSection("Diff and History") {
@@ -166,11 +139,6 @@ struct SettingsView: View {
                     "Syntax highlighting",
                     description: "Colour the code in diffs by language.",
                     isOn: $syntaxHighlighting
-                )
-                SettingsCard(
-                    "Wrap long lines in diffs",
-                    description: "Wrap lines wider than the diff pane onto the next line.",
-                    isOn: $wrapLongLines
                 )
                 SettingsCard(
                     "Show whole file in diffs",
@@ -181,16 +149,6 @@ struct SettingsView: View {
                     "Side by side diffs",
                     description: "Show the old file on the left and the new file on the right.",
                     isOn: $sideBySideDefault
-                )
-                SettingsCard(
-                    "Hide commit author",
-                    description: "Hide who made each commit in History, leaving more room for the message.",
-                    isOn: $hideCommitAuthor
-                )
-                SettingsCard(
-                    "Show checkpoints",
-                    description: "Show checkpoint commits in History.",
-                    isOn: $showCheckpoints
                 )
                 SettingsHistoryPageSizeRow(
                     value: $historyPageSize,
@@ -209,11 +167,6 @@ struct SettingsView: View {
                     isOn: $autoRefresh
                 )
                 SettingsCard(
-                    "Single click checkout",
-                    description: "Check out a branch with one click instead of a double click.",
-                    isOn: $singleClickCheckout
-                )
-                SettingsCard(
                     "Confirm before discarding",
                     description: "Ask before throwing away working tree changes.",
                     isOn: $confirmDiscard
@@ -225,18 +178,6 @@ struct SettingsView: View {
                 )
             }
 
-            settingsSection("Notifications") {
-                SettingsCard(
-                    "Notify when a push finishes",
-                    description: "Show a notification after a successful push.",
-                    isOn: $notifyOnPush
-                )
-                SettingsCard(
-                    "Play a sound",
-                    description: "Use the default notification sound.",
-                    isOn: $notificationSound
-                )
-            }
         }
     }
 
@@ -252,11 +193,13 @@ struct SettingsView: View {
             settingsSection("Repository") {
                 SettingsShortcutRow("Changes", keys: ["⌘", "1"])
                 SettingsShortcutRow("History", keys: ["⌘", "2"])
-                SettingsShortcutRow("New branch", keys: ["⌘", "B"])
+                SettingsShortcutRow("New branch", keys: ["⌥", "⌘", "B"])
                 SettingsShortcutRow("Commit", keys: ["⌘", "↩"])
                 SettingsShortcutRow("Copy branch name", keys: ["⌥", "⌘", "C"])
             }
-            SettingsActionRow(title: "Reset to defaults", systemImage: "arrow.counterclockwise") {}
+            SettingsActionRow(title: "Reset to defaults", systemImage: "arrow.counterclockwise") {
+                resetAllSettings()
+            }
         }
     }
 
@@ -310,12 +253,21 @@ struct SettingsView: View {
                 SettingsFieldRow(title: "Name", placeholder: L10n.t("Your name"), text: $authorName)
                 SettingsFieldRow(title: "Email", placeholder: L10n.t("you@example.com"), text: $authorEmail)
             }
+            HStack(spacing: 10) {
+                Button("保存到全局 Git 配置") {
+                    Task { await applyGlobalIdentity() }
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                .disabled(authorName.trimmingCharacters(in: .whitespaces).isEmpty
+                    || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !identityMessage.isEmpty {
+                    Text(LocalizedStringKey(identityMessage))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
             settingsSection("Repositories") {
-                SettingsCard(
-                    "Use global identity",
-                    description: "Apply the name and email above to every repository that has no override.",
-                    isOn: $useGlobalIdentity
-                )
                 SettingsInfoCard(
                     title: "Per-repository overrides",
                     description: "A repository can store its own author identity in .git/config. Knot reads it automatically."
@@ -330,6 +282,11 @@ struct SettingsView: View {
                 SettingsPickerRow(title: "Provider", value: $aiProvider, options: ["OpenAI", "Anthropic", "Google", "OpenRouter", "Ollama"])
                 SettingsFieldRow(title: "Model", placeholder: L10n.t("gpt-4o-mini"), text: $aiModel)
                 SettingsFieldRow(title: "API key", placeholder: L10n.t("sk-…"), text: $aiAPIKey, secure: true)
+                if !aiKeyStatus.isEmpty {
+                    Text(LocalizedStringKey(aiKeyStatus))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
             settingsSection("Features") {
                 SettingsCard(
@@ -388,24 +345,12 @@ struct SettingsView: View {
 
     private var diagnosticsPane: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsSection("Diagnostics") {
-                SettingsCard(
-                    "Share crash reports",
-                    description: "Send anonymised crash logs to help fix bugs.",
-                    isOn: $crashReports
-                )
-                SettingsCard(
-                    "Anonymous usage statistics",
-                    description: "Share which features are used, never repository names or code.",
-                    isOn: $analytics
-                )
-            }
             settingsSection("Tools") {
                 SettingsActionRow(title: "Reveal log folder", systemImage: "folder") {
                     revealLogFolder()
                 }
                 SettingsActionRow(title: "Run diagnostics", systemImage: "stethoscope") {
-                    diagnosticsMessage = L10n.tFormat("Checked at %@ · no issues", Date().formatted(date: .omitted, time: .shortened))
+                    Task { await runDiagnostics() }
                 }
             }
             SettingsStatusRow(systemImage: "checkmark.seal", title: "Last check", detail: LocalizedStringKey(diagnosticsMessage))
@@ -510,21 +455,18 @@ struct SettingsView: View {
             .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             settingsSection("App info") {
-                SettingsInfoRow(title: "Version", value: "0.2.0")
+                SettingsInfoRow(title: "Version", value: Self.appVersion)
                 SettingsInfoRow(title: "Git", value: appModel.gitVersion.isEmpty ? L10n.t("system git") : appModel.gitVersion)
                 SettingsInfoRow(title: "Repository", value: "github.com/congfeng12/Knot")
             }
 
             HStack(spacing: 10) {
-                Button("Check for updates") {
-                    updateMessage = "Knot is up to date."
+                Button("Release notes") {
+                    if let url = URL(string: "https://github.com/congfeng12/Knot/releases") {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                if !updateMessage.isEmpty {
-                    Text(LocalizedStringKey(updateMessage))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
                 Spacer()
             }
         }
@@ -603,7 +545,89 @@ struct SettingsView: View {
     @AppStorage("settings.authorName") private var authorName = ""
     @AppStorage("settings.authorEmail") private var authorEmail = ""
     @AppStorage("settings.useGlobalIdentity") private var useGlobalIdentity = true
-    @AppStorage("settings.aiAPIKey") private var aiAPIKey = ""
+    /// The AI key is a secret, so it lives in the Keychain instead of
+    /// UserDefaults. `aiAPIKey` is only the editable copy for this window.
+    @State private var aiAPIKey = ""
+    @State private var aiKeyLoaded = false
+    @State private var aiKeyStatus = ""
+    @State private var aiKeySaveTask: Task<Void, Never>?
+
+    private static let aiKeychain = KeychainStore(service: "com.knot.gitclient.ai")
+
+    @State private var identityMessage = ""
+
+    private func resetAllSettings() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("settings.") {
+            defaults.removeObject(forKey: key)
+        }
+        diagnosticsMessage = L10n.t("已恢复默认设置。")
+    }
+
+    private func runDiagnostics() async {
+        var issues: [String] = []
+        if appModel.gitVersion.isEmpty {
+            issues.append(L10n.t("未找到可用的 git"))
+        }
+        if appModel.viewModel == nil {
+            issues.append(L10n.t("当前没有打开的仓库"))
+        }
+        let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first
+        if let support, !FileManager.default.isWritableFile(atPath: support.path) {
+            issues.append(L10n.t("应用支持目录不可写"))
+        }
+        let stamp = Date().formatted(date: .omitted, time: .shortened)
+        diagnosticsMessage = issues.isEmpty
+            ? L10n.tFormat("Checked at %@ · no issues", stamp)
+            : L10n.tFormat("Checked at %@ · %@", stamp, issues.joined(separator: "；"))
+    }
+
+    private func applyGlobalIdentity() async {
+        guard let repository = appModel.viewModel?.session.repository else {
+            identityMessage = L10n.t("请先打开一个仓库。")
+            return
+        }
+        do {
+            try await repository.setGlobalIdentity(name: authorName, email: authorEmail)
+            identityMessage = L10n.t("已写入全局 Git 配置。")
+        } catch {
+            identityMessage = SecretRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    private func loadAIKey() {
+        guard !aiKeyLoaded else { return }
+        do {
+            aiAPIKey = try Self.aiKeychain.read(for: "apiKey") ?? ""
+            aiKeyStatus = ""
+        } catch {
+            aiKeyStatus = error.localizedDescription
+        }
+        aiKeyLoaded = true
+    }
+
+    private func scheduleAIKeySave() {
+        guard aiKeyLoaded else { return }
+        aiKeySaveTask?.cancel()
+        let value = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        aiKeySaveTask = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            do {
+                if value.isEmpty {
+                    Self.aiKeychain.remove(account: "apiKey")
+                } else {
+                    try Self.aiKeychain.set(value, for: "apiKey")
+                }
+                aiKeyStatus = ""
+            } catch {
+                aiKeyStatus = error.localizedDescription
+            }
+        }
+    }
     @AppStorage("settings.aiProvider") private var aiProvider = "OpenAI"
     @AppStorage("settings.aiModel") private var aiModel = "gpt-4o-mini"
     @AppStorage("settings.aiCommitMessages") private var aiCommitMessages = true
@@ -622,7 +646,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     /// UI review hook: open a specific pane on launch.
     static var previewInitial: SettingsPane {
         #if DEBUG
-        if let raw = ProcessInfo.processInfo.environment["KNOT_PREVIEW_SETTINGS_PANE"],
+        if let raw = DebugFlags.string("KNOT_PREVIEW_SETTINGS_PANE"),
            let pane = SettingsPane(rawValue: raw) {
             return pane
         }
@@ -632,6 +656,13 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
     case appearance, behaviour, shortcuts, quickCommit, author, ai, icloud, integrations, diagnostics, license, feedback, about
 
+    /// 0.2.0 ships only panes whose settings have a real consumer. Quick
+    /// Commit, AI, iCloud, integrations, licensing and feedback are hidden
+    /// until their backends exist instead of presenting no-op switches.
+    static let visibleCases: [SettingsPane] = [
+        .appearance, .behaviour, .shortcuts, .author, .diagnostics, .about,
+    ]
+
     var id: String { rawValue }
 
     var title: LocalizedStringKey {
@@ -639,7 +670,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .behaviour: return "Behaviour"
         case .shortcuts: return "Shortcuts"
-        case .quickCommit: return "Quick co…"
+        case .quickCommit: return "Quick Commit"
         case .author: return "Author"
         case .ai: return "Knot AI"
         case .icloud: return "iCloud"
@@ -748,7 +779,7 @@ private struct SettingsLanguageRow: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
-                segment("English", AppLanguage.english.rawValue)
+                segment("English", AppLanguage.systemDefault.rawValue)
                 segment("中文", AppLanguage.chinese.rawValue)
             }
             .padding(2)

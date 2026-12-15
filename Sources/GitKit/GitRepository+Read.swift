@@ -28,7 +28,10 @@ extension GitRepository {
 
     // MARK: - Log
 
-    private static let logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b%x1e"
+    // NUL is not legal in a git commit message, so it is safe as both the
+    // field separator and the record terminator (git appends one extra NUL
+    // with `-z`). This keeps subjects/bodies containing RS/US intact.
+    private static let logFormat = "%H%x00%h%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%b%x00"
 
     /// Loads commits (`git log`), newest first. `decorations` are populated from refs.
     /// Tags are capped for decorations so a repository with thousands of tags
@@ -39,10 +42,12 @@ extension GitRepository {
         all: Bool = true,
         revision: String? = nil,
         path: String? = nil,
-        tagLimit: Int? = 10
+        tagLimit: Int? = 10,
+        knownRefs: [RefInfo]? = nil
     ) async throws -> [Commit] {
         var arguments = [
             "log",
+            "-z",
             "--date-order",
             "--no-color",
             "--no-show-signature",
@@ -82,9 +87,14 @@ extension GitRepository {
         let commits = try LogParser.parse(result.stdout)
         guard !commits.isEmpty else { return [] }
 
-        let refs = try await refs(tagLimit: tagLimit)
+        let loadedRefs: [RefInfo]
+        if let knownRefs {
+            loadedRefs = knownRefs
+        } else {
+            loadedRefs = try await refs(tagLimit: tagLimit)
+        }
         var decorationsByOID: [String: [String]] = [:]
-        for ref in refs {
+        for ref in loadedRefs {
             let label: String
             if ref.kind == .branch && ref.isHead {
                 label = "HEAD -> \(ref.shortName)"
@@ -142,7 +152,10 @@ extension GitRepository {
             "--format=\(Self.refFormat)",
         ]
         if let limit {
-            arguments.append("--count=\(max(0, limit))")
+            // `--count=0` means "no limit" to git, while callers expect zero
+            // tags. Short-circuit instead of surprising them with every tag.
+            guard limit > 0 else { return [] }
+            arguments.append("--count=\(limit)")
         }
         arguments.append("refs/tags")
         let result = try await runChecked(arguments)
@@ -253,7 +266,7 @@ extension GitRepository {
     /// Files larger than 2 MiB or containing a NUL byte in their first 8 KiB are
     /// reported as binary without hunks. A missing path yields `nil`.
     public func diffUntracked(file path: String) async throws -> FileDiff? {
-        let fileURL = fileURL(forRelativePath: path)
+        let fileURL = try fileURL(forRelativePath: path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory),
               !isDirectory.boolValue else {
@@ -267,8 +280,37 @@ extension GitRepository {
             throw GitError.io("无法读取文件属性：\(fileURL.path)（\(error.localizedDescription)）")
         }
         let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-        let binaryKind = FileDiff(oldPath: path, newPath: path, kind: .binary, hunks: [])
+        let binaryKind = FileDiff(
+            oldPath: path,
+            newPath: path,
+            kind: .binary,
+            hunks: [],
+            notice: "文件超过 2 MiB，已跳过文本 diff"
+        )
         if size > 2 * 1024 * 1024 { return binaryKind }
+
+        // Do not follow symlinks: reading a link target can escape the
+        // repository or loop. Show the link itself instead.
+        if (attributes[.type] as? FileAttributeType) == .typeSymbolicLink {
+            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) ?? "?"
+            let line = DiffLine(kind: .addition, text: "符号链接 → \(target)", newLineNumber: 1)
+            let hunk = DiffHunk(
+                header: "@@ -0,0 +1,1 @@",
+                oldStart: 0,
+                oldCount: 0,
+                newStart: 1,
+                newCount: 1,
+                section: "",
+                lines: [line]
+            )
+            return FileDiff(
+                oldPath: path,
+                newPath: path,
+                kind: .text,
+                hunks: [hunk],
+                notice: "符号链接"
+            )
+        }
 
         let data: Data
         do {
@@ -276,9 +318,24 @@ extension GitRepository {
         } catch {
             throw GitError.io("无法读取文件：\(fileURL.path)（\(error.localizedDescription)）")
         }
-        if data.prefix(8 * 1024).contains(0) { return binaryKind }
+        let binaryNUL = FileDiff(
+            oldPath: path,
+            newPath: path,
+            kind: .binary,
+            hunks: [],
+            notice: "文件包含 NUL 字节，已跳过文本 diff"
+        )
+        if data.prefix(8 * 1024).contains(0) { return binaryNUL }
 
-        let text = String(decoding: data, as: UTF8.self)
+        guard let text = String(data: data, encoding: .utf8) else {
+            return FileDiff(
+                oldPath: path,
+                newPath: path,
+                kind: .binary,
+                hunks: [],
+                notice: "文件不是 UTF-8 文本，已跳过文本 diff"
+            )
+        }
         var rawLines = text.components(separatedBy: "\n")
         if rawLines.last?.isEmpty == true { rawLines.removeLast() }
         let lines = rawLines.enumerated().map { offset, rawLine -> DiffLine in
@@ -315,9 +372,10 @@ extension GitRepository {
 
         let primary = try await run(diffArguments)
         if primary.isSuccess {
-            // A combined diff (merge commit) that cannot be parsed is not an
-            // error for the UI: it simply has no single-parent patch to show.
-            return (try? DiffParser.parse(primary.stdout)) ?? []
+            // This compares against the first parent (not a combined `--cc`
+            // diff); genuine parse failures must surface instead of looking
+            // like an empty diff.
+            return try DiffParser.parse(primary.stdout)
         }
 
         // Root commits have no parent, so `diff <oid>^ <oid>` fails; `show`
@@ -336,14 +394,14 @@ extension GitRepository {
             showArguments.append(path)
         }
         let result = try await runChecked(showArguments)
-        return (try? DiffParser.parse(result.stdout)) ?? []
+        return try DiffParser.parse(result.stdout)
     }
 
     // MARK: - Commit detail
 
     /// Full commit metadata (subject + body) for one commit.
     public func commitDetail(oid: String) async throws -> Commit {
-        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b"
+        let format = "%H%x00%h%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%b"
         let result = try await runChecked([
             "show", "-s", "--no-color", "--no-show-signature", "--format=\(format)", oid,
         ])

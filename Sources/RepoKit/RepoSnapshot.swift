@@ -79,6 +79,10 @@ public struct RepoSnapshot: Sendable {
     /// Commits reachable from every ref (`rev-list --count --all`), i.e. the
     /// size of the history "Load more" pages through. Nil until known.
     public var totalCommits: Int?
+    /// True when History stopped at `HistoryPagination.maxLoadedCommits`
+    /// instead of reaching the end of the repository. The UI keeps the
+    /// loaded/total counter but stops offering "Load more".
+    public var historyLimitReached: Bool
     public var loadedAt: Date
 
     public init(
@@ -92,6 +96,7 @@ public struct RepoSnapshot: Sendable {
         graph: [CommitGraphRow],
         hasMoreCommits: Bool = false,
         totalCommits: Int? = nil,
+        historyLimitReached: Bool = false,
         loadedAt: Date
     ) {
         self.status = status
@@ -104,6 +109,7 @@ public struct RepoSnapshot: Sendable {
         self.graph = graph
         self.hasMoreCommits = hasMoreCommits
         self.totalCommits = totalCommits
+        self.historyLimitReached = historyLimitReached
         self.loadedAt = loadedAt
     }
 

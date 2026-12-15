@@ -571,7 +571,7 @@ struct ToolbarGroupCapsule<Content: View>: View {
         #if DEBUG
         .onAppear {
             // UI review hook (KNOT_SNAPSHOT): freeze the pressed look.
-            if ProcessInfo.processInfo.environment["KNOT_PREVIEW_PRESS"] == "1" {
+            if DebugFlags.string("KNOT_PREVIEW_PRESS") == "1" {
                 press.set(true, id: "preview")
             }
         }

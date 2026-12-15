@@ -20,6 +20,7 @@ public final class RepoWatcher: @unchecked Sendable {
 
     /// Serial queue used both as the FSEvents delivery queue and for debouncing.
     private let queue = DispatchQueue(label: "com.knot.repowatcher", qos: .utility)
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private let lock = NSLock()
 
     private var stream: FSEventStreamRef?
@@ -36,6 +37,7 @@ public final class RepoWatcher: @unchecked Sendable {
         self.latency = max(latency, 0)
         self.debounce = max(debounce, 0)
         self.handler = handler
+        queue.setSpecific(key: queueKey, value: 1)
     }
 
     /// Starts the event stream. No-op when already running or when none of the
@@ -53,11 +55,18 @@ public final class RepoWatcher: @unchecked Sendable {
             return
         }
 
+        // The stream owns a small box, not `self`. The box only weakly
+        // references the watcher, so a stream that outlives the watcher cannot
+        // resurrect it, and the release callback breaks the retain cycle.
+        let box = ContextBox(watcher: self)
         var context = FSEventStreamContext(
             version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
+            info: Unmanaged.passRetained(box).toOpaque(),
             retain: nil,
-            release: nil,
+            release: { info in
+                guard let info else { return }
+                Unmanaged<ContextBox>.fromOpaque(info).release()
+            },
             copyDescription: nil
         )
         let flags = FSEventStreamCreateFlags(
@@ -74,6 +83,10 @@ public final class RepoWatcher: @unchecked Sendable {
             latency,
             flags
         ) else {
+            // FSEventStreamCreate did not take ownership of the context.
+            if let info = context.info {
+                Unmanaged<ContextBox>.fromOpaque(info).release()
+            }
             lock.unlock()
             return
         }
@@ -103,9 +116,14 @@ public final class RepoWatcher: @unchecked Sendable {
 
         pending?.cancel()
         guard let stream else { return }
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
+        // Calling `queue.sync` from the FSEvents callback queue deadlocks.
+        // If we are already on that queue, append the teardown behind the
+        // current callback; otherwise drain in-flight callbacks first.
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            queue.async { RepoWatcher.tearDown(stream) }
+        } else {
+            queue.sync { RepoWatcher.tearDown(stream) }
+        }
     }
 
     deinit {
@@ -114,13 +132,18 @@ public final class RepoWatcher: @unchecked Sendable {
 
     // MARK: - Internals
 
-    /// C callback trampoline. The context carries an unretained pointer to the
-    /// watcher; the stream is always released in `stop()` (also from `deinit`)
-    /// before the watcher can be deallocated.
+    /// C callback trampoline. `info` points at a retained `ContextBox`; the
+    /// box's weak watcher may already be nil during shutdown.
     private static let eventCallback: FSEventStreamCallback = { _, info, _, _, _, _ in
         guard let info else { return }
-        let watcher = Unmanaged<RepoWatcher>.fromOpaque(info).takeUnretainedValue()
-        watcher.scheduleNotification()
+        let box = Unmanaged<ContextBox>.fromOpaque(info).takeUnretainedValue()
+        box.watcher?.scheduleNotification()
+    }
+
+    private static func tearDown(_ stream: FSEventStreamRef) {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
 
     /// Coalesces a burst of events into one trailing-edge handler call.
@@ -149,5 +172,16 @@ public final class RepoWatcher: @unchecked Sendable {
         pendingNotification = nil
         lock.unlock()
         handler()
+    }
+}
+
+
+/// FSEvents context payload. The stream retains this box; the box does not
+/// retain the watcher, avoiding a stream ↔ watcher cycle.
+private final class ContextBox {
+    weak var watcher: RepoWatcher?
+
+    init(watcher: RepoWatcher) {
+        self.watcher = watcher
     }
 }

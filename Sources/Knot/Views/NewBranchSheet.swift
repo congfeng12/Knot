@@ -23,6 +23,16 @@ struct NewBranchSheet: View {
             }
     }
 
+    /// Branches, remote branches and tags can all be a start point.
+    private var startPoints: [RefInfo] {
+        guard let model else { return [] }
+        return model.snapshot.refs
+            .filter { $0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag }
+            .sorted {
+                $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending
+            }
+    }
+
     private var currentBranchName: String? {
         localBranches.first(where: \.isHead)?.shortName
     }
@@ -31,14 +41,14 @@ struct NewBranchSheet: View {
     /// checked-out branch and finally the first local branch.
     private var defaultBaseBranch: String? {
         if let selected = model?.selectedBranchName,
-           localBranches.contains(where: { $0.shortName == selected }) {
+           startPoints.contains(where: { $0.shortName == selected }) {
             return selected
         }
-        return currentBranchName ?? localBranches.first?.shortName
+        return currentBranchName ?? startPoints.first?.shortName
     }
 
     private var resolvedBaseBranch: String {
-        if localBranches.contains(where: { $0.shortName == baseBranch }) {
+        if startPoints.contains(where: { $0.shortName == baseBranch }) {
             return baseBranch
         }
         return defaultBaseBranch ?? ""
@@ -78,7 +88,7 @@ struct NewBranchSheet: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                if localBranches.isEmpty {
+                if startPoints.isEmpty {
                     Text(L10n.t("没有本地分支，将基于 HEAD 创建。"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -89,7 +99,7 @@ struct NewBranchSheet: View {
                             .frame(width: 15, height: 15)
 
                         Picker("", selection: baseSelection) {
-                            ForEach(localBranches) { branch in
+                            ForEach(startPoints) { branch in
                                 Text(branch.shortName)
                                     .tag(branch.shortName)
                             }
@@ -148,7 +158,10 @@ struct NewBranchSheet: View {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
         }
-        return localBranches.isEmpty || !resolvedBaseBranch.isEmpty
+        if (try? BranchName.validate(name.trimmingCharacters(in: .whitespacesAndNewlines))) == nil {
+            return false
+        }
+        return startPoints.isEmpty || !resolvedBaseBranch.isEmpty
     }
 
     private func create() {

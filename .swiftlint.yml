@@ -1,0 +1,26 @@
+disabled_rules:
+  - trailing_whitespace
+  - todo
+opt_in_rules:
+  - empty_count
+  - explicit_init
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - overridden_super_call
+  - private_outlet
+  - redundant_nil_coalescing
+line_length:
+  warning: 140
+  error: 180
+file_length:
+  warning: 900
+  error: 1400
+function_body_length:
+  warning: 80
+  error: 140
+type_body_length:
+  warning: 600
+  error: 1200
+identifier_name:
+  min_length: 2
+  excluded: [id, x, y, i, j, k, v]

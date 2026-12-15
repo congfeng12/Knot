@@ -89,7 +89,10 @@ public enum StatusParser {
             if parts.count >= 4 {
                 // Tokens look like "+3" / "-2"; `Int` accepts the explicit sign.
                 ahead = max(0, Int(parts[2]) ?? 0)
-                behind = max(0, abs(Int(parts[3]) ?? 0))
+                let raw = Int(parts[3]) ?? 0
+                // `abs(Int.min)` traps; git never reports that value, but
+                // parser input is untrusted.
+                behind = raw == Int.min ? Int.max : max(0, abs(raw))
             }
         default:
             break
@@ -109,12 +112,13 @@ public enum StatusParser {
 
     private static func parseOrdinary(_ record: String) throws -> StatusEntry {
         // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-        let parts = record.components(separatedBy: " ")
-        guard parts.count >= 9 else {
+        // Split exactly at the first eight separators. `components` would
+        // normalize runs of spaces and corrupt paths such as "a  b".
+        guard let parts = splitFields(record, count: 8) else {
             throw GitError.invalidOutput(command: "status", detail: "普通变更记录字段不足：\(record)")
         }
         let (indexStatus, workTreeStatus) = try statusPair(parts[1])
-        let path = parts[8...].joined(separator: " ")
+        let path = parts[8]
         guard !path.isEmpty else {
             throw GitError.invalidOutput(command: "status", detail: "普通变更记录缺少路径：\(record)")
         }
@@ -129,12 +133,11 @@ public enum StatusParser {
 
     private static func parseRenamed(_ record: String, originalPath: String) throws -> StatusEntry {
         // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>
-        let parts = record.components(separatedBy: " ")
-        guard parts.count >= 10 else {
+        guard let parts = splitFields(record, count: 9) else {
             throw GitError.invalidOutput(command: "status", detail: "重命名记录字段不足：\(record)")
         }
         let (indexStatus, workTreeStatus) = try statusPair(parts[1])
-        let path = parts[9...].joined(separator: " ")
+        let path = parts[9]
         guard !path.isEmpty else {
             throw GitError.invalidOutput(command: "status", detail: "重命名记录缺少路径：\(record)")
         }
@@ -149,12 +152,11 @@ public enum StatusParser {
 
     private static func parseUnmerged(_ record: String) throws -> StatusEntry {
         // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-        let parts = record.components(separatedBy: " ")
-        guard parts.count >= 11 else {
+        guard let parts = splitFields(record, count: 10) else {
             throw GitError.invalidOutput(command: "status", detail: "冲突记录字段不足：\(record)")
         }
         let (indexStatus, workTreeStatus) = try statusPair(parts[1])
-        let path = parts[10...].joined(separator: " ")
+        let path = parts[10]
         guard !path.isEmpty else {
             throw GitError.invalidOutput(command: "status", detail: "冲突记录缺少路径：\(record)")
         }
@@ -165,6 +167,26 @@ public enum StatusParser {
             indexStatus: indexStatus,
             workTreeStatus: workTreeStatus
         )
+    }
+
+    /// Splits a porcelain-v2 record at its first `count` single spaces.
+    ///
+    /// The final element is the path verbatim, including any leading or
+    /// repeated spaces. `components(separatedBy:)` cannot be used here because
+    /// it collapses empty components.
+    private static func splitFields(_ record: String, count: Int) -> [String]? {
+        var fields: [String] = []
+        var cursor = record.startIndex
+        for _ in 0..<count {
+            guard cursor < record.endIndex,
+                  let space = record[cursor...].firstIndex(of: " ") else {
+                return nil
+            }
+            fields.append(String(record[cursor..<space]))
+            cursor = record.index(after: space)
+        }
+        fields.append(String(record[cursor...]))
+        return fields
     }
 
     private static func parseUntracked(_ record: String, kind: StatusEntry.Kind) throws -> StatusEntry {

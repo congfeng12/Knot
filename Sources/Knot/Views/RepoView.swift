@@ -57,11 +57,7 @@ struct RepoView: View {
                 }
         }
         .background(ToolbarSystemChromeRemover())
-        .sheet(item: $model.branchDetailState, onDismiss: {
-            model.dismissBranchDetail()
-        }) { _ in
-            BranchDetailSheet(model: model)
-        }
+        .background(BranchDetailPresenter(model: model))
     }
 
     private var errorBinding: Binding<Bool> {

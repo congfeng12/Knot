@@ -136,16 +136,22 @@ enum SyntaxLanguage: String {
 
 enum SyntaxHighlighter {
     // Sampled from Nimble 0.0.49's diff rendering.
-    static let keywordColor = Color(hex: 0xC855A6)
-    static let numberColor = Color(hex: 0xB0733C)
-    static let stringColor = Color(hex: 0xC04A3F)
-    static let typeColor = Color(hex: 0x1B72FC)
-    static let commentColor = Color(hex: 0x878B91)
-    static let baseColor = Color(hex: 0x272A2F)
+    static let keywordColor = Color(knotHex: 0xC855A6)
+    static let numberColor = Color(knotHex: 0xB0733C)
+    static let stringColor = Color(knotHex: 0xC04A3F)
+    static let typeColor = Color(knotHex: 0x1B72FC)
+    static let commentColor = Color(knotHex: 0x878B91)
+    static let baseColor = Color(knotHex: 0x272A2F)
 
-    private static let numberRegex = try! NSRegularExpression(pattern: #"\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#)
-    private static let typeRegex = try! NSRegularExpression(pattern: #"\b[A-Z][A-Za-z0-9_]*\b"#)
-    private static let stringRegex = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#)
+    private static let numberRegex = try? NSRegularExpression(
+        pattern: #"\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#
+    )
+    private static let typeRegex = try? NSRegularExpression(
+        pattern: #"\b[A-Z][A-Za-z0-9_]*\b"#
+    )
+    private static let stringRegex = try? NSRegularExpression(
+        pattern: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#
+    )
 
     /// Highlights one line of code. Comments consume the remainder of the line,
     /// so strings/keywords inside them stay muted.
@@ -162,58 +168,84 @@ enum SyntaxHighlighter {
         )
 
         var reserved = IndexSet()
+        let stringMatches = stringRegex?.matches(in: text, range: fullRange) ?? []
+        let stringRanges = stringMatches.map(\.range)
 
-        // Comments first: everything after the prefix is muted.
+        // Find the first comment prefix that is not inside a string literal.
+        // This avoids treating `https://` in a string as a line comment.
+        var commentRange: NSRange?
         for prefix in language.lineCommentPrefixes {
-            let range = ns.range(of: prefix)
-            if range.location != NSNotFound {
-                let commentRange = NSRange(location: range.location, length: ns.length - range.location)
-                result.addAttribute(.foregroundColor, value: NSColor(commentColor), range: commentRange)
-                reserved.insert(integersIn: commentRange.location..<(commentRange.location + commentRange.length))
-                break
+            var searchStart = 0
+            while searchStart < ns.length {
+                let candidate = ns.range(
+                    of: prefix,
+                    options: [],
+                    range: NSRange(location: searchStart, length: ns.length - searchStart)
+                )
+                guard candidate.location != NSNotFound else { break }
+                let insideString = stringRanges.contains {
+                    NSLocationInRange(candidate.location, $0)
+                }
+                if !insideString {
+                    commentRange = NSRange(
+                        location: candidate.location,
+                        length: ns.length - candidate.location
+                    )
+                    break
+                }
+                searchStart = candidate.location + max(candidate.length, 1)
             }
+            if commentRange != nil { break }
         }
 
-        // Strings.
-        for match in stringRegex.matches(in: text, range: fullRange) {
-            guard !reserved.intersects(integersIn: match.range.location..<(match.range.location + match.range.length)) else { continue }
+        if let commentRange {
+            result.addAttribute(
+                .foregroundColor,
+                value: NSColor(commentColor),
+                range: commentRange
+            )
+            reserved.insert(integersIn: commentRange.location..<(commentRange.location + commentRange.length))
+        }
+
+        // Strings outside comments.
+        for match in stringMatches where !reserved.intersects(
+            integersIn: match.range.location..<(match.range.location + match.range.length)
+        ) {
             result.addAttribute(.foregroundColor, value: NSColor(stringColor), range: match.range)
             reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
         }
 
-        // Numbers.
-        for match in numberRegex.matches(in: text, range: fullRange) {
-            guard !reserved.intersects(integersIn: match.range.location..<(match.range.location + match.range.length)) else { continue }
+        // Numbers outside comments/strings.
+        for match in numberRegex?.matches(in: text, range: fullRange) ?? [] {
+            guard !reserved.intersects(
+                integersIn: match.range.location..<(match.range.location + match.range.length)
+            ) else { continue }
             result.addAttribute(.foregroundColor, value: NSColor(numberColor), range: match.range)
             reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
         }
 
-        // Keywords (word-boundary scan so Swift `let` etc. are cheap to match).
+        // Keywords via a word-boundary regex over UTF-16 ranges. The old scalar
+        // index scan passed scalar offsets to NSString, which breaks on emoji
+        // and other surrogate pairs.
         let keywords = language.keywords
         if !keywords.isEmpty {
-            var index = 0
-            let scalars = Array(text.unicodeScalars)
-            let isWord: (Unicode.Scalar) -> Bool = { scalar in
-                CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
-            }
-            while index < scalars.count {
-                guard isWord(scalars[index]) else { index += 1; continue }
-                let start = index
-                while index < scalars.count, isWord(scalars[index]) { index += 1 }
-                let word = String(String.UnicodeScalarView(scalars[start..<index]))
-                guard keywords.contains(word) else { continue }
-                let nsRange = ns.range(of: word, options: [], range: NSRange(location: start, length: index - start))
-                let range = nsRange.location == NSNotFound
-                    ? NSRange(location: start, length: index - start)
-                    : nsRange
-                guard !reserved.intersects(integersIn: range.location..<(range.location + range.length)) else { continue }
-                result.addAttribute(.foregroundColor, value: NSColor(keywordColor), range: range)
+            let escaped = keywords.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+            if let keywordRegex = try? NSRegularExpression(pattern: "\\b(?:\(escaped))\\b") {
+                for match in keywordRegex.matches(in: text, range: fullRange) {
+                    guard !reserved.intersects(
+                        integersIn: match.range.location..<(match.range.location + match.range.length)
+                    ) else { continue }
+                    result.addAttribute(.foregroundColor, value: NSColor(keywordColor), range: match.range)
+                    reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+                }
             }
         }
 
         // Capitalised type names (only outside comments/strings/keywords).
-        for match in typeRegex.matches(in: text, range: fullRange) {
-            guard !reserved.intersects(integersIn: match.range.location..<(match.range.location + match.range.length)) else { continue }
+        for match in typeRegex?.matches(in: text, range: fullRange) ?? [] {
+            guard !reserved.intersects(
+                integersIn: match.range.location..<(match.range.location + match.range.length)
+            ) else { continue }
             let word = ns.substring(with: match.range)
             guard !language.keywords.contains(word) else { continue }
             result.addAttribute(.foregroundColor, value: NSColor(typeColor), range: match.range)
@@ -224,16 +256,5 @@ enum SyntaxHighlighter {
 
     private static func styledPlain(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.foregroundColor: NSColor(baseColor)])
-    }
-}
-
-private extension Color {
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
     }
 }

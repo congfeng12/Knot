@@ -137,11 +137,6 @@ public struct StatusSnapshot: Sendable {
 
     public var hasConflicts: Bool { !conflicts.isEmpty }
     public var isClean: Bool { entries.isEmpty }
-
-    public var summary: String {
-        if entries.isEmpty { return "工作区干净" }
-        return "\(entries.count) 个变更"
-    }
 }
 
 /// State of an in-progress multi-step git operation.
@@ -155,16 +150,4 @@ public enum OperationState: String, Sendable, Hashable {
     case applying
 
     public var isIdle: Bool { self == .idle }
-
-    public var displayName: String {
-        switch self {
-        case .idle: return "空闲"
-        case .merging: return "合并中"
-        case .rebasing: return "变基中"
-        case .cherryPicking: return "拣选中"
-        case .reverting: return "回滚中"
-        case .bisecting: return "二分查找中"
-        case .applying: return "应用补丁中"
-        }
-    }
 }

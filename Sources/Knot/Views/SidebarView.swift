@@ -17,7 +17,7 @@ struct SidebarView: View {
     @State private var branchesExpanded: Bool = {
         #if DEBUG
         // UI review hook (KNOT_SNAPSHOT): start with the branch tree open.
-        return ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCHES"] == "1"
+        return DebugFlags.string("KNOT_PREVIEW_BRANCHES") == "1"
         #else
         return false
         #endif
@@ -177,7 +177,7 @@ struct SidebarView: View {
             prepareFolders()
             #if DEBUG
             // UI review hook (KNOT_SNAPSHOT): reveal the checked-out branch.
-            if ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCHES"] == "1" {
+            if DebugFlags.string("KNOT_PREVIEW_BRANCHES") == "1" {
                 branchesExpanded = true
                 expandCurrentBranchFolder()
             }

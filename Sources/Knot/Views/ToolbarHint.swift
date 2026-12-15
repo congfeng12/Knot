@@ -10,7 +10,7 @@ struct ToolbarHint: Equatable {
     let id: String
     let title: String
     let detail: String
-    /// Screen rectangle of the hovered control, top-left origin (points).
+    /// Screen rectangle of the hovered control, AppKit bottom-left origin.
     let anchor: CGRect
 
     /// Anchor for the control under the pointer. The hint appears just below
@@ -18,16 +18,8 @@ struct ToolbarHint: Equatable {
     /// internal coordinate space.
     @MainActor
     static func cursorAnchor() -> CGRect {
-        let screenHeight = NSScreen.screens.first?.frame.maxY
-            ?? NSScreen.main?.frame.maxY
-            ?? 0
         let mouse = NSEvent.mouseLocation
-        return CGRect(
-            x: mouse.x - 17,
-            y: screenHeight - mouse.y,
-            width: 34,
-            height: 1
-        )
+        return CGRect(x: mouse.x - 17, y: mouse.y, width: 34, height: 1)
     }
 }
 
@@ -111,23 +103,21 @@ final class ToolbarHintPanel {
         let fitted = panel.contentView?.fittingSize ?? CGSize(width: 264, height: 60)
         let width = max(fitted.width, 264)
         let height = max(fitted.height, 40)
-        let screenHeight = NSScreen.screens.first?.frame.maxY
-            ?? NSScreen.main?.frame.maxY
-            ?? 0
         let screen = NSScreen.screens.first {
             $0.frame.contains(CGPoint(x: hint.anchor.midX, y: hint.anchor.midY))
         } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return }
         var x = hint.anchor.midX - width / 2
-        if let visible = screen?.visibleFrame {
-            x = min(max(x, visible.minX + 8), visible.maxX - width - 8)
+        x = min(max(x, visible.minX + 8), visible.maxX - width - 8)
+        // Prefer just below the control; flip above when the dock/screen edge
+        // leaves no room. Both anchor and panel use AppKit bottom-left points,
+        // so secondary displays need no extra conversion.
+        var y = hint.anchor.minY - height - 4
+        if y < visible.minY + 8 {
+            y = hint.anchor.maxY + 4
         }
-        let topY = hint.anchor.maxY + 4
-        let frame = NSRect(
-            x: x,
-            y: screenHeight - topY - height,
-            width: width,
-            height: height
-        )
+        y = min(max(y, visible.minY + 8), visible.maxY - height - 8)
+        let frame = NSRect(x: x, y: y, width: width, height: height)
         panel.setFrame(frame, display: true)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -155,10 +145,9 @@ final class ToolbarHintPanel {
     }
 }
 
-/// Reports the hosted control's rectangle in screen coordinates (top-left
-/// origin), so a hint can be centred on the control rather than on the pointer.
-/// AppKit already stores toolbar layout in window space, so one conversion is
-/// all that is needed.
+/// Reports the hosted control's rectangle in AppKit screen coordinates
+/// (bottom-left origin), so a hint can be centred on the control rather than
+/// on the pointer.
 struct ToolbarAnchorReader: NSViewRepresentable {
     var onChange: (CGRect) -> Void
 
@@ -190,14 +179,7 @@ struct ToolbarAnchorReader: NSViewRepresentable {
         func refresh() {
             guard let window, window.isVisible else { return }
             let inWindow = convert(bounds, to: nil)
-            let screen = window.convertToScreen(inWindow)
-            let primaryHeight = NSScreen.screens.first?.frame.maxY ?? screen.maxY
-            let rect = CGRect(
-                x: screen.minX,
-                y: primaryHeight - screen.maxY,
-                width: screen.width,
-                height: screen.height
-            )
+            let rect = window.convertToScreen(inWindow)
             guard rect != lastReported, rect.width > 0 else { return }
             lastReported = rect
             DispatchQueue.main.async { [weak self] in

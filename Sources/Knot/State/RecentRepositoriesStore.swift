@@ -11,25 +11,45 @@ struct RecentRepositoriesStore {
 
     func load() -> [URL] {
         guard let paths = defaults.stringArray(forKey: key) else { return [] }
-        return paths.map { URL(fileURLWithPath: $0) }
+        return deduplicated(paths).map { URL(fileURLWithPath: $0) }
     }
 
     @discardableResult
     func add(_ url: URL) -> [URL] {
-        let standardized = url.standardizedFileURL
         var paths = defaults.stringArray(forKey: key) ?? []
-        paths.removeAll { $0 == standardized.path }
-        paths.insert(standardized.path, at: 0)
-        let limited = Array(paths.prefix(12))
+        paths.removeAll { $0 == normalizedPath(url) }
+        paths.insert(normalizedPath(url), at: 0)
+        let limited = Array(deduplicated(paths).prefix(12))
         defaults.set(limited, forKey: key)
         return limited.map { URL(fileURLWithPath: $0) }
     }
 
     func remove(_ url: URL) -> [URL] {
-        let standardized = url.standardizedFileURL.path
+        let path = normalizedPath(url)
         var paths = defaults.stringArray(forKey: key) ?? []
-        paths.removeAll { $0 == standardized }
+        paths.removeAll { $0 == path }
         defaults.set(paths, forKey: key)
         return paths.map { URL(fileURLWithPath: $0) }
+    }
+
+    /// `/var` and `/private/var` (or a symlinked workspace) can name the same
+    /// repository; resolve both so Recents never shows duplicates.
+    private func normalizedPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private func deduplicated(_ paths: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for path in paths {
+            let normalized = URL(fileURLWithPath: path)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            if seen.insert(normalized).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
     }
 }

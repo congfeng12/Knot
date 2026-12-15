@@ -1,6 +1,8 @@
 import AppKit
+import Combine
 import Foundation
 import GitKit
+import PlatformKit
 import RepoKit
 import SwiftUI
 
@@ -8,7 +10,10 @@ import SwiftUI
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var recentRepositories: [URL] = []
-    @Published private(set) var viewModel: RepoViewModel?
+    @Published private(set) var viewModel: RepoViewModel? {
+        didSet { observeViewModel() }
+    }
+    private var viewModelObservation: AnyCancellable?
     @Published var errorMessage: String?
     @Published var isWorking = false
     @Published var showCloneSheet = false
@@ -18,6 +23,9 @@ final class AppModel: ObservableObject {
     @Published var toolbarHint: ToolbarHint?
     @Published private(set) var gitAvailable = true
     @Published private(set) var gitExecutablePath = "未找到"
+    /// The startup fetch is tracked so closing/switching repositories cannot
+    /// leave a background refresh running against the old repository.
+    private var fetchOnOpenTask: Task<Void, Never>?
     @Published private(set) var gitVersion = ""
 
     private var store = RecentRepositoriesStore()
@@ -114,12 +122,14 @@ final class AppModel: ObservableObject {
             trace("opened repository: \(repository.rootURL.path)")
             #if DEBUG
             // UI review hook (KNOT_SNAPSHOT): open a branch detail sheet.
-            if let name = ProcessInfo.processInfo.environment["KNOT_PREVIEW_BRANCH_DETAIL"],
+            if let name = DebugFlags.string("KNOT_PREVIEW_BRANCH_DETAIL"),
                !name.isEmpty {
-                await viewModel?.loadBranchDetail(branch: name)
-                if ProcessInfo.processInfo.environment["KNOT_PREVIEW_DETAIL_WINDOW"] == "1",
+                viewModel?.loadBranchDetail(branch: name)
+                if DebugFlags.string("KNOT_PREVIEW_DETAIL_WINDOW") == "1",
                    let model = viewModel {
-                    let hosting = NSHostingController(rootView: BranchDetailSheet(model: model))
+                    let hosting = NSHostingController(
+                        rootView: BranchDetailSheet(model: model, onClose: {})
+                    )
                     let window = NSWindow(contentViewController: hosting)
                     window.title = "Branch detail preview"
                     window.setContentSize(NSSize(width: 540, height: 640))
@@ -167,18 +177,44 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func clone(remote: String, destination: URL) async {
-        guard let executor = await resolvedExecutor() else { return }
+    @discardableResult
+    func clone(remote: String, destination: URL) async -> Bool {
+        guard let executor = await resolvedExecutor() else { return false }
         isWorking = true
         defer { isWorking = false }
+        let repository: GitRepository
         do {
-            let repository = try await GitRepository.clone(from: remote, to: destination, executor: executor)
-            try await activate(repository: repository)
-            recentRepositories = store.add(repository.rootURL)
-            showCloneSheet = false
+            repository = try await GitRepository.clone(
+                from: remote,
+                to: destination,
+                executor: executor
+            )
         } catch {
-            errorMessage = describe(error)
+            if error is CancellationError
+                || (error as? GitError).map({ if case .cancelled = $0 { return true }; return false }) == true {
+                errorMessage = nil
+            } else {
+                errorMessage = describe(error)
+            }
+            return false
         }
+
+        // The clone already exists on disk. If activation fails (permissions,
+        // missing work tree, a stale repository lock), say so explicitly
+        // instead of reporting it as a failed clone.
+        do {
+            try await activate(repository: repository)
+        } catch {
+            errorMessage = L10n.tFormat(
+                "已克隆到 %@，但打开失败：%@",
+                destination.path,
+                describe(error)
+            )
+            return false
+        }
+        recentRepositories = store.add(repository.rootURL)
+        showCloneSheet = false
+        return true
     }
 
     /// Applies the History page-size preference to the open repository.
@@ -188,13 +224,25 @@ final class AppModel: ObservableObject {
         await viewModel?.setHistoryPageSize(size)
     }
 
+    /// Menus observe `AppModel`, not the nested `RepoViewModel`. Forward the
+    /// latter's changes so Commit/Push/Pop stash enablement updates live.
+    private func observeViewModel() {
+        viewModelObservation?.cancel()
+        viewModelObservation = viewModel?.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
     func closeRepository() {
         scheduledRefresh?.cancel()
         periodicRefresh?.cancel()
+        fetchOnOpenTask?.cancel()
         periodicRefresh = nil
+        fetchOnOpenTask = nil
         watcher?.stop()
         watcher = nil
         viewModel = nil
+        errorMessage = nil
     }
 
     func removeRecent(_ url: URL) {
@@ -202,6 +250,12 @@ final class AppModel: ObservableObject {
     }
 
     private func activate(repository: GitRepository) async throws {
+        guard !repository.isBare else {
+            throw GitError.invalidOutput(
+                command: "open",
+                detail: "暂不支持裸仓库（bare repository），请打开带工作区的仓库。"
+            )
+        }
         scheduledRefresh?.cancel()
         periodicRefresh?.cancel()
         watcher?.stop()
@@ -215,11 +269,12 @@ final class AppModel: ObservableObject {
             commitLimit: storedPageSize,
             historyCurrentBranchOnly: currentBranchOnly
         )
+        let initialSnapshot = await session.snapshot
         let model = RepoViewModel(
             session: session,
+            snapshot: initialSnapshot,
             historyPageSize: storedPageSize
         )
-        await model.refresh(showError: false)
         viewModel = model
         recentRepositories = store.add(repository.rootURL)
         #if DEBUG
@@ -236,7 +291,11 @@ final class AppModel: ObservableObject {
         startPeriodicRefresh()
 
         if UserDefaults.standard.object(forKey: "settings.fetchOnOpen") as? Bool ?? true {
-            Task { await model.periodicRefresh() }
+            fetchOnOpenTask?.cancel()
+            fetchOnOpenTask = Task { [weak model] in
+                guard let model else { return }
+                await model.periodicRefresh()
+            }
         }
     }
 
@@ -267,7 +326,7 @@ final class AppModel: ObservableObject {
     #if DEBUG
     /// Development hook used by the UI review tooling: `KNOT_UI_STATE=history|diff`.
     private func applyDebugUIState(to model: RepoViewModel) async {
-        guard let state = ProcessInfo.processInfo.environment["KNOT_UI_STATE"] else { return }
+        guard let state = DebugFlags.string("KNOT_UI_STATE") else { return }
         switch state {
         case "history":
             model.section = .history
@@ -298,14 +357,17 @@ final class AppModel: ObservableObject {
 
     /// Debug tracing enabled with KNOT_DEBUG=1 (used by smoke tests).
     private func trace(_ message: String) {
-        guard ProcessInfo.processInfo.environment["KNOT_DEBUG"] == "1" else { return }
-        FileHandle.standardError.write(Data("[Knot] \(message)\n".utf8))
+        guard DebugFlags.string("KNOT_DEBUG") == "1" else { return }
+        KnotLog.app.debug("\(message, privacy: .public)")
     }
 
     func describe(_ error: Error) -> String {
+        let text: String
         if let localized = error as? LocalizedError, let description = localized.errorDescription {
-            return description
+            text = description
+        } else {
+            text = error.localizedDescription
         }
-        return error.localizedDescription
+        return SecretRedactor.redact(text)
     }
 }

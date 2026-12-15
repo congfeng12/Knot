@@ -1,5 +1,6 @@
 import Foundation
 import GitKit
+import PlatformKit
 import RepoKit
 import SwiftUI
 
@@ -55,6 +56,10 @@ final class RepoViewModel: ObservableObject {
         var isLoading = true
         var details: BranchDetails?
         var error: String?
+        /// Monotonic progress reported by `BranchDetails`, used by the sheet's
+        /// progress bar while large repositories are still being walked.
+        var progress: Double = 0
+        var phase: BranchDetailProgress.Phase = .readingTip
     }
 
     /// A pending branch deletion. The destructive command only runs after the
@@ -107,9 +112,19 @@ final class RepoViewModel: ObservableObject {
     @Published var selectedDiffIsStaged = false
     @Published var selectedCommit: Commit?
     @Published var commitDetailDiffs: [FileDiff] = []
+    /// Monotonic request tokens: a slow diff/commit read must never overwrite
+    /// the selection the person made afterwards.
+    private var diffRequestID = 0
+    private var commitRequestID = 0
     @Published var commitMessage = ""
     @Published var amendLastCommit = false
     @Published var isBusy = false
+    /// Read-only diff loading. Kept separate from `isBusy` so inspecting a
+    /// file never disables staging, commit, fetch or branch actions.
+    @Published private(set) var isLoadingDiff = false
+    /// Read-only commit-detail loading; same non-blocking rule as diff.
+    @Published private(set) var isLoadingCommit = false
+    @Published private(set) var commitDetailError: String?
     @Published var errorMessage: String?
     @Published var showCommandPalette = false
     @Published var activeSyncOperation: SyncOperation?
@@ -123,6 +138,9 @@ final class RepoViewModel: ObservableObject {
     @Published var isLoadingAllTags = false
     /// Sheet state for the branch context-menu “分支详情” action.
     @Published var branchDetailState: BranchDetailState?
+    /// In-flight branch-detail query. Dismissing the sheet cancels it so a
+    /// slow repository does not keep walking history in the background.
+    private var branchDetailTask: Task<Void, Never>?
     /// Sheet state for the destructive branch-delete confirmation.
     @Published var branchDeletionRequest: BranchDeletionRequest?
     @Published var diffLayout: DiffLayout = .unified
@@ -147,10 +165,14 @@ final class RepoViewModel: ObservableObject {
 
     init(
         session: RepoSession,
+        snapshot: RepoSnapshot? = nil,
         historyPageSize: Int = HistoryPagination.defaultPageSize
     ) {
         self.session = session
         self.historyPageSize = HistoryPagination.normalized(historyPageSize)
+        if let snapshot {
+            self.snapshot = snapshot
+        }
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: "settings.showWholeFile") {
             showWholeFile = true
@@ -158,9 +180,14 @@ final class RepoViewModel: ObservableObject {
         if defaults.bool(forKey: "settings.sideBySide") {
             diffLayout = .sideBySide
         }
+        if defaults.object(forKey: "settings.rememberLastMessage") as? Bool ?? true,
+           let remembered = defaults.string(forKey: "settings.lastCommitMessage"),
+           !remembered.isEmpty {
+            commitMessage = remembered
+        }
         #if DEBUG
         // UI review hook (KNOT_SNAPSHOT): open straight on History.
-        if ProcessInfo.processInfo.environment["KNOT_PREVIEW_HISTORY"] == "1" {
+        if DebugFlags.string("KNOT_PREVIEW_HISTORY") == "1" {
             section = .history
         }
         #endif
@@ -199,7 +226,7 @@ final class RepoViewModel: ObservableObject {
                 await loadCommit(commit)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
@@ -216,7 +243,7 @@ final class RepoViewModel: ObservableObject {
             reconcileBranchSelection()
             reconcileHistorySelection()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
@@ -230,7 +257,7 @@ final class RepoViewModel: ObservableObject {
             snapshot = try await session.setHistoryCurrentBranchOnly(enabled)
             reconcileHistorySelection()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
@@ -256,7 +283,7 @@ final class RepoViewModel: ObservableObject {
                 await loadCommit(commit)
             }
         } catch {
-            if showError { errorMessage = error.localizedDescription }
+            if showError { errorMessage = describe(error) }
         }
     }
 
@@ -297,6 +324,8 @@ final class RepoViewModel: ObservableObject {
         selectedDiffIsStaged = isStaged
         selectedCommit = nil
         commitDetailDiffs = []
+        commitDetailError = nil
+        selectedDiff = nil
         await loadDiff(path: path, isStaged: isStaged)
     }
 
@@ -305,6 +334,7 @@ final class RepoViewModel: ObservableObject {
         selectedDiff = nil
         selectedPath = nil
         commitDetailDiffs = []
+        commitDetailError = nil
         await loadCommit(commit)
     }
 
@@ -312,34 +342,53 @@ final class RepoViewModel: ObservableObject {
     func clearCommitSelection() {
         selectedCommit = nil
         commitDetailDiffs = []
+        commitDetailError = nil
+        commitRequestID &+= 1
     }
 
     private func loadDiff(path: String, isStaged: Bool) async {
-        isBusy = true
-        defer { isBusy = false }
+        diffRequestID &+= 1
+        let requestID = diffRequestID
+        isLoadingDiff = true
+        defer {
+            if requestID == diffRequestID { isLoadingDiff = false }
+        }
         do {
             let entry = snapshot.status.entries.first { $0.path == path }
             let repository = session.repository
             let contextLines = showWholeFile ? 100_000 : 3
+            let diff: FileDiff?
             if let entry, entry.kind == .untracked {
-                selectedDiff = try await repository.diffUntracked(file: path)
+                diff = try await repository.diffUntracked(file: path)
             } else if isStaged {
-                selectedDiff = try await repository.diffStaged(path: path, contextLines: contextLines).first
+                diff = try await repository.diffStaged(path: path, contextLines: contextLines).first
             } else {
-                selectedDiff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
+                diff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
             }
+            guard requestID == diffRequestID else { return }
+            selectedDiff = diff
         } catch {
-            errorMessage = error.localizedDescription
+            guard requestID == diffRequestID else { return }
+            errorMessage = describe(error)
         }
     }
 
     private func loadCommit(_ commit: Commit) async {
-        isBusy = true
-        defer { isBusy = false }
+        commitRequestID &+= 1
+        let requestID = commitRequestID
+        isLoadingCommit = true
+        defer {
+            if requestID == commitRequestID { isLoadingCommit = false }
+        }
         do {
-            commitDetailDiffs = try await session.repository.diff(commit: commit.oid)
+            let diffs = try await session.repository.diff(commit: commit.oid)
+            guard requestID == commitRequestID else { return }
+            commitDetailDiffs = diffs
+            commitDetailError = nil
         } catch {
+            guard requestID == commitRequestID else { return }
             commitDetailDiffs = []
+            commitDetailError = describe(error)
         }
     }
 
@@ -411,7 +460,7 @@ final class RepoViewModel: ObservableObject {
                 await loadDiff(path: entry.path, isStaged: !entry.isStaged)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
@@ -442,7 +491,7 @@ final class RepoViewModel: ObservableObject {
                 selectedPath = nil
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
@@ -450,10 +499,12 @@ final class RepoViewModel: ObservableObject {
 
     func toggleDiffLayout() {
         diffLayout = diffLayout == .unified ? .sideBySide : .unified
+        UserDefaults.standard.set(diffLayout == .sideBySide, forKey: "settings.sideBySide")
     }
 
     func toggleWholeFile() async {
         showWholeFile.toggle()
+        UserDefaults.standard.set(showWholeFile, forKey: "settings.showWholeFile")
         if let path = selectedPath {
             await loadDiff(path: path, isStaged: selectedDiffIsStaged)
         }
@@ -536,37 +587,59 @@ final class RepoViewModel: ObservableObject {
         isBusy = true
         defer { isBusy = false }
         do {
-            try await session.repository.discard(hunk: hunk, in: file)
-            snapshot = try await session.refresh()
+            snapshot = try await session.discard(hunk: hunk, in: file)
             if let path = selectedPath {
                 await loadDiff(path: path, isStaged: false)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
         }
     }
 
     // MARK: - Commit / sync / branches
 
-    func commit() async {
+    @discardableResult
+    func commit() async -> Bool {
         let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else { return }
+        guard !message.isEmpty, !isBusy else { return false }
         isBusy = true
         defer { isBusy = false }
         do {
-            snapshot = try await session.commit(message: message, amend: amendLastCommit)
+            let outcome = try await session.commitOutcome(
+                message: message,
+                amend: amendLastCommit
+            )
+            if let refreshed = outcome.snapshot {
+                snapshot = refreshed
+                reconcileBranchSelection()
+                reconcileHistorySelection()
+            }
+            if UserDefaults.standard.object(forKey: "settings.rememberLastMessage") as? Bool ?? true {
+                UserDefaults.standard.set(message, forKey: "settings.lastCommitMessage")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "settings.lastCommitMessage")
+            }
             commitMessage = ""
             amendLastCommit = false
             selectedDiff = nil
             selectedPath = nil
-            errorMessage = nil
+            if let refreshError = outcome.refreshError {
+                errorMessage = L10n.tFormat(
+                    "提交已创建，但界面刷新失败：%@",
+                    SecretRedactor.redact(refreshError)
+                )
+            } else {
+                errorMessage = nil
+            }
+            return outcome.committed
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = describe(error)
+            return false
         }
     }
 
     func commitAndPush() async {
-        await commit()
+        guard await commit() else { return }
         await push()
     }
 
@@ -804,6 +877,7 @@ final class RepoViewModel: ObservableObject {
         isBusy = true
         defer { isBusy = false }
 
+        var mergeStarted = false
         do {
             var refreshed = snapshot
             if target.kind == .remoteBranch && !targetExistsLocally {
@@ -815,27 +889,68 @@ final class RepoViewModel: ObservableObject {
                 refreshed = try await session.checkout(branch: targetLocalName)
             }
 
+            mergeStarted = true
             refreshed = try await session.merge(branch: sourceMergeRef)
 
+            // The merge already succeeded. A failure to return to the original
+            // branch is a warning, not a merge failure: reporting it as failure
+            // would invite the user to merge twice.
+            var warning: String?
             if stayOnCurrentBranch,
                let originalCurrent,
                originalCurrent != targetLocalName {
-                refreshed = try await session.checkout(branch: originalCurrent)
+                do {
+                    refreshed = try await session.checkout(branch: originalCurrent)
+                } catch {
+                    warning = L10n.tFormat(
+                        "合并已完成，但切回 %@ 失败：%@",
+                        originalCurrent,
+                        describe(error)
+                    )
+                    if let latest = try? await session.refresh() {
+                        refreshed = latest
+                    }
+                }
             }
 
             snapshot = refreshed
             reconcileBranchSelection()
-            errorMessage = nil
+            reconcileHistorySelection()
+            errorMessage = warning
             selectedDiff = nil
             selectedPath = nil
             return true
         } catch {
             // A conflicted merge refreshes the snapshot before throwing. Reload
             // once more so the sheet/Changes view can show the conflict state.
+            var latest = snapshot
             if let refreshed = try? await session.refresh() {
+                latest = refreshed
                 snapshot = refreshed
                 reconcileBranchSelection()
             }
+
+            // Never switch away from an in-progress merge/rebase: Git refuses
+            // it and the unmerged index would be left half-resolved.
+            let hasUnmergedEntries = latest.status.entries.contains { $0.kind == .unmerged }
+            let canRollback = !hasUnmergedEntries && latest.operation.isIdle
+
+            if mergeStarted, canRollback, stayOnCurrentBranch,
+               let originalCurrent, originalCurrent != targetLocalName {
+                do {
+                    snapshot = try await session.checkout(branch: originalCurrent)
+                    reconcileBranchSelection()
+                } catch {
+                    errorMessage = L10n.tFormat(
+                        "%@；同时无法切回 %@：%@",
+                        describe(error),
+                        originalCurrent,
+                        describe(error)
+                    )
+                    return false
+                }
+            }
+
             errorMessage = describe(error)
             return false
         }
@@ -909,29 +1024,63 @@ final class RepoViewModel: ObservableObject {
 
     /// Opens the detail sheet for a branch. This is read-only and uses the
     /// latest snapshot's local refs, so it never changes the checked-out branch.
-    func loadBranchDetail(branch name: String) async {
+    func loadBranchDetail(branch name: String) {
         let isCurrent = snapshot.refs.first {
             $0.kind == .branch && $0.shortName == name && $0.isHead
         } != nil
         let request = BranchDetailState(branchName: name, isCurrent: isCurrent)
         branchDetailState = request
-
-        do {
-            let details = try await session.branchDetails(name: name)
-            guard var current = branchDetailState, current.id == request.id else { return }
-            current.details = details
-            current.isLoading = false
-            current.error = nil
-            branchDetailState = current
-        } catch {
-            guard var current = branchDetailState, current.id == request.id else { return }
-            current.isLoading = false
-            current.error = describe(error)
-            branchDetailState = current
+        branchDetailTask?.cancel()
+        branchDetailTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                // Read-only history queries run on the repository directly instead
+                // of through the session actor: opening a repository kicks off a
+                // fetch, and waiting behind a slow network operation made the
+                // detail sheet sit at 0% for a minute.
+                let details = try await self.session.repository.branchDetails(
+                    forBranch: name,
+                    refs: self.snapshot.refs
+                ) { [weak self] update in
+                    Task { @MainActor in
+                        self?.applyBranchDetailProgress(update, requestID: request.id)
+                    }
+                }
+                try Task.checkCancellation()
+                guard var current = self.branchDetailState, current.id == request.id else { return }
+                current.details = details
+                current.isLoading = false
+                current.error = nil
+                current.progress = 1
+                current.phase = .finished
+                self.branchDetailState = current
+            } catch is CancellationError {
+                return
+            } catch {
+                guard var current = self.branchDetailState, current.id == request.id else { return }
+                current.isLoading = false
+                current.error = self.describe(error)
+                self.branchDetailState = current
+            }
         }
     }
 
+    private func applyBranchDetailProgress(
+        _ update: BranchDetailProgress,
+        requestID: UUID
+    ) {
+        guard var current = branchDetailState,
+              current.id == requestID,
+              current.isLoading,
+              update.fraction >= current.progress else { return }
+        current.phase = update.phase
+        current.progress = update.fraction
+        branchDetailState = current
+    }
+
     func dismissBranchDetail() {
+        branchDetailTask?.cancel()
+        branchDetailTask = nil
         branchDetailState = nil
     }
 
@@ -1139,6 +1288,7 @@ final class RepoViewModel: ObservableObject {
     }
 
     func describe(_ error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        return SecretRedactor.redact(text)
     }
 }

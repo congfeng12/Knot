@@ -71,7 +71,12 @@ public enum DiffParser {
                 continue
             }
             if inHunk, var currentHunk = hunk {
-                if line.hasPrefix("\\") { continue }
+                if line.hasPrefix("\\") {
+                    // The marker applies to the hunk line immediately above it.
+                    currentHunk.markNoNewline()
+                    hunk = currentHunk
+                    continue
+                }
                 if let first = line.first, first == " " || first == "+" || first == "-" {
                     currentHunk.consume(line)
                     hunk = currentHunk
@@ -89,8 +94,14 @@ public enum DiffParser {
 
             if line.hasPrefix("new file mode") {
                 current.isNewFile = true
+                current.newMode = DiffParser.parseMode(line, prefix: "new file mode ")
             } else if line.hasPrefix("deleted file mode") {
                 current.isDeletedFile = true
+                current.oldMode = DiffParser.parseMode(line, prefix: "deleted file mode ")
+            } else if line.hasPrefix("old mode ") {
+                current.oldMode = DiffParser.parseMode(line, prefix: "old mode ")
+            } else if line.hasPrefix("new mode ") {
+                current.newMode = DiffParser.parseMode(line, prefix: "new mode ")
             } else if line.hasPrefix("rename from ") {
                 current.oldPath = DiffParser.unquoteGitPath(String(line.dropFirst("rename from ".count)))
             } else if line.hasPrefix("rename to ") {
@@ -127,6 +138,11 @@ public enum DiffParser {
     }
 
     // MARK: - Headers and paths
+
+    private static func parseMode(_ line: String, prefix: String) -> String? {
+        let mode = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        return mode.isEmpty ? nil : mode
+    }
 
     private static func isFileHeader(_ line: String) -> Bool {
         line.hasPrefix("diff --git ") || line.hasPrefix("diff --cc ") || line.hasPrefix("diff --combined ")
@@ -358,6 +374,8 @@ private extension DiffParser {
         var isNewFile = false
         var isDeletedFile = false
         var combined = false
+        var oldMode: String?
+        var newMode: String?
 
         init(diffLine: String) {
             let remainder = String(diffLine.dropFirst("diff --git ".count))
@@ -390,7 +408,9 @@ private extension DiffParser {
                 oldPath: old,
                 newPath: new,
                 kind: isBinary ? .binary : .text,
-                hunks: isBinary ? [] : hunks
+                hunks: isBinary ? [] : hunks,
+                oldMode: oldMode,
+                newMode: newMode
             )
         }
     }
@@ -434,6 +454,18 @@ private extension DiffParser {
             default:
                 break
             }
+        }
+
+        mutating func markNoNewline() {
+            guard let lastIndex = lines.indices.last else { return }
+            let line = lines[lastIndex]
+            lines[lastIndex] = DiffLine(
+                kind: line.kind,
+                text: line.text,
+                oldLineNumber: line.oldLineNumber,
+                newLineNumber: line.newLineNumber,
+                hasNoNewlineAtEOF: true
+            )
         }
 
         func build() -> DiffHunk {

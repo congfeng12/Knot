@@ -23,20 +23,20 @@ extension GitRepository {
     /// Stages whole files, including deletions (`git add -A`).
     public func stage(paths: [String]) async throws {
         guard !paths.isEmpty else { return }
-        try await runChecked(["add", "-A", "--"] + paths)
+        try await runChecked(["--literal-pathspecs", "add", "-A", "--"] + paths)
     }
 
     /// Unstages whole files (`git restore --staged`, falling back to `git reset HEAD`).
     public func unstage(paths: [String]) async throws {
         guard !paths.isEmpty else { return }
         do {
-            try await runChecked(["restore", "--staged", "--"] + paths)
+            try await runChecked(["--literal-pathspecs", "restore", "--staged", "--"] + paths)
         } catch {
             // `git restore` needs git ≥ 2.23; older versions only know `git reset`.
             // The fallback also covers an unborn HEAD, where `restore --staged` fails.
             let primaryError = error
             do {
-                try await runChecked(["reset", "-q", "HEAD", "--"] + paths)
+                try await runChecked(["--literal-pathspecs", "reset", "-q", "HEAD", "--"] + paths)
             } catch {
                 throw primaryError
             }
@@ -51,24 +51,23 @@ extension GitRepository {
     public func discard(paths: [String]) async throws {
         guard !paths.isEmpty else { return }
 
-        var tracked: [String] = []
-        var untracked: [String] = []
-        for path in paths {
-            // A non-zero exit code means the path is not known to the index.
-            let result = try await run(["ls-files", "--error-unmatch", "--", path])
-            if result.exitCode == 0 {
-                tracked.append(path)
-            } else {
-                untracked.append(path)
-            }
-        }
+        // One `ls-files` query for the whole batch instead of one process per
+        // path. `-z` keeps paths containing spaces/newlines unambiguous.
+        let listed = try await run(["--literal-pathspecs", "ls-files", "-z", "--"] + paths)
+        let trackedSet = Set(
+            listed.stdoutString
+                .split(separator: "\0", omittingEmptySubsequences: true)
+                .map(String.init)
+        )
+        let tracked = paths.filter { trackedSet.contains($0) }
+        let untracked = paths.filter { !trackedSet.contains($0) }
 
         if !tracked.isEmpty {
-            try await runChecked(["restore", "--worktree", "--"] + tracked)
+            try await runChecked(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked)
         }
 
         for path in untracked {
-            let url = fileURL(forRelativePath: path)
+            let url = try fileURL(forRelativePath: path)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             do {
                 try FileManager.default.removeItem(at: url)
@@ -125,6 +124,7 @@ extension GitRepository {
     // MARK: Branches
 
     public func createBranch(_ name: String, startPoint: String? = nil, checkout: Bool = true) async throws {
+        try BranchName.validate(name)
         var arguments = checkout ? ["switch", "-c", name] : ["branch", name]
         if let startPoint, !startPoint.isEmpty { arguments.append(startPoint) }
         try await runChecked(arguments)
@@ -136,14 +136,28 @@ extension GitRepository {
         guard !localName.isEmpty, !remoteRef.isEmpty else {
             throw GitError.invalidOutput(command: "switch --track", detail: "本地或远端分支名为空")
         }
+        try BranchName.validate(localName)
         try await runChecked(["switch", "-c", localName, "--track", remoteRef])
     }
 
     public func deleteBranch(_ name: String, force: Bool = false) async throws {
-        guard !BranchProtection.isProtectedLocalBranch(name) else {
+        let defaultBranch = await defaultBranchName(remote: "origin")
+        guard !BranchProtection.isProtectedLocalBranch(name, defaultBranch: defaultBranch) else {
             throw GitError.protectedBranch(name: name)
         }
         try await runChecked(["branch", force ? "-D" : "-d", name])
+    }
+
+    /// Reads the remote's default branch (`refs/remotes/<remote>/HEAD`).
+    /// Returns nil when the remote HEAD is not configured.
+    public func defaultBranchName(remote: String = "origin") async -> String? {
+        guard let value = try? await output([
+            "symbolic-ref", "--short", "refs/remotes/\(remote)/HEAD"
+        ]), !value.isEmpty else {
+            return nil
+        }
+        let prefix = "\(remote)/"
+        return value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
     }
 
     /// Deletes a branch on a remote. This is intentionally separate from
@@ -154,10 +168,14 @@ extension GitRepository {
         _ branch: String,
         remote: String = "origin"
     ) async throws {
-        guard !branch.isEmpty else {
-            throw GitError.invalidOutput(command: "push --delete", detail: "远端分支名为空")
+        guard !branch.isEmpty, !branch.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "push --delete", detail: "远端分支名为空或非法")
         }
-        guard !BranchProtection.isProtectedRemoteBranch(branch) else {
+        let defaultBranch = await defaultBranchName(remote: remote)
+        guard !BranchProtection.isProtectedRemoteBranch(
+            branch,
+            defaultBranch: defaultBranch
+        ) else {
             throw GitError.protectedBranch(name: "\(remote)/\(branch)")
         }
         try await runChecked(
@@ -170,7 +188,20 @@ extension GitRepository {
         try await runChecked(["switch", name])
     }
 
+    /// Writes the global author identity. Values are passed as separate
+    /// arguments (never through a shell) and cannot start with `-`.
+    public func setGlobalIdentity(name: String, email: String) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !email.isEmpty, !name.hasPrefix("-"), !email.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "config", detail: "姓名或邮箱为空/非法")
+        }
+        try await runChecked(["config", "--global", "user.name", name])
+        try await runChecked(["config", "--global", "user.email", email])
+    }
+
     public func renameBranch(_ old: String, to new: String) async throws {
+        try BranchName.validate(new)
         try await runChecked(["branch", "-m", old, new])
     }
 
@@ -215,10 +246,11 @@ extension GitRepository {
         var arguments = ["push"]
         if forceWithLease { arguments.append("--force-with-lease") }
         if progress != nil { arguments.append("--progress") }
+        let remote = try await resolvePushRemote(for: branch)
         if setUpstream {
-            arguments += ["--set-upstream", "origin", branch]
+            arguments += ["--set-upstream", remote, branch]
         } else {
-            arguments += ["origin", "refs/heads/\(branch):refs/heads/\(branch)"]
+            arguments += [remote, "refs/heads/\(branch):refs/heads/\(branch)"]
         }
         try await runChecked(
             arguments,
@@ -256,7 +288,8 @@ extension GitRepository {
             guard !branch.isEmpty else {
                 throw GitError.invalidOutput(command: "symbolic-ref", detail: "游离 HEAD 无法设置上游分支")
             }
-            arguments += ["--set-upstream", "origin", branch]
+            let remote = try await resolvePushRemote(for: branch)
+            arguments += ["--set-upstream", remote, branch]
         }
         try await runChecked(
             arguments,
@@ -267,21 +300,55 @@ extension GitRepository {
     // MARK: Remotes and tags
 
     public func addRemote(name: String, url: String) async throws {
-        try await runChecked(["remote", "add", name, url])
+        guard !name.isEmpty, !name.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "remote add", detail: "远端名称非法：\(name)")
+        }
+        try await runChecked(["remote", "add", "--", name, url])
     }
 
     public func removeRemote(name: String) async throws {
-        try await runChecked(["remote", "remove", name])
+        guard !name.isEmpty, !name.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "remote remove", detail: "远端名称非法：\(name)")
+        }
+        try await runChecked(["remote", "remove", "--", name])
     }
 
     public func createTag(name: String, reference: String? = nil) async throws {
-        var arguments = ["tag", name]
+        guard !name.isEmpty, !name.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "tag", detail: "标签名称非法：\(name)")
+        }
+        var arguments = ["tag", "--", name]
         if let reference, !reference.isEmpty { arguments.append(reference) }
         try await runChecked(arguments)
     }
 
     public func deleteTag(name: String) async throws {
-        try await runChecked(["tag", "-d", name])
+        guard !name.isEmpty, !name.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "tag -d", detail: "标签名称非法：\(name)")
+        }
+        try await runChecked(["tag", "-d", "--", name])
+    }
+
+    /// Resolves the remote Git would use for `branch`, instead of assuming
+    /// `origin`. Order: branch.<name>.remote → remote.pushDefault → the only
+    /// configured remote → origin when present.
+    private func resolvePushRemote(for branch: String) async throws -> String {
+        for key in ["branch.\(branch).remote", "remote.pushDefault"] {
+            if let value = try? await output(["config", "--get", key]),
+               !value.isEmpty {
+                return value
+            }
+        }
+        let names = ((try? await output(["remote"])) ?? "")
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        if names.count == 1 { return names[0] }
+        if names.contains("origin") { return "origin" }
+        throw GitError.invalidOutput(
+            command: "push",
+            detail: "分支 \(branch) 没有可用的远端，请先添加 remote"
+        )
     }
 
     // MARK: Stash
@@ -345,15 +412,15 @@ public enum HunkPatchBuilder {
     /// Every line is newline terminated. Binary diffs cannot be expressed as a text
     /// patch and throw `GitError.invalidOutput`.
     public static func patch(file: FileDiff, hunk: DiffHunk) throws -> Data {
-        Data(try patchText(file: file, hunk: hunk, includeModeHeaders: false).utf8)
+        Data(try patchText(file: file, hunk: hunk, includeModeHeaders: true).utf8)
     }
 
     /// Builds the hunk patch text.
     ///
     /// - Parameter includeModeHeaders: when `true`, emits `new file mode 100644` /
-    ///   `deleted file mode 100644` headers for `/dev/null` sides. `git apply` requires
-    ///   those git-extension headers to treat the patch as a creation/deletion; the
-    ///   public `patch(file:hunk:)` output intentionally stays free of them.
+    ///   `deleted file mode 100644` headers for `/dev/null` sides. `git apply`
+    ///   requires those git-extension headers to treat the patch as a
+    ///   creation/deletion, so the public `patch(file:hunk:)` includes them.
     static func patchText(file: FileDiff, hunk: DiffHunk, includeModeHeaders: Bool) throws -> String {
         guard file.kind == .text || file.kind == .untracked else {
             throw GitError.invalidOutput(
@@ -375,8 +442,14 @@ public enum HunkPatchBuilder {
         var lines: [String] = []
         lines.append("diff --git a/\(oldName) b/\(newName)")
         if includeModeHeaders {
-            if isCreation { lines.append("new file mode 100644") }
-            if isDeletion { lines.append("deleted file mode 100644") }
+            if isCreation {
+                lines.append("new file mode \(file.newMode ?? "100644")")
+            } else if isDeletion {
+                lines.append("deleted file mode \(file.oldMode ?? "100644")")
+            } else if let oldMode = file.oldMode, let newMode = file.newMode, oldMode != newMode {
+                lines.append("old mode \(oldMode)")
+                lines.append("new mode \(newMode)")
+            }
         }
         lines.append(isCreation ? "--- /dev/null" : "--- a/\(oldName)")
         lines.append(isDeletion ? "+++ /dev/null" : "+++ b/\(newName)")
@@ -394,6 +467,9 @@ public enum HunkPatchBuilder {
             case .deletion: prefix = "-"
             }
             lines.append(prefix + line.text)
+            if line.hasNoNewlineAtEOF {
+                lines.append("\\ No newline at end of file")
+            }
         }
 
         // Each hunk line must be newline terminated; the joined string ends with one.

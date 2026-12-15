@@ -80,20 +80,36 @@ public final class GitRepository: @unchecked Sendable {
         } else {
             resolvedExecutor = try await GitRepository.locateExecutor()
         }
+        let remote = remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remote.isEmpty else {
+            throw GitError.invalidOutput(command: "clone", detail: "远程仓库地址为空")
+        }
         let destination = destination.standardizedFileURL
+        guard !destination.path.isEmpty, destination.path != "/" else {
+            throw GitError.invalidOutput(command: "clone", detail: "目标目录为空或为根目录")
+        }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? []
+            guard contents.isEmpty else {
+                throw GitError.invalidOutput(
+                    command: "clone",
+                    detail: "目标目录已存在且不为空：\(destination.path)"
+                )
+            }
+        }
         let parent = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
 
-        let options = GitRunOptions(timeout: nil, onStandardErrorLine: { line in
+        let options = GitRunOptions(timeout: 3_600, onStandardErrorLine: { line in
             progress?(line)
         })
         let result = try await resolvedExecutor.run(
-            ["clone", "--progress", remote, destination.path],
+            ["clone", "--progress", "--", remote, destination.path],
             in: parent,
             options: options
         )
         guard result.exitCode == 0 else {
-            throw GitError.commandFailed(arguments: ["clone", remote, destination.path], exitCode: result.exitCode, message: result.stderrString)
+            throw GitError.commandFailed(arguments: ["clone", "--", remote, destination.path], exitCode: result.exitCode, message: result.stderrString)
         }
         return try await GitRepository.open(at: destination, executor: resolvedExecutor)
     }
@@ -121,10 +137,22 @@ public final class GitRepository: @unchecked Sendable {
 
     // MARK: - Path helpers
 
-    /// Filesystem URL for a path reported by git (which may be relative to root or absolute).
-    public func fileURL(forRelativePath path: String) -> URL {
-        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
-        return rootURL.appendingPathComponent(path)
+    /// Filesystem URL for a path reported by git (which may be relative to
+    /// root or absolute). Paths escaping the repository are rejected so a
+    /// malicious or corrupt `git status` output cannot delete outside it.
+    public func fileURL(forRelativePath path: String) throws -> URL {
+        guard !path.isEmpty, path != ".", path != ".." else {
+            throw GitError.invalidOutput(command: "path", detail: "非法仓库路径：\(path)")
+        }
+        let candidate = path.hasPrefix("/")
+            ? URL(fileURLWithPath: path)
+            : rootURL.appendingPathComponent(path)
+        let root = rootURL.standardizedFileURL.path
+        let resolved = candidate.standardizedFileURL.path
+        guard resolved == root || resolved.hasPrefix(root + "/") else {
+            throw GitError.invalidOutput(command: "path", detail: "路径越出仓库根目录：\(path)")
+        }
+        return candidate.standardizedFileURL
     }
 
     private static func absoluteURL(forGitPath path: String, relativeTo root: URL) -> URL {

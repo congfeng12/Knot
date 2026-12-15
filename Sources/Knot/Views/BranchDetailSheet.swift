@@ -6,94 +6,77 @@ import SwiftUI
 /// Read-only branch relationship sheet opened from a branch's context menu.
 /// It explains where the branch came from and which branches it merged with,
 /// using only Git history; nothing here changes the work tree or refs.
+///
+/// The view is always laid out at its full height. While Git is still working
+/// the hosting sheet window is clipped to a compact height, so the window can
+/// grow smoothly instead of SwiftUI resizing (and re-presenting) the sheet when
+/// the content changes height.
 struct BranchDetailSheet: View {
     @ObservedObject var model: RepoViewModel
-    @Environment(\.dismiss) private var dismiss
+    /// Called by the header/footer buttons. The sheet is presented in a plain
+    /// AppKit sheet window, so there is no SwiftUI `dismiss` environment here.
+    var onClose: () -> Void
+    /// Reports the window height this state wants. The AppKit presenter owns
+    /// the actual window and animates between the compact and full heights.
+    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+
+    static let contentWidth: CGFloat = 540
+    static let contentHeight: CGFloat = 620
+    static let compactHeight: CGFloat = 264
+    static let errorHeight: CGFloat = 360
 
     var body: some View {
-        Group {
-            if let state = model.branchDetailState {
-                content(state)
-            } else {
-                ProgressView()
-                    .frame(width: 520, height: 120)
-            }
-        }
-        .frame(width: 540)
-        .background(KnotTheme.Colors.nimbleBackground)
-    }
-
-    private func content(_ state: RepoViewModel.BranchDetailState) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            header(state)
+            header
             Divider()
 
-            if state.isLoading {
-                HStack(spacing: 8) {
+            Group {
+                if let state = model.branchDetailState {
+                    if state.isLoading {
+                        loadingView(state)
+                    } else if let error = state.error {
+                        errorView(error)
+                    } else if let details = state.details {
+                        detailContent(details)
+                    } else {
+                        loadingView(state)
+                    }
+                } else {
                     ProgressView()
                         .controlSize(.small)
-                    Text(L10n.t("正在读取分支关系…"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, minHeight: 150)
-            } else if let error = state.error {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.t("无法读取分支详情"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: error)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(
-                    Color.red.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-            } else if let details = state.details {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        originSection(details)
-                        relationshipSection(
-                            title: L10n.t("被合并过哪些分支"),
-                            subtitle: L10n.t("合并进此分支的直接合并记录"),
-                            icon: "arrow.down.to.line",
-                            relations: details.mergedIn
-                        )
-                        relationshipSection(
-                            title: L10n.t("合并到过哪些分支"),
-                            subtitle: L10n.t("此分支合并进其他分支的直接合并记录"),
-                            icon: "arrow.up.to.line",
-                            relations: details.mergedInto
-                        )
-                    }
-                    .padding(.bottom, 2)
-                }
-                .frame(minHeight: 120, maxHeight: 440)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             Divider()
-            HStack {
-                Text(L10n.t("根据 Git 合并记录计算"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Text(L10n.t("Close"))
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                .keyboardShortcut(.cancelAction)
-            }
+            footer
         }
         .padding(20)
+        .frame(width: Self.contentWidth, height: Self.contentHeight, alignment: .top)
+        .background(KnotTheme.Colors.nimbleBackground)
+        .onAppear { reportPreferredHeight() }
+        .onChange(of: model.branchDetailState?.isLoading) { _, _ in
+            reportPreferredHeight()
+        }
     }
 
-    private func header(_ state: RepoViewModel.BranchDetailState) -> some View {
+    private func reportPreferredHeight() {
+        guard let state = model.branchDetailState else { return }
+        let height: CGFloat
+        if state.isLoading {
+            height = Self.compactHeight
+        } else if state.error != nil {
+            height = Self.errorHeight
+        } else {
+            height = Self.contentHeight
+        }
+        onPreferredHeightChange?(height)
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -105,11 +88,11 @@ struct BranchDetailSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    Text(verbatim: state.branchName)
+                    Text(verbatim: model.branchDetailState?.branchName ?? L10n.t("分支详情"))
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if state.isCurrent {
+                    if model.branchDetailState?.isCurrent == true {
                         Text(L10n.t("当前分支"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -122,27 +105,12 @@ struct BranchDetailSheet: View {
                     }
                 }
 
-                if let details = state.details {
-                    let subject = details.tipSubject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    Text(verbatim: subject.isEmpty
-                        ? shortOID(details.tipOID)
-                        : "\(shortOID(details.tipOID)) · \(subject)")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                } else {
-                    Text(L10n.t("读取分支信息"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                }
+                subtitle
             }
 
             Spacer(minLength: 8)
 
-            Button {
-                dismiss()
-            } label: {
+            Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -151,6 +119,177 @@ struct BranchDetailSheet: View {
             }
             .buttonStyle(KnotCircleButtonStyle(diameter: 24))
             .help(L10n.t("Close"))
+        }
+    }
+
+    @ViewBuilder
+    private var subtitle: some View {
+        if let state = model.branchDetailState {
+            if let details = state.details {
+                let subject = details.tipSubject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                Text(verbatim: subject.isEmpty
+                    ? shortOID(details.tipOID)
+                    : "\(shortOID(details.tipOID)) · \(subject)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else if state.isLoading {
+                Text(verbatim: phaseTitle(state.phase))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(L10n.t("读取分支信息"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Text(L10n.t("读取分支信息"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Loading
+
+    private func loadingView(_ state: RepoViewModel.BranchDetailState) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            progressCard(state)
+            Text(L10n.t("分支合并较多时，这一步可能需要几秒。"))
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .transition(.opacity)
+    }
+
+    private func progressCard(_ state: RepoViewModel.BranchDetailState) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(verbatim: phaseTitle(state.phase))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 8)
+                Text(verbatim: "\(Int((state.progress * 100).rounded()))%")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.06))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    KnotTheme.Colors.nimbleModified.opacity(0.60),
+                                    KnotTheme.Colors.nimbleModified
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(6, proxy.size.width * CGFloat(state.progress)))
+                }
+            }
+            .frame(height: 6)
+            .animation(.easeOut(duration: 0.30), value: state.progress)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(KnotTheme.Colors.nimbleModified)
+                    .frame(width: 5, height: 5)
+                Text(L10n.t("正在读取 Git 合并记录"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color.white.opacity(0.72),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.7)
+        )
+    }
+
+    private func phaseTitle(_ phase: BranchDetailProgress.Phase) -> String {
+        switch phase {
+        case .readingTip: return L10n.t("读取分支信息")
+        case .origin: return L10n.t("推断分支切出点")
+        case .remoteOrigin: return L10n.t("对比远端分支")
+        case .mergedIn: return L10n.t("整理被合并的分支")
+        case .mergedInto: return L10n.t("整理合并去向")
+        case .finished: return L10n.t("读取完成")
+        }
+    }
+
+    // MARK: - Error
+
+    private func errorView(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.t("无法读取分支详情"))
+                .font(.system(size: 12.5, weight: .semibold))
+            Text(verbatim: error)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                guard let name = model.branchDetailState?.branchName else { return }
+                Task { model.loadBranchDetail(branch: name) }
+            } label: {
+                Text(L10n.t("Retry"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            Color.red.opacity(0.06),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+    }
+
+    // MARK: - Details
+
+    private func detailContent(_ details: BranchDetails) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                originSection(details)
+                relationshipSection(
+                    title: L10n.t("被合并过哪些分支"),
+                    subtitle: L10n.t("合并进此分支的直接合并记录"),
+                    icon: "arrow.down.to.line",
+                    relations: details.mergedIn
+                )
+                relationshipSection(
+                    title: L10n.t("合并到过哪些分支"),
+                    subtitle: L10n.t("此分支合并进其他分支的直接合并记录"),
+                    icon: "arrow.up.to.line",
+                    relations: details.mergedInto
+                )
+            }
+            .padding(.bottom, 2)
+        }
+        .transition(.opacity)
+    }
+
+    private var footer: some View {
+        HStack {
+            Text(L10n.t("根据 Git 合并记录计算"))
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+            Spacer()
+            Button(action: onClose) {
+                Text(L10n.t("Close"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+            .keyboardShortcut(.cancelAction)
         }
     }
 

@@ -19,6 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
+        // The design is a Nimble-inspired light UI with opaque white cards;
+        // pin AppKit and SwiftUI to Aqua so dark mode cannot produce
+        // unreadable text on white surfaces.
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
         #if DEBUG
         DebugUIHooks.applicationDidFinishLaunching()
         #endif
@@ -30,9 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            NSApplication.shared.windows.first?.makeKeyAndOrderFront(nil)
+        // Prefer the key/main document window. Falling back to the first
+        // arbitrary window can surface a hidden panel or a stale sheet.
+        let candidate = NSApp.mainWindow ?? NSApp.windows.first {
+            $0.isVisible && $0.canBecomeMain && !($0 is NSPanel)
         }
+        if let candidate {
+            if candidate.isMiniaturized { candidate.deminiaturize(nil) }
+            candidate.makeKeyAndOrderFront(nil)
+            // Returning false prevents SwiftUI's WindowGroup from creating a
+            // second window when one is already alive.
+            return false
+        }
+        // No window exists (for example after Close): let SwiftUI recreate it.
         return true
     }
 }
@@ -45,16 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// - `KNOT_DUMP_MENU=1` prints the resolved main menu and quits.
 private enum DebugUIHooks {
     static func applicationDidFinishLaunching() {
-        if ProcessInfo.processInfo.environment["KNOT_DUMP_MENU"] == "1" {
+        if DebugFlags.string("KNOT_DUMP_MENU") == "1" {
             dumpMenuAfterLaunch()
         }
-        if let basePath = ProcessInfo.processInfo.environment["KNOT_SNAPSHOT"], !basePath.isEmpty {
+        if let basePath = DebugFlags.string("KNOT_SNAPSHOT"), !basePath.isEmpty {
             snapshotWindows(basePath: basePath)
         }
     }
 
     private static func snapshotWindows(basePath: String) {
-        let delay = Double(ProcessInfo.processInfo.environment["KNOT_SNAPSHOT_DELAY"] ?? "") ?? 4.0
+        let delay = Double(DebugFlags.string("KNOT_SNAPSHOT_DELAY") ?? "") ?? 4.0
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             var windows = NSApplication.shared.windows.filter { $0.isVisible && $0.frame.width > 200 }
             for window in windows {
