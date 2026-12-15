@@ -9,15 +9,22 @@ import SwiftUI
 /// slow `test16-lts`-style branch never flashes or re-presents.
 struct BranchDetailOverlay: View {
     @ObservedObject var model: RepoViewModel
-    let state: RepoViewModel.BranchDetailState
 
     private var targetHeight: CGFloat {
+        guard let state = model.branchDetailState else { return 0 }
         if state.isLoading { return BranchDetailSheet.compactHeight }
         if state.error != nil { return BranchDetailSheet.errorHeight }
         return BranchDetailSheet.contentHeight
     }
 
+    @ViewBuilder
     var body: some View {
+        if model.branchDetailState != nil {
+            overlayContent
+        }
+    }
+
+    private var overlayContent: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.16)
                 .ignoresSafeArea()

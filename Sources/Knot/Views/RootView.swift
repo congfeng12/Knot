@@ -30,9 +30,8 @@ struct RootView: View {
         }
         .frame(minWidth: 1080, minHeight: 680)
         .overlay {
-            if let model = appModel.viewModel,
-               let state = model.branchDetailState {
-                BranchDetailOverlay(model: model, state: state)
+            if let model = appModel.viewModel {
+                BranchDetailOverlay(model: model)
             }
         }
         .environment(\.locale, appLocale)
