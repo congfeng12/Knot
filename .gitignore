@@ -33,3 +33,6 @@ xcuserdata/
 # UI review artifacts (generated locally, never part of the app)
 .preview-*.png
 git-banner-preview.png
+
+# Local review / analysis documents (kept local only, never pushed)
+md/

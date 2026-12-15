@@ -1013,8 +1013,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
     case appearance, behaviour, shortcuts, author, github, diagnostics, about
 
-    /// 0.2.0 ships only panes whose settings have a real consumer. Panes
-    /// without a backend were removed rather than left as no-op switches.
+    /// Ship only panes whose settings have a real consumer. Panes without a
+    /// backend were removed rather than left as no-op switches.
     static let visibleCases: [SettingsPane] = [
         .appearance, .behaviour, .shortcuts, .author, .github, .diagnostics, .about,
     ]

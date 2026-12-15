@@ -1,148 +1,230 @@
-# Knot
+<p align="center">
+  <img src="knot-icon.png" width="120" alt="Knot app icon">
+</p>
 
-<img src="knot-icon.png" width="96" alt="Knot app icon">
+<h1 align="center">Knot</h1>
 
-**A fast, native, open-source Git client for macOS.**<br>
-一个用 Swift + SwiftUI/AppKit 打造的开源 macOS Git 客户端，界面与交互对标 [Nimble](https://nimble.gitclear.com)。
+<p align="center">
+  <strong>A fast, native, open-source Git client for macOS.</strong><br>
+  一个用 Swift + SwiftUI / AppKit 打造的原生 macOS Git 客户端，界面与交互对标 <a href="https://nimble.gitclear.com">Nimble</a>。
+</p>
 
-> 状态：**0.2.0 预览版** — 日常查看仓库、分支、历史、提交、同步已可用；冲突处理、撤销栈与性能基准仍在开发。
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
+  <img src="https://img.shields.io/badge/version-0.3.0--beta-purple" alt="0.3.0-beta">
+</p>
+
+<p align="center">
+  <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.0-beta">0.3.0 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
+</p>
+
+> 状态：**0.3.0 Beta** — 日常查看仓库、分支、历史、提交、同步、项目详情与多项目标签页已可用；冲突处理、撤销栈与性能基准仍在开发中。
+
+---
+
+## 界面预览
+
+| 变更列表与 Diff | 提交历史与分支图 |
+|---|---|
+| ![Changes](docs/screenshots/changes.png) | ![History](docs/screenshots/history.png) |
+| **提交详情与文件列表** | **项目详情（贡献者 / 语言占比 / 远端类型）** |
+| ![Commit details](docs/screenshots/commit.png) | ![Project details](docs/screenshots/project.png) |
+
+---
 
 ## 为什么做 Knot
 
-现有 macOS Git 客户端要么依赖 Electron（内存占用高、启动慢），要么闭源；开源的原生方案（GitUp、GitX 等）交互与功能多年未更新。Knot 想补上这个空档：
+现有 macOS Git 客户端要么依赖 Electron（内存占用高、启动慢），要么闭源；开源的原生方案（GitUp、GitX 等）交互与功能多年未更新。Knot 希望补上这个空档：
 
-- **100% 原生**：Swift 6 + SwiftUI/AppKit，不内嵌浏览器引擎；
-- **键盘优先**：⌘K 命令面板覆盖全部 Git 动作；
-- **多仓库标签页**：左侧项目标签页保留多个仓库会话，随时回到首页或切换到另一个项目；
-- **本地优先**：无账号、无云端代理，仓库永远在本机，凭据交给系统 credential helper / ssh-agent；
-- **开源可审计**：Apache-2.0，可自行构建、可企业内部分发；
-- **中文友好**：内置简体中文与英文界面，可随时切换。
+- **100% 原生**：Swift 6 + SwiftUI/AppKit，不内嵌浏览器引擎，启动快、占用低；
+- **键盘优先**：⌘K 命令面板覆盖常用 Git 动作；
+- **多项目工作流**：左侧项目标签页保留多个仓库会话，重启后恢复上次打开的全部标签与活动项目；
+- **本地优先**：无账号、无云端代理，仓库与凭据都留在本机（系统 credential helper / ssh-agent / Keychain）；
+- **开源可审计**：Apache-2.0，可自行构建、修改与分发；
+- **中文友好**：内置简体中文与 English 界面，可随时切换。
 
-## 功能
+---
 
-### 分支
-
-- 本地与远端分支树，按 `/` 折叠分组；分支搜索同时匹配本地未检出分支、远端分支与标签。
-- 当前分支使用加粗绿色分支图标，其余分支保持灰色；新打开仓库时自动展开到当前分支。
-- 分支右侧显示与上游的 **ahead / behind 角标**，定时刷新与手动 Fetch 后更新。
-- 右键新建、切换、合并、删除分支；删除远端分支前必须手动输入分支名确认。
-- **分支详情**：以当前分支追踪的远端分支为基准，展示「从哪个远端分支、哪个提交节点切出」，并列出被合并过 / 合并到过哪些分支；结论由远端合并历史推断时标注「推断」。
-
-### 历史
-
-- 单行提交列表 + 彩色泳道提交图，内联分支 / 标签胶囊与相对时间。
-- 「只看当前分支」交给 `git log HEAD` 过滤，切换即重读第一页。
-- 分页加载：默认每页 300 条，顶部与「继续加载」都显示 `已加载 / 总数`；每页条数可在设置中调整。
-- 每条提交显示作者胶囊，可按提交作者筛选历史；筛选状态随仓库标签页保留。
-- 提交详情抽屉可上下拖动改变高度，展示改动文件与差异。
+## 功能特性
 
 ### 变更与提交
+- 未暂存 / 已暂存两栏列表，按文件后缀展示文件类型图标，并用「新增 / 修改 / 删除 / 重命名 / 冲突」标签标记状态。
+- 勾选文件后可批量「暂存 / 取消暂存」；多选未暂存文件时支持批量「放弃更改」（带确认）。
+- 支持按 hunk 暂存、丢弃（丢弃前确认）、统一 Diff 与并排 Diff、整文件上下文。
+- Diff 语法高亮覆盖 Swift、Java、Kotlin、JS/TS、Python、Ruby、Go、Rust、C 系、Shell 等语言。
+- 底部提交条：提交信息、Push changes、Commit；`⌘↩` 直接提交。
 
-- 未暂存 / 已暂存两段列表，逐文件勾选后可「暂存 / 取消暂存」；未勾选时按钮禁用。
-- 支持按 hunk 暂存、丢弃（丢弃前确认）、并排 diff、整文件上下文。
-- Diff 语法高亮覆盖 Swift / Java / Kotlin / JS / TS / Python / Ruby / Go / Rust / C 系 / Shell。
-- 底部提交条：提交信息、Push changes、Commit；⌘↩ 直接提交。
+### 历史与提交详情
+- 单行提交列表 + 彩色泳道提交图，内联分支 / 标签胶囊与相对时间。
+- 「只看当前分支」交给 `git log HEAD` 过滤；支持分页加载与提交作者筛选。
+- 提交详情抽屉支持上下 / 左右拖动调整尺寸；展示完整 SHA（可复制）、父提交、作者邮箱、精确提交时间与提交说明。
+- 文件列表按类型显示图标与状态标签，点击可查看只读差异。
 
-### 同步
+### 分支与分支详情
+- 本地 / 远端分支树，按 `/` 折叠分组；默认仅展开当前分支所在文件夹，支持搜索本地分支、远端分支与标签。
+- 当前分支高亮并显示与上游的 ahead / behind 角标；支持新建、切换、合并、删除分支。
+- **分支详情**：解析 reflog 与远端历史，展示「从何分支切出」、切出提交、切出时间与操作人，以及被合并过 / 合并到过的分支列表。
+- 删除远端分支前需手动输入分支名确认；主分支默认受保护。
 
-- Fetch / Pull / Push 工具栏按钮，操作过程显示圆环进度弹窗。
-- 复制分支名、拉取、推送等提示浮窗 2 秒后自动关闭，也可手动关闭。
-- 分支详情在窗口内以浮层呈现：先显示读取进度，读取完成后动画展开；当前分支会同时展示其追踪的远端分支，以及远端分支的切出分支和节点。
-- 打开仓库时可选后台 Fetch；失败只在横幅提示，不弹模态框。
+### 项目详情
+- 点击工具栏左上角项目名称打开项目详情浮层：
+  - **贡献者**：基于 `git shortlog` 统计，展示头像、名称与提交数；
+  - **语言占比**：基于 HEAD 跟踪文件大小统计，展示彩色占比条、语言列表与百分比；
+  - **远端仓库**：展示远端名称、地址与公共 / 私有类型（GitHub 使用 REST API，其他主机使用受限网页探测）。
 
-### 标签与其它
+### 多项目、最近项目与同步
+- 项目标签页与启动恢复：开启项目列表时，重启会恢复全部项目标签并选中关闭前活动项目。
+- 首页最近项目默认展示最近 10 个，按最近打开时间排序；支持卡片 / 列表模式与悬浮反馈。
+- Fetch / Pull / Push 工具栏按钮，带圆环进度浮窗；支持后台自动刷新与外部文件变更快速感知。
+- 受管外部修改：工作区文件变化快速刷新未暂存列表；`.git` 元数据变化自动升级为全量刷新。
 
-- 标签默认只取最新 10 个，底部「继续加载」；搜索时按需加载全部标签。
-- 多语言界面（简体中文 / English），设置内即时切换，主窗口、设置与菜单一起刷新。
-- 启动行为可选「恢复上次项目」或「进入首页」；项目页和标签栏都提供回首页入口。
-- 设置 > 关于支持自动检查 GitHub Releases，也可手动检查并打开下载页面。
-- 设置窗口与主窗口同一套视觉：整高侧栏、灰色选中态、胶囊按钮与输入框；可按毫秒调整界面悬浮提示延迟（默认 2000 ms）。
-- 应用图标为白色圆角底 + 深灰绳结。
+### 外观、设置与安全
+- 浅色 / 深色 / 跟随系统外观；设置窗口与主窗口统一视觉（整高侧栏、胶囊按钮、卡片式分组）。
+- 界面语言即时切换；工具栏悬浮提示延迟可配置。
+- 支持全局与项目级 Git 身份覆盖、GitHub 账号令牌验证与连接检查、本地诊断日志。
+- 无账号体系、无遥测；凭据保存在系统 Keychain / credential helper / ssh-agent。
 
-## 技术路线
+---
+
+## 下载与安装
+
+### 直接下载（推荐）
+
+前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
+
+- `Knot-0.3.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.3.0-beta.dmg`：打开磁盘映像并拖入「应用程序」；
+- `SHA256SUMS.txt`：发布包校验和。
+
+> 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
+
+### 系统要求
+
+- macOS 14 Sonoma 及以上
+- 系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）
+
+---
+
+## 从源码构建
+
+```bash
+# 构建调试产物
+make build
+
+# 运行 573 项自检（无 XCTest 依赖）
+make test
+
+# 组装 build/Knot.app
+make app
+
+# 构建并打开应用
+make run
+```
+
+> 项目统一使用 `--build-system native`（`Makefile` 与 `scripts/build-app.sh` 内已固化），避免部分仅安装 Command Line Tools 的环境解析 SwiftPM 配置异常。
+
+### 常用环境变量（Debug）
+
+```bash
+KNOT_OPEN_REPO=/path/to/repo ./build/Knot.app/Contents/MacOS/Knot  # 启动时直接打开仓库
+KNOT_DEBUG=1 ./build/Knot.app/Contents/MacOS/Knot                  # 输出跟踪日志
+KNOT_SIMULATE_NO_GIT=1 ./build/Knot.app/Contents/MacOS/Knot        # 模拟系统缺少 git
+```
+
+---
+
+## 项目结构
+
+```text
+Knot/
+├── Sources/
+│   ├── GitKit/            # git 子进程执行、状态/日志/Diff/Ref 解析、写操作、分支与仓库摘要
+│   ├── RepoKit/           # RepoSession actor、快照、FSEvents 文件监听、提交图布局与分页
+│   ├── PlatformKit/       # Keychain、敏感信息脱敏与底层平台能力
+│   ├── DesignSystem/      # 颜色、字体、度量与胶囊按钮等设计令牌
+│   ├── Knot/
+│   │   ├── State/         # AppModel、RepoViewModel、最近项目、Git 身份、更新检查
+│   │   └── Views/         # 工具栏、侧栏、History、Changes、详情浮层、设置与各类弹窗
+│   └── KnotSelfTests/     # 无 XCTest 依赖的可执行自检套件
+├── Resources/             # Info.plist、AppIcon.icns、中英文本地化资源
+├── docs/
+│   ├── screenshots/       # README 使用的软件界面截图
+│   ├── nimble-ui-spec/    # Nimble 对标规格与参考截图
+│   └── *.md               # UI 规格与架构分析文档
+├── scripts/               # 应用打包、本地化检查、样式检查与 UI 像素比对脚本
+├── .github/
+│   ├── workflows/         # CI 与 Release 发布流水线
+│   └── release-notes/     # 版本发布说明
+├── Package.swift
+├── Makefile
+└── LICENSE
+```
+
+---
+
+## 技术架构
 
 | 层 | 选型 |
 |---|---|
-| 语言 / UI | Swift 6，SwiftUI 搭壳 + AppKit 承载高密度视图 |
-| Git 引擎 | 系统 `git` CLI 子进程（唯一读写引擎），天然继承 hooks / LFS / 签名配置 |
-| 文件监听 | FSEvents + DispatchSource |
-| 凭据 | 系统 credential helper / ssh-agent；AI Key 存 Keychain |
-| 分发 | 本地 ad-hoc 签名打包，后续接 Developer ID 公证 |
-| 许可证 | Apache-2.0 |
-
-## 开发
-
-### 环境要求
-
-- macOS 14 Sonoma 及以上
-- Xcode 15+ 或 Xcode Command Line Tools（只依赖系统 Swift 工具链与 SwiftUI/AppKit）
-- 系统 `git`
-
-### 构建与运行
-
-```bash
-make build     # swift build --build-system native
-make test      # 运行自研 self-check（无需 XCTest）
-make app       # 组装 build/Knot.app
-make run       # 构建并打开 App
-```
-
-> SwiftPM 默认构建后端在只有 CLT 的机器上可能报 "Unknown error parsing property list"，
-> 因此仓库统一使用 `--build-system native`（`Makefile` / `scripts/build-app.sh` 内已固化）。
-
-### 验证
-
-```bash
-make test   # 528 项自检：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 脱敏 / prompt
-```
-
-真实仓库冒烟：
-
-```bash
-KNOT_OPEN_REPO=/path/to/repo ./build/Knot.app/Contents/MacOS/Knot
-```
-
-`KNOT_DEBUG=1` 输出跟踪日志；`KNOT_SIMULATE_NO_GIT=1` 可模拟系统缺少 git。
-
-### 项目结构
-
-```
-Sources/
-├── GitKit/          # git 子进程、porcelain/diff/log 解析、读写命令、分支详情推断
-├── RepoKit/         # RepoSession（actor）、快照、文件监听、提交图布局、分页
-├── PlatformKit/     # Keychain、脱敏、AI prompt
-├── DesignSystem/    # 颜色 / 字号 / 度量 / 胶囊按钮
-├── Knot/            # SwiftUI + AppKit 客户端（工具栏、侧栏、History、Changes、设置、弹窗）
-└── KnotSelfTests/   # 无 XCTest 依赖的 self-check 可执行测试
-docs/                # Nimble 界面规格、资源反解与图标复用说明
-scripts/             # 打包与 UI 像素比对脚本
-```
-
-### 设计基线
-
-- 规格：`docs/Nimble界面规格.md`（AX 实测几何 + Assets.car 色板 + 像素比对），资源反解见 `docs/Nimble界面规格-资源反解.md`，图标复用见 `docs/Nimble-UI与图标复用方案.md`，参考截图在 `docs/nimble-ui-spec/`。
-- 像素比对：`python3 scripts/ui-compare.py <nimble.png> <knot.png> <out-prefix>` 输出 side-by-side、差异热力图与区域 MAE。
+| 语言 / UI | Swift 6，SwiftUI 搭壳 + AppKit 承载高密度视图与原生窗口行为 |
+| Git 引擎 | 系统 `git` CLI 子进程（唯一读写引擎），天然继承 hooks / LFS / 签名与 credential helper |
+| 会话与并发 | 每个仓库一个 `RepoSession` actor；读操作可并行，写操作通过 `AsyncGate` 串行化 |
+| 文件监听 | FSEvents + 路径分类：工作区轻量 `git status` 刷新，`.git` 变化触发全量刷新 |
+| 数据与统计 | `RepositorySummary` 并发读取 `shortlog` / `ls-tree`；分支详情基于 reflog 与图距离推断 |
+| 凭据与安全 | 系统 credential helper / ssh-agent；GitHub 令牌存 Keychain；日志统一脱敏 |
+| 分发 | `scripts/build-app.sh` 组装 `.app`；GitHub Actions 自动构建 zip / dmg 并发布 Releases |
 
 ### 设计要点
 
-- **Git 只走子进程**：所有写操作调用系统 `git`，与终端行为一致（hooks、LFS filter、submodule、签名提交都自动生效）。
-- **写操作串行化**：每个仓库一个 `RepoSession` actor，读操作可并行，写操作经 `AsyncGate` 串行化，避免 `index.lock` 竞争与 actor 重入交错。
-- **加载有上限**：历史、标签、分支详情探测都设分页或候选上限，大仓库（4 万+ 提交）也能在数秒内出结果。
+- **Git 只走子进程**：所有写操作调用系统 `git`，与终端行为一致（hooks、LFS filter、submodule、签名提交均自动生效）。
+- **写操作串行化**：同一仓库的写操作通过策略门串行化，避免 `index.lock` 竞争与 actor 重入交错。
+- **加载有上限**：历史、标签、分支详情探测均设分页或候选上限，大仓库也能快速响应。
 - **本地优先**：无账号、无云端；凭据交给系统管理，Knot 不保存 Git 密码。
+
+---
+
+## 测试与质量
+
+```bash
+make test                              # 573 项自测：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 摘要与刷新
+python3 scripts/check-localization.py  # 检查 420 个用户文案键的中英文覆盖
+python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
+```
+
+CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测、样式检查与本地化检查；打 `v*` 标签会触发 `release.yml` 自动构建 `.zip` / `.dmg` 并创建 GitHub Release。
+
+---
 
 ## Roadmap
 
-- [x] M0 技术验证：git 子进程、输出解析、hunk patch、FSEvents 监听
-- [x] M1 骨架：打开仓库、变更、Diff、提交、分支与同步、提交图、克隆/初始化、⌘K
-- [x] M2 界面重做：按 Nimble 0.0.49 重做侧栏 / 工具栏 / History / Changes / 设置，多语言
-- [ ] M3 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
-- [x] 多仓库标签页、启动行为、历史作者筛选、应用内更新检查
-- [ ] M4 1.0：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
+- [x] **M0** 技术验证：git 子进程、输出解析、hunk patch、FSEvents 监听
+- [x] **M1** 骨架：打开仓库、变更、Diff、提交、分支与同步、提交图、克隆/初始化、⌘K
+- [x] **M2** 界面重做：对标 Nimble 重做侧栏 / 工具栏 / History / Changes / 设置，多语言
+- [x] **0.3.0 Beta**：项目详情（贡献者 / 语言 / 可见性）、提交详情增强、多选放弃更改、多标签恢复、弹窗与刷新性能优化
+- [ ] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
+- [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
+
+---
 
 ## 参与贡献
 
-项目处于预览阶段，欢迎通过 Issue 讨论需求与实现。提交前请确保 `make build` 与 `make test` 均通过。
+欢迎通过 GitHub Issues 反馈问题与讨论需求。提交代码前请确保：
+
+```bash
+make build
+make test
+python3 scripts/check-style.py
+python3 scripts/check-localization.py
+```
+
+均通过后再发起 Pull Request。
+
+---
 
 ## 许可证
 
-[Apache-2.0](LICENSE)
+本项目基于 [Apache-2.0](LICENSE) 许可证开源。
