@@ -234,17 +234,80 @@ private final class SplitDividerView: NSView {
         nil
     }
 
+    private var handleLength: CGFloat { 32 }
+    private var handleThickness: CGFloat { 4 }
+    private var handleClearanceLength: CGFloat { 40 }
+    private var handleClearanceThickness: CGFloat { 10 }
+    private var handleGap: CGFloat { 10 }
+
     var thickness: CGFloat {
-        axis == .horizontal ? 10 : 6
+        12
+    }
+
+    private var handleRect: NSRect {
+        if axis == .horizontal {
+            return NSRect(
+                x: bounds.midX - handleLength / 2,
+                y: bounds.midY - handleThickness / 2,
+                width: handleLength,
+                height: handleThickness
+            )
+        }
+        return NSRect(
+            x: bounds.midX - handleThickness / 2,
+            y: bounds.midY - handleLength / 2,
+            width: handleThickness,
+            height: handleLength
+        )
+    }
+
+    private var handleClearanceRect: NSRect {
+        if axis == .horizontal {
+            return NSRect(
+                x: bounds.midX - handleClearanceLength / 2,
+                y: bounds.midY - handleClearanceThickness / 2,
+                width: handleClearanceLength,
+                height: handleClearanceThickness
+            )
+        }
+        return NSRect(
+            x: bounds.midX - handleClearanceThickness / 2,
+            y: bounds.midY - handleClearanceLength / 2,
+            width: handleClearanceThickness,
+            height: handleClearanceLength
+        )
+    }
+
+    private var handleHitRect: NSRect {
+        if axis == .horizontal {
+            return NSRect(
+                x: handleClearanceRect.minX - handleGap,
+                y: 0,
+                width: handleClearanceRect.width + handleGap * 2,
+                height: bounds.height
+            )
+        }
+        return NSRect(
+            x: 0,
+            y: handleClearanceRect.minY - handleGap,
+            width: bounds.width,
+            height: handleClearanceRect.height + handleGap * 2
+        )
     }
 
     override var isOpaque: Bool {
         false
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard showsHandle, let superview else { return nil }
+        let local = convert(point, from: superview)
+        return bounds.contains(local) && handleHitRect.contains(local) ? self : nil
+    }
+
     override func resetCursorRects() {
         addCursorRect(
-            bounds,
+            handleHitRect,
             cursor: axis == .horizontal ? .resizeUpDown : .resizeLeftRight
         )
     }
@@ -254,6 +317,9 @@ private final class SplitDividerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard showsHandle else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        guard handleHitRect.contains(local) else { return }
         dragStart = event.locationInWindow
         onDragBegan?()
     }
@@ -268,6 +334,7 @@ private final class SplitDividerView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard dragStart != nil else { return }
         dragStart = nil
         onDragEnded?()
     }
@@ -288,17 +355,50 @@ private final class SplitDividerView: NSView {
         let edge = NSColor.secondaryLabelColor.withAlphaComponent(0.02)
         let center = NSColor.secondaryLabelColor.withAlphaComponent(0.30)
         if let gradient = NSGradient(colors: [edge, center, edge]) {
-            gradient.draw(in: lineRect, angle: angle)
+            drawLine(gradient, lineRect: lineRect, angle: angle)
         }
 
         guard showsHandle else { return }
-        let capsule = NSRect(
-            x: bounds.midX - 16,
-            y: bounds.midY - 2,
-            width: 32,
-            height: 4
-        )
-        NSColor.tertiaryLabelColor.withAlphaComponent(0.35).setFill()
-        NSBezierPath(roundedRect: capsule, xRadius: 2, yRadius: 2).fill()
+        NSColor.tertiaryLabelColor.withAlphaComponent(0.46).setFill()
+        NSBezierPath(roundedRect: handleRect, xRadius: 2, yRadius: 2).fill()
+    }
+
+    /// Draws the gradient line in two segments so the handle sits in a clear gap.
+    private func drawLine(_ gradient: NSGradient, lineRect: NSRect, angle: CGFloat) {
+        let path = NSBezierPath()
+        if axis == .horizontal {
+            let leftEdge = max(0, handleClearanceRect.minX - handleGap)
+            let rightEdge = min(bounds.width, handleClearanceRect.maxX + handleGap)
+            if leftEdge > 0 {
+                path.appendRect(NSRect(x: 0, y: lineRect.minY, width: leftEdge, height: lineRect.height))
+            }
+            if rightEdge < bounds.width {
+                path.appendRect(NSRect(
+                    x: rightEdge,
+                    y: lineRect.minY,
+                    width: bounds.width - rightEdge,
+                    height: lineRect.height
+                ))
+            }
+        } else {
+            let lowerEdge = max(0, handleClearanceRect.minY - handleGap)
+            let upperEdge = min(bounds.height, handleClearanceRect.maxY + handleGap)
+            if lowerEdge > 0 {
+                path.appendRect(NSRect(x: lineRect.minX, y: 0, width: lineRect.width, height: lowerEdge))
+            }
+            if upperEdge < bounds.height {
+                path.appendRect(NSRect(
+                    x: lineRect.minX,
+                    y: upperEdge,
+                    width: lineRect.width,
+                    height: bounds.height - upperEdge
+                ))
+            }
+        }
+        guard !path.isEmpty else { return }
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        gradient.draw(in: lineRect, angle: angle)
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

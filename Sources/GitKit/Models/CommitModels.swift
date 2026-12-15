@@ -42,3 +42,20 @@ public struct Commit: Sendable, Hashable, Identifiable {
         parents.map { String($0.prefix(7)) }
     }
 }
+
+/// File-level change counts for a single commit.
+public struct CommitStatistics: Sendable, Hashable {
+    public let addedFiles: Int
+    public let deletedFiles: Int
+    public let modifiedFiles: Int
+
+    public init(addedFiles: Int, deletedFiles: Int, modifiedFiles: Int) {
+        self.addedFiles = addedFiles
+        self.deletedFiles = deletedFiles
+        self.modifiedFiles = modifiedFiles
+    }
+
+    public var totalFiles: Int {
+        addedFiles + deletedFiles + modifiedFiles
+    }
+}

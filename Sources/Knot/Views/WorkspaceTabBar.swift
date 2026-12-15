@@ -83,17 +83,6 @@ struct WorkspaceTabBar: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Button {
-                appModel.showHome()
-            } label: {
-                Image(systemName: "house")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t("回到首页"))
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)

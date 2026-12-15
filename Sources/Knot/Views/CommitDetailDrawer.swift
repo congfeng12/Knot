@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import GitKit
 import SwiftUI
@@ -94,11 +95,14 @@ struct CommitDetailDrawer: View {
 
                 HStack(spacing: 5) {
                     Text(commit.authorName)
+                    if !commit.authorEmail.isEmpty {
+                        Text(verbatim: "<\(commit.authorEmail)>")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(commit.authorEmail)
+                    }
                     Text("·")
-                    Text(commit.shortOID)
-                        .font(.system(size: 10.5, design: .monospaced))
-                    Text("·")
-                    Text(commit.authorDate.formatted(date: .abbreviated, time: .shortened))
+                    Text(commit.authorDate.formatted(date: .abbreviated, time: .standard))
 
                     if !files.isEmpty {
                         Text("·")
@@ -110,6 +114,39 @@ struct CommitDetailDrawer: View {
                 }
                 .font(.system(size: 10.5))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+
+                HStack(spacing: 6) {
+                    Text(L10n.t("提交 SHA"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                    CommitSHAField(oid: commit.oid, fontSize: 10)
+
+                    if !commit.parents.isEmpty {
+                        Spacer(minLength: 8)
+                        Text(L10n.t("父提交"))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                        ForEach(commit.parents, id: \.self) { parent in
+                            Text(verbatim: String(parent.prefix(7)))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                                .padding(.horizontal, 4)
+                                .frame(height: 15)
+                                .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+                                .help(parent)
+                        }
+                    }
+                }
+
+                let body = commit.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !body.isEmpty {
+                    Text(body)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                        .help(body)
+                }
             }
 
             Spacer(minLength: 8)
@@ -131,7 +168,6 @@ struct CommitDetailDrawer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .frame(height: 58)
         .background(KnotTheme.Colors.nimbleCardBackground)
     }
 
@@ -215,16 +251,20 @@ private struct CommitFileRow: View {
     let onHover: (Bool) -> Void
     let action: () -> Void
 
-    private var fileName: String {
-        let name = (file.newPath as NSString).lastPathComponent
-        return name.isEmpty ? file.newPath : name
+    private var pathForDisplay: String {
+        file.newPath.isEmpty ? file.oldPath : file.newPath
     }
 
-    private var status: (label: String, color: Color) {
-        if isAdded { return ("A", KnotTheme.Colors.nimblePositive) }
-        if isDeleted { return ("D", KnotTheme.Colors.nimbleNegative) }
-        if file.oldPath != file.newPath { return ("R", KnotTheme.Colors.nimbleGroupPurple) }
-        return ("M", KnotTheme.Colors.nimbleModified)
+    private var fileName: String {
+        let name = (pathForDisplay as NSString).lastPathComponent
+        return name.isEmpty ? pathForDisplay : name
+    }
+
+    private var status: (title: String, color: Color) {
+        if isAdded { return (L10n.t("新增"), KnotTheme.Colors.nimblePositive) }
+        if isDeleted { return (L10n.t("删除"), KnotTheme.Colors.nimbleNegative) }
+        if file.oldPath != file.newPath { return (L10n.t("重命名"), KnotTheme.Colors.nimbleGroupPurple) }
+        return (L10n.t("修改"), KnotTheme.Colors.nimbleModified)
     }
 
     private var isAdded: Bool {
@@ -241,14 +281,7 @@ private struct CommitFileRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(status.label)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(status.color)
-                )
+            FileTypeIcon(path: pathForDisplay, size: 17)
 
             Text(fileName)
                 .font(.system(size: 12))
@@ -256,6 +289,8 @@ private struct CommitFileRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(file.displayPath)
+
+            FileChangeTag(title: status.title, color: status.color)
 
             Spacer(minLength: 6)
 
@@ -284,5 +319,50 @@ private struct CommitFileRow: View {
         .contentShape(Rectangle())
         .onHover(perform: onHover)
         .onTapGesture(perform: action)
+    }
+}
+
+// MARK: - SHA field
+
+/// Full 40-character commit SHA with selectable text and a one-click copy button.
+struct CommitSHAField: View {
+    let oid: String
+    var fontSize: CGFloat = 10.5
+    var color: Color = KnotTheme.Colors.nimbleTextSecondary
+
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: oid)
+                .font(.system(size: fontSize, design: .monospaced))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help(oid)
+
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(oid, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(
+                        copied
+                            ? KnotTheme.Colors.nimblePositive
+                            : KnotTheme.Colors.nimbleTextTertiary
+                    )
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t(copied ? "已复制" : "复制 SHA"))
+            .accessibilityLabel(Text(L10n.t("复制 SHA")))
+        }
     }
 }

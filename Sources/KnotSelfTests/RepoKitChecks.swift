@@ -13,6 +13,7 @@ public enum RepoKitChecks {
         await historyPaginationChecks(c)
         await currentBranchOnlyChecks(c)
         await emptyRepositoryChecks(c)
+        await summaryChecks(c)
         await watcherChecks(c)
         await graphEdgeChecks(c)
     }
@@ -347,6 +348,86 @@ public enum RepoKitChecks {
                     throw error
                 }
             }
+        }
+    }
+
+    // MARK: - Repository summary & lightweight status refresh
+
+    private static func summaryChecks(_ c: Checker) async {
+        await c.run("RepoKit.Summary") {
+            let github = RemoteRepositoryLocation(remoteURL: "https://github.com/owner/repo.git")
+            c.equal("远程地址解析 host", github?.host, "github.com")
+            c.equal("远程地址解析 path", github?.path, "owner/repo")
+            c.equal("远程地址解析 webURL", github?.webURL?.absoluteString, "https://github.com/owner/repo")
+
+            let scp = RemoteRepositoryLocation(remoteURL: "git@git-inc.dingteam.com:perf/dingteam-apps-perf.git")
+            c.equal("SCP 远程地址解析 host", scp?.host, "git-inc.dingteam.com")
+            c.equal("SCP 远程地址解析 path", scp?.path, "perf/dingteam-apps-perf")
+
+            let ssh = RemoteRepositoryLocation(remoteURL: "ssh://git@github.com/owner/repo.git")
+            c.equal("SSH 远程地址解析 host", ssh?.host, "github.com")
+            c.equal("SSH 远程地址解析 path", ssh?.path, "owner/repo")
+            c.check("空远程地址解析失败", RemoteRepositoryLocation(remoteURL: "") == nil)
+
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+
+            let swiftSource = String(repeating: "let value = 1\n", count: 20)
+            let javaSource = String(repeating: "class A {}\n", count: 10)
+            let markdown = "# Project\n"
+            let binary = String(repeating: "x", count: 400)
+            try fixture.write("Sources/Main.swift", swiftSource)
+            try fixture.write("Sources/App.java", javaSource)
+            try fixture.write("README.md", markdown)
+            try fixture.write("logo.bin", binary)
+            try await fixture.commitAll("initial add")
+
+            try fixture.write("Notes.md", "second\n")
+            _ = try await fixture.gitChecked([
+                "-c", "user.name=Second Author",
+                "-c", "user.email=second@example.com",
+                "add", "-A"
+            ])
+            _ = try await fixture.gitChecked([
+                "-c", "user.name=Second Author",
+                "-c", "user.email=second@example.com",
+                "commit", "-m", "second author commit"
+            ])
+
+            let repository = try await fixture.repository()
+            let summary = await repository.repositorySummary()
+            c.equal("贡献者数量", summary.contributors.count, 2)
+            c.equal("贡献者按提交数排序首位", summary.contributors.first?.displayName, "Knot Tests")
+            c.check(
+                "贡献者包含第二位作者",
+                summary.contributors.contains { $0.displayName == "Second Author" }
+            )
+            c.check(
+                "语言包含 Swift 与 Java",
+                summary.languages.contains { $0.name == "Swift" } &&
+                    summary.languages.contains { $0.name == "Java" }
+            )
+            c.equal(
+                "语言字节统计忽略未知二进制",
+                summary.totalLanguageBytes,
+                swiftSource.utf8.count + javaSource.utf8.count
+                    + markdown.utf8.count + "second\n".utf8.count
+            )
+
+            let session = try await RepoSession(repository: repository)
+            try fixture.write("untracked.txt", "external\n")
+            let fast = try await session.refreshStatus()
+            c.check("轻量刷新未触发全量刷新", !fast.refreshedFully)
+            c.check(
+                "轻量刷新立即包含外部新增文件",
+                fast.snapshot.status.unstaged.contains { $0.path == "untracked.txt" }
+            )
+            c.equal("轻量刷新保留提交列表", fast.snapshot.commits.count, 2)
+
+            try await fixture.commitAll("external commit")
+            let promoted = try await session.refreshStatus()
+            c.check("HEAD 变化时自动升级为全量刷新", promoted.refreshedFully)
+            c.equal("全量刷新读取到外部提交", promoted.snapshot.commits.count, 3)
         }
     }
 

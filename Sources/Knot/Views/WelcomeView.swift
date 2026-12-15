@@ -313,7 +313,9 @@ struct WelcomeView: View {
     }
 
     private func listRow(_ url: URL) -> some View {
-        Button {
+        let isHovered = hoveredURL == url
+
+        return Button {
             Task { await appModel.openRepository(at: url) }
         } label: {
             HStack(spacing: 10) {
@@ -330,14 +332,36 @@ struct WelcomeView: View {
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.quaternary)
+                    .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
             }
             .padding(.horizontal, 12)
             .frame(height: 52)
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .contentShape(Rectangle())
+            .background(
+                isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        isHovered
+                            ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
+                            : KnotTheme.Colors.nimbleCardBorder
+                    )
+            )
+            .shadow(color: .black.opacity(isHovered ? 0.05 : 0), radius: 5, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredURL = hovering ? url : (hoveredURL == url ? nil : hoveredURL)
+        }
+        .animation(.easeInOut(duration: 0.12), value: hoveredURL)
+        .contextMenu {
+            Button("Open in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            Button("Remove from list") { appModel.removeRecent(url) }
+        }
     }
 
     private var addTile: some View {

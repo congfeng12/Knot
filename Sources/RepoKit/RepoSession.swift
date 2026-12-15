@@ -98,6 +98,29 @@ public actor RepoSession {
         )
     }
 
+    /// Lightweight refresh used for filesystem watch notifications: reads only
+    /// `git status` so externally edited files show up in the Changes list
+    /// immediately, even in repositories with thousands of refs. When HEAD or
+    /// the upstream branch moved, this transparently falls back to a full
+    /// refresh so history and decorations stay in sync.
+    public func refreshStatus() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
+        let status = try await repository.status()
+        let previous = snapshot.status.branch
+        let current = status.branch
+        let headChanged = current.oid != previous.oid
+            || current.headline != previous.headline
+            || current.upstream != previous.upstream
+        if headChanged {
+            let refreshed = try await refresh()
+            return (refreshed, true)
+        }
+        var updated = snapshot
+        updated.status = status
+        updated.loadedAt = Date()
+        snapshot = updated
+        return (updated, false)
+    }
+
     /// Reloads status, history, refs, remotes, stashes, operation state and the
     /// commit graph concurrently, then atomically publishes the new snapshot.
     ///

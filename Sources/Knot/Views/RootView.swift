@@ -50,7 +50,11 @@ struct RootView: View {
         .frame(minWidth: 1080, minHeight: 680)
         .overlay {
             if let model = appModel.viewModel {
-                BranchDetailOverlay(model: model)
+                ZStack {
+                    BranchDetailOverlay(model: model)
+                    CommitDetailOverlay(model: model)
+                    ProjectDetailOverlay(model: model)
+                }
             }
         }
         .environment(\.locale, appLocale)

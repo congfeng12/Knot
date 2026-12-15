@@ -336,6 +336,10 @@ struct BranchDetailSheet: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    ForEach(primary.authors) { author in
+                        AuthorTag(author: author, compact: true)
+                    }
+
                     Spacer(minLength: 8)
                 }
 
@@ -535,7 +539,11 @@ struct BranchDetailSheet: View {
                                     .font(.system(size: 11.5))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
+                                    .layoutPriority(1)
                                     .help(relation.subject ?? "")
+                                ForEach(relation.authors) { author in
+                                    AuthorTag(author: author, compact: true)
+                                }
                                 Spacer(minLength: 8)
                                 if let oid = relation.oid {
                                     Text(verbatim: shortOID(oid))

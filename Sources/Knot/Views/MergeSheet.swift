@@ -27,16 +27,6 @@ struct MergeSheet: View {
             .sorted(by: branchOrder)
     }
 
-    private var allBranches: [RefInfo] {
-        guard let model else { return [] }
-        return model.snapshot.refs
-            .filter {
-                $0.kind == .branch
-                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD"))
-            }
-            .sorted(by: branchOrder)
-    }
-
     private var currentBranch: RefInfo? {
         localBranches.first(where: \.isHead)
     }
@@ -46,12 +36,27 @@ struct MergeSheet: View {
         return lhs.shortName.localizedStandardCompare(rhs.shortName) == .orderedAscending
     }
 
+    /// Looks up a selected ref without sorting every remote branch in the
+    /// repository. This keeps opening the sheet instant even when a repo has
+    /// thousands of remote refs.
+    private func branch(for id: String) -> RefInfo? {
+        guard !id.isEmpty, let model else { return nil }
+        if let local = localBranches.first(where: { $0.id == id }) {
+            return local
+        }
+        return model.snapshot.refs.first {
+            $0.id == id
+                && ($0.kind == .branch
+                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
+        }
+    }
+
     private var source: RefInfo? {
-        allBranches.first { $0.id == sourceID } ?? currentBranch
+        branch(for: sourceID) ?? currentBranch
     }
 
     private var target: RefInfo? {
-        allBranches.first { $0.id == targetID } ?? currentBranch
+        branch(for: targetID) ?? currentBranch
     }
 
     private var sourceLocalName: String? {
@@ -186,10 +191,10 @@ struct MergeSheet: View {
     /// survive a refresh as long as the refs still exist.
     private func prepareDefaults() {
         guard let currentBranch else { return }
-        if !allBranches.contains(where: { $0.id == sourceID }) {
+        if branch(for: sourceID) == nil {
             sourceID = currentBranch.id
         }
-        if !allBranches.contains(where: { $0.id == targetID }) {
+        if branch(for: targetID) == nil {
             targetID = currentBranch.id
         }
     }
@@ -203,13 +208,17 @@ struct MergeSheet: View {
         if trimmed.isEmpty {
             result = localBranches
         } else {
-            result = allBranches.filter {
-                $0.shortName.localizedCaseInsensitiveContains(trimmed)
+            guard let model else { return [] }
+            let matches = model.snapshot.refs.filter {
+                ($0.kind == .branch
+                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
+                    && $0.shortName.localizedCaseInsensitiveContains(trimmed)
             }
+            result = Array(matches.sorted(by: branchOrder).prefix(150))
         }
 
         if trimmed.isEmpty,
-           let selected = allBranches.first(where: { $0.id == selectedID }),
+           let selected = branch(for: selectedID),
            selected.kind == .remoteBranch,
            !result.contains(where: { $0.id == selected.id }) {
             result.insert(selected, at: 0)

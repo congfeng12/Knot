@@ -168,7 +168,8 @@ struct HistoryView: View {
                 initialSecondarySize: 420,
                 minimumSecondarySize: 380,
                 maximumSecondarySize: 720,
-                primaryMinimumSize: 320
+                primaryMinimumSize: 320,
+                showsResizeHandle: true
             )
         } else {
             historyContent
@@ -515,6 +516,10 @@ struct HistoryView: View {
             Task { await model.selectCommit(commit) }
         }
         .contextMenu {
+            Button(L10n.t("Commit details")) {
+                model.loadCommitDetail(commit)
+            }
+            Divider()
             Button("复制 SHA") {
                 Self.copyToPasteboard(commit.oid)
             }
@@ -644,7 +649,7 @@ private struct RefCapsule: View {
 /// same author would change colour after relaunching Knot. FNV-1a over the
 /// author's e-mail (or name when the e-mail is empty) gives a deterministic
 /// index into a small, readable palette.
-private enum AuthorBadgeStyle {
+enum AuthorBadgeStyle {
     private static let palette: [Color] = [
         Color(red: 0.16, green: 0.38, blue: 0.78),
         Color(red: 0.12, green: 0.48, blue: 0.30),

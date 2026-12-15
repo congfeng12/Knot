@@ -603,12 +603,35 @@ private extension GitWriteChecks {
                 "详情：合并关系记录的是 merge commit 而非旧分支 tip",
                 feature.mergedIn.first?.oid != sideOID
             )
+            c.equal(
+                "详情：合并关系带操作人",
+                feature.mergedIn.first?.authors.first?.name,
+                "Knot Tests"
+            )
+            c.equal(
+                "详情：切出点带操作人",
+                feature.origin.authors.first?.name,
+                "Knot Tests"
+            )
 
             let side = try await session.branchDetails(name: "side")
             c.equal("详情：side 从 feature 切出", side.origin.branchName, "feature")
             c.check("详情：side 没有被合并进来的分支", side.mergedIn.isEmpty)
             c.equal("详情：side 合并到 feature", side.mergedInto.map(\.name), ["feature"])
             c.equal("详情：side 原点为切出提交", side.origin.commitOID, featureBranchOID)
+            c.equal(
+                "详情：side 切出点带操作人",
+                side.origin.authors.first?.name,
+                "Knot Tests"
+            )
+
+            let commitStats = try await repo.commitStatistics(oid: featureBranchOID)
+            c.equal("提交统计：新增文件", commitStats.addedFiles, 1)
+            c.equal("提交统计：删除文件", commitStats.deletedFiles, 0)
+            c.equal("提交统计：修改文件", commitStats.modifiedFiles, 0)
+            let containing = try await repo.branchesContaining(commit: featureBranchOID)
+            c.check("提交所属分支包含 feature", containing.contains("feature"))
+            c.check("提交所属分支包含 side", containing.contains("side"))
 
             let main = try await session.branchDetails(name: "main")
             c.equal("详情：main 被 feature 合并", main.mergedIn.map(\.name), ["feature"])
@@ -631,6 +654,16 @@ private extension GitWriteChecks {
                 .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
             _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/topic", topicTip])
             _ = try await fixture.gitChecked(["branch", "--set-upstream-to=origin/topic", "topic"])
+
+            // A stale old branch is an ancestor of the whole repository, while
+            // the real parent (main) has advanced after the branch was cut.
+            // The nearest fork point must win instead of the stale ancestor.
+            try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main-after-topic.txt", "advanced\n")
+            try await fixture.commitAll("main advanced after topic")
+            let newerMainTip = try await output(fixture, ["rev-parse", "main"])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/main", newerMainTip])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/old-gray", baseOID])
 
             let remoteSession = try await RepoSession(repository: repo)
             let remoteTopic = try await remoteSession.branchDetails(name: "topic")

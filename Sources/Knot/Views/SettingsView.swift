@@ -1383,7 +1383,15 @@ private struct SettingsTooltipDelayRow: View {
                         // Drop anything that is not a digit so the field never
                         // holds a half-typed value when focus leaves.
                         let digits = newValue.filter(\.isNumber)
-                        if digits != newValue { text = digits }
+                        if digits != newValue {
+                            text = digits
+                            return
+                        }
+                        // Commit while typing as well as on submit/focus loss:
+                        // closing the Settings window can skip the focus event.
+                        guard !digits.isEmpty, let parsed = Int(digits) else { return }
+                        let clamped = clamp(parsed)
+                        if value != clamped { value = clamped }
                     }
                 Text(verbatim: "ms")
                     .font(.system(size: 11))
@@ -1402,18 +1410,34 @@ private struct SettingsTooltipDelayRow: View {
             if !isFocused { commit() }
         }
         .onChange(of: value) { _, newValue in
+            guard !focused else { return }
             if text != String(newValue) { text = String(newValue) }
         }
         .onChange(of: enabled) { _, isEnabled in
             if !isEnabled { commit() }
         }
+        .onDisappear {
+            commit(fallbackToDefault: false)
+        }
     }
 
-    private func commit() {
-        let parsed = Int(text) ?? ToolbarHintTiming.defaultDelayMilliseconds
-        let clamped = min(max(parsed, 0), ToolbarHintTiming.maximumDelayMilliseconds)
-        value = clamped
+    private func commit(fallbackToDefault: Bool = true) {
+        let parsed: Int
+        if !text.isEmpty, let entered = Int(text) {
+            parsed = entered
+        } else if fallbackToDefault {
+            parsed = ToolbarHintTiming.defaultDelayMilliseconds
+        } else {
+            text = String(value)
+            return
+        }
+        let clamped = clamp(parsed)
+        if value != clamped { value = clamped }
         text = String(clamped)
+    }
+
+    private func clamp(_ value: Int) -> Int {
+        min(max(value, 0), ToolbarHintTiming.maximumDelayMilliseconds)
     }
 }
 

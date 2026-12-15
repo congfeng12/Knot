@@ -7,13 +7,18 @@ struct NewBranchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
-    /// Explicit choice from the menu. Empty means “use the selected/current
+    /// Explicit choice from the selector. Empty means “use the selected/current
     /// branch”, which keeps the default correct if the sidebar changes while
     /// the sheet is being opened.
     @State private var baseBranch = ""
+    @State private var baseSearch = ""
+    @State private var isBasePickerPresented = false
 
     private var model: RepoViewModel? { appModel.viewModel }
 
+    /// Local branches are small enough to sort immediately; remote branches
+    /// and tags are searched lazily so a repository with thousands of refs
+    /// does not stall the sheet while it is being presented.
     private var localBranches: [RefInfo] {
         guard let model else { return [] }
         return model.snapshot.refs
@@ -23,46 +28,66 @@ struct NewBranchSheet: View {
             }
     }
 
-    /// Branches, remote branches and tags can all be a start point.
-    private var startPoints: [RefInfo] {
-        guard let model else { return [] }
-        return model.snapshot.refs
-            .filter { $0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag }
-            .sorted {
-                $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending
-            }
-    }
-
     private var currentBranchName: String? {
         localBranches.first(where: \.isHead)?.shortName
+    }
+
+    private var hasStartPoints: Bool {
+        model?.snapshot.refs.contains {
+            $0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag
+        } ?? false
+    }
+
+    private func startPoint(named branchName: String) -> RefInfo? {
+        guard !branchName.isEmpty, let model else { return nil }
+        if let local = localBranches.first(where: { $0.shortName == branchName }) {
+            return local
+        }
+        return model.snapshot.refs.first {
+            ($0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag)
+                && $0.shortName == branchName
+        }
     }
 
     /// The primary branch selected in the sidebar, falling back to the
     /// checked-out branch and finally the first local branch.
     private var defaultBaseBranch: String? {
         if let selected = model?.selectedBranchName,
-           startPoints.contains(where: { $0.shortName == selected }) {
+           startPoint(named: selected) != nil {
             return selected
         }
-        return currentBranchName ?? startPoints.first?.shortName
+        return currentBranchName ?? localBranches.first?.shortName
     }
 
     private var resolvedBaseBranch: String {
-        if startPoints.contains(where: { $0.shortName == baseBranch }) {
+        if startPoint(named: baseBranch) != nil {
             return baseBranch
         }
         return defaultBaseBranch ?? ""
     }
 
-    private var baseSelection: Binding<String> {
-        Binding(
-            get: { resolvedBaseBranch },
-            set: { baseBranch = $0 }
-        )
-    }
-
     private var isBaseCurrent: Bool {
         !resolvedBaseBranch.isEmpty && resolvedBaseBranch == currentBranchName
+    }
+
+    private var filteredStartPoints: [RefInfo] {
+        let query = baseSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            var result = localBranches
+            if let selected = startPoint(named: resolvedBaseBranch),
+               !result.contains(where: { $0.id == selected.id }) {
+                result.insert(selected, at: 0)
+            }
+            return result
+        }
+        guard let model else { return [] }
+        let matches = model.snapshot.refs.filter { ref in
+            guard ref.kind == .branch || ref.kind == .remoteBranch || ref.kind == .tag else {
+                return false
+            }
+            return ref.shortName.localizedCaseInsensitiveContains(query)
+        }
+        return Array(matches.prefix(100))
     }
 
     var body: some View {
@@ -88,7 +113,7 @@ struct NewBranchSheet: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                if startPoints.isEmpty {
+                if !hasStartPoints {
                     Text(L10n.t("没有本地分支，将基于 HEAD 创建。"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -98,16 +123,30 @@ struct NewBranchSheet: View {
                         BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
                             .frame(width: 15, height: 15)
 
-                        Picker("", selection: baseSelection) {
-                            ForEach(startPoints) { branch in
-                                Text(branch.shortName)
-                                    .tag(branch.shortName)
+                        Button {
+                            baseSearch = ""
+                            isBasePickerPresented = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(verbatim: resolvedBaseBranch.isEmpty
+                                    ? L10n.t("选择分支")
+                                    : resolvedBaseBranch)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .popover(isPresented: $isBasePickerPresented, arrowEdge: .bottom) {
+                            basePickerPopover
+                        }
 
                         if isBaseCurrent {
                             Text(L10n.t("当前分支"))
@@ -154,6 +193,100 @@ struct NewBranchSheet: View {
         }
     }
 
+    // MARK: - Base picker
+
+    private var basePickerPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                TextField(L10n.t("Search branches and tags"), text: $baseSearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 27)
+            .background(
+                KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+            )
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    let points = filteredStartPoints
+                    if points.isEmpty {
+                        Text(L10n.t(
+                            baseSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? "No local branches"
+                                : "No matching branches"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 12)
+                    } else {
+                        ForEach(points) { ref in
+                            basePickerRow(ref)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(width: 300, height: 240)
+        }
+        .padding(10)
+    }
+
+    private func basePickerRow(_ ref: RefInfo) -> some View {
+        let isSelected = ref.shortName == resolvedBaseBranch
+        return Button {
+            baseBranch = ref.shortName
+            isBasePickerPresented = false
+            baseSearch = ""
+        } label: {
+            HStack(spacing: 7) {
+                BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
+                    .frame(width: 12, height: 12)
+                Text(verbatim: ref.shortName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                if ref.kind == .remoteBranch {
+                    pickerBadge(L10n.t("远端"))
+                } else if ref.kind == .tag {
+                    pickerBadge(L10n.t("Tags"))
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? KnotTheme.Colors.nimbleSelection : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pickerBadge(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 9, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .frame(height: 16)
+            .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+    }
+
+    // MARK: - Actions
+
     private var canCreate: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
@@ -161,7 +294,7 @@ struct NewBranchSheet: View {
         if (try? BranchName.validate(name.trimmingCharacters(in: .whitespacesAndNewlines))) == nil {
             return false
         }
-        return startPoints.isEmpty || !resolvedBaseBranch.isEmpty
+        return !hasStartPoints || !resolvedBaseBranch.isEmpty
     }
 
     private func create() {

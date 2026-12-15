@@ -26,12 +26,18 @@ struct ToolbarHint: Equatable {
 /// Hover delay before a toolbar hint appears. Stored in milliseconds so the
 /// Settings pane can expose the raw number.
 enum ToolbarHintTiming {
-    static let defaultDelayMilliseconds = 2000
+    static let storageKey = "settings.toolbarHintDelayMS"
+    static let defaultDelayMilliseconds = 1000
     static let maximumDelayMilliseconds = 10_000
 
     static var delayMilliseconds: Int {
-        let stored = UserDefaults.standard.object(forKey: "settings.toolbarHintDelayMS") as? Int
-        let value = stored ?? defaultDelayMilliseconds
+        let defaults = UserDefaults.standard
+        let value: Int
+        if let number = defaults.object(forKey: storageKey) as? NSNumber {
+            value = number.intValue
+        } else {
+            value = defaultDelayMilliseconds
+        }
         return min(max(value, 0), maximumDelayMilliseconds)
     }
 

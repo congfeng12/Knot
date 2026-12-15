@@ -25,9 +25,13 @@ struct SidebarView: View {
     /// and “Load more” bypass this small window.
     @State private var tagDisplayLimit = 10
 
-    /// Branch tree folders the user collapsed. All folders start collapsed.
+    /// Branch tree folders the user collapsed. On open, every folder starts
+    /// collapsed except the path to the checked-out branch.
     @State private var collapsedFolders: Set<String> = []
     @State private var didPrepareFolders = false
+    /// Repository whose folder expansion state has been initialized. Switching
+    /// project tabs must seed the new tree instead of reusing the previous one.
+    @State private var preparedRepositoryPath: String?
 
     private var query: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,6 +84,10 @@ struct SidebarView: View {
 
     private var currentBranchName: String? {
         localBranches.first(where: \.isHead)?.shortName
+    }
+
+    private var branchFolderIDs: Set<String> {
+        BranchTreeBuilder.folderIDs(from: localBranches)
     }
 
     var body: some View {
@@ -173,8 +181,29 @@ struct SidebarView: View {
         .background(KnotTheme.Colors.nimbleSidebar)
         .environment(\.locale, appLocale)
         .onAppear {
-            prepareFolders()
+            prepareFoldersIfNeeded()
             expandCurrentBranchFolder()
+        }
+        .onChange(of: model.repositoryURL) { _, _ in
+            preparedRepositoryPath = nil
+            didPrepareFolders = false
+            collapsedFolders = []
+            prepareFoldersIfNeeded()
+            expandCurrentBranchFolder()
+        }
+        .onChange(of: localBranches) { _, _ in
+            prepareFoldersIfNeeded()
+        }
+        .onChange(of: branchFolderIDs) { oldValue, newValue in
+            guard didPrepareFolders,
+                  preparedRepositoryPath == model.repositoryURL.path else { return }
+            let added = newValue.subtracting(oldValue)
+            collapsedFolders.formIntersection(newValue)
+            guard !added.isEmpty else { return }
+            let currentAncestors = currentBranchName.map {
+                BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: $0)
+            } ?? []
+            collapsedFolders.formUnion(added.subtracting(currentAncestors))
         }
         .onChange(of: branchesExpanded) { _, isExpanded in
             guard isExpanded else { return }
@@ -247,10 +276,26 @@ struct SidebarView: View {
 
     // MARK: - Folders
 
-    private func prepareFolders() {
-        guard !didPrepareFolders else { return }
+    /// Seeds folder expansion for the active repository: only the folder path
+    /// leading to the checked-out branch starts expanded, all other folders
+    /// start collapsed. Re-runs when the repository changes or when the first
+    /// branch refs arrive after the view appears.
+    private func prepareFoldersIfNeeded() {
+        let repositoryPath = model.repositoryURL.path
+        if preparedRepositoryPath != repositoryPath {
+            preparedRepositoryPath = repositoryPath
+            didPrepareFolders = false
+            collapsedFolders = []
+        }
+        guard !didPrepareFolders, !localBranches.isEmpty else { return }
         didPrepareFolders = true
-        collapsedFolders = BranchTreeBuilder.folderIDs(from: localBranches)
+        var collapsed = BranchTreeBuilder.folderIDs(from: localBranches)
+        if let currentBranchName {
+            collapsed.subtract(
+                BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
+            )
+        }
+        collapsedFolders = collapsed
     }
 
     /// Previous accepted behavior: once `Branches` is opened, expand the path

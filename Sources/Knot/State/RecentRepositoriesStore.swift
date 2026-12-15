@@ -1,8 +1,14 @@
 import Foundation
 
 /// Persists recently opened repositories in UserDefaults.
+///
+/// The list is ordered by last opened time (newest first) and capped at ten
+/// entries, matching the home screen's recent-projects grid/list default.
 struct RecentRepositoriesStore {
+    static let maximumCount = 10
+
     private let key = "knot.recentRepositories"
+    private let openedAtKey = "knot.recentRepositoriesOpenedAt"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -10,31 +16,78 @@ struct RecentRepositoriesStore {
     }
 
     func load() -> [URL] {
-        guard let paths = defaults.stringArray(forKey: key) else { return [] }
-        return deduplicated(paths).map { URL(fileURLWithPath: $0) }
+        let entries = sortedEntries()
+        return entries.prefix(Self.maximumCount).map { URL(fileURLWithPath: $0.path) }
     }
 
     @discardableResult
     func add(_ url: URL) -> [URL] {
-        var paths = defaults.stringArray(forKey: key) ?? []
-        paths.removeAll { $0 == normalizedPath(url) }
-        paths.insert(normalizedPath(url), at: 0)
-        let limited = Array(deduplicated(paths).prefix(12))
-        defaults.set(limited, forKey: key)
-        return limited.map { URL(fileURLWithPath: $0) }
+        let path = normalizedPath(url)
+        var entries = sortedEntries()
+        entries.removeAll { $0.path == path }
+        // Keep the newly opened entry strictly newest even when the system
+        // clock is coarse or moves backwards.
+        let latest = entries.map(\.openedAt).max() ?? 0
+        let openedAt = max(Date().timeIntervalSince1970, latest + 0.001)
+        entries.insert(Entry(path: path, openedAt: openedAt), at: 0)
+        return persist(entries)
     }
 
     func removeAll() {
         defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: openedAtKey)
     }
 
     func remove(_ url: URL) -> [URL] {
         let path = normalizedPath(url)
-        var paths = defaults.stringArray(forKey: key) ?? []
+        var entries = sortedEntries()
         // Older builds stored unnormalized paths. Compare both sides in the
         // resolved form so a `/var` vs `/private/var` alias is also removed.
-        paths.removeAll { normalizedPath(URL(fileURLWithPath: $0)) == path }
+        entries.removeAll { $0.path == path }
+        return persist(entries)
+    }
+
+    private struct Entry {
+        let path: String
+        let openedAt: TimeInterval
+    }
+
+    /// Reads stored paths, deduplicates them and returns them newest-first.
+    /// Older builds stored no timestamps; their array order (already newest
+    /// first because `add` inserted at index zero) is used as a fallback.
+    private func sortedEntries() -> [Entry] {
+        let rawPaths = defaults.stringArray(forKey: key) ?? []
+        let timestamps = defaults.dictionary(forKey: openedAtKey) as? [String: TimeInterval] ?? [:]
+        var seen = Set<String>()
+        var entries: [Entry] = []
+
+        for (index, rawPath) in rawPaths.enumerated() {
+            let path = normalizedPath(URL(fileURLWithPath: rawPath))
+            guard seen.insert(path).inserted else { continue }
+            let fallback = -Double(index)
+            entries.append(
+                Entry(path: path, openedAt: timestamps[path] ?? timestamps[rawPath] ?? fallback)
+            )
+        }
+
+        return entries.sorted { lhs, rhs in
+            if lhs.openedAt != rhs.openedAt {
+                return lhs.openedAt > rhs.openedAt
+            }
+            return lhs.path < rhs.path
+        }
+    }
+
+    @discardableResult
+    private func persist(_ entries: [Entry]) -> [URL] {
+        let limited = Array(entries.prefix(Self.maximumCount))
+        let paths = limited.map(\.path)
+        var timestamps: [String: TimeInterval] = [:]
+        for entry in limited {
+            timestamps[entry.path] = entry.openedAt
+        }
         defaults.set(paths, forKey: key)
+        defaults.set(timestamps, forKey: openedAtKey)
         return paths.map { URL(fileURLWithPath: $0) }
     }
 
@@ -42,20 +95,5 @@ struct RecentRepositoriesStore {
     /// repository; resolve both so Recents never shows duplicates.
     private func normalizedPath(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
-    }
-
-    private func deduplicated(_ paths: [String]) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        for path in paths {
-            let normalized = URL(fileURLWithPath: path)
-                .resolvingSymlinksInPath()
-                .standardizedFileURL
-                .path
-            if seen.insert(normalized).inserted {
-                result.append(normalized)
-            }
-        }
-        return result
     }
 }

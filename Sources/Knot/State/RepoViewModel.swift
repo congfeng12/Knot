@@ -63,6 +63,38 @@ final class RepoViewModel: ObservableObject {
         var phase: BranchDetailProgress.Phase = .readingTip
     }
 
+    /// A commit-summary sheet opened from History's context menu. The sheet is
+    /// shown immediately, then filled with the containing branches and
+    /// file-level statistics.
+    struct CommitDetailState: Identifiable {
+        let id = UUID()
+        let commit: Commit
+        var branches: [String] = []
+        var statistics: CommitStatistics?
+        var isLoading = true
+        var error: String?
+    }
+
+    /// Project overview opened from the repository name in the toolbar.
+    /// Contributors/languages and remote visibility load independently so a
+    /// slow network probe never delays the local Git summary.
+    struct ProjectDetailState: Identifiable {
+        let id: UUID
+        var remoteName: String?
+        var remoteURL: String?
+        var isLoadingSummary = true
+        var summary: RepositorySummary?
+        var isLoadingVisibility = true
+        var visibility: RepositoryVisibility?
+        var visibilityNote: String?
+
+        init(remoteName: String? = nil, remoteURL: String? = nil) {
+            self.id = UUID()
+            self.remoteName = remoteName
+            self.remoteURL = remoteURL
+        }
+    }
+
     /// A pending branch deletion. The destructive command only runs after the
     /// DeleteBranchSheet has received the exact branch name from the user.
     struct BranchDeletionRequest: Identifiable {
@@ -153,6 +185,13 @@ final class RepoViewModel: ObservableObject {
     /// In-flight branch-detail query. Dismissing the sheet cancels it so a
     /// slow repository does not keep walking history in the background.
     private var branchDetailTask: Task<Void, Never>?
+    /// Sheet state for History's “提交详情” action.
+    @Published var commitDetailState: CommitDetailState?
+    private var commitSummaryTask: Task<Void, Never>?
+    /// Overlay state for the repository/project details opened from the title.
+    @Published var projectDetailState: ProjectDetailState?
+    private var projectDetailSummaryTask: Task<Void, Never>?
+    private var projectDetailVisibilityTask: Task<Void, Never>?
     /// Sheet state for the destructive branch-delete confirmation.
     @Published var branchDeletionRequest: BranchDeletionRequest?
     @Published var diffLayout: DiffLayout = .unified
@@ -378,6 +417,26 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    /// Fast filesystem-triggered refresh: only `git status` is re-read and the
+    /// snapshot is published immediately. HEAD/upstream changes promote this
+    /// to a full refresh automatically inside `RepoSession`.
+    func refreshStatus(showError: Bool = false) async {
+        do {
+            let result = try await session.refreshStatus()
+            snapshot = result.snapshot
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            if let path = selectedPath {
+                await loadDiff(path: path, isStaged: selectedDiffIsStaged)
+            }
+            if result.refreshedFully, let commit = selectedCommit {
+                await loadCommit(commit)
+            }
+        } catch {
+            if showError { errorMessage = describe(error) }
+        }
+    }
+
     /// Quiet timer refresh used by the repository window. It fetches remote
     /// refs when possible so every branch's ahead/behind counts can update,
     /// then publishes one snapshot. Failures are intentionally silent; the
@@ -585,6 +644,21 @@ final class RepoViewModel: ObservableObject {
         } catch {
             errorMessage = describe(error)
         }
+    }
+
+    /// Discards unstaged work-tree changes for a multi-file selection. The
+    /// selected diff is cleared when its path was part of the discarded set.
+    @discardableResult
+    func discard(paths: [String]) async -> Bool {
+        guard !paths.isEmpty else { return false }
+        let selectedDiscarded = selectedPath.map { paths.contains($0) } ?? false
+        let ok = await perform { try await session.discard(paths: paths) }
+        guard ok else { return false }
+        if selectedDiscarded {
+            selectedDiff = nil
+            selectedPath = nil
+        }
+        return true
     }
 
     // MARK: - Diff presentation
@@ -1191,6 +1265,87 @@ final class RepoViewModel: ObservableObject {
         branchDetailTask?.cancel()
         branchDetailTask = nil
         branchDetailState = nil
+    }
+
+    // MARK: - Commit summary
+
+    /// Opens the read-only commit summary used by the History context menu.
+    func loadCommitDetail(_ commit: Commit) {
+        let request = CommitDetailState(commit: commit)
+        commitDetailState = request
+        commitSummaryTask?.cancel()
+        commitSummaryTask = Task { [weak self] in
+            guard let self else { return }
+            let repository = self.session.repository
+            async let branchesResult = try? repository.branchesContaining(commit: commit.oid)
+            async let statisticsResult = try? repository.commitStatistics(oid: commit.oid)
+            let (branches, statistics) = await (branchesResult, statisticsResult)
+            guard !Task.isCancelled,
+                  var current = self.commitDetailState,
+                  current.id == request.id else { return }
+            current.branches = branches ?? []
+            current.statistics = statistics
+            current.isLoading = false
+            // A missing branch list alone is normal for commits only reachable
+            // from a remote ref; only report an error when Git returned neither.
+            if branches == nil && statistics == nil {
+                current.error = L10n.t("无法读取提交详情。")
+            }
+            self.commitDetailState = current
+        }
+    }
+
+    func dismissCommitDetail() {
+        commitSummaryTask?.cancel()
+        commitSummaryTask = nil
+        commitDetailState = nil
+    }
+
+    // MARK: - Project summary
+
+    /// Opens the repository overview overlay. Local Git statistics and the
+    /// remote visibility probe run independently and fill in as they finish.
+    func loadProjectDetail() {
+        let remote = snapshot.remotes.first(where: { $0.name == "origin" })
+            ?? snapshot.remotes.first
+        let remoteURL = remote.map {
+            $0.fetchURL.isEmpty ? $0.pushURL : $0.fetchURL
+        }
+        let request = ProjectDetailState(remoteName: remote?.name, remoteURL: remoteURL)
+        projectDetailState = request
+        projectDetailSummaryTask?.cancel()
+        projectDetailVisibilityTask?.cancel()
+
+        projectDetailSummaryTask = Task { [weak self] in
+            guard let self else { return }
+            let summary = await self.session.repository.repositorySummary()
+            guard !Task.isCancelled,
+                  var current = self.projectDetailState,
+                  current.id == request.id else { return }
+            current.isLoadingSummary = false
+            current.summary = summary
+            self.projectDetailState = current
+        }
+
+        projectDetailVisibilityTask = Task { [weak self] in
+            let result = await RepositoryVisibilityService.detect(remoteURL: remoteURL)
+            guard !Task.isCancelled,
+                  let self,
+                  var current = self.projectDetailState,
+                  current.id == request.id else { return }
+            current.isLoadingVisibility = false
+            current.visibility = result.visibility
+            current.visibilityNote = result.note
+            self.projectDetailState = current
+        }
+    }
+
+    func dismissProjectDetail() {
+        projectDetailSummaryTask?.cancel()
+        projectDetailSummaryTask = nil
+        projectDetailVisibilityTask?.cancel()
+        projectDetailVisibilityTask = nil
+        projectDetailState = nil
     }
 
     /// Loads every tag once. The sidebar normally only receives the newest ten;

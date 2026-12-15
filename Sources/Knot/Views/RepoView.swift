@@ -8,8 +8,15 @@ struct RepoView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
     @AppStorage("settings.tooltips") private var tooltipsEnabled = true
+    @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
+    /// The project strip has no home control of its own. Keep a single home
+    /// button in the toolbar and show it only when that strip is hidden.
+    private var showsProjectColumn: Bool {
+        showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome)
+    }
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -95,24 +102,19 @@ struct RepoView: View {
         // show/hide item. Do not add a second custom one here.
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 8) {
-                Button {
-                    appModel.showHome()
-                } label: {
-                    Image(systemName: "house")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("回到首页"))
-                .accessibilityLabel(Text("回到首页"))
-
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(model.repositoryName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    Button {
+                        model.loadProjectDetail()
+                    } label: {
+                        Text(model.repositoryName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("查看项目详情"))
+                    .accessibilityLabel(Text(L10n.t("项目详情")))
                     Text(model.branch.displayName)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
@@ -130,8 +132,31 @@ struct RepoView: View {
         }
         .knotToolbarSurface()
 
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.flexible)
+        }
+
         ToolbarItem(placement: .primaryAction) {
             HStack(spacing: ToolbarMetrics.groupSpacing) {
+                if !showsProjectColumn {
+                    // A single toolbar action still needs the same capsule
+                    // silhouette and hit target as the multi-button groups.
+                    ToolbarGroupCapsule {
+                        ToolbarGlyphButton(
+                            title: L10n.t("回到首页"),
+                            detail: L10n.t("进入软件首页")
+                        ) {
+                            appModel.showHome()
+                        } label: {
+                            Image(systemName: "house")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, height: 16)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+
                 if model.section == .history {
                     ToolbarGroupCapsule {
                         HistoryBranchFilterControl(model: model)

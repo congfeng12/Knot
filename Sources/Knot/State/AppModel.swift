@@ -73,6 +73,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var updateStatus: String?
     private var didCheckForUpdates = false
 
+    /// Persisted project tab state so reopening the app with the tab bar
+    /// enabled restores every open tab and selects the one that was active.
+    private static let openTabPathsKey = "settings.openTabPaths"
+    private static let activeTabPathKey = "settings.activeTabPath"
+    private static let tabsShowingHomeKey = "settings.openTabsShowingHome"
+
     private var store = RecentRepositoriesStore()
     private var executor: GitExecutor?
     private var bootstrapTask: Task<Bool, Never>?
@@ -206,6 +212,7 @@ final class AppModel: ObservableObject {
         // Clicking a tab or an already-open recent repository must never create
         // a second session for the same directory.
         if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
+            recentRepositories = store.add(existing.url)
             selectTab(existing.id)
             return
         }
@@ -365,6 +372,7 @@ final class AppModel: ObservableObject {
         stopActiveMonitoring()
         viewModel = nil
         isShowingHome = true
+        persistTabState()
     }
 
     /// Shows the in-app chooser first. Opening a folder picker immediately
@@ -400,11 +408,13 @@ final class AppModel: ObservableObject {
                 activeTabID = nil
                 viewModel = nil
                 isShowingHome = true
+                UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
             } else {
                 let next = tabs[min(index, tabs.count - 1)]
                 selectTab(next.id)
             }
         }
+        persistTabState()
     }
 
     func selectTab(_ id: UUID) {
@@ -415,8 +425,32 @@ final class AppModel: ObservableObject {
         activeTabID = id
         viewModel = tab.model
         isShowingHome = false
+        recentRepositories = store.add(tab.url)
         UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
         startMonitoring(for: tab)
+        persistTabState()
+    }
+
+    /// Saves the ordered tab list, the active tab and whether the home screen
+    /// was showing. Called after every tab mutation so quitting without a
+    /// separate termination callback still restores the session.
+    private func persistTabState() {
+        let defaults = UserDefaults.standard
+        let paths = tabs.map { Self.normalizedPath($0.url) }
+        defaults.set(paths, forKey: Self.openTabPathsKey)
+        if !isShowingHome,
+           let activeTabID,
+           let tab = tabs.first(where: { $0.id == activeTabID }) {
+            defaults.set(Self.normalizedPath(tab.url), forKey: Self.activeTabPathKey)
+            defaults.set(false, forKey: Self.tabsShowingHomeKey)
+        } else {
+            defaults.removeObject(forKey: Self.activeTabPathKey)
+            defaults.set(isShowingHome, forKey: Self.tabsShowingHomeKey)
+        }
+    }
+
+    private static func normalizedPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     func toggleTabBar() {
@@ -427,12 +461,45 @@ final class AppModel: ObservableObject {
 
     /// Restores the last project when the user requested that launch behaviour.
     /// The caller decides whether a Finder-open request should take precedence.
+    ///
+    /// With the project tab bar enabled, every previously open tab is restored
+    /// and the tab that was active before quitting is selected. The single
+    /// `lastRepositoryPath` fallback stays for older data and for users who
+    /// disabled the tab bar.
     func restoreLastRepositoryIfNeeded() async {
         let defaults = UserDefaults.standard
         let behaviour = defaults.string(forKey: "settings.startupBehavior")
             ?? StartupBehavior.restoreLast.rawValue
-        guard behaviour == StartupBehavior.restoreLast.rawValue,
-              let path = defaults.string(forKey: "settings.lastRepositoryPath"),
+        guard behaviour == StartupBehavior.restoreLast.rawValue else { return }
+
+        let showTabBar = defaults.object(forKey: "settings.showTabBar") as? Bool ?? true
+        if showTabBar, let storedPaths = defaults.stringArray(forKey: Self.openTabPathsKey) {
+            let activePath = defaults.string(forKey: Self.activeTabPathKey)
+            let wasShowingHome = defaults.bool(forKey: Self.tabsShowingHomeKey)
+            let existingPaths = storedPaths.filter {
+                !$0.isEmpty && FileManager.default.fileExists(atPath: $0)
+            }
+            if storedPaths.isEmpty || existingPaths.isEmpty {
+                persistTabState()
+                return
+            }
+            for path in existingPaths {
+                await openRepository(at: URL(fileURLWithPath: path))
+            }
+            if wasShowingHome {
+                showHome()
+            } else if let activePath,
+                      let tab = tabs.first(where: {
+                          Self.normalizedPath($0.url) == Self.normalizedPath(URL(fileURLWithPath: activePath))
+                      }) {
+                selectTab(tab.id)
+            } else if let first = tabs.first {
+                selectTab(first.id)
+            }
+            return
+        }
+
+        guard let path = defaults.string(forKey: "settings.lastRepositoryPath"),
               !path.isEmpty,
               FileManager.default.fileExists(atPath: path)
         else { return }
@@ -555,6 +622,18 @@ final class AppModel: ObservableObject {
         switch state {
         case "history":
             model.section = .history
+        case "commit":
+            model.section = .history
+            if let commit = model.snapshot.commits.first {
+                await model.selectCommit(commit)
+            }
+        case "commit-detail":
+            model.section = .history
+            if let commit = model.snapshot.commits.first {
+                model.loadCommitDetail(commit)
+            }
+        case "project":
+            model.loadProjectDetail()
         case "diff":
             model.section = .changes
             if let entry = model.unstagedEntries.first ?? model.stagedEntries.first {
@@ -574,9 +653,24 @@ final class AppModel: ObservableObject {
 
         scheduledRefresh?.cancel()
         scheduledRefresh = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            // The watcher already coalesces bursts; only a tiny yield is
+            // needed before reading status so editing a file shows up almost
+            // instantly in the Changes list.
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            guard !Task.isCancelled,
+                  let self,
+                  let model = self.viewModel,
+                  !model.isBusy else { return }
+            await model.refreshStatus(showError: false)
             guard !Task.isCancelled else { return }
-            await self?.viewModel?.refresh(showError: false)
+
+            // A trailing full refresh picks up branch/tag/stash changes made
+            // by other tools without delaying the fast status update.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled,
+                  let model = self.viewModel,
+                  !model.isBusy else { return }
+            await model.refresh(showError: false)
         }
     }
 

@@ -34,6 +34,24 @@ public struct BranchDetailProgress: Sendable, Equatable {
     }
 }
 
+/// A commit author used by the branch-details relationship rows.
+public struct BranchAuthor: Sendable, Hashable, Identifiable {
+    public let name: String
+    public let email: String
+
+    public init(name: String, email: String = "") {
+        self.name = name
+        self.email = email
+    }
+
+    public var id: String { email.isEmpty ? name : email }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? email : trimmed
+    }
+}
+
 public struct BranchOrigin: Sendable, Hashable {
     public let branchName: String?
     public let commitOID: String?
@@ -42,19 +60,24 @@ public struct BranchOrigin: Sendable, Hashable {
     /// When the branch was actually created (reflog timestamp), or the fork
     /// commit's author date when Git no longer has a creation reflog entry.
     public let createdAt: Date?
+    /// Reflog actor when Git recorded the creation, otherwise the fork
+    /// commit's author when the origin points at a commit.
+    public let authors: [BranchAuthor]
 
     public init(
         branchName: String?,
         commitOID: String?,
         commitSubject: String?,
         confidence: BranchOriginConfidence,
-        createdAt: Date? = nil
+        createdAt: Date? = nil,
+        authors: [BranchAuthor] = []
     ) {
         self.branchName = branchName
         self.commitOID = commitOID
         self.commitSubject = commitSubject
         self.confidence = confidence
         self.createdAt = createdAt
+        self.authors = authors
     }
 }
 
@@ -93,14 +116,34 @@ public struct BranchRelation: Sendable, Hashable, Identifiable {
     public let name: String
     public let oid: String?
     public let subject: String?
+    /// Authors of the merge commits that connect this branch. A branch merged
+    /// more than once keeps every operator, not just the newest one.
+    public let authors: [BranchAuthor]
 
-    public init(name: String, oid: String? = nil, subject: String? = nil) {
+    public init(
+        name: String,
+        oid: String? = nil,
+        subject: String? = nil,
+        authors: [BranchAuthor] = []
+    ) {
         self.name = name
         self.oid = oid
         self.subject = subject
+        self.authors = authors
     }
 
     public var id: String { name }
+
+    /// Adds a merge author without changing the newest merge metadata.
+    func adding(author: BranchAuthor) -> BranchRelation {
+        guard !authors.contains(where: { $0.id == author.id }) else { return self }
+        return BranchRelation(
+            name: name,
+            oid: oid,
+            subject: subject,
+            authors: authors + [author]
+        )
+    }
 }
 
 public struct BranchDetails: Sendable {
@@ -250,6 +293,9 @@ private extension GitRepository {
         let oid: String
         let message: String
         let date: Date?
+        /// Actor recorded by Git for this reflog entry. For a creation entry
+        /// this is the person who actually cut the branch.
+        let actor: BranchAuthor?
     }
 
     func resolveOrigin(
@@ -269,7 +315,8 @@ private extension GitRepository {
                     ),
                     commitOID: creation.oid,
                     confidence: .reflog,
-                    createdAt: creation.date
+                    createdAt: creation.date,
+                    authors: creation.actor.map { [$0] } ?? []
                 )
             }
 
@@ -286,7 +333,8 @@ private extension GitRepository {
                     ),
                     commitOID: creation.oid,
                     confidence: .reflog,
-                    createdAt: creation.date
+                    createdAt: creation.date,
+                    authors: creation.actor.map { [$0] } ?? []
                 )
             }
 
@@ -297,7 +345,8 @@ private extension GitRepository {
                     branchName: nil,
                     commitOID: source,
                     confidence: .reflog,
-                    createdAt: creation.date
+                    createdAt: creation.date,
+                    authors: creation.actor.map { [$0] } ?? []
                 )
             }
         }
@@ -318,7 +367,8 @@ private extension GitRepository {
             return await origin(
                 branchName: nil,
                 commitOID: creation.oid,
-                confidence: .unknown
+                confidence: .unknown,
+                authors: creation.actor.map { [$0] } ?? []
             )
         }
 
@@ -333,7 +383,8 @@ private extension GitRepository {
     func creationEntry(for branch: String) async -> ReflogEntry? {
         let ref = "refs/heads/\(branch)"
         guard let raw = try? await output([
-            "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", ref
+            "reflog", "show", "--date=iso-strict",
+            "--format=%H%x09%gd%x09%gn%x09%ge%x09%gs", ref
         ]) else {
             return nil
         }
@@ -430,12 +481,10 @@ private extension GitRepository {
             let candidateIsAncestor = base == probe.oid
             let mainline = Self.mainlineNames.contains(probe.name.lowercased())
             let score = OriginScore(
-                // A source branch is usually an ancestor of the target. If it
-                // has moved on, the graph relationship is still enough to rank
-                // it as a candidate.
-                ancestorRank: candidateIsAncestor ? 0 : 1,
+                localMatchRank: 0,
                 distance: distance,
                 mainlineRank: mainline ? 0 : 1,
+                ancestorRank: candidateIsAncestor ? 0 : 1,
                 name: probe.name
             )
 
@@ -449,15 +498,26 @@ private extension GitRepository {
     }
 
     struct OriginScore: Comparable {
-        let ancestorRank: Int
+        /// 0 when the local reflog explicitly names this candidate, 1 otherwise.
+        let localMatchRank: Int
+        /// Number of commits between the fork commit and the target tip. The
+        /// nearest fork point wins: an old branch that happens to be an
+        /// ancestor of the whole repository can be thousands of commits away
+        /// and must not beat the actual recent parent branch.
         let distance: Int
         let mainlineRank: Int
+        /// 0 when the candidate tip is still the fork commit itself, 1 when
+        /// the candidate has advanced since the branch was cut.
+        let ancestorRank: Int
         let name: String
 
         static func < (lhs: OriginScore, rhs: OriginScore) -> Bool {
-            if lhs.ancestorRank != rhs.ancestorRank { return lhs.ancestorRank < rhs.ancestorRank }
+            if lhs.localMatchRank != rhs.localMatchRank {
+                return lhs.localMatchRank < rhs.localMatchRank
+            }
             if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
             if lhs.mainlineRank != rhs.mainlineRank { return lhs.mainlineRank < rhs.mainlineRank }
+            if lhs.ancestorRank != rhs.ancestorRank { return lhs.ancestorRank < rhs.ancestorRank }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
     }
@@ -556,9 +616,10 @@ private extension GitRepository {
         var best: (name: String, base: String, score: OriginScore)?
         for probe in probes {
             let score = OriginScore(
-                ancestorRank: probe.matchedLocal ? 0 : (probe.base == probe.oid ? 1 : 2),
+                localMatchRank: probe.matchedLocal ? 0 : 1,
                 distance: probe.distance,
                 mainlineRank: probe.mainline ? 0 : 1,
+                ancestorRank: probe.base == probe.oid ? 0 : 1,
                 name: probe.name
             )
             if best.map({ score < $0.score }) ?? true {
@@ -605,14 +666,19 @@ private extension GitRepository {
         branchName: String?,
         commitOID: String?,
         confidence: BranchOriginConfidence,
-        createdAt: Date? = nil
+        createdAt: Date? = nil,
+        authors: [BranchAuthor]? = nil
     ) async -> BranchOrigin {
         var subject: String?
         var date = createdAt
+        var resolvedAuthors = authors ?? []
         if let commitOID {
             subject = await commitSubject(for: commitOID)
             if date == nil {
                 date = await commitDate(for: commitOID)
+            }
+            if resolvedAuthors.isEmpty, let author = await commitAuthor(for: commitOID) {
+                resolvedAuthors = [author]
             }
         }
         return BranchOrigin(
@@ -620,7 +686,8 @@ private extension GitRepository {
             commitOID: commitOID,
             commitSubject: subject,
             confidence: confidence,
-            createdAt: date
+            createdAt: date,
+            authors: resolvedAuthors
         )
     }
 
@@ -672,32 +739,37 @@ private extension GitRepository {
     }
 
     func parseReflogLine(_ line: String) -> ReflogEntry? {
-        let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        let fields = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
         guard fields.count >= 2 else { return nil }
         let oid = String(fields[0])
         guard Self.looksLikeHash(oid) else { return nil }
 
-        var messageIndex = 1
+        let selector = String(fields[1])
         var date: Date?
-        if fields.count == 3 {
-            let selector = String(fields[1])
-            if let open = selector.lastIndex(of: "{"),
-               let close = selector.lastIndex(of: "}"),
-               open < close {
-                let rawDate = String(selector[selector.index(after: open)..<close])
-                date = try? Date(rawDate, strategy: .iso8601)
-            }
-            messageIndex = 2
-        } else if fields.count == 2 {
-            // Older call sites formatted only OID and subject.
-            messageIndex = 1
-        } else {
-            return nil
+        if let open = selector.lastIndex(of: "{"),
+           let close = selector.lastIndex(of: "}"),
+           open < close {
+            let rawDate = String(selector[selector.index(after: open)..<close])
+            date = try? Date(rawDate, strategy: .iso8601)
         }
 
+        // Creation entries use: OID, selector, actor name, actor e-mail, subject.
+        if fields.count == 5 {
+            let name = String(fields[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let email = String(fields[3]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let actor = name.isEmpty && email.isEmpty
+                ? nil
+                : BranchAuthor(name: name, email: email)
+            let message = String(fields[4])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return ReflogEntry(oid: oid, message: message, date: date, actor: actor)
+        }
+
+        // Other call sites use: OID, selector, subject.
+        let messageIndex = fields.count == 3 ? 2 : 1
         let message = String(fields[messageIndex])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return ReflogEntry(oid: oid, message: message, date: date)
+        return ReflogEntry(oid: oid, message: message, date: date, actor: nil)
     }
 }
 
@@ -708,6 +780,25 @@ private extension GitRepository {
         let oid: String
         let parents: [String]
         let subject: String
+        let author: BranchAuthor
+    }
+
+    func mergeRelation(name: String, record: MergeRecord) -> BranchRelation {
+        BranchRelation(
+            name: name,
+            oid: record.oid,
+            subject: record.subject,
+            authors: [record.author]
+        )
+    }
+
+    /// Keeps the newest merge record's subject/OID but accumulates every
+    /// operator that merged the same branch into the destination.
+    func relationWithAuthors(name: String, records: [MergeRecord]) -> BranchRelation? {
+        guard let first = records.first else { return nil }
+        return records.dropFirst().reduce(mergeRelation(name: name, record: first)) {
+            $0.adding(author: $1.author)
+        }
     }
 
     func findMergedIn(
@@ -743,12 +834,12 @@ private extension GitRepository {
                     rawName,
                     localBranches: branches,
                     target: target.shortName
-                ), byName[name] == nil else { continue }
-                byName[name] = BranchRelation(
-                    name: name,
-                    oid: record.oid,
-                    subject: record.subject
-                )
+                ) else { continue }
+                if let existing = byName[name] {
+                    byName[name] = existing.adding(author: record.author)
+                } else {
+                    byName[name] = mergeRelation(name: name, record: record)
+                }
             }
         }
 
@@ -760,11 +851,7 @@ private extension GitRepository {
             for branch in branches where branch.shortName != target.shortName {
                 guard recordForParent[branch.oid]?.oid == record.oid,
                       byName[branch.shortName] == nil else { continue }
-                byName[branch.shortName] = BranchRelation(
-                    name: branch.shortName,
-                    oid: record.oid,
-                    subject: record.subject
-                )
+                byName[branch.shortName] = mergeRelation(name: branch.shortName, record: record)
             }
         }
 
@@ -787,11 +874,7 @@ private extension GitRepository {
                 let candidates = branchesByBase[parent] ?? []
                 guard candidates.count == 1, let candidate = candidates.first,
                       byName[candidate.shortName] == nil else { continue }
-                byName[candidate.shortName] = BranchRelation(
-                    name: candidate.shortName,
-                    oid: record.oid,
-                    subject: record.subject
-                )
+                byName[candidate.shortName] = mergeRelation(name: candidate.shortName, record: record)
             }
         }
 
@@ -834,45 +917,45 @@ private extension GitRepository {
 
             // Prefer the branch named by Git's merge message. It remains correct
             // when the target advanced after the merge.
-            if let record = records.first(where: { record in
+            let messageMatches = records.filter { record in
                 self.mergedBranchNames(from: record.subject).contains { name in
                     self.canonicalBranchName(name, localBranches: branches) == target.shortName
                 }
-            }) {
-                return [branch.shortName: BranchRelation(
-                    name: branch.shortName,
-                    oid: record.oid,
-                    subject: record.subject
-                )]
+            }
+            if let relation = self.relationWithAuthors(
+                name: branch.shortName,
+                records: messageMatches
+            ) {
+                return [branch.shortName: relation]
             }
 
             // Exact parent tip catches custom merge messages when the target
             // has not moved since the merge. Do not use it when the message
             // names another branch: a lookalike branch can share the same
             // commit without ever having been merged.
-            if let record = records.first(where: { record in
+            let tipMatches = records.filter { record in
                 self.mergedBranchNames(from: record.subject).isEmpty
                     && record.parents.dropFirst().contains(target.oid)
-            }) {
-                return [branch.shortName: BranchRelation(
-                    name: branch.shortName,
-                    oid: record.oid,
-                    subject: record.subject
-                )]
+            }
+            if let relation = self.relationWithAuthors(
+                name: branch.shortName,
+                records: tipMatches
+            ) {
+                return [branch.shortName: relation]
             }
 
             // Fall back to the merge base only for custom/empty messages. A
             // custom message on a merge of some other branch that shares the
             // same base is not enough evidence that this target was merged.
-            if let record = records.first(where: { record in
+            let baseMatches = records.filter { record in
                 self.mergedBranchNames(from: record.subject).isEmpty
                     && record.parents.dropFirst().contains(base)
-            }) {
-                return [branch.shortName: BranchRelation(
-                    name: branch.shortName,
-                    oid: record.oid,
-                    subject: record.subject
-                )]
+            }
+            if let relation = self.relationWithAuthors(
+                name: branch.shortName,
+                records: baseMatches
+            ) {
+                return [branch.shortName: relation]
             }
 
             return [:]
@@ -897,25 +980,30 @@ private extension GitRepository {
         arguments += [
             "--first-parent",
             "--merges",
-            "--format=%H%x09%P%x09%s"
+            "--format=%H%x09%P%x09%an%x09%ae%x09%s"
         ]
 
         guard let raw = try? await output(arguments) else { return [] }
         return raw
             .split(separator: "\n", omittingEmptySubsequences: true)
             .compactMap { line in
-                let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-                guard fields.count == 3 else { return nil }
+                let fields = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
+                guard fields.count == 5 else { return nil }
                 let oid = String(fields[0])
                 guard Self.looksLikeHash(oid) else { return nil }
                 let parents = fields[1]
                     .split(separator: " ", omittingEmptySubsequences: true)
                     .map(String.init)
                 guard !parents.isEmpty else { return nil }
+                let author = BranchAuthor(
+                    name: String(fields[2]),
+                    email: String(fields[3])
+                )
                 return MergeRecord(
                     oid: oid,
                     parents: parents,
-                    subject: String(fields[2])
+                    subject: String(fields[4]),
+                    author: author
                 )
             }
     }
@@ -1044,6 +1132,20 @@ private extension GitRepository {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    func commitAuthor(for oid: String) async -> BranchAuthor? {
+        guard !oid.isEmpty,
+              let raw = try? await output(["log", "-1", "--format=%an%x09%ae", oid]) else {
+            return nil
+        }
+        let fields = raw.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let name = fields.first.map(String.init) else { return nil }
+        let email = fields.count > 1 ? String(fields[1]) : ""
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty || !trimmedEmail.isEmpty else { return nil }
+        return BranchAuthor(name: trimmedName, email: trimmedEmail)
+    }
+
     func commitDate(for oid: String) async -> Date? {
         guard !oid.isEmpty,
               let raw = try? await output(["log", "-1", "--format=%at", oid]),
@@ -1106,39 +1208,8 @@ private extension GitRepository {
             return nil
         }
 
-        // `--name-status -z` emits a status token followed by one path, or by
-        // the old and new paths for a rename/copy. Renames are counted as one
-        // modified file; copies are counted as an added file.
-        let fields = raw.split(separator: "\0", omittingEmptySubsequences: true)
-        var added = 0
-        var deleted = 0
-        var modified = 0
-        var index = 0
-        while index < fields.count {
-            let status = String(fields[index])
-            index += 1
-            switch status.first {
-            case "A":
-                added += 1
-                index += 1
-            case "D":
-                deleted += 1
-                index += 1
-            case "R":
-                modified += 1
-                index += 2
-            case "C":
-                added += 1
-                index += 2
-            case "M", "T", "U":
-                modified += 1
-                index += 1
-            default:
-                modified += 1
-                index += 1
-            }
-        }
-        return (added, deleted, modified)
+        let counts = NameStatusCounts.parse(raw)
+        return (counts.added, counts.deleted, counts.modified)
     }
 
     func mergeBase(_ lhs: String, _ rhs: String) async -> String? {

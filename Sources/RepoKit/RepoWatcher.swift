@@ -29,8 +29,8 @@ public final class RepoWatcher: @unchecked Sendable {
 
     public init(
         watchPaths: [URL],
-        latency: TimeInterval = 0.25,
-        debounce: TimeInterval = 0.15,
+        latency: TimeInterval = 0.1,
+        debounce: TimeInterval = 0.05,
         handler: @escaping @Sendable () -> Void
     ) {
         self.watchPaths = watchPaths.map { $0.standardizedFileURL.path }
