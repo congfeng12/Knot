@@ -13,7 +13,7 @@ struct KnotApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        Window("Knot", id: "main") {
             RootView()
                 .environmentObject(appModel)
                 .environment(\.locale, appLocale)
@@ -35,6 +35,9 @@ struct KnotApp: App {
 /// Knot · File · Edit · View · Changes · Repository · Window · Help.
 struct KnotCommands: Commands {
     @ObservedObject var appModel: AppModel
+    // Menu titles use `L10n.t`, not LocalizedStringKey. Observing the stored
+    // language makes SwiftUI rebuild the command tree on a language switch.
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     private var model: RepoViewModel? { appModel.viewModel }
     private var hasRepo: Bool { model != nil }
@@ -42,7 +45,7 @@ struct KnotCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About Knot") {
+            Button(L10n.t("About Knot")) {
                 NSApplication.shared.orderFrontStandardAboutPanel(nil)
             }
         }
@@ -50,11 +53,11 @@ struct KnotCommands: Commands {
         // MARK: File
 
         CommandGroup(replacing: .newItem) {
-            Button("Open…") { appModel.chooseRepository() }
+            Button(L10n.t("Open…")) { appModel.chooseRepository() }
                 .keyboardShortcut("o")
-            Menu("Open recent") {
+            Menu(L10n.t("Open recent")) {
                 if appModel.recentRepositories.isEmpty {
-                    Text("No recent repositories")
+                    Text(L10n.t("No recent repositories"))
                 } else {
                     ForEach(appModel.recentRepositories, id: \.self) { url in
                         Button(url.lastPathComponent) {
@@ -63,59 +66,70 @@ struct KnotCommands: Commands {
                     }
                 }
             }
-            Button("Switch repository…") { model?.showCommandPalette = true }
+            Button(L10n.t("Switch repository…")) { model?.showCommandPalette = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
             Divider()
-            Button("Open in Finder") { openInFinder() }
+            Button(L10n.t("Open in Finder")) { openInFinder() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("Open in Visual Studio Code") { openInEditor() }
+            Button(L10n.t("Open in Visual Studio Code")) { openInEditor() }
                 .disabled(!hasRepo)
-            Button("Open in terminal") { openInTerminal() }
+            Button(L10n.t("Open in terminal")) { openInTerminal() }
                 .disabled(!hasRepo)
             Divider()
-            Button("Close") { appModel.closeRepository() }
+            Button(L10n.t("Close")) { appModel.closeRepository() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
-                .disabled(!hasRepo)
                 .disabled(!hasRepo)
         }
 
         // MARK: View (system keeps Show Tab Bar / Enter Full Screen)
 
         CommandGroup(after: .sidebar) {
-            Button("Show Sidebar") {
+            Button(L10n.t("Show Home")) { appModel.showHome() }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+
+            Button(L10n.t("New Tab")) { appModel.chooseRepositoryForNewTab() }
+                .keyboardShortcut("t", modifiers: [.command])
+
+            Button(L10n.t("Close Tab")) { appModel.closeActiveTab() }
+                .keyboardShortcut("w", modifiers: [.command])
+                .disabled(!hasRepo)
+
+            Button(L10n.t("Show Tab Bar")) { appModel.toggleTabBar() }
+
+            Button(L10n.t("Show Sidebar")) {
                 NotificationCenter.default.post(name: .knotToggleSidebar, object: nil)
             }
             .disabled(!hasRepo)
 
             Divider()
 
-            Button("Staging") { model?.section = .changes }
+            Button(L10n.t("Staging")) { model?.section = .changes }
                 .keyboardShortcut("1")
                 .disabled(!hasRepo)
-            Button("History") { model?.section = .history }
+            Button(L10n.t("History")) { model?.section = .history }
                 .keyboardShortcut("2")
                 .disabled(!hasRepo)
 
             Divider()
 
-            Button("Show whole file") {
+            Button(L10n.t("Show whole file")) {
                 Task { await model?.toggleWholeFile() }
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
             .disabled(!hasRepo)
 
-            Button("Toggle side by side diff") {
+            Button(L10n.t("Toggle side by side diff")) {
                 model?.toggleDiffLayout()
             }
             .keyboardShortcut("d", modifiers: [.command, .option])
             .disabled(!hasRepo)
 
-            Button("Quick action") { model?.showCommandPalette = true }
+            Button(L10n.t("Quick action")) { model?.showCommandPalette = true }
                 .keyboardShortcut("k")
                 .disabled(!hasRepo)
-            Button("Refresh repository") {
+            Button(L10n.t("Refresh repository")) {
                 Task { await model?.refresh() }
             }
             .keyboardShortcut("r")
@@ -124,53 +138,60 @@ struct KnotCommands: Commands {
 
         // MARK: Changes
 
-        CommandMenu("Changes") {
-            Button("Stage all changes") { Task { await model?.stageAll() } }
+        CommandMenu(L10n.t("Changes")) {
+            Button(L10n.t("Stage all changes")) { Task { await model?.stageAll() } }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("Unstage all changes") { Task { await model?.unstageAll() } }
+            Button(L10n.t("Unstage all changes")) { Task { await model?.unstageAll() } }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
             Divider()
-            Button("Commit") { Task { await model?.commit() } }
+            Button(L10n.t("Commit")) { Task { await model?.commit() } }
                 .keyboardShortcut(.return, modifiers: [.command])
                 .disabled(!(model?.canCommit ?? false))
-            Button("Commit and push") { Task { await model?.commitAndPush() } }
+            Button(L10n.t("Commit and push")) { Task { await model?.commitAndPush() } }
                 .keyboardShortcut(.return, modifiers: [.command, .option])
                 .disabled(!(model?.canCommit ?? false))
+            Toggle(
+                L10n.t("Amend last commit"),
+                isOn: Binding(
+                    get: { model?.amendLastCommit ?? false },
+                    set: { model?.amendLastCommit = $0 }
+                )
+            )
+            .disabled(!(model?.canCommit ?? false))
             Divider()
-            Button("Discard all changes") { discardAllChanges() }
+            Button(L10n.t("Discard all changes")) { discardAllChanges() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
         }
 
         // MARK: Repository
 
-        CommandMenu("Repository") {
-            Button("Fetch") { Task { await model?.fetch() } }
+        CommandMenu(L10n.t("Repository")) {
+            Button(L10n.t("Fetch")) { Task { await model?.fetch() } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("Pull") { Task { await model?.pull() } }
+            Button(L10n.t("Pull")) { Task { await model?.pull() } }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
-            Button("Push") { Task { await model?.push() } }
+            Button(L10n.t("Push")) { Task { await model?.push() } }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(!hasRepo)
 
             Divider()
 
-            Button("Branch") { appModel.showNewBranchSheet = true }
+            Button(L10n.t("Branch")) { appModel.showNewBranchSheet = true }
                 .keyboardShortcut("b", modifiers: [.command, .option])
                 .disabled(!hasRepo)
-            Button("Copy Branch Name") {
-                guard let model, !model.branch.displayName.isEmpty else { return }
-                model.notifyCopied(model.branch.displayName)
+            Button(L10n.t("Copy Branch Name")) {
+                _ = model?.copyBranchName()
             }
             .keyboardShortcut("c", modifiers: [.command, .option])
             .disabled(!hasRepo || model?.branch.displayName.isEmpty != false)
-            Button("Merge…") { appModel.showMergeSheet = true }
+            Button(L10n.t("Merge…")) { appModel.showMergeSheet = true }
                 .disabled(!hasRepo)
-            Button("Filter History to this branch") {
+            Button(L10n.t("Filter History to this branch")) {
                 model?.section = .history
                 Task { await model?.setHistoryCurrentBranchOnly(true) }
             }
@@ -178,10 +199,10 @@ struct KnotCommands: Commands {
 
             Divider()
 
-            Button("Stash") { Task { await model?.stashChanges() } }
+            Button(L10n.t("Stash")) { Task { await model?.stashChanges() } }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!hasRepo)
-            Button("Pop stash") { Task { await model?.applyStash(index: 0) } }
+            Button(L10n.t("Pop stash")) { Task { await model?.applyStash(index: 0) } }
                 .keyboardShortcut("s", modifiers: [.command, .option, .shift])
                 .disabled(!(model?.snapshot.stashes.isEmpty == false))
 
@@ -192,7 +213,7 @@ struct KnotCommands: Commands {
         // MARK: Help
 
         CommandGroup(replacing: .help) {
-            Button("Send feedback") {
+            Button(L10n.t("Send feedback")) {
                 if let url = URL(string: "https://github.com/congfeng12/Knot/issues") {
                     NSWorkspace.shared.open(url)
                 }
@@ -259,11 +280,11 @@ struct KnotCommands: Commands {
     private func discardAllChanges() {
         guard let model, hasRepo else { return }
         let alert = NSAlert()
-        alert.messageText = "Discard all changes?"
-        alert.informativeText = "All uncommitted work in the working tree will be lost."
+        alert.messageText = L10n.t("放弃全部未暂存更改？")
+        alert.informativeText = L10n.t("工作区中尚未暂存的改动会被丢弃，已暂存的内容会保留。")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Discard All Changes")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.t("放弃全部更改"))
+        alert.addButton(withTitle: L10n.t("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await model.discardAllChanges() }
     }

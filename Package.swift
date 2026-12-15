@@ -12,9 +12,20 @@ let package = Package(
         .library(name: "DesignSystem", targets: ["DesignSystem"]),
     ],
     targets: [
-        .target(name: "GitKit"),
-        .target(name: "RepoKit", dependencies: ["GitKit"]),
-        .target(name: "PlatformKit", dependencies: ["GitKit"]),
+        .target(
+            name: "GitKit",
+            swiftSettings: [.enableUpcomingFeature("StrictConcurrency")]
+        ),
+        .target(
+            name: "RepoKit",
+            dependencies: ["GitKit"],
+            swiftSettings: [.enableUpcomingFeature("StrictConcurrency")]
+        ),
+        .target(
+            name: "PlatformKit",
+            dependencies: ["GitKit"],
+            swiftSettings: [.enableUpcomingFeature("StrictConcurrency")]
+        ),
         .target(name: "DesignSystem"),
         .executableTarget(
             name: "Knot",

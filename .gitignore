@@ -29,3 +29,7 @@ xcuserdata/
 # 其他
 *.log
 *.tmp
+
+# UI review artifacts (generated locally, never part of the app)
+.preview-*.png
+git-banner-preview.png

@@ -307,7 +307,7 @@ struct BranchDetailSheet: View {
                 // Name the thing being explained first: with a remote
                 // counterpart the question is where that remote branch forked
                 // from, not where the local copy came from.
-                if remote != nil, let upstream = details.upstreamName {
+                if let upstream = details.upstreamName {
                     labelledName(L10n.t("远端对应分支"), name: upstream)
                 } else if let localName = local.branchName {
                     labelledName(L10n.t("本地分支"), name: localName)
@@ -358,8 +358,11 @@ struct BranchDetailSheet: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
-                } else if details.upstreamName != nil {
-                    Text(L10n.t("远端对应分支未找到切出点"))
+                } else if let upstream = details.upstreamName {
+                    let leaf = upstream.split(separator: "/").last.map(String.init)
+                    Text(leaf == details.branchName
+                         ? L10n.t("这是远端主线分支，没有更早的切出点")
+                         : L10n.t("远端对应分支未找到切出点"))
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 } else if primary.confidence == .inferred {

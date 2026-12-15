@@ -16,10 +16,10 @@ public enum RefParser {
             guard !line.isEmpty else { continue }
 
             let fields = line.components(separatedBy: "\0")
-            guard fields.count == 6 || fields.count == 7 else {
+            guard fields.count == 6 || fields.count == 7 || fields.count == 8 else {
                 throw GitError.invalidOutput(
                     command: "for-each-ref",
-                    detail: "字段数量异常（期望 6 或 7，实际 \(fields.count)）：\(line)"
+                    detail: "字段数量异常（期望 6、7 或 8，实际 \(fields.count)）：\(line)"
                 )
             }
 
@@ -48,7 +48,12 @@ public enum RefParser {
             let upstream = fields[3].isEmpty ? nil : fields[3]
             // `%(HEAD)` renders "*" for the checked out ref and a space otherwise.
             let isHead = fields[4].trimmingCharacters(in: .whitespaces) == "*"
-            let track = fields.count == 7 ? fields[6] : ""
+            let track = fields.count >= 7 ? fields[6] : ""
+            // `%(*objectname)` peels annotated tags to the commit they point at;
+            // decorations and branch details must key off that commit, not the
+            // tag object.
+            let peeledObjectID = fields.count == 8 ? fields[7] : ""
+            let resolvedObjectID = peeledObjectID.isEmpty ? objectID : peeledObjectID
             let ahead = trackCount(in: track, marker: "ahead ")
             let behind = trackCount(in: track, marker: "behind ")
 
@@ -56,7 +61,7 @@ public enum RefParser {
                 RefInfo(
                     fullName: fullName,
                     shortName: shortName,
-                    oid: objectID,
+                    oid: resolvedObjectID,
                     kind: kind,
                     upstream: upstream,
                     subject: fields[5],

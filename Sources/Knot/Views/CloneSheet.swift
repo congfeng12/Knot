@@ -38,6 +38,14 @@ struct CloneSheet: View {
                 }
             }
 
+            if let error = appModel.cloneError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+
             if isCloning || appModel.isWorking {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -63,6 +71,7 @@ struct CloneSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .onAppear { appModel.cloneError = nil }
         .onDisappear { cloneTask?.cancel() }
     }
 
@@ -77,8 +86,8 @@ struct CloneSheet: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "选择"
-        panel.message = "选择克隆到的父目录"
+        panel.prompt = L10n.t("Choose")
+        panel.message = L10n.t("Choose the parent folder for the clone")
         if panel.runModal() == .OK, let url = panel.url {
             destination = url.path
         }

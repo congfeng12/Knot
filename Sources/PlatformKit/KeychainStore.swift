@@ -22,10 +22,11 @@ public struct KeychainError: Error, LocalizedError, Sendable {
 ///
 /// Entries are generic passwords scoped by `service`, stored with
 /// `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` so they never sync to iCloud
-/// and are unreadable while the device is locked. Updating an entry deletes the
-/// previous item first, which keeps behaviour deterministic across the modern
-/// (data-protection) and legacy file-based keychains.
+/// and are unreadable while the device is locked. Updates use `SecItemUpdate`
+/// first, falling back to `SecItemAdd`, so a failed write cannot erase the
+/// previous credential.
 public struct KeychainStore {
+    /// Service namespace that isolates this app's entries from other apps.
     public let service: String
 
     public init(service: String) {
@@ -33,25 +34,41 @@ public struct KeychainStore {
     }
 
     /// Stores `value` for `account`, replacing any previous value.
+    ///
+    /// Uses `SecItemUpdate` before `SecItemAdd`: deleting first would lose the
+    /// old credential if the new write fails (locked keychain, denied access,
+    /// or a changed signing identity).
     public func set(_ value: String, for account: String) throws {
-        remove(account: account)
+        let data = Data(value.utf8)
+        var lastError: KeychainError?
 
-        var query = baseQuery(account: account, dataProtection: true)
-        query[kSecValueData as String] = Data(value.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        for dataProtection in [true, false] {
+            var query = baseQuery(account: account, dataProtection: dataProtection)
+            let attributes: [String: Any] = [
+                kSecValueData as String: data,
+            ]
+            var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
 
-        var status = SecItemAdd(query as CFDictionary, nil)
-        if status == errSecMissingEntitlement || status == errSecParam {
+            if status == errSecItemNotFound {
+                query[kSecValueData as String] = data
+                query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                status = SecItemAdd(query as CFDictionary, nil)
+            }
+
+            if status == errSecSuccess { return }
+            lastError = KeychainError(status: status, operation: "写入")
+
             // Unsigned / non-entitled processes cannot use the data-protection
-            // keychain; fall back to the legacy login keychain.
-            var legacyQuery = baseQuery(account: account, dataProtection: false)
-            legacyQuery[kSecValueData as String] = Data(value.utf8)
-            status = SecItemAdd(legacyQuery as CFDictionary, nil)
+            // keychain; try the legacy login keychain next.
+            if dataProtection,
+               status != errSecMissingEntitlement,
+               status != errSecParam,
+               status != errSecInteractionNotAllowed {
+                break
+            }
         }
 
-        guard status == errSecSuccess else {
-            throw KeychainError(status: status, operation: "写入")
-        }
+        throw lastError ?? KeychainError(status: errSecInternalError, operation: "写入")
     }
 
     /// Reads the stored value and distinguishes "not found" from a real

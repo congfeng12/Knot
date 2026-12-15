@@ -57,7 +57,6 @@ struct RepoView: View {
                 }
         }
         .background(ToolbarSystemChromeRemover())
-        .background(BranchDetailPresenter(model: model))
     }
 
     private var errorBinding: Binding<Bool> {
@@ -80,25 +79,38 @@ struct RepoView: View {
         // NavigationSplitView already contributes the single sidebar
         // show/hide item. Do not add a second custom one here.
         ToolbarItem(placement: .navigation) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.repositoryName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(model.branch.displayName)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(model.branch.displayName, forType: .string)
-                        model.notifyCopied(model.branch.displayName)
-                    }
-                    .help("Copy branch name")
-                    .accessibilityLabel(Text("Copy branch name"))
+            HStack(spacing: 8) {
+                Button {
+                    appModel.showHome()
+                } label: {
+                    Image(systemName: "house")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("回到首页"))
+                .accessibilityLabel(Text("回到首页"))
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.repositoryName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(model.branch.displayName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            _ = model.copyBranchName()
+                        }
+                        .help("Copy branch name")
+                        .accessibilityLabel(Text("Copy branch name"))
+                }
+                .fixedSize()
             }
-            .fixedSize()
             .padding(.leading, 6)
         }
         .knotToolbarSurface()
@@ -196,6 +208,7 @@ struct RepoView: View {
 private struct MainAreaView: View {
     @ObservedObject var model: RepoViewModel
     @AppStorage("settings.hideCommitBox") private var hideCommitBox = false
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     var body: some View {
         switch model.section {

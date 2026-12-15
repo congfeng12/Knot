@@ -25,7 +25,7 @@ import GitKit
 public enum CommitGraphLayout {
     /// Palette entries used for lane colours; must match
     /// `KnotTheme.Colors.graphPalette.count`.
-    private static let paletteCount = 8
+    private static let paletteCount = 3
 
     /// A live lane: the commit oid it waits for plus its palette colour.
     private struct Lane {
@@ -76,6 +76,12 @@ public enum CommitGraphLayout {
             // Lanes other than the node's own that were waiting for this commit
             // converge into the node from above.
             let incomingLanes = waiting.filter { $0 != lane }
+            // These lanes just delivered their commit. Without clearing them
+            // they would keep waiting for an oid that never appears again and
+            // leave ghost lanes / bottom ports for the rest of the graph.
+            for incoming in incomingLanes {
+                lanes[incoming].expectedOID = nil
+            }
 
             // 3. Advance the node lane to the first parent (colour unchanged)
             //    and park every other parent in its own fresh lane. A parent

@@ -11,6 +11,7 @@ struct DeleteBranchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var typedName = ""
     @State private var isDeleting = false
+    @State private var errorText = ""
     @FocusState private var isNameFocused: Bool
 
     private var isRemote: Bool { request.remoteName != nil }
@@ -82,11 +83,12 @@ struct DeleteBranchSheet: View {
                     .onSubmit { deleteIfConfirmed() }
             }
 
-            if let error = model.errorMessage, !error.isEmpty {
-                Text(error)
+            if !errorText.isEmpty {
+                Text(errorText)
                     .font(.system(size: 10.5))
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
             HStack(spacing: 8) {
@@ -111,6 +113,7 @@ struct DeleteBranchSheet: View {
         .padding(20)
         .frame(width: 440)
         .onAppear {
+            errorText = ""
             isNameFocused = true
         }
     }
@@ -118,11 +121,14 @@ struct DeleteBranchSheet: View {
     private func deleteIfConfirmed() {
         guard canDelete, !isDeleting else { return }
         isDeleting = true
+        errorText = ""
         Task {
             await model.confirmBranchDeletion(request)
             isDeleting = false
             if model.branchDeletionRequest == nil {
                 dismiss()
+            } else {
+                errorText = model.errorMessage ?? L10n.t("删除分支失败。")
             }
         }
     }

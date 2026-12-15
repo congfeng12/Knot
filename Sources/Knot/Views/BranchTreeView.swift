@@ -162,10 +162,17 @@ struct BranchTreeView: View {
     /// Indent for rows below the root `Branches` section.
     let depthOffset: Int
 
-    @State private var cachedRows: [BranchTreeNode] = []
+    /// Flattening is O(branch count) and must always reflect the latest refs.
+    /// A `@State` cache previously started empty and could miss the first
+    /// `onChange`, leaving a freshly opened repository with no visible branch.
+    private var rows: [BranchTreeNode] {
+        let tree = BranchTreeBuilder.build(from: branches)
+        let collapsed = forceExpanded ? [] : collapsedFolders
+        return BranchTreeBuilder.flatten(tree, collapsed: collapsed)
+    }
 
     var body: some View {
-        ForEach(cachedRows) { node in
+        ForEach(rows) { node in
             if let branch = node.branch {
                 SidebarBranchRow(
                     model: model,
@@ -182,18 +189,6 @@ struct BranchTreeView: View {
                 )
             }
         }
-        .onAppear(perform: rebuildRows)
-        .onChange(of: branches) { _, _ in rebuildRows() }
-        .onChange(of: collapsedFolders) { _, _ in rebuildRows() }
-        .onChange(of: forceExpanded) { _, _ in rebuildRows() }
-    }
-
-    /// Building and flattening the tree walks every ref. Cache the result and
-    /// rebuild only when the refs or collapse state actually change.
-    private func rebuildRows() {
-        let tree = BranchTreeBuilder.build(from: branches)
-        let collapsed = forceExpanded ? [] : collapsedFolders
-        cachedRows = BranchTreeBuilder.flatten(tree, collapsed: collapsed)
     }
 
     private func toggle(_ folderID: String) {
@@ -517,7 +512,7 @@ struct SidebarBranchRow: View {
         }
 
         Divider()
-        Button("删除分支") {
+        Button("删除分支", role: .destructive) {
             model.requestDeleteBranch(name: branch.shortName)
         }
         .disabled(isProtectedForDeletion)

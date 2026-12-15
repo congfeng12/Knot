@@ -77,6 +77,11 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
     public let newPath: String
     public let kind: Kind
     public let hunks: [DiffHunk]
+    /// `true` when git emitted `new file mode` (or the file is untracked).
+    /// Paths alone are ambiguous because the parser normalizes `/dev/null`.
+    public let isNewFile: Bool
+    /// `true` when git emitted `deleted file mode`.
+    public let isDeletedFile: Bool
     /// Git file modes (`100644`, `100755`, `120000`, `160000`) when present.
     /// A normal chmod has both; a creation/deletion only has one.
     public let oldMode: String?
@@ -89,6 +94,8 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
         newPath: String,
         kind: Kind,
         hunks: [DiffHunk],
+        isNewFile: Bool = false,
+        isDeletedFile: Bool = false,
         oldMode: String? = nil,
         newMode: String? = nil,
         notice: String? = nil
@@ -97,6 +104,8 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
         self.newPath = newPath
         self.kind = kind
         self.hunks = hunks
+        self.isNewFile = isNewFile || kind == .untracked
+        self.isDeletedFile = isDeletedFile
         self.oldMode = oldMode
         self.newMode = newMode
         self.notice = notice

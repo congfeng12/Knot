@@ -409,6 +409,8 @@ private extension DiffParser {
                 newPath: new,
                 kind: isBinary ? .binary : .text,
                 hunks: isBinary ? [] : hunks,
+                isNewFile: isNewFile,
+                isDeletedFile: isDeletedFile,
                 oldMode: oldMode,
                 newMode: newMode
             )

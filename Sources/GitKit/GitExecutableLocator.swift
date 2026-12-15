@@ -118,9 +118,13 @@ public enum GitExecutableLocator {
 
 /// Parsed `git --version` output.
 public struct GitVersion: Sendable, Hashable, CustomStringConvertible {
+    /// Major component, e.g. `2` in `git version 2.54.0`.
     public let major: Int
+    /// Minor component, e.g. `54`.
     public let minor: Int
+    /// Patch component, `0` when the vendor omits it.
     public let patch: Int
+    /// Complete original line, retained for diagnostics and About.
     public let raw: String
 
     public init(major: Int, minor: Int, patch: Int, raw: String) {

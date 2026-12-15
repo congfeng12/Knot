@@ -120,7 +120,14 @@ public final class RepoWatcher: @unchecked Sendable {
         // If we are already on that queue, append the teardown behind the
         // current callback; otherwise drain in-flight callbacks first.
         if DispatchQueue.getSpecific(key: queueKey) != nil {
-            queue.async { RepoWatcher.tearDown(stream) }
+            // FSEventStreamRef is an OpaquePointer and not Sendable. Carry its
+            // bit pattern through the @Sendable closure instead.
+            let rawStream = UInt(bitPattern: stream)
+            queue.async {
+                if let stream = OpaquePointer(bitPattern: rawStream) {
+                    RepoWatcher.tearDown(stream)
+                }
+            }
         } else {
             queue.sync { RepoWatcher.tearDown(stream) }
         }

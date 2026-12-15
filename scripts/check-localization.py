@@ -16,8 +16,10 @@ STRINGS = {
 L10N = re.compile(r'L10n\.t(?:Format)?\(\s*"((?:[^"\\]|\\.)*)"')
 LITERAL = re.compile(
     r'\b(?:Text|Button|Label|Toggle|SettingsCard|SettingsActionRow|'
-    r'SettingsShortcutRow|SettingsInfoCard|SettingsInfoRow)\(\s*"((?:[^"\\]|\\.)*)"'
+    r'SettingsShortcutRow|SettingsInfoCard|SettingsInfoRow|SettingsPickerRow|'
+    r'SidebarSectionRow|settingsSection)\(\s*(?:title:\s*)?"((?:[^"\\]|\\.)*)"'
 )
+HELP = re.compile(r'\.help\(\s*"((?:[^"\\]|\\.)*)"')
 KEY_LINE = re.compile(r'^"((?:[^"\\]|\\.)*)"\s*=')
 
 
@@ -25,7 +27,7 @@ def used_keys() -> set[str]:
     keys: set[str] = set()
     for path in SOURCE.rglob("*.swift"):
         text = path.read_text()
-        for regex in (L10N, LITERAL):
+        for regex in (L10N, LITERAL, HELP):
             for match in regex.finditer(text):
                 key = match.group(1).replace('\\"', '"')
                 if "\\(" not in key and key not in {"·", "esc"}:

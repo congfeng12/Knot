@@ -206,7 +206,7 @@ struct WelcomeView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(LinearGradient(
-                            colors: [Color(red: 0.0, green: 0.36, blue: 1.0), Color(red: 0.35, green: 0.65, blue: 1.0)],
+                            colors: [KnotTheme.Colors.actionPrimary, Color(red: 0.35, green: 0.65, blue: 1.0)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ))
@@ -232,14 +232,14 @@ struct WelcomeView: View {
 
     private var listToggle: some View {
         HStack(spacing: 0) {
-            toggleSegment(selected: !isList, systemImage: "square.grid.2x2") { isList = false }
-            toggleSegment(selected: isList, systemImage: "list.bullet") { isList = true }
+            toggleSegment(selected: !isList, systemImage: "square.grid.2x2", help: L10n.t("网格视图")) { isList = false }
+            toggleSegment(selected: isList, systemImage: "list.bullet", help: L10n.t("列表视图")) { isList = true }
         }
         .padding(2)
         .background(Color.black.opacity(0.045), in: Capsule())
     }
 
-    private func toggleSegment(selected: Bool, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func toggleSegment(selected: Bool, systemImage: String, help: String, action: @escaping () -> Void) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.15)) { action() }
         } label: {
@@ -254,7 +254,7 @@ struct WelcomeView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(isList ? "List" : "Grid")
+        .help(help)
     }
 
     private func tile(_ url: URL) -> some View {

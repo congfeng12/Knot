@@ -34,9 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Prefer the key/main document window. Falling back to the first
-        // arbitrary window can surface a hidden panel or a stale sheet.
-        let candidate = NSApp.mainWindow ?? NSApp.windows.first {
+        // Prefer the single repository window. Falling back to the first
+        // arbitrary window can surface Settings or a stale sheet instead.
+        let mainIdentifier = NSUserInterfaceItemIdentifier("knot.main")
+        let candidate = NSApp.windows.first {
+            $0.identifier == mainIdentifier && $0.isVisible
+        } ?? NSApp.mainWindow ?? NSApp.windows.first {
             $0.isVisible && $0.canBecomeMain && !($0 is NSPanel)
         }
         if let candidate {

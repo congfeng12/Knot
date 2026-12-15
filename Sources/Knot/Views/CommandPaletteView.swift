@@ -77,7 +77,7 @@ struct CommandPaletteView: View {
             PaletteItem(title: "Stash all changes", detail: "git stash push", shortcut: nil, icon: .folder) {
                 Task { await model.stashChanges() }
             },
-            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: "⌘B", icon: .branch) {
+            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: "⌥⌘B", icon: .branch) {
                 appModel.showNewBranchSheet = true
             },
             PaletteItem(title: "Open repository…", detail: "Choose a local folder", shortcut: "⌘O", icon: .folder) {

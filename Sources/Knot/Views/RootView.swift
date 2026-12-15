@@ -2,23 +2,55 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var appModel: AppModel
+    @AppStorage("settings.showTabBar") private var showTabBar = true
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
 
     var body: some View {
-        Group {
-            if let model = appModel.viewModel {
-                RepoView(model: model)
-            } else {
-                WelcomeView()
+        HStack(spacing: 0) {
+            if showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome) {
+                WorkspaceTabBar()
+                    .frame(width: 184)
+                Rectangle()
+                    .fill(Color.black.opacity(0.07))
+                    .frame(width: 1)
             }
+
+            Group {
+                if let model = appModel.viewModel {
+                    RepoView(model: model)
+                } else {
+                    WelcomeView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 1080, minHeight: 680)
+        .overlay {
+            if let model = appModel.viewModel,
+               let state = model.branchDetailState {
+                BranchDetailOverlay(model: model, state: state)
+            }
+        }
+        .environment(\.locale, appLocale)
         .preferredColorScheme(.light)
+        .background(MainWindowConfigurator())
         .task {
             await appModel.bootstrap()
-            openFolders(AppDelegate.consumePendingURLs())
+            Task { await appModel.checkForUpdatesIfNeeded() }
+            let pending = AppDelegate.consumePendingURLs()
+            if !pending.isEmpty {
+                openFolders(pending)
+                return
+            }
             if let path = DebugFlags.string("KNOT_OPEN_REPO"), !path.isEmpty {
                 await appModel.openRepository(at: URL(fileURLWithPath: path))
+                return
             }
+            await appModel.restoreLastRepositoryIfNeeded()
             #if DEBUG
             if DebugFlags.string("KNOT_PREVIEW_SETTINGS") == "1" {
                 SettingsPreviewWindow.show(appModel: appModel)
@@ -65,6 +97,27 @@ struct RootView: View {
             get: { appModel.errorMessage != nil },
             set: { if !$0 { appModel.errorMessage = nil } }
         )
+    }
+}
+
+/// Marks the single repository window so AppDelegate can find it when the app
+/// is reopened, and disables AppKit's automatic window tabs (Knot has its own
+/// project tab strip in the sidebar).
+private struct MainWindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { configure(view.window) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { configure(nsView.window) }
+    }
+
+    private func configure(_ window: NSWindow?) {
+        guard let window else { return }
+        window.identifier = NSUserInterfaceItemIdentifier("knot.main")
+        window.tabbingMode = .disallowed
     }
 }
 

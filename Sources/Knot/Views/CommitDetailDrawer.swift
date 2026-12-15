@@ -211,11 +211,13 @@ private struct CommitFileRow: View {
     }
 
     private var isAdded: Bool {
+        if file.isNewFile { return true }
         guard let first = file.hunks.first else { return false }
         return first.oldStart == 0 && first.oldCount == 0
     }
 
     private var isDeleted: Bool {
+        if file.isDeletedFile { return true }
         guard let first = file.hunks.first else { return false }
         return first.newStart == 0 && first.newCount == 0
     }

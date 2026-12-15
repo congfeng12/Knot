@@ -23,10 +23,12 @@ public struct CommitOutcome: Sendable {
 /// A per-repository session actor.
 ///
 /// Every git invocation for a repository flows through one `RepoSession`
-/// instance, which serialises access (git itself locks the index, but a single
-/// session also gives deterministic snapshots) and hands the UI immutable
-/// `RepoSnapshot` values. Mutating operations return the refreshed snapshot so
-/// callers never need a follow-up round trip.
+/// instance. Reads may overlap; *write* operations are serialised by
+/// `mutationGate` because actor reentrancy is otherwise not a mutex. Snapshots
+/// are immutable value types, but their fields are read by concurrent git
+/// calls, so a snapshot is best-effort coherent rather than a transactional
+/// point-in-time view. Mutating operations return the refreshed snapshot so
+/// callers normally need no follow-up round trip.
 public actor RepoSession {
     public nonisolated let repository: GitRepository
 
@@ -48,6 +50,27 @@ public actor RepoSession {
     /// so commits from other branches never occupy the page.
     private var historyCurrentBranchOnly: Bool
 
+    /// Optional exact author-email filter for History. The display name is
+    /// kept in the view model; Git's `--author` matching is done by the stable
+    /// email identity so aliases with the same name do not get mixed.
+    private var historyAuthorEmail: String?
+
+    /// Serializes write operations. Actor reentrancy alone does not prevent a
+    /// second stage/commit from starting while the first awaits git.
+    private let mutationGate = AsyncGate()
+
+    private func withMutation<T>(_ operation: () async throws -> T) async throws -> T {
+        await mutationGate.acquire()
+        do {
+            let result = try await operation()
+            await mutationGate.release()
+            return result
+        } catch {
+            await mutationGate.release()
+            throw error
+        }
+    }
+
     /// Creates a session and loads the initial snapshot.
     ///
     /// A repository without any commits yet (unborn HEAD) is valid: the session
@@ -55,12 +78,14 @@ public actor RepoSession {
     public init(
         repository: GitRepository,
         commitLimit: Int = HistoryPagination.defaultPageSize,
-        historyCurrentBranchOnly: Bool = false
+        historyCurrentBranchOnly: Bool = false,
+        historyAuthorEmail: String? = nil
     ) async throws {
         self.repository = repository
         self.snapshot = .empty
         self.commitLimit = HistoryPagination.normalized(commitLimit)
         self.historyCurrentBranchOnly = historyCurrentBranchOnly
+        self.historyAuthorEmail = historyAuthorEmail
 
         // An unborn HEAD is valid: status/refs/stashes still load, only the
         // commit list is empty. Let `loadSnapshot` handle both cases.
@@ -68,7 +93,8 @@ public actor RepoSession {
             repository: repository,
             commitLimit: self.commitLimit,
             tagLimit: RepoSession.defaultTagLimit,
-            currentBranchOnly: historyCurrentBranchOnly
+            currentBranchOnly: historyCurrentBranchOnly,
+            authorEmail: historyAuthorEmail
         )
     }
 
@@ -82,7 +108,8 @@ public actor RepoSession {
             repository: repository,
             commitLimit: commitLimit,
             tagLimit: tagLimit,
-            currentBranchOnly: historyCurrentBranchOnly
+            currentBranchOnly: historyCurrentBranchOnly,
+            authorEmail: historyAuthorEmail
         )
         snapshot = refreshed
         return refreshed
@@ -108,6 +135,17 @@ public actor RepoSession {
         return try await refresh()
     }
 
+    /// Filters History by the exact author email. `nil` restores all authors.
+    @discardableResult
+    public func setHistoryAuthorFilter(_ email: String?) async throws -> RepoSnapshot {
+        let normalized = email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (normalized?.isEmpty == false) ? normalized : nil
+        guard value != historyAuthorEmail else { return snapshot }
+        historyAuthorEmail = value
+        commitLimit = HistoryPagination.normalized(commitLimit)
+        return try await refresh()
+    }
+
     /// Appends one page of older commits. `git log --skip` reads only the next
     /// page (plus one probe row to know whether another page exists), so “Load
     /// more” does not re-read the commits already on screen.
@@ -122,6 +160,7 @@ public actor RepoSession {
             skip: offset,
             all: !historyCurrentBranchOnly,
             revision: historyCurrentBranchOnly ? "HEAD" : nil,
+            authorEmail: historyAuthorEmail,
             tagLimit: tagLimit,
             knownRefs: snapshot.refs
         )
@@ -144,7 +183,8 @@ public actor RepoSession {
         if refreshed.hasMoreCommits {
             if refreshed.totalCommits == nil {
                 refreshed.totalCommits = try? await repository.commitCount(
-                    revision: historyCurrentBranchOnly ? "HEAD" : nil
+                    revision: historyCurrentBranchOnly ? "HEAD" : nil,
+                    authorEmail: historyAuthorEmail
                 )
             }
         } else if !limitReached {
@@ -162,13 +202,11 @@ public actor RepoSession {
     /// later refresh continues to load the full tag list.
     @discardableResult
     public func loadAllTags() async throws -> RepoSnapshot {
-        let allTags = try await repository.tagRefs(limit: nil)
-        var refreshed = snapshot
-        refreshed.refs = refreshed.refs.filter { $0.kind != .tag } + allTags
-        refreshed.tagCount = allTags.count
-        snapshot = refreshed
+        // Reload the visible page after switching to the full tag list: simply
+        // appending refs leaves already-loaded commits without their new tag
+        // decorations, so a tag on screen would appear only after reopening.
         tagLimit = nil
-        return refreshed
+        return try await refresh()
     }
 
     // MARK: - Mutations
@@ -177,56 +215,70 @@ public actor RepoSession {
     // snapshot, returning the post-mutation state.
 
     public func stage(paths: [String]) async throws -> RepoSnapshot {
-        try await repository.stage(paths: paths)
-        return try await refresh()
+        try await withMutation {
+            try await repository.stage(paths: paths)
+            return try await refresh()
+        }
     }
 
     public func unstage(paths: [String]) async throws -> RepoSnapshot {
-        try await repository.unstage(paths: paths)
-        return try await refresh()
+        try await withMutation {
+            try await repository.unstage(paths: paths)
+            return try await refresh()
+        }
     }
 
     public func discard(paths: [String]) async throws -> RepoSnapshot {
-        try await repository.discard(paths: paths)
-        return try await refresh()
+        try await withMutation {
+            try await repository.discard(paths: paths)
+            return try await refresh()
+        }
     }
 
     public func stage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
-        try await repository.stage(hunk: hunk, in: file)
-        return try await refresh()
+        try await withMutation {
+            try await repository.stage(hunk: hunk, in: file)
+            return try await refresh()
+        }
     }
 
     public func unstage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
-        try await repository.unstage(hunk: hunk, in: file)
-        return try await refresh()
+        try await withMutation {
+            try await repository.unstage(hunk: hunk, in: file)
+            return try await refresh()
+        }
     }
 
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
-        try await repository.discard(hunk: hunk, in: file)
-        return try await refresh()
+        try await withMutation {
+            try await repository.discard(hunk: hunk, in: file)
+            return try await refresh()
+        }
     }
 
     /// Creates the commit and reports the refresh result independently.
     /// A refresh failure does **not** turn a successful commit into a failed
     /// one; callers can still push and show a warning.
     public func commitOutcome(message: String, amend: Bool = false) async throws -> CommitOutcome {
-        try await repository.commit(message: message, amend: amend)
-        let oid = try? await repository.output(["rev-parse", "--verify", "HEAD"])
-        do {
-            let refreshed = try await refresh()
-            return CommitOutcome(
-                committed: true,
-                oid: oid,
-                snapshot: refreshed,
-                refreshError: nil
-            )
-        } catch {
-            return CommitOutcome(
-                committed: true,
-                oid: oid,
-                snapshot: nil,
-                refreshError: error.localizedDescription
-            )
+        try await withMutation {
+            try await repository.commit(message: message, amend: amend)
+            let oid = try? await repository.output(["rev-parse", "--verify", "HEAD"])
+            do {
+                let refreshed = try await refresh()
+                return CommitOutcome(
+                    committed: true,
+                    oid: oid,
+                    snapshot: refreshed,
+                    refreshError: nil
+                )
+            } catch {
+                return CommitOutcome(
+                    committed: true,
+                    oid: oid,
+                    snapshot: nil,
+                    refreshError: error.localizedDescription
+                )
+            }
         }
     }
 
@@ -242,13 +294,17 @@ public actor RepoSession {
     }
 
     public func checkout(branch: String) async throws -> RepoSnapshot {
-        try await repository.switchTo(branch: branch)
-        return try await refresh()
+        try await withMutation {
+            try await repository.switchTo(branch: branch)
+            return try await refresh()
+        }
     }
 
     public func checkoutRemoteBranch(localName: String, remoteRef: String) async throws -> RepoSnapshot {
-        try await repository.createTrackingBranch(localName: localName, remoteRef: remoteRef)
-        return try await refresh()
+        try await withMutation {
+            try await repository.createTrackingBranch(localName: localName, remoteRef: remoteRef)
+            return try await refresh()
+        }
     }
 
     public func createBranch(
@@ -256,38 +312,55 @@ public actor RepoSession {
         startPoint: String? = nil,
         checkout: Bool = true
     ) async throws -> RepoSnapshot {
-        try await repository.createBranch(name, startPoint: startPoint, checkout: checkout)
-        return try await refresh()
+        try await withMutation {
+            try await repository.createBranch(name, startPoint: startPoint, checkout: checkout)
+            return try await refresh()
+        }
     }
 
     public func deleteBranch(name: String, force: Bool = false) async throws -> RepoSnapshot {
-        try await repository.deleteBranch(name, force: force)
-        return try await refresh()
+        try await withMutation {
+            try await repository.deleteBranch(name, force: force)
+            return try await refresh()
+        }
     }
 
     /// Deletes a remote-tracking branch on its remote. The UI wraps this in a
     /// typed-name confirmation; this layer keeps the destructive command in
     /// one place and reloads the refs afterwards.
     public func deleteRemoteBranch(remote: String, branch: String) async throws -> RepoSnapshot {
-        try await repository.deleteRemoteBranch(branch, remote: remote)
-        return try await refresh()
+        try await withMutation {
+            try await repository.deleteRemoteBranch(branch, remote: remote)
+            return try await refresh()
+        }
     }
 
     /// Merges `branch` into the checked-out branch without opening an editor.
     /// The snapshot is refreshed even when git stops on conflicts, so the UI
     /// can show the unmerged entries; the command still throws afterwards.
     public func merge(branch: String) async throws -> RepoSnapshot {
-        let arguments = ["merge", "--no-edit", branch]
-        let result = try await repository.run(arguments)
-        let refreshed = try await refresh()
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(
-                arguments: arguments,
-                exitCode: result.exitCode,
-                message: result.stderrString
-            )
+        try await withMutation {
+            let arguments = ["merge", "--no-edit", branch]
+            let result = try await repository.run(arguments)
+
+            guard result.exitCode == 0 else {
+                // A conflicted merge still changes the index and work tree, so try
+                // to publish that state before reporting the git failure. A refresh
+                // failure must never replace the real merge error.
+                _ = try? await refresh()
+                throw GitError.commandFailed(
+                    arguments: arguments,
+                    exitCode: result.exitCode,
+                    message: result.stderrString
+                )
+            }
+
+            do {
+                return try await refresh()
+            } catch {
+                throw GitError.io("合并已完成，但刷新仓库状态失败：\(error.localizedDescription)")
+            }
         }
-        return refreshed
     }
 
     /// Reads a branch's creation point and direct merge relationships without
@@ -305,13 +378,17 @@ public actor RepoSession {
     }
 
     public func fetch(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
-        try await repository.fetch(progress: progress)
-        return try await refresh()
+        try await withMutation {
+            try await repository.fetch(progress: progress)
+            return try await refresh()
+        }
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
-        try await repository.pull(progress: progress)
-        return try await refresh()
+        try await withMutation {
+            try await repository.pull(progress: progress)
+            return try await refresh()
+        }
     }
 
     /// Pulls a specific sidebar branch without checking it out. The checked-out
@@ -324,16 +401,20 @@ public actor RepoSession {
         if snapshot.status.branch.headline == branch {
             return try await pull(progress: progress)
         }
-        try await repository.fastForward(branch: branch, progress: progress)
-        return try await refresh()
+        return try await withMutation {
+            try await repository.fastForward(branch: branch, progress: progress)
+            return try await refresh()
+        }
     }
 
     public func push(
         setUpstream: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
-        try await repository.push(setUpstream: setUpstream, progress: progress)
-        return try await refresh()
+        try await withMutation {
+            try await repository.push(setUpstream: setUpstream, progress: progress)
+            return try await refresh()
+        }
     }
 
     public func push(
@@ -341,32 +422,42 @@ public actor RepoSession {
         setUpstream: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
-        try await repository.push(
-            branch: branch,
-            setUpstream: setUpstream,
-            progress: progress
-        )
-        return try await refresh()
+        try await withMutation {
+            try await repository.push(
+                branch: branch,
+                setUpstream: setUpstream,
+                progress: progress
+            )
+            return try await refresh()
+        }
     }
 
     public func stash(message: String? = nil) async throws -> RepoSnapshot {
-        try await repository.stash(message: message)
-        return try await refresh()
+        try await withMutation {
+            try await repository.stash(message: message)
+            return try await refresh()
+        }
     }
 
     public func applyStash(index: Int, pop: Bool = false) async throws -> RepoSnapshot {
-        try await repository.applyStash(index: index, pop: pop)
-        return try await refresh()
+        try await withMutation {
+            try await repository.applyStash(index: index, pop: pop)
+            return try await refresh()
+        }
     }
 
     public func dropStash(index: Int) async throws -> RepoSnapshot {
-        try await repository.dropStash(index: index)
-        return try await refresh()
+        try await withMutation {
+            try await repository.dropStash(index: index)
+            return try await refresh()
+        }
     }
 
     public func reset(to oid: String, mode: ResetMode) async throws -> RepoSnapshot {
-        try await repository.reset(to: oid, mode: mode)
-        return try await refresh()
+        try await withMutation {
+            try await repository.reset(to: oid, mode: mode)
+            return try await refresh()
+        }
     }
 
     // MARK: - Loading
@@ -376,7 +467,8 @@ public actor RepoSession {
         repository: GitRepository,
         commitLimit: Int,
         tagLimit: Int?,
-        currentBranchOnly: Bool
+        currentBranchOnly: Bool,
+        authorEmail: String?
     ) async throws -> RepoSnapshot {
         async let status = repository.status()
         async let refs = repository.refs(tagLimit: tagLimit)
@@ -393,6 +485,7 @@ public actor RepoSession {
             limit: commitLimit + 1,
             all: !currentBranchOnly,
             revision: currentBranchOnly ? "HEAD" : nil,
+            authorEmail: authorEmail,
             tagLimit: tagLimit,
             knownRefs: loadedRefs
         )
@@ -410,7 +503,8 @@ public actor RepoSession {
         let totalCommits: Int?
         if hasMoreCommits {
             totalCommits = try? await repository.commitCount(
-                revision: currentBranchOnly ? "HEAD" : nil
+                revision: currentBranchOnly ? "HEAD" : nil,
+                authorEmail: authorEmail
             )
         } else {
             totalCommits = visibleCommits.count

@@ -42,10 +42,12 @@ extension GitRepository {
         all: Bool = true,
         revision: String? = nil,
         path: String? = nil,
+        authorEmail: String? = nil,
         tagLimit: Int? = 10,
         knownRefs: [RefInfo]? = nil
     ) async throws -> [Commit] {
         var arguments = [
+            "--literal-pathspecs",
             "log",
             "-z",
             "--date-order",
@@ -58,6 +60,12 @@ extension GitRepository {
         if skip > 0 {
             arguments.append("--skip")
             arguments.append(String(skip))
+        }
+        if let authorEmail, !authorEmail.isEmpty {
+            // Author names are user-controlled and may contain regex
+            // metacharacters; the UI filters by the exact email identity.
+            arguments.append("--fixed-strings")
+            arguments.append("--author=\(authorEmail)")
         }
         if let revision, !revision.isEmpty {
             // Walk only what this revision reaches (e.g. HEAD for the
@@ -130,7 +138,7 @@ extension GitRepository {
     // MARK: - Refs / remotes / stashes
 
     private static let refFormat =
-        "%(refname)%00%(objectname)%00%(objecttype)%00%(upstream:short)%00%(HEAD)%00%(subject)%00%(upstream:track)"
+        "%(refname)%00%(objectname)%00%(objecttype)%00%(upstream:short)%00%(HEAD)%00%(subject)%00%(upstream:track)%00%(*objectname)"
 
     /// Loads branches and remote branches, plus either the newest `tagLimit`
     /// tags or every tag when `tagLimit` is nil.
@@ -164,9 +172,15 @@ extension GitRepository {
 
     /// Number of commits reachable from every ref — the same revision set
     /// `log(all: true)` walks, so it matches what History pages through.
-    public func commitCount(revision: String? = nil) async throws -> Int {
-        let target = (revision?.isEmpty == false) ? revision! : "--all"
-        let result = try await runChecked(["rev-list", "--count", target])
+    public func commitCount(revision: String? = nil, authorEmail: String? = nil) async throws -> Int {
+        let target = (revision?.isEmpty == false) ? revision ?? "--all" : "--all"
+        var arguments = ["rev-list", "--count"]
+        if let authorEmail, !authorEmail.isEmpty {
+            arguments.append("--fixed-strings")
+            arguments.append("--author=\(authorEmail)")
+        }
+        arguments.append(target)
+        let result = try await runChecked(arguments)
         return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
@@ -215,6 +229,9 @@ extension GitRepository {
             }
         }
 
+        // Both `git am` and `git rebase` use rebase-apply; the marker file inside
+// distinguishes an in-progress patch application from a rebase.
+        if exists(["rebase-apply/applying"]) { return .applying }
         if exists(["rebase-merge", "rebase-apply"]) { return .rebasing }
         if exists(["MERGE_HEAD"]) { return .merging }
         if exists(["CHERRY_PICK_HEAD"]) { return .cherryPicking }
@@ -358,6 +375,7 @@ extension GitRepository {
     public func diff(commit oid: String, path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var diffArguments = [
             "-c", "core.quotePath=false",
+            "--literal-pathspecs",
             "diff",
             "\(oid)^",
             oid,
@@ -382,6 +400,7 @@ extension GitRepository {
         // renders the whole tree as an addition instead.
         var showArguments = [
             "-c", "core.quotePath=false",
+            "--literal-pathspecs",
             "show",
             "--no-color",
             "--no-ext-diff",

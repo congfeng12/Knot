@@ -6,10 +6,44 @@ import PlatformKit
 import RepoKit
 import SwiftUI
 
+/// What the main window shows after launch.
+enum StartupBehavior: String, CaseIterable, Identifiable {
+    case restoreLast = "restoreLast"
+    case home = "home"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .restoreLast: return L10n.t("打开上次关闭的项目")
+        case .home: return L10n.t("进入软件首页")
+        }
+    }
+}
+
 /// Application-level state: git discovery, recent repositories and the active repository view model.
 @MainActor
 final class AppModel: ObservableObject {
+    struct RepoTab: Identifiable {
+        let id: UUID
+        let url: URL
+        let model: RepoViewModel
+
+        var title: String { url.lastPathComponent }
+    }
+
     @Published private(set) var recentRepositories: [URL] = []
+    /// Clone failures shown inside the clone sheet instead of only in the
+    /// repository window's global alert.
+    @Published var cloneError: String?
+    @Published private(set) var tabs: [RepoTab] = []
+    @Published private(set) var activeTabID: UUID?
+    /// Monotonic token for repository-open requests. A slow `git rev-parse`
+    /// must not steal focus from a newer open request that already finished.
+    private var openGeneration = 0
+    /// Home is a first-class state, not "no repositories are open": every tab
+    /// stays alive while the welcome screen is shown.
+    @Published private(set) var isShowingHome = true
     @Published private(set) var viewModel: RepoViewModel? {
         didSet { observeViewModel() }
     }
@@ -27,6 +61,10 @@ final class AppModel: ObservableObject {
     /// leave a background refresh running against the old repository.
     private var fetchOnOpenTask: Task<Void, Never>?
     @Published private(set) var gitVersion = ""
+    @Published private(set) var availableUpdate: AppUpdateInfo?
+    @Published private(set) var isCheckingForUpdates = false
+    @Published private(set) var updateStatus: String?
+    private var didCheckForUpdates = false
 
     private var store = RecentRepositoriesStore()
     private var executor: GitExecutor?
@@ -98,6 +136,43 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    // MARK: - Updates
+
+    /// Checks GitHub Releases. Automatic checks stay silent when offline; a
+    /// manual check always reports a status so the button never appears dead.
+    func checkForUpdates(manual: Bool = false) async {
+        guard !isCheckingForUpdates else { return }
+        isCheckingForUpdates = true
+        defer { isCheckingForUpdates = false }
+
+        do {
+            let release = try await UpdateChecker.latestRelease()
+            let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+            if let release, UpdateChecker.isNewer(release.version, than: current) {
+                availableUpdate = release
+                updateStatus = L10n.tFormat("发现新版本 %@", release.version)
+            } else {
+                availableUpdate = nil
+                if manual { updateStatus = L10n.t("当前已是最新版本") }
+            }
+        } catch {
+            availableUpdate = nil
+            if manual {
+                updateStatus = L10n.tFormat("检查更新失败：%@", describe(error))
+            }
+        }
+    }
+
+    func checkForUpdatesIfNeeded() async {
+        guard !didCheckForUpdates else { return }
+        didCheckForUpdates = true
+        guard UserDefaults.standard.object(forKey: "settings.autoCheckUpdates") as? Bool ?? true else { return }
+        // Leave startup network I/O to the repository/fetch path initially.
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard !Task.isCancelled else { return }
+        await checkForUpdates(manual: false)
+    }
+
     // MARK: - Repository lifecycle
 
     func chooseRepository() {
@@ -105,19 +180,33 @@ final class AppModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "打开"
-        panel.message = "选择一个 Git 仓库目录"
+        panel.prompt = L10n.t("Open")
+        panel.message = L10n.t("Choose a Git repository folder")
         if panel.runModal() == .OK, let url = panel.url {
             Task { await openRepository(at: url) }
         }
     }
 
     func openRepository(at url: URL) async {
+        // Clicking a tab or an already-open recent repository must never create
+        // a second session for the same directory.
+        if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
+            selectTab(existing.id)
+            return
+        }
         guard let executor = await resolvedExecutor() else { return }
+        openGeneration += 1
+        let generation = openGeneration
         isWorking = true
         defer { isWorking = false }
         do {
             let repository = try await GitRepository.open(at: url, executor: executor)
+            guard generation == openGeneration else { return }
+            // A concurrent open may have won while this one was resolving.
+            if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
+                selectTab(existing.id)
+                return
+            }
             try await activate(repository: repository)
             trace("opened repository: \(repository.rootURL.path)")
             #if DEBUG
@@ -154,10 +243,13 @@ final class AppModel: ObservableObject {
 
     func createRepository(at url: URL) async {
         guard let executor = await resolvedExecutor() else { return }
+        openGeneration += 1
+        let generation = openGeneration
         isWorking = true
         defer { isWorking = false }
         do {
             let repository = try await GitRepository.initialize(at: url, executor: executor)
+            guard generation == openGeneration else { return }
             try await activate(repository: repository)
             recentRepositories = store.add(repository.rootURL)
         } catch {
@@ -170,8 +262,8 @@ final class AppModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "创建"
-        panel.message = "选择要初始化为 Git 仓库的目录"
+        panel.prompt = L10n.t("Create")
+        panel.message = L10n.t("Choose a folder to initialize as a Git repository")
         if panel.runModal() == .OK, let url = panel.url {
             Task { await createRepository(at: url) }
         }
@@ -179,7 +271,13 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func clone(remote: String, destination: URL) async -> Bool {
-        guard let executor = await resolvedExecutor() else { return false }
+        cloneError = nil
+        guard let executor = await resolvedExecutor() else {
+            cloneError = L10n.t("未找到可用的 git")
+            return false
+        }
+        openGeneration += 1
+        let generation = openGeneration
         isWorking = true
         defer { isWorking = false }
         let repository: GitRepository
@@ -194,6 +292,7 @@ final class AppModel: ObservableObject {
                 || (error as? GitError).map({ if case .cancelled = $0 { return true }; return false }) == true {
                 errorMessage = nil
             } else {
+                cloneError = describe(error)
                 errorMessage = describe(error)
             }
             return false
@@ -203,13 +302,16 @@ final class AppModel: ObservableObject {
         // missing work tree, a stale repository lock), say so explicitly
         // instead of reporting it as a failed clone.
         do {
+            guard generation == openGeneration else { return false }
             try await activate(repository: repository)
         } catch {
-            errorMessage = L10n.tFormat(
+            let message = L10n.tFormat(
                 "已克隆到 %@，但打开失败：%@",
                 destination.path,
                 describe(error)
             )
+            cloneError = message
+            errorMessage = message
             return false
         }
         recentRepositories = store.add(repository.rootURL)
@@ -234,19 +336,87 @@ final class AppModel: ObservableObject {
     }
 
     func closeRepository() {
-        scheduledRefresh?.cancel()
-        periodicRefresh?.cancel()
-        fetchOnOpenTask?.cancel()
-        periodicRefresh = nil
-        fetchOnOpenTask = nil
-        watcher?.stop()
-        watcher = nil
+        guard let id = activeTabID else {
+            showHome()
+            return
+        }
+        closeTab(id)
+    }
+
+    /// Returns to the welcome screen without discarding any open project tabs.
+    func showHome() {
+        stopActiveMonitoring()
         viewModel = nil
-        errorMessage = nil
+        isShowingHome = true
+    }
+
+    /// Opens the repository picker and adds the choice as another tab.
+    func chooseRepositoryForNewTab() {
+        chooseRepository()
+    }
+
+    func closeActiveTab() {
+        guard let activeTabID else { return }
+        closeTab(activeTabID)
+    }
+
+    func closeTab(_ id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let wasActive = activeTabID == id
+        tabs.remove(at: index)
+        if wasActive {
+            stopActiveMonitoring()
+            if tabs.isEmpty {
+                activeTabID = nil
+                viewModel = nil
+                isShowingHome = true
+            } else {
+                let next = tabs[min(index, tabs.count - 1)]
+                selectTab(next.id)
+            }
+        }
+    }
+
+    func selectTab(_ id: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        if activeTabID != id || viewModel !== tab.model || isShowingHome {
+            stopActiveMonitoring()
+        }
+        activeTabID = id
+        viewModel = tab.model
+        isShowingHome = false
+        UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
+        startMonitoring(for: tab)
+    }
+
+    func toggleTabBar() {
+        let defaults = UserDefaults.standard
+        let current = defaults.object(forKey: "settings.showTabBar") as? Bool ?? true
+        defaults.set(!current, forKey: "settings.showTabBar")
+    }
+
+    /// Restores the last project when the user requested that launch behaviour.
+    /// The caller decides whether a Finder-open request should take precedence.
+    func restoreLastRepositoryIfNeeded() async {
+        let defaults = UserDefaults.standard
+        let behaviour = defaults.string(forKey: "settings.startupBehavior")
+            ?? StartupBehavior.restoreLast.rawValue
+        guard behaviour == StartupBehavior.restoreLast.rawValue,
+              let path = defaults.string(forKey: "settings.lastRepositoryPath"),
+              !path.isEmpty,
+              FileManager.default.fileExists(atPath: path)
+        else { return }
+        await openRepository(at: URL(fileURLWithPath: path))
     }
 
     func removeRecent(_ url: URL) {
         recentRepositories = store.remove(url)
+    }
+
+    /// Clears the recent-project list without touching repositories on disk.
+    func clearRecentRepositories() {
+        store.removeAll()
+        recentRepositories = []
     }
 
     private func activate(repository: GitRepository) async throws {
@@ -256,10 +426,10 @@ final class AppModel: ObservableObject {
                 detail: "暂不支持裸仓库（bare repository），请打开带工作区的仓库。"
             )
         }
-        scheduledRefresh?.cancel()
-        periodicRefresh?.cancel()
-        watcher?.stop()
 
+        // Build the complete tab before touching the currently active session.
+        // If opening fails, the old repository keeps its watcher and refresh
+        // timers instead of becoming a dead but visible window.
         let storedPageSize = UserDefaults.standard.object(
             forKey: "settings.historyPageSize"
         ) as? Int ?? HistoryPagination.defaultPageSize
@@ -275,13 +445,21 @@ final class AppModel: ObservableObject {
             snapshot: initialSnapshot,
             historyPageSize: storedPageSize
         )
-        viewModel = model
+        let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model)
+        tabs.append(tab)
         recentRepositories = store.add(repository.rootURL)
+        UserDefaults.standard.set(repository.rootURL.path, forKey: "settings.lastRepositoryPath")
+        selectTab(tab.id)
         #if DEBUG
         await applyDebugUIState(to: model)
         #endif
+    }
 
-        let watcher = RepoWatcher(watchPaths: [repository.rootURL, repository.gitDirectoryURL]) { [weak self] in
+    private func startMonitoring(for tab: RepoTab) {
+        let repository = tab.model.session.repository
+        let watcher = RepoWatcher(
+            watchPaths: [repository.rootURL, repository.gitDirectoryURL]
+        ) { [weak self] in
             Task { @MainActor [weak self] in
                 self?.scheduleRefresh()
             }
@@ -292,11 +470,28 @@ final class AppModel: ObservableObject {
 
         if UserDefaults.standard.object(forKey: "settings.fetchOnOpen") as? Bool ?? true {
             fetchOnOpenTask?.cancel()
+            let model = tab.model
             fetchOnOpenTask = Task { [weak model] in
                 guard let model else { return }
                 await model.periodicRefresh()
             }
         }
+    }
+
+    private func stopActiveMonitoring() {
+        scheduledRefresh?.cancel()
+        periodicRefresh?.cancel()
+        fetchOnOpenTask?.cancel()
+        scheduledRefresh = nil
+        periodicRefresh = nil
+        fetchOnOpenTask = nil
+        watcher?.stop()
+        watcher = nil
+    }
+
+    private static func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL.resolvingSymlinksInPath().path
+            == rhs.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// Quiet remote polling. The timer itself is cheap; the network fetch is

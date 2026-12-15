@@ -53,14 +53,29 @@ extension GitRepository {
 
         // One `ls-files` query for the whole batch instead of one process per
         // path. `-z` keeps paths containing spaces/newlines unambiguous.
-        let listed = try await run(["--literal-pathspecs", "ls-files", "-z", "--"] + paths)
+        //
+        // This query is safety-critical: if it fails we must abort before
+        // restoring or deleting anything. A failed query used to leave
+        // `trackedSet` empty, which classified every path as untracked and
+        // recursively deleted tracked work-tree files.
+        let listed = try await runChecked(["--literal-pathspecs", "ls-files", "-z", "--"] + paths)
         let trackedSet = Set(
             listed.stdoutString
                 .split(separator: "\0", omittingEmptySubsequences: true)
                 .map(String.init)
         )
-        let tracked = paths.filter { trackedSet.contains($0) }
-        let untracked = paths.filter { !trackedSet.contains($0) }
+
+        func isTracked(_ path: String) -> Bool {
+            if trackedSet.contains(path) { return true }
+            // `git ls-files -- dir` returns `dir/file`, never `dir` itself.
+            // Treat a directory as tracked when any descendant is tracked so
+            // the mixed directory is restored, not recursively removed.
+            let prefix = path.hasSuffix("/") ? path : path + "/"
+            return trackedSet.contains { $0.hasPrefix(prefix) }
+        }
+
+        let tracked = paths.filter(isTracked)
+        let untracked = paths.filter { !isTracked($0) }
 
         if !tracked.isEmpty {
             try await runChecked(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked)
@@ -148,16 +163,36 @@ extension GitRepository {
         try await runChecked(["branch", force ? "-D" : "-d", name])
     }
 
-    /// Reads the remote's default branch (`refs/remotes/<remote>/HEAD`).
-    /// Returns nil when the remote HEAD is not configured.
+    /// Reads the remote's default branch.
+    ///
+    /// Prefers the local `refs/remotes/<remote>/HEAD` symref. That ref is often
+    /// missing in clones created by tooling, so fall back to asking the remote
+    /// (`ls-remote --symref`) before giving up. Returns nil only when neither
+    /// source can name a default branch.
     public func defaultBranchName(remote: String = "origin") async -> String? {
-        guard let value = try? await output([
+        if let value = try? await output([
             "symbolic-ref", "--short", "refs/remotes/\(remote)/HEAD"
-        ]), !value.isEmpty else {
+        ]), !value.isEmpty {
+            let prefix = "\(remote)/"
+            return value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
+        }
+
+        // `ls-remote --symref <remote> HEAD` prints:
+        //   ref: refs/heads/main\tHEAD
+        //   <oid>\tHEAD
+        guard let listing = try? await output(
+            ["ls-remote", "--symref", remote, "HEAD"],
+            options: GitRunOptions(timeout: 15)
+        ) else {
             return nil
         }
-        let prefix = "\(remote)/"
-        return value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
+        for line in listing.split(separator: "\n") {
+            guard line.hasPrefix("ref: ") else { continue }
+            let fields = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
+            guard fields.count >= 2, fields[1].hasPrefix("refs/heads/") else { continue }
+            return String(fields[1].dropFirst("refs/heads/".count))
+        }
+        return nil
     }
 
     /// Deletes a branch on a remote. This is intentionally separate from
@@ -188,16 +223,39 @@ extension GitRepository {
         try await runChecked(["switch", name])
     }
 
+    /// Reads the global author identity, if configured.
+    public func globalIdentity() async -> (name: String, email: String)? {
+        guard
+            let name = try? await output(["config", "--global", "--get", "user.name"]),
+            let email = try? await output(["config", "--global", "--get", "user.email"]),
+            !name.isEmpty, !email.isEmpty
+        else { return nil }
+        return (name, email)
+    }
+
     /// Writes the global author identity. Values are passed as separate
     /// arguments (never through a shell) and cannot start with `-`.
+    ///
+    /// The two `git config` calls cannot share a single lock. If the email
+    /// write fails after the name write, the previous name is restored so a
+    /// failed save does not leave a half-applied identity behind.
     public func setGlobalIdentity(name: String, email: String) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !email.isEmpty, !name.hasPrefix("-"), !email.hasPrefix("-") else {
             throw GitError.invalidOutput(command: "config", detail: "姓名或邮箱为空/非法")
         }
+        let previous = await globalIdentity()
         try await runChecked(["config", "--global", "user.name", name])
-        try await runChecked(["config", "--global", "user.email", email])
+        do {
+            try await runChecked(["config", "--global", "user.email", email])
+        } catch {
+            if let previous {
+                _ = try? await runChecked(["config", "--global", "user.name", previous.name])
+                _ = try? await runChecked(["config", "--global", "user.email", previous.email])
+            }
+            throw error
+        }
     }
 
     public func renameBranch(_ old: String, to new: String) async throws {
@@ -429,8 +487,15 @@ public enum HunkPatchBuilder {
             )
         }
 
-        let isCreation = file.kind == .untracked || file.oldPath.isEmpty || file.oldPath == "/dev/null"
-        let isDeletion = !isCreation && (file.newPath.isEmpty || file.newPath == "/dev/null")
+        let isCreation = file.isNewFile
+            || file.kind == .untracked
+            || file.oldPath.isEmpty
+            || file.oldPath == "/dev/null"
+        let isDeletion = !isCreation && (
+            file.isDeletedFile
+                || file.newPath.isEmpty
+                || file.newPath == "/dev/null"
+        )
 
         // Resolve the real repository paths, ignoring the `/dev/null` placeholders.
         let oldName = isCreation ? file.newPath : file.oldPath
@@ -440,7 +505,7 @@ public enum HunkPatchBuilder {
         }
 
         var lines: [String] = []
-        lines.append("diff --git a/\(oldName) b/\(newName)")
+        lines.append("diff --git \(patchPath("a", oldName)) \(patchPath("b", newName))")
         if includeModeHeaders {
             if isCreation {
                 lines.append("new file mode \(file.newMode ?? "100644")")
@@ -451,8 +516,8 @@ public enum HunkPatchBuilder {
                 lines.append("new mode \(newMode)")
             }
         }
-        lines.append(isCreation ? "--- /dev/null" : "--- a/\(oldName)")
-        lines.append(isDeletion ? "+++ /dev/null" : "+++ b/\(newName)")
+        lines.append(isCreation ? "--- /dev/null" : "--- \(patchPath("a", oldName))")
+        lines.append(isDeletion ? "+++ /dev/null" : "+++ \(patchPath("b", newName))")
 
         var hunkHeader = "@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@"
         let section = hunk.section.trimmingCharacters(in: .whitespaces)
@@ -474,5 +539,31 @@ public enum HunkPatchBuilder {
 
         // Each hunk line must be newline terminated; the joined string ends with one.
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Formats an `a/` or `b/` path for a unified diff header. Git's parser
+    /// splits unquoted paths on whitespace, so names containing spaces, tabs,
+    /// quotes or backslashes must use the quoted C-style form.
+    private static func patchPath(_ prefix: String, _ path: String) -> String {
+        let value = "\(prefix)/\(path)"
+        let needsQuoting = value.contains { character in
+            character == " "
+                || character == "\t"
+                || character == "\n"
+                || character == "\""
+                || character == "\\"
+        }
+        guard needsQuoting else { return value }
+        var escaped = ""
+        for character in value {
+            switch character {
+            case "\\": escaped += "\\\\"
+            case "\"": escaped += "\\\""
+            case "\t": escaped += "\\t"
+            case "\n": escaped += "\\n"
+            default: escaped.append(character)
+            }
+        }
+        return "\"\(escaped)\""
     }
 }

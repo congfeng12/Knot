@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GitKit
 import PlatformKit
@@ -88,6 +89,17 @@ final class RepoViewModel: ObservableObject {
         let branchName: String
     }
 
+    struct HistoryAuthor: Identifiable, Hashable {
+        let name: String
+        let email: String
+
+        var id: String { email }
+        var initials: String {
+            let letters = name.split(separator: " ").prefix(2).compactMap(\.first)
+            return String(letters).uppercased()
+        }
+    }
+
     /// State for the floating sync popup. The panel stays visible after the
     /// operation so people can read Git's output and the final result.
     struct SyncState: Identifiable {
@@ -153,6 +165,12 @@ final class RepoViewModel: ObservableObject {
     @Published var historyCurrentBranchOnly = UserDefaults.standard.bool(
         forKey: "settings.historyCurrentBranchOnly"
     )
+    /// Exact author email currently filtering History. Nil means all authors.
+    @Published private(set) var historyAuthorEmail: String?
+    @Published private(set) var historyAuthorName: String?
+    @Published private(set) var knownHistoryAuthors: [HistoryAuthor] = []
+    /// Guards against a slow History request overwriting a newer filter result.
+    private var historyGeneration = 0
     /// Number of commits the initial History page and each “Load more” request
     /// should contain. Mirrors the preference of the same name.
     @Published private(set) var historyPageSize: Int
@@ -173,6 +191,7 @@ final class RepoViewModel: ObservableObject {
         if let snapshot {
             self.snapshot = snapshot
         }
+        self.knownHistoryAuthors = Self.authors(in: self.snapshot.commits)
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: "settings.showWholeFile") {
             showWholeFile = true
@@ -212,20 +231,77 @@ final class RepoViewModel: ObservableObject {
     /// git (`log HEAD`), so the rows are already exactly what should be shown.
     var historyGraph: [CommitGraphRow] { snapshot.graph }
 
+    var historyAuthors: [HistoryAuthor] {
+        var seen = Set<String>()
+        var result: [HistoryAuthor] = []
+        for author in knownHistoryAuthors + Self.authors(in: snapshot.commits) {
+            guard seen.insert(author.email).inserted else { continue }
+            result.append(author)
+        }
+        return result.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private static func authors(in commits: [Commit]) -> [HistoryAuthor] {
+        var seen = Set<String>()
+        var result: [HistoryAuthor] = []
+        for commit in commits {
+            guard seen.insert(commit.authorEmail).inserted else { continue }
+            result.append(HistoryAuthor(name: commit.authorName, email: commit.authorEmail))
+        }
+        return result.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    /// Applies an author filter through the session so "Load more" and the
+    /// total continue to describe the same filtered history.
+    func setHistoryAuthorFilter(_ author: HistoryAuthor?) async {
+        let previousEmail = historyAuthorEmail
+        let previousName = historyAuthorName
+        historyGeneration += 1
+        let generation = historyGeneration
+        historyAuthorEmail = author?.email
+        historyAuthorName = author?.name
+        do {
+            let refreshed = try await session.setHistoryAuthorFilter(author?.email)
+            guard generation == historyGeneration else { return }
+            snapshot = refreshed
+            if author == nil {
+                knownHistoryAuthors = Self.authors(in: snapshot.commits)
+            }
+            reconcileHistorySelection()
+        } catch {
+            guard generation == historyGeneration else { return }
+            historyAuthorEmail = previousEmail
+            historyAuthorName = previousName
+            _ = try? await session.setHistoryAuthorFilter(previousEmail)
+            errorMessage = describe(error)
+        }
+    }
+
     /// Applies a new page-size preference immediately, resizing History back
     /// to the first page. The next “Load more” then adds this many commits.
     func setHistoryPageSize(_ size: Int) async {
         let normalized = HistoryPagination.normalized(size)
+        let previous = historyPageSize
+        historyGeneration += 1
+        let generation = historyGeneration
         historyPageSize = normalized
         isLoadingMoreHistory = false
         do {
-            snapshot = try await session.setCommitLimit(normalized)
+            let refreshed = try await session.setCommitLimit(normalized)
+            guard generation == historyGeneration else { return }
+            snapshot = refreshed
             reconcileBranchSelection()
             reconcileHistorySelection()
             if let commit = selectedCommit {
                 await loadCommit(commit)
             }
         } catch {
+            guard generation == historyGeneration else { return }
+            historyPageSize = previous
             errorMessage = describe(error)
         }
     }
@@ -235,14 +311,18 @@ final class RepoViewModel: ObservableObject {
     /// over the larger window.
     func loadMoreHistory() async {
         guard snapshot.hasMoreCommits, !isLoadingMoreHistory else { return }
+        let generation = historyGeneration
         isLoadingMoreHistory = true
         defer { isLoadingMoreHistory = false }
 
         do {
-            snapshot = try await session.loadMoreCommits(pageSize: historyPageSize)
+            let refreshed = try await session.loadMoreCommits(pageSize: historyPageSize)
+            guard generation == historyGeneration else { return }
+            snapshot = refreshed
             reconcileBranchSelection()
             reconcileHistorySelection()
         } catch {
+            guard generation == historyGeneration else { return }
             errorMessage = describe(error)
         }
     }
@@ -251,18 +331,29 @@ final class RepoViewModel: ObservableObject {
     /// list is not limited to whichever commits happened to be loaded.
     func setHistoryCurrentBranchOnly(_ enabled: Bool) async {
         guard enabled != historyCurrentBranchOnly else { return }
+        let previous = historyCurrentBranchOnly
+        historyGeneration += 1
+        let generation = historyGeneration
         historyCurrentBranchOnly = enabled
         UserDefaults.standard.set(enabled, forKey: "settings.historyCurrentBranchOnly")
         do {
-            snapshot = try await session.setHistoryCurrentBranchOnly(enabled)
+            let refreshed = try await session.setHistoryCurrentBranchOnly(enabled)
+            guard generation == historyGeneration else { return }
+            snapshot = refreshed
             reconcileHistorySelection()
         } catch {
+            guard generation == historyGeneration else { return }
+            historyCurrentBranchOnly = previous
+            UserDefaults.standard.set(previous, forKey: "settings.historyCurrentBranchOnly")
+            // Restore the session filter too; the next refresh must not keep
+            // the filter the UI just rejected.
+            _ = try? await session.setHistoryCurrentBranchOnly(previous)
             errorMessage = describe(error)
         }
     }
 
     private func reconcileHistorySelection() {
-        guard historyCurrentBranchOnly, let commit = selectedCommit else { return }
+        guard let commit = selectedCommit else { return }
         if !historyGraph.contains(where: { $0.id == commit.oid }) {
             clearCommitSelection()
         }
@@ -467,7 +558,8 @@ final class RepoViewModel: ObservableObject {
     func discardAllChanges() async {
         let paths = unstagedEntries.map(\.path)
         guard !paths.isEmpty else { return }
-        await perform { try await session.discard(paths: paths) }
+        let ok = await perform { try await session.discard(paths: paths) }
+        guard ok else { return }
         selectedDiff = nil
         selectedPath = nil
     }
@@ -502,6 +594,22 @@ final class RepoViewModel: ObservableObject {
         UserDefaults.standard.set(diffLayout == .sideBySide, forKey: "settings.sideBySide")
     }
 
+    /// Settings writes these two values through `@AppStorage`; an open
+    /// repository otherwise keeps the values captured in `init` until it is
+    /// reopened. Apply them to the active tab immediately.
+    func applyDiffPreferences() async {
+        let defaults = UserDefaults.standard
+        let sideBySide = defaults.bool(forKey: "settings.sideBySide")
+        diffLayout = sideBySide ? .sideBySide : .unified
+
+        let wholeFile = defaults.bool(forKey: "settings.showWholeFile")
+        guard wholeFile != showWholeFile else { return }
+        showWholeFile = wholeFile
+        if let path = selectedPath {
+            await loadDiff(path: path, isStaged: selectedDiffIsStaged)
+        }
+    }
+
     func toggleWholeFile() async {
         showWholeFile.toggle()
         UserDefaults.standard.set(showWholeFile, forKey: "settings.showWholeFile")
@@ -526,7 +634,8 @@ final class RepoViewModel: ObservableObject {
 
     func discardSelected() async {
         guard let path = selectedPath else { return }
-        await perform { try await session.discard(paths: [path]) }
+        let ok = await perform { try await session.discard(paths: [path]) }
+        guard ok else { return }
         selectedDiff = nil
         selectedPath = nil
     }
@@ -1220,13 +1329,16 @@ final class RepoViewModel: ObservableObject {
     }
 
     private func failSyncPanel(_ message: String) {
-        syncAutoDismissTask?.cancel()
         guard var panel = syncPanel else { return }
         panel.phase = .failure
         panel.message = L10n.t("Operation failed")
         panel.detail = message
         panel.fraction = nil
         syncPanel = panel
+        // Pull/push/fetch share the same compact popup contract as the copy
+        // notice: everything closes after two seconds, and the close button
+        // remains available the whole time.
+        scheduleSyncAutoDismiss()
     }
 
     func dismissSyncPanel() {
@@ -1235,19 +1347,32 @@ final class RepoViewModel: ObservableObject {
         syncPanel = nil
     }
 
-    /// Successful syncs linger for two seconds, then fade out on their own;
-    /// failures stay until the user dismisses them.
+    /// Every sync popup lingers for two seconds, then fades out on its own;
+/// the close button can dismiss it sooner.
     private func scheduleSyncAutoDismiss() {
         syncAutoDismissTask?.cancel()
         syncAutoDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            guard self.syncPanel?.phase == .success else { return }
             self.dismissSyncPanel()
         }
     }
 
     // MARK: - Copy notice
+
+    /// Single entry point used by the menu, sidebar and toolbar. Writing the
+    /// pasteboard belongs here, not at individual call sites: the menu used to
+    /// show the confirmation without actually copying anything.
+    @discardableResult
+    func copyBranchName() -> Bool {
+        let name = branch.displayName
+        guard !name.isEmpty else { return false }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setString(name, forType: .string) else { return false }
+        notifyCopied(name)
+        return true
+    }
 
     func notifyCopied(_ branchName: String) {
         copyAutoDismissTask?.cancel()

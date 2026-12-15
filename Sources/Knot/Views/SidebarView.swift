@@ -14,14 +14,7 @@ struct SidebarView: View {
     @EnvironmentObject private var appModel: AppModel
 
     @State private var searchText = ""
-    @State private var branchesExpanded: Bool = {
-        #if DEBUG
-        // UI review hook (KNOT_SNAPSHOT): start with the branch tree open.
-        return DebugFlags.string("KNOT_PREVIEW_BRANCHES") == "1"
-        #else
-        return false
-        #endif
-    }()
+    @State private var branchesExpanded = true
     @State private var tagsExpanded = false
     /// Number of tags shown when the Tags section is opened normally. Searching
     /// and “Load more” bypass this small window.
@@ -175,13 +168,7 @@ struct SidebarView: View {
         .background(KnotTheme.Colors.nimbleSidebar)
         .onAppear {
             prepareFolders()
-            #if DEBUG
-            // UI review hook (KNOT_SNAPSHOT): reveal the checked-out branch.
-            if DebugFlags.string("KNOT_PREVIEW_BRANCHES") == "1" {
-                branchesExpanded = true
-                expandCurrentBranchFolder()
-            }
-            #endif
+            expandCurrentBranchFolder()
         }
         .onChange(of: branchesExpanded) { _, isExpanded in
             guard isExpanded else { return }

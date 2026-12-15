@@ -188,7 +188,9 @@ public enum RepoKitChecks {
             c.check("loadedAt 是近期时间", Date().timeIntervalSince(snapshot.loadedAt) < 120)
 
             let stored = await session.snapshot
-            c.equal("session.snapshot 与 refresh 结果一致", stored.loadedAt, snapshot.loadedAt)
+            // `loadAllTags` refreshes the snapshot, so compare with its return
+            // value rather than the older pre-tag snapshot above.
+            c.equal("session.snapshot 与最近一次刷新一致", stored.loadedAt, allTags.loadedAt)
 
             // Mutations: stage a new file, then commit it.
             try fixture.write("stage-me.txt", "new file\n")

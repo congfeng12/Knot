@@ -71,7 +71,9 @@ struct ToolbarHintCard: View {
         )
         .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
         .padding(12)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(hint.title))
+        .accessibilityValue(Text(hint.detail))
         .fixedSize(horizontal: false, vertical: true)
     }
 }

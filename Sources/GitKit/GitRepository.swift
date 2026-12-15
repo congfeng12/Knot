@@ -49,7 +49,16 @@ public final class GitRepository: @unchecked Sendable {
                 let bare = (try? await resolvedExecutor.output(["rev-parse", "--is-bare-repository"], in: directory)) == "true"
                 return GitRepository(executor: resolvedExecutor, rootURL: gitDir, gitDirectoryURL: gitDir, isBare: bare)
             }
-            throw GitError.notARepository(path: directory.path)
+
+            // Only a genuine "not a repository" response becomes
+            // `.notARepository`. Timeouts, cancellation, permission failures and
+            // a missing git binary must keep their own meaning so the UI does
+            // not tell the user to pick another folder.
+            if case .commandFailed(_, _, let message) = error as? GitError,
+               message.localizedCaseInsensitiveContains("not a git repository") {
+                throw GitError.notARepository(path: directory.path)
+            }
+            throw error
         }
     }
 
@@ -88,7 +97,8 @@ public final class GitRepository: @unchecked Sendable {
         guard !destination.path.isEmpty, destination.path != "/" else {
             throw GitError.invalidOutput(command: "clone", detail: "目标目录为空或为根目录")
         }
-        if FileManager.default.fileExists(atPath: destination.path) {
+        let destinationExisted = FileManager.default.fileExists(atPath: destination.path)
+        if destinationExisted {
             let contents = (try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? []
             guard contents.isEmpty else {
                 throw GitError.invalidOutput(
@@ -103,15 +113,26 @@ public final class GitRepository: @unchecked Sendable {
         let options = GitRunOptions(timeout: 3_600, onStandardErrorLine: { line in
             progress?(line)
         })
-        let result = try await resolvedExecutor.run(
-            ["clone", "--progress", "--", remote, destination.path],
-            in: parent,
-            options: options
-        )
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(arguments: ["clone", "--", remote, destination.path], exitCode: result.exitCode, message: result.stderrString)
+        do {
+            let result = try await resolvedExecutor.run(
+                ["clone", "--progress", "--", remote, destination.path],
+                in: parent,
+                options: options
+            )
+            guard result.exitCode == 0 else {
+                throw GitError.commandFailed(arguments: ["clone", "--", remote, destination.path], exitCode: result.exitCode, message: result.stderrString)
+            }
+            return try await GitRepository.open(at: destination, executor: resolvedExecutor)
+        } catch {
+            // A canceled/failed clone otherwise leaves a half-populated folder
+            // that blocks the next attempt ("destination already exists").
+            // Only remove a folder this call created; an empty folder chosen by
+            // the user is left in place.
+            if !destinationExisted {
+                try? FileManager.default.removeItem(at: destination)
+            }
+            throw error
         }
-        return try await GitRepository.open(at: destination, executor: resolvedExecutor)
     }
 
     // MARK: - Command helpers
@@ -147,9 +168,15 @@ public final class GitRepository: @unchecked Sendable {
         let candidate = path.hasPrefix("/")
             ? URL(fileURLWithPath: path)
             : rootURL.appendingPathComponent(path)
-        let root = rootURL.standardizedFileURL.path
-        let resolved = candidate.standardizedFileURL.path
-        guard resolved == root || resolved.hasPrefix(root + "/") else {
+        // Resolve symlinks before the containment check: `standardizedFileURL`
+        // only removes `..` lexically, so `repo/link -> /etc` would otherwise
+        // pass while reads/writes land outside the repository.
+        let root = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        let isContained = root == "/"
+            ? resolved.hasPrefix("/")
+            : (resolved == root || resolved.hasPrefix(root + "/"))
+        guard isContained else {
             throw GitError.invalidOutput(command: "path", detail: "路径越出仓库根目录：\(path)")
         }
         return candidate.standardizedFileURL

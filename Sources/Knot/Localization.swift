@@ -1,5 +1,9 @@
 import Foundation
 
+extension Notification.Name {
+    static let knotLanguageDidChange = Notification.Name("knot.languageDidChange")
+}
+
 /// The app's language setting is independent of the macOS system language so
 /// people can keep Git terminology in English while reading the interface in
 /// Chinese (or the other way around).
@@ -44,6 +48,14 @@ enum L10n {
 
     static func tFormat(_ key: String, _ arguments: CVarArg...) -> String {
         String(format: t(key), locale: current.locale, arguments: arguments)
+    }
+
+    /// Persists the interface language and refreshes bundle caches. SwiftUI's
+    /// `@AppStorage` observes the same key, but windows already on screen need
+    /// this notification to rebuild their `L10n.t` strings immediately.
+    static func setLanguage(_ language: AppLanguage) {
+        UserDefaults.standard.set(language.rawValue, forKey: "settings.appLanguage")
+        NotificationCenter.default.post(name: .knotLanguageDidChange, object: language)
     }
 
     private static func bundle(for language: AppLanguage) -> Bundle? {

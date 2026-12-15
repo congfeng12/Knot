@@ -22,11 +22,15 @@ import SwiftUI
 /// trailing reserve for the scroller, 18pt-tall capsules.
 struct HistoryView: View {
     @ObservedObject var model: RepoViewModel
+    @AppStorage("settings.hideCommitAuthor") private var hideCommitAuthor = false
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @State private var commitDateFormatter = RelativeCommitDateFormatter()
 
     /// Commit currently under the pointer (subtle hover tint).
     @State private var hoveredOID: String?
     @State private var isLoadMoreHovered = false
     @State private var pendingReset: PendingReset?
+    @State private var commitDrawerHeight: CGFloat = 300
 
     private struct PendingReset: Identifiable {
         let commit: Commit
@@ -63,12 +67,11 @@ struct HistoryView: View {
         }
     }
 
-    private static let dateFormatter = RelativeCommitDateFormatter()
-
     // MARK: - Body
 
     var body: some View {
         VStack(spacing: 0) {
+            historyFilterBar
             historyList
 
             if let commit = model.selectedCommit {
@@ -76,9 +79,16 @@ struct HistoryView: View {
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 1)
 
-                CommitDetailDrawer(model: model, commit: commit)
-                    .frame(height: 300)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 0) {
+                    CommitDrawerResizeHandle(
+                        height: $commitDrawerHeight,
+                        minimum: 180,
+                        maximum: 620
+                    )
+                    CommitDetailDrawer(model: model, commit: commit)
+                }
+                .frame(height: commitDrawerHeight)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.18), value: model.selectedCommit?.oid)
@@ -101,6 +111,9 @@ struct HistoryView: View {
         } message: { pending in
             Text(resetMessage(for: pending))
         }
+        .onChange(of: appLanguage) { _, _ in
+            commitDateFormatter = RelativeCommitDateFormatter()
+        }
     }
 
     private var resetTitle: String {
@@ -121,6 +134,92 @@ struct HistoryView: View {
             return "HEAD 将移动到 \(short)，暂存区会重置，工作区改动会保留。"
         case .hard:
             return "HEAD 将移动到 \(short)，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。"
+        }
+    }
+
+    @ViewBuilder
+    private var historyFilterBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button {
+                    Task { await model.setHistoryAuthorFilter(nil) }
+                } label: {
+                    if model.historyAuthorEmail == nil {
+                        Label(L10n.t("全部作者"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n.t("全部作者"))
+                    }
+                }
+                if !model.historyAuthors.isEmpty {
+                    Divider()
+                    ForEach(model.historyAuthors) { author in
+                        Button {
+                            Task { await model.setHistoryAuthorFilter(author) }
+                        } label: {
+                            if model.historyAuthorEmail == author.email {
+                                Label(author.name, systemImage: "checkmark")
+                            } else {
+                                Text(author.name)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "person")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(model.historyAuthorName ?? L10n.t("全部作者"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(
+                    Capsule().fill(Color.white.opacity(0.9))
+                )
+                .overlay(
+                    Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L10n.t("按提交作者筛选历史"))
+            .accessibilityLabel(Text("按提交作者筛选历史"))
+
+            if model.historyAuthorEmail != nil {
+                Button {
+                    Task { await model.setHistoryAuthorFilter(nil) }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("清除作者筛选"))
+            }
+
+            Spacer(minLength: 0)
+
+            if let total = model.snapshot.totalCommits, total > 0 {
+                Text(verbatim: commitProgress(loaded: model.snapshot.commits.count, total: total))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .help(L10n.t("已加载提交数 / 历史总数"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .background(KnotTheme.Colors.nimbleBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleDivider)
+                .frame(height: 1)
         }
     }
 
@@ -299,9 +398,24 @@ struct HistoryView: View {
                 .layoutPriority(1)
                 .padding(.leading, Metrics.titleLeading)
 
+            if !hideCommitAuthor, !commit.authorName.isEmpty {
+                Text(commit.authorName)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().fill(Color.black.opacity(0.045))
+                    )
+                    .padding(.leading, 6)
+                    .help(commit.authorEmail)
+            }
+
             Spacer(minLength: Metrics.dateLeading)
 
-            Text(Self.dateFormatter.string(for: commit.authorDate))
+            Text(commitDateFormatter.string(for: commit.authorDate))
                 .font(KnotTheme.Fonts.nimbleHistoryDate)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 .lineLimit(1)
@@ -772,5 +886,46 @@ struct RelativeCommitDateFormatter {
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         let day = sameYear ? monthDay.string(from: date) : monthDayYear.string(from: date)
         return L10n.tFormat("%@ at %@", day, clock)
+    }
+}
+
+/// Drag handle on the top edge of the commit-detail drawer.
+private struct CommitDrawerResizeHandle: View {
+    @Binding var height: CGFloat
+    let minimum: CGFloat
+    let maximum: CGFloat
+    @State private var dragStartHeight: CGFloat?
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(Color.clear)
+            Capsule()
+                .fill(Color.black.opacity(0.16))
+                .frame(width: 32, height: 4)
+        }
+        .frame(height: 10)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                NSCursor.resizeUpDown.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { value in
+                    if dragStartHeight == nil { dragStartHeight = height }
+                    guard let start = dragStartHeight else { return }
+                    height = min(max(start - value.translation.height, minimum), maximum)
+                }
+                .onEnded { _ in
+                    dragStartHeight = nil
+                    NSCursor.arrow.set()
+                }
+        )
+        .help(L10n.t("上下拖动调整提交详情高度"))
+        .accessibilityLabel(Text("调整提交详情高度"))
     }
 }

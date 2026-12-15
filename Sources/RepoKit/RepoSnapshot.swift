@@ -22,12 +22,16 @@ import GitKit
 ///   ordinary linear history and non-empty where branches meet.
 /// * `colorIndex` — palette index of the node (the colour of its own lane).
 ///
-/// `bottomLanes` of a row equals `topLanes` of the next row, except for a
-/// parentless commit: its lane has no continuation but still owns a bottom port
-/// so the line visibly ends at the row edge instead of dangling mid-row.
+/// `bottomLanes` normally feeds the next row's `topLanes`. Exceptions are a
+/// parentless commit (its lane still owns a bottom port so the line ends at the
+/// row edge) and lanes dropped by compaction/ghost-lane cleanup, so renderers
+/// must consume the ports as supplied rather than reconstruct them.
 public struct CommitGraphRow: Sendable, Identifiable {
+    /// Commit rendered on this row.
     public let commit: Commit
+    /// Zero-based horizontal lane of this commit's node.
     public let lane: Int
+    /// Number of lanes needed by this row; renderers size the graph column from it.
     public let laneCount: Int
     /// Palette index (0..<`KnotTheme.Colors.graphPalette.count`) of the node.
     public let colorIndex: Int
@@ -59,10 +63,12 @@ public struct CommitGraphRow: Sendable, Identifiable {
     public var id: String { commit.oid }
 }
 
-/// Immutable, point-in-time view of a repository consumed by the UI layer.
+/// Immutable view of a repository consumed by the UI layer.
 ///
-/// `RepoSession` builds a fresh snapshot on every refresh and swaps it in
-/// atomically, so views never observe a half-updated repository state.
+/// `RepoSession` builds a fresh value on every refresh and publishes it in one
+/// assignment, so views never observe a partially written value. The contents
+/// are a best-effort coherent read: status, refs, history and stashes come from
+/// separate concurrent git calls and may reflect slightly different instants.
 public struct RepoSnapshot: Sendable {
     public var status: StatusSnapshot
     public var commits: [Commit]

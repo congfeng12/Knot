@@ -128,6 +128,7 @@ public final class GitExecutor: @unchecked Sendable {
         let termination = TerminationStatus()
         group.enter()
         process.terminationHandler = { finished in
+            state.markExited(finished.terminationStatus)
             termination.set(finished.terminationStatus)
             group.leave()
         }
@@ -166,11 +167,15 @@ public final class GitExecutor: @unchecked Sendable {
                     return
                 }
                 state.setProcess(process)
+                // Best-effort process group so ssh/credential helpers are
+                // signalled with git instead of outliving a cancelled call.
+                // The child may already have exec'd, in which case this fails
+                // harmlessly and we fall back to signalling git alone.
+                _ = setpgid(process.processIdentifier, process.processIdentifier)
                 // Cancellation may have arrived between `run()` starting and
                 // `setProcess`; `onCancel` could not see the process then.
                 if state.cancelled {
-                    process.terminate()
-                    Self.forceKillIfNeeded(process)
+                    Self.terminateTree(process)
                 }
 
                 // The parent must drop its copies of the write ends, otherwise the
@@ -203,10 +208,8 @@ public final class GitExecutor: @unchecked Sendable {
 
                 if effectiveTimeout > 0 {
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + effectiveTimeout) { [weak state] in
-                        guard let state, !state.isFinished, process.isRunning else { return }
-                        state.markTimedOut()
-                        process.terminate()
-                        Self.forceKillIfNeeded(process)
+                        guard let state, state.beginTimeout() else { return }
+                        Self.terminateTree(process)
                     }
                 }
 
@@ -214,9 +217,18 @@ public final class GitExecutor: @unchecked Sendable {
                     let stdout = stdoutReader.collectedData
                     let stderr = stderrReader.collectedData
                     if state.isFinished { return }
-                    if state.cancelled {
+                    let exitCode = termination.value ?? -1
+                    // A process that already exited successfully must not be
+                    // reported as cancelled/timed out just because the signal
+                    // arrived in the narrow window before pipes reached EOF.
+                    if stdoutReader.truncated || stderrReader.truncated {
+                        state.finishWithFailure(GitError.invalidOutput(
+                            command: arguments.first ?? "git",
+                            detail: "输出超过 \(PipeReader.maxBytes / (1024 * 1024)) MB 上限，已中止"
+                        ))
+                    } else if state.cancelled, exitCode != 0 {
                         state.finishWithFailure(GitError.cancelled(arguments: arguments))
-                    } else if state.timedOut {
+                    } else if state.timedOut, exitCode != 0 {
                         state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: effectiveTimeout))
                     } else {
                         let result = GitProcessResult(
@@ -230,15 +242,28 @@ public final class GitExecutor: @unchecked Sendable {
                 }
             }
         } onCancel: {
-            state.cancel()
-            if let process = state.process, process.isRunning {
-                process.terminate()
-                Self.forceKillIfNeeded(process)
+            if state.cancel() {
+                if let process = state.process, process.isRunning {
+                    Self.terminateTree(process)
+                }
             }
         }
     }
 
     /// SIGTERM first, SIGKILL after two seconds if git ignores it.
+    private static func terminateTree(_ process: Process) {
+        let pid = process.processIdentifier
+        if getpgid(pid) == pid {
+            kill(-pid, SIGTERM)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+                kill(-pid, SIGKILL)
+            }
+        } else {
+            process.terminate()
+            forceKillIfNeeded(process)
+        }
+    }
+
     private static func forceKillIfNeeded(_ process: Process) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -283,6 +308,7 @@ private final class ProcessState: @unchecked Sendable {
     private var finished = false
     private var timedOutFlag = false
     private var cancelledFlag = false
+    private var exited = false
 
     var process: Process? {
         lock.lock(); defer { lock.unlock() }
@@ -312,12 +338,30 @@ private final class ProcessState: @unchecked Sendable {
         lock.lock(); self.continuation = continuation; lock.unlock()
     }
 
-    func markTimedOut() {
-        lock.lock(); timedOutFlag = true; lock.unlock()
+    func markExited(_ status: Int32) {
+        lock.lock()
+        exited = true
+        lock.unlock()
     }
 
-    func cancel() {
-        lock.lock(); cancelledFlag = true; lock.unlock()
+    /// Atomically claims the timeout transition. Returns false when the
+    /// process already exited or another terminal transition won.
+    func beginTimeout() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, !exited, !cancelledFlag, !timedOutFlag else { return false }
+        timedOutFlag = true
+        return true
+    }
+
+    /// Atomically claims cancellation. Returns false when the process already
+    /// exited, so a successful completion is never relabelled as cancelled.
+    func cancel() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, !exited, !timedOutFlag, !cancelledFlag else { return false }
+        cancelledFlag = true
+        return true
     }
 
     func finish(with result: GitProcessResult) {
@@ -343,6 +387,10 @@ private final class ProcessState: @unchecked Sendable {
 
 /// Drains a pipe on a background queue, optionally emitting complete lines.
 private final class PipeReader: @unchecked Sendable {
+    /// Hard cap per stream. A pathological `git show`/`log` must not grow the
+    /// app's heap without bound; callers receive a clear error instead.
+    static let maxBytes = 64 * 1024 * 1024
+
     private let handle: FileHandle
     private let group: DispatchGroup
     private let onLine: (@Sendable (String) -> Void)?
@@ -350,6 +398,7 @@ private final class PipeReader: @unchecked Sendable {
     private var buffer = Data()
     private var data = Data()
     private var started = false
+    private(set) var truncated = false
 
     init(handle: FileHandle, group: DispatchGroup, onLine: (@Sendable (String) -> Void)? = nil) {
         self.handle = handle
@@ -379,6 +428,12 @@ private final class PipeReader: @unchecked Sendable {
                 }
                 guard let chunk, !chunk.isEmpty else { break }
                 lock.lock()
+                if data.count + chunk.count > Self.maxBytes {
+                    truncated = true
+                    data.append(chunk.prefix(max(0, Self.maxBytes - data.count)))
+                    lock.unlock()
+                    continue
+                }
                 data.append(chunk)
                 if let onLine {
                     buffer.append(chunk)

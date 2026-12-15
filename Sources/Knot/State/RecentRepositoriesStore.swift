@@ -24,10 +24,16 @@ struct RecentRepositoriesStore {
         return limited.map { URL(fileURLWithPath: $0) }
     }
 
+    func removeAll() {
+        defaults.removeObject(forKey: key)
+    }
+
     func remove(_ url: URL) -> [URL] {
         let path = normalizedPath(url)
         var paths = defaults.stringArray(forKey: key) ?? []
-        paths.removeAll { $0 == path }
+        // Older builds stored unnormalized paths. Compare both sides in the
+        // resolved form so a `/var` vs `/private/var` alias is also removed.
+        paths.removeAll { normalizedPath(URL(fileURLWithPath: $0)) == path }
         defaults.set(paths, forKey: key)
         return paths.map { URL(fileURLWithPath: $0) }
     }
