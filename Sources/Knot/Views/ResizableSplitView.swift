@@ -225,6 +225,11 @@ private final class SplitDividerView: NSView {
         setAccessibilityRole(.splitter)
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
+
     required init?(coder: NSCoder) {
         nil
     }
@@ -268,11 +273,22 @@ private final class SplitDividerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.withAlphaComponent(0.55).setFill()
+        let lineRect: NSRect
+        let angle: CGFloat
         if axis == .vertical {
-            NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+            lineRect = NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height)
+            angle = 90
         } else {
-            NSRect(x: 0, y: bounds.midY - 0.5, width: bounds.width, height: 1).fill()
+            lineRect = NSRect(x: 0, y: bounds.midY - 0.5, width: bounds.width, height: 1)
+            angle = 0
+        }
+
+        // Fade the divider toward both ends so it reads as a soft seam rather
+        // than a hard black rule against the pane backgrounds.
+        let edge = NSColor.secondaryLabelColor.withAlphaComponent(0.02)
+        let center = NSColor.secondaryLabelColor.withAlphaComponent(0.30)
+        if let gradient = NSGradient(colors: [edge, center, edge]) {
+            gradient.draw(in: lineRect, angle: angle)
         }
 
         guard showsHandle else { return }
@@ -282,7 +298,7 @@ private final class SplitDividerView: NSView {
             width: 32,
             height: 4
         )
-        NSColor.tertiaryLabelColor.withAlphaComponent(0.55).setFill()
+        NSColor.tertiaryLabelColor.withAlphaComponent(0.35).setFill()
         NSBezierPath(roundedRect: capsule, xRadius: 2, yRadius: 2).fill()
     }
 }
