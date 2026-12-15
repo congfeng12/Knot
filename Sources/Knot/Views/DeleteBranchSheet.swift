@@ -64,12 +64,12 @@ struct DeleteBranchSheet: View {
                 .frame(height: 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    Color.white.opacity(0.78),
+                    KnotTheme.Colors.nimbleCardBackground.opacity(0.78),
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                        .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                 )
 
             VStack(alignment: .leading, spacing: 5) {

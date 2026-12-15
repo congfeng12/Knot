@@ -15,7 +15,7 @@ private enum NimblePalette {
     static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
     static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
     static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
-    static let divider = Color.black.opacity(0.08)
+    static let divider = KnotTheme.Colors.nimbleDivider
     static let additionHighlight = KnotTheme.Colors.nimbleAdditionHighlight
     static let deletionHighlight = KnotTheme.Colors.nimbleDeletionHighlight
     static let badgeFill = KnotTheme.Colors.nimbleListHighlight

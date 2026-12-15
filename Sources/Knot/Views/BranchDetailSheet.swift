@@ -177,7 +177,7 @@ struct BranchDetailSheet: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.black.opacity(0.06))
+                        .fill(KnotTheme.Colors.nimbleHoverFill)
                     Capsule()
                         .fill(
                             LinearGradient(
@@ -207,7 +207,7 @@ struct BranchDetailSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Color.white.opacity(0.72),
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
@@ -417,7 +417,7 @@ struct BranchDetailSheet: View {
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 5)
                         .frame(height: 16)
-                        .background(Color.black.opacity(0.05), in: Capsule())
+                        .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
                 }
 
                 if unique.isEmpty {
@@ -470,7 +470,7 @@ struct BranchDetailSheet: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Color.white.opacity(0.72),
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
         .overlay(

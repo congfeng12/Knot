@@ -454,3 +454,16 @@
 "Commit diff failed" = "Commit diff failed";
 "This commit has no text changes to show." = "This commit has no text changes to show.";
 "No file selected" = "No file selected";
+
+/* Appearance and commit inspector */
+"Appearance" = "Appearance";
+"Theme" = "Theme";
+"Appearance mode" = "Appearance mode";
+"Use a light or dark palette, or follow the system appearance." = "Use a light or dark palette, or follow the system appearance.";
+"跟随系统" = "跟随系统";
+"浅色" = "浅色";
+"深色" = "深色";
+"Commit details" = "Commit details";
+"Show commit details below the history or beside it." = "Show commit details below the history or beside it.";
+"下弹窗" = "Bottom panel";
+"右侧弹窗" = "Right panel";

@@ -1,9 +1,13 @@
+import AppKit
+import DesignSystem
 import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var appModel: AppModel
+    @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
     /// Incremented by the language notification. Reading it in `body` forces
     /// this window to rebuild even when it is not the window that changed the
     /// preference.
@@ -13,10 +17,22 @@ struct RootView: View {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
     }
 
+    private var appearance: AppearanceMode {
+        AppearanceMode(rawValue: appearanceMode) ?? .system
+    }
+
+    private var effectiveColorScheme: ColorScheme {
+        appearance.colorScheme ?? systemColorScheme
+    }
+
+    private var showsWorkspaceDivider: Bool {
+        showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome)
+    }
+
     var body: some View {
         let _ = languageRevision
         HStack(spacing: 0) {
-            if showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome) {
+            if showsWorkspaceDivider {
                 WorkspaceTabBar()
                     .frame(width: 184)
                 WorkspaceColumnDivider()
@@ -38,8 +54,12 @@ struct RootView: View {
             }
         }
         .environment(\.locale, appLocale)
-        .preferredColorScheme(.light)
-        .background(MainWindowConfigurator())
+        .preferredColorScheme(appearance.colorScheme)
+        .environment(\.colorScheme, effectiveColorScheme)
+        .background(MainWindowConfigurator(
+            appearance: appearance,
+            showsWorkspaceDivider: showsWorkspaceDivider
+        ))
         .task {
             await appModel.bootstrap()
             Task { await appModel.checkForUpdatesIfNeeded() }
@@ -58,6 +78,9 @@ struct RootView: View {
                 SettingsPreviewWindow.show(appModel: appModel)
             }
             #endif
+        }
+        .onChange(of: appearanceMode) { _, newValue in
+            NSApplication.shared.appearance = (AppearanceMode(rawValue: newValue) ?? .system).appearance
         }
         .onReceive(NotificationCenter.default.publisher(for: .knotOpenURLs)) { notification in
             guard let urls = notification.object as? [URL] else { return }
@@ -117,9 +140,9 @@ private struct WorkspaceColumnDivider: View {
             .fill(
                 LinearGradient(
                     colors: [
-                        Color.black.opacity(0.08),
-                        Color.black.opacity(0.20),
-                        Color.black.opacity(0.08),
+                        KnotTheme.Colors.nimbleWorkspaceDivider.opacity(0.4),
+                        KnotTheme.Colors.nimbleWorkspaceDivider,
+                        KnotTheme.Colors.nimbleWorkspaceDivider.opacity(0.4),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -135,20 +158,78 @@ private struct WorkspaceColumnDivider: View {
 /// is reopened, and disables AppKit's automatic window tabs (Knot has its own
 /// project tab strip in the sidebar).
 private struct MainWindowConfigurator: NSViewRepresentable {
+    let appearance: AppearanceMode
+    let showsWorkspaceDivider: Bool
+
+    final class Coordinator {
+        var workspaceDivider: WorkspaceDividerView?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { configure(view.window) }
+        DispatchQueue.main.async { configure(view.window, coordinator: context.coordinator) }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { configure(nsView.window) }
+        DispatchQueue.main.async { configure(nsView.window, coordinator: context.coordinator) }
     }
 
-    private func configure(_ window: NSWindow?) {
+    private func configure(_ window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
         window.identifier = NSUserInterfaceItemIdentifier("knot.main")
         window.tabbingMode = .disallowed
+        window.appearance = appearance.appearance
+        // The system draws a light titlebar separator above the project strip
+        // even when the content underneath is dark. The in-app divider below
+        // already marks this boundary, so suppress the stock one.
+        window.titlebarSeparatorStyle = .none
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+
+        updateWorkspaceDivider(in: window, coordinator: coordinator)
+    }
+
+    /// `NavigationSplitView` draws the project/branch boundary only below the
+    /// titlebar. The toolbar above it is opaque white, leaving a one-pixel
+    /// white notch at the top of the divider. This window-level hairline
+    /// covers that seam and stays hidden when the tab strip is not shown.
+    private func updateWorkspaceDivider(in window: NSWindow, coordinator: Coordinator) {
+        guard showsWorkspaceDivider, let themeFrame = window.contentView?.superview else {
+            coordinator.workspaceDivider?.removeFromSuperview()
+            coordinator.workspaceDivider = nil
+            return
+        }
+
+        let divider: WorkspaceDividerView
+        if let existing = coordinator.workspaceDivider, existing.superview === themeFrame {
+            divider = existing
+        } else {
+            coordinator.workspaceDivider?.removeFromSuperview()
+            divider = WorkspaceDividerView()
+            coordinator.workspaceDivider = divider
+            themeFrame.addSubview(divider, positioned: .above, relativeTo: nil)
+        }
+        divider.frame = NSRect(x: 184, y: 0, width: 1, height: themeFrame.bounds.height)
+        divider.autoresizingMask = [.height]
+    }
+}
+
+private final class WorkspaceDividerView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let color = isDark
+            ? NSColor.white.withAlphaComponent(0.22)
+            : NSColor.black.withAlphaComponent(0.20)
+        color.setFill()
+        bounds.fill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 

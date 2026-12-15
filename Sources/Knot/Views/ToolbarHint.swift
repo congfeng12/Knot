@@ -67,7 +67,7 @@ struct ToolbarHintCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.10), lineWidth: 0.6)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
         )
         .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
         .padding(12)

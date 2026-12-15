@@ -28,10 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         KnotLog.info(.app, "Knot launched, macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
 
         NSApplication.shared.setActivationPolicy(.regular)
-        // The design is a Nimble-inspired light UI with opaque white cards;
-        // pin AppKit and SwiftUI to Aqua so dark mode cannot produce
-        // unreadable text on white surfaces.
-        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        // Apply the stored appearance before SwiftUI builds the first window.
+        // Pinning Aqua here made AppKit-resolved colours disagree with
+        // SwiftUI's dark environment, which left labels black on dark cards.
+        NSApplication.shared.appearance = AppearanceMode.stored().appearance
         #if DEBUG
         DebugUIHooks.applicationDidFinishLaunching()
         #endif

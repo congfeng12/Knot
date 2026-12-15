@@ -12,13 +12,24 @@ struct SettingsView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
     @EnvironmentObject private var appModel: AppModel
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var pane: SettingsPane = SettingsPane.previewInitial
     @State private var diagnosticsMessage = L10n.t("No issues found")
     @State private var logConfigurationError: String?
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
+    @AppStorage("settings.commitDetailPosition") private var commitDetailPosition = CommitDetailPosition.bottom.rawValue
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
+
+    private var appearance: AppearanceMode {
+        AppearanceMode(rawValue: appearanceMode) ?? .system
+    }
+
+    private var effectiveColorScheme: ColorScheme {
+        appearance.colorScheme ?? systemColorScheme
     }
 
     var body: some View {
@@ -44,8 +55,10 @@ struct SettingsView: View {
         .background(KnotTheme.Colors.nimbleBackground)
         .frame(width: 820, height: 640)
         .environment(\.locale, appLocale)
+        .preferredColorScheme(appearance.colorScheme)
+        .environment(\.colorScheme, effectiveColorScheme)
         .navigationTitle("")
-        .background(SettingsWindowConfigurator())
+        .background(SettingsWindowConfigurator(appearance: appearance))
         .onChange(of: historyPageSize) { _, newValue in
             Task { await appModel.applyHistoryPageSize(newValue) }
         }
@@ -121,6 +134,10 @@ struct SettingsView: View {
 
     private var appearancePane: some View {
         VStack(alignment: .leading, spacing: 18) {
+            settingsSection("Theme") {
+                SettingsAppearanceRow(mode: $appearanceMode)
+            }
+
             settingsSection("Language") {
                 SettingsLanguageRow(language: $appLanguage)
             }
@@ -145,6 +162,7 @@ struct SettingsView: View {
                     description: "Show the project tabs to the left of the branch and tag list.",
                     isOn: $showTabBar
                 )
+                SettingsCommitDetailRow(position: $commitDetailPosition)
             }
 
             settingsSection("Diff and History") {
@@ -318,7 +336,7 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                            .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                     )
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -331,7 +349,7 @@ struct SettingsView: View {
                 Spacer()
             }
             .padding(16)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             settingsSection("App info") {
                 SettingsInfoRow(title: "Version", value: Self.appVersion)
@@ -382,7 +400,7 @@ struct SettingsView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
 
@@ -640,7 +658,7 @@ private struct SettingsCard: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -653,7 +671,11 @@ private struct SettingsCheckbox: View {
         Button(action: action) {
             ZStack {
                 RoundedRectangle(cornerRadius: 4.2, style: .continuous)
-                    .fill(isOn ? KnotTheme.Colors.actionPrimary : Color(red: 0.90, green: 0.90, blue: 0.91))
+                    .fill(isOn ? KnotTheme.Colors.actionPrimary : KnotTheme.Colors.nimbleControlFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4.2, style: .continuous)
+                            .strokeBorder(isOn ? Color.clear : KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
+                    )
                 if isOn {
                     CheckGlyph(color: .white)
                         .frame(width: 12, height: 12)
@@ -664,6 +686,108 @@ private struct SettingsCheckbox: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+}
+
+private struct SettingsAppearanceRow: View {
+    @Binding var mode: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Appearance mode")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("Use a light or dark palette, or follow the system appearance.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 2) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    segment(mode)
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+        }
+        .padding(14)
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func segment(_ option: AppearanceMode) -> some View {
+        let selected = mode == option.rawValue
+        return Button {
+            mode = option.rawValue
+        } label: {
+            Text(verbatim: option.title)
+                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected
+                    ? KnotTheme.Colors.nimbleTextPrimary
+                    : KnotTheme.Colors.nimbleTextSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
+                .overlay(
+                    Capsule().strokeBorder(
+                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
+                        lineWidth: 0.5
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SettingsCommitDetailRow: View {
+    @Binding var position: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Commit details")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("Show commit details below the history or beside it.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 2) {
+                ForEach(CommitDetailPosition.allCases) { option in
+                    segment(option)
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+        }
+        .padding(14)
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func segment(_ option: CommitDetailPosition) -> some View {
+        let selected = position == option.rawValue
+        return Button {
+            position = option.rawValue
+        } label: {
+            Text(verbatim: option.title)
+                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected
+                    ? KnotTheme.Colors.nimbleTextPrimary
+                    : KnotTheme.Colors.nimbleTextSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
+                .overlay(
+                    Capsule().strokeBorder(
+                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
+                        lineWidth: 0.5
+                    )
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -687,10 +811,10 @@ private struct SettingsLanguageRow: View {
                 segment("中文", AppLanguage.chinese.rawValue)
             }
             .padding(2)
-            .background(Capsule().fill(Color.black.opacity(0.055)))
+            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func segment(_ title: String, _ value: String) -> some View {
@@ -706,10 +830,10 @@ private struct SettingsLanguageRow: View {
                     : KnotTheme.Colors.nimbleTextSecondary)
                 .padding(.horizontal, 12)
                 .frame(height: 24)
-                .background(Capsule().fill(selected ? Color.white : Color.clear))
+                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
                 .overlay(
                     Capsule().strokeBorder(
-                        selected ? Color.black.opacity(0.07) : Color.clear,
+                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
                         lineWidth: 0.5
                     )
                 )
@@ -733,7 +857,7 @@ private struct SettingsInfoCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -752,7 +876,7 @@ private struct SettingsInfoRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -788,7 +912,7 @@ private struct SettingsFieldRow: View {
             .padding(.horizontal, 9)
             .frame(height: 26)
             .background(
-                Color.black.opacity(0.045),
+                KnotTheme.Colors.nimbleHoverFill,
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
             .frame(maxWidth: 320)
@@ -797,7 +921,7 @@ private struct SettingsFieldRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -842,10 +966,10 @@ private struct SettingsTooltipDelayRow: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 26)
-            .background(Color.black.opacity(0.045), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(KnotTheme.Colors.nimbleHoverFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .opacity(enabled ? 1 : 0.45)
         .disabled(!enabled)
         .onAppear { text = String(value) }
@@ -916,7 +1040,7 @@ private struct SettingsHistoryPageSizeRow: View {
             .fixedSize()
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -967,14 +1091,14 @@ private struct SettingsPickerRow: View {
             .padding(.horizontal, 9)
             .frame(height: 26)
             .background(
-                Color.black.opacity(0.045),
+                KnotTheme.Colors.nimbleHoverFill,
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
             .fixedSize()
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -1014,7 +1138,7 @@ private struct SettingsLogPathRow: View {
                 .padding(.horizontal, 9)
                 .frame(height: 27)
                 .background(
-                    Color.black.opacity(0.045),
+                    KnotTheme.Colors.nimbleHoverFill,
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
                 .focused($focused)
@@ -1024,7 +1148,7 @@ private struct SettingsLogPathRow: View {
                 }
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onAppear { draft = path }
         .onChange(of: path) { _, newValue in
             if !focused, draft != newValue { draft = newValue }
@@ -1065,7 +1189,7 @@ private struct SettingsLogRetentionRow: View {
             .fixedSize()
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -1090,7 +1214,7 @@ private struct SettingsActionRow: View {
             .padding(.horizontal, 14)
             .frame(height: 40)
             .contentShape(Rectangle())
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1116,13 +1240,13 @@ private struct SettingsShortcutRow: View {
                         .font(.system(size: 10, weight: .medium))
                         .frame(minWidth: 18, minHeight: 18)
                         .padding(.horizontal, 3)
-                        .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(KnotTheme.Colors.nimbleControlFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
             }
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -1146,7 +1270,7 @@ private struct SettingsStatusRow: View {
             Spacer()
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -1188,7 +1312,7 @@ private struct IntegrationRow: View {
             .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
         }
         .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -1218,7 +1342,7 @@ private struct SettingsSidebarRow: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isSelected
                         ? KnotTheme.Colors.nimbleSelection
-                        : (isHovered ? Color.black.opacity(0.04) : Color.clear))
+                        : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear))
             )
             .foregroundStyle(isSelected
                 ? KnotTheme.Colors.nimbleTextPrimary
@@ -1232,6 +1356,8 @@ private struct SettingsSidebarRow: View {
 /// Makes the settings window draw edge to edge like the repository window:
 /// transparent titlebar, content underneath the traffic lights.
 private struct SettingsWindowConfigurator: NSViewRepresentable {
+    let appearance: AppearanceMode
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async { configure(view) }
@@ -1247,6 +1373,8 @@ private struct SettingsWindowConfigurator: NSViewRepresentable {
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.appearance = appearance.appearance
         window.isMovableByWindowBackground = true
     }
 }

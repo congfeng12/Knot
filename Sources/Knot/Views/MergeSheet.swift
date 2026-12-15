@@ -282,7 +282,7 @@ private struct MergeBranchPane: View {
 
                             if branch.id != branches.last?.id {
                                 Divider()
-                                    .overlay(Color.black.opacity(0.06))
+                                    .overlay(KnotTheme.Colors.nimbleDivider)
                                     .padding(.horizontal, 9)
                             }
                         }
@@ -292,12 +292,12 @@ private struct MergeBranchPane: View {
             }
             .frame(height: 270)
             .background(
-                Color.white.opacity(0.55),
+                KnotTheme.Colors.nimbleCardBackground.opacity(0.7),
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.07), lineWidth: 0.6)
+                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
             )
         }
     }
@@ -329,12 +329,12 @@ private struct MergeBranchPane: View {
         .frame(height: 27)
         .frame(maxWidth: .infinity)
         .background(
-            Color.white.opacity(0.9),
+            KnotTheme.Colors.nimbleCardBackground,
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
         )
     }
 }
@@ -363,7 +363,7 @@ private struct MergeBranchRow: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
                     .frame(height: 16)
-                    .background(Color.black.opacity(0.05), in: Capsule())
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
             }
         }
         .padding(.horizontal, 10)
@@ -373,7 +373,7 @@ private struct MergeBranchRow: View {
                 .fill(
                     isSelected
                         ? KnotTheme.Colors.nimbleSelection
-                        : (isHovered ? Color.black.opacity(0.035) : Color.clear)
+                        : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                 )
                 .padding(.horizontal, 5)
         )

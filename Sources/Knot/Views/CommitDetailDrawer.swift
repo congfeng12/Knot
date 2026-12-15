@@ -8,6 +8,9 @@ import SwiftUI
 struct CommitDetailDrawer: View {
     @ObservedObject var model: RepoViewModel
     let commit: Commit
+    /// The trailing inspector is narrower than the bottom drawer, so its file
+    /// list sits above the diff instead of beside it.
+    var isCompact = false
 
     @State private var selectedFileID: String?
     @State private var hoveredFileID: String?
@@ -30,16 +33,30 @@ struct CommitDetailDrawer: View {
                 .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 1)
 
-            HStack(spacing: 0) {
-                fileList
-                    .frame(width: 268)
+            if isCompact {
+                VStack(spacing: 0) {
+                    fileList
+                        .frame(height: 190)
 
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(width: 1)
+                    Rectangle()
+                        .fill(KnotTheme.Colors.nimbleDivider)
+                        .frame(height: 1)
 
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    fileList
+                        .frame(width: 268)
+
+                    Rectangle()
+                        .fill(KnotTheme.Colors.nimbleDivider)
+                        .frame(width: 1)
+
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .background(KnotTheme.Colors.nimbleBackground)
@@ -106,7 +123,7 @@ struct CommitDetailDrawer: View {
                     .frame(width: 24, height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.black.opacity(0.045))
+                            .fill(KnotTheme.Colors.nimbleControlFill)
                     )
             }
             .buttonStyle(.plain)
@@ -115,7 +132,7 @@ struct CommitDetailDrawer: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(height: 58)
-        .background(Color.white)
+        .background(KnotTheme.Colors.nimbleCardBackground)
     }
 
     // MARK: - Files
@@ -160,7 +177,7 @@ struct CommitDetailDrawer: View {
                 }
             }
         }
-        .background(Color.white)
+        .background(KnotTheme.Colors.nimbleCardBackground)
     }
 
     // MARK: - Diff
@@ -260,7 +277,7 @@ private struct CommitFileRow: View {
                 .fill(
                     isSelected
                         ? KnotTheme.Colors.nimbleListHighlight
-                        : (isHovered ? Color.black.opacity(0.045) : .clear)
+                        : (isHovered ? KnotTheme.Colors.nimbleHoverFill : .clear)
                 )
                 .padding(.horizontal, 6)
         )

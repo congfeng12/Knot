@@ -1,13 +1,14 @@
+import AppKit
 import SwiftUI
 
 /// Shared visual language for Knot, aligned with Nimble's light palette.
 public enum KnotTheme {
     public enum Colors {
-        public static let sidebarBackground = Color(red: 0.965, green: 0.965, blue: 0.972)
-        public static let contentBackground = Color.white
-        public static let listHighlight = Color(red: 0.94, green: 0.94, blue: 0.96) // #F0F0F5
-        public static let rowSelection = Color(red: 0.91, green: 0.91, blue: 0.93)
-        public static let divider = Color(red: 0.90, green: 0.90, blue: 0.92)
+        public static let sidebarBackground = adaptive(0xF5F5F7, 0x242426)
+        public static let contentBackground = adaptive(0xFFFFFF, 0x1C1C1E)
+        public static let listHighlight = adaptive(0xF0F0F5, 0x303034)
+        public static let rowSelection = adaptive(0xE8E8ED, 0x3A3A3E)
+        public static let divider = adaptive(0xE5E5EA, 0x3A3A3E)
 
         // Status badges (filled squares with a white letter).
         public static let statusModified = Color(red: 0.04, green: 0.52, blue: 1.0) // blue M
@@ -17,10 +18,10 @@ public enum KnotTheme {
         public static let statusConflict = Color(red: 0.84, green: 0.06, blue: 0.12)
 
         // Diff highlighting.
-        public static let additionHighlight = Color(red: 0.84, green: 0.96, blue: 0.88)
-        public static let deletionHighlight = Color(red: 1.0, green: 0.88, blue: 0.88)
-        public static let additionText = Color(red: 0.11, green: 0.47, blue: 0.24)
-        public static let deletionText = Color(red: 0.70, green: 0.09, blue: 0.13)
+        public static let additionHighlight = adaptive(0xD6F5E0, 0x1E3A2A)
+        public static let deletionHighlight = adaptive(0xFFE0E0, 0x3A2023)
+        public static let additionText = adaptive(0x1C783D, 0x6BD89A)
+        public static let deletionText = adaptive(0xB31721, 0xFF8A8A)
 
         // Secondary text.
         public static let secondaryText = Color.secondary
@@ -41,6 +42,34 @@ public enum KnotTheme {
         public static func graphColor(_ index: Int) -> Color {
             // `abs(Int.min)` traps; modulo-first handles every Int value.
             graphPalette[((index % graphPalette.count) + graphPalette.count) % graphPalette.count]
+        }
+
+        /// Resolves one semantic colour per appearance. `Color(nsColor:)`
+        /// keeps the value dynamic, so switching the app appearance updates
+        /// every existing window without rebuilding the view tree.
+        private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return nsColor(isDark ? dark : light)
+            })
+        }
+
+        private static func adaptiveAlpha(_ light: CGFloat, _ dark: CGFloat) -> Color {
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark
+                    ? NSColor.white.withAlphaComponent(dark)
+                    : NSColor.black.withAlphaComponent(light)
+            })
+        }
+
+        private static func nsColor(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+            NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: alpha
+            )
         }
     }
 
@@ -77,27 +106,37 @@ public enum KnotTheme {
 /// captures). They are an additive layer: the semantic tokens declared above
 /// keep their existing meaning, these names mirror Nimble pixel values.
 public extension KnotTheme.Colors {
-    static let nimbleBackground = Color(red: 0xFA / 255.0, green: 0xFA / 255.0, blue: 0xFA / 255.0)
-    static let nimbleListHighlight = Color(red: 0xEC / 255.0, green: 0xEC / 255.0, blue: 0xEC / 255.0)
-    static let nimbleTextPrimary = Color(red: 0x27 / 255.0, green: 0x2A / 255.0, blue: 0x2F / 255.0)
-    static let nimbleTextSecondary = Color(red: 0x49 / 255.0, green: 0x4D / 255.0, blue: 0x53 / 255.0)
-    static let nimbleTextTertiary = Color(red: 0x87 / 255.0, green: 0x8B / 255.0, blue: 0x91 / 255.0)
-    static let nimblePositive = Color(red: 0x00 / 255.0, green: 0x9E / 255.0, blue: 0x66 / 255.0)
-    static let nimbleNegative = Color(red: 0xD8 / 255.0, green: 0x48 / 255.0, blue: 0x48 / 255.0)
-    static let nimbleModified = Color(red: 0x00 / 255.0, green: 0x5C / 255.0, blue: 0xFF / 255.0)
-    static let nimbleUntracked = Color(red: 0x96 / 255.0, green: 0x58 / 255.0, blue: 0xF0 / 255.0)
-    static let nimbleRenamed = Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0)
-    static let nimbleNeutralFill = Color(red: 0xE6 / 255.0, green: 0xE6 / 255.0, blue: 0xE6 / 255.0)
-    static let nimbleAdditionHighlight = Color(red: 0xE1 / 255.0, green: 0xF0 / 255.0, blue: 0xE4 / 255.0)
-    static let nimbleDeletionHighlight = Color(red: 0xFA / 255.0, green: 0xE6 / 255.0, blue: 0xE6 / 255.0)
+    static let nimbleBackground = adaptive(0xFAFAFA, 0x1C1C1E)
+    static let nimbleCardBackground = adaptive(0xFFFFFF, 0x2C2C2E)
+    static let nimbleCardBorder = adaptiveAlpha(0.08, 0.10)
+    static let nimbleControlFill = adaptiveAlpha(0.055, 0.10)
+    static let nimbleHoverFill = adaptiveAlpha(0.045, 0.07)
+    static let nimblePressedFill = adaptiveAlpha(0.10, 0.14)
+    static let nimbleListHighlight = adaptive(0xECECEC, 0x303034)
+    static let nimbleTextPrimary = adaptive(0x272A2F, 0xF2F2F7)
+    static let nimbleTextSecondary = adaptive(0x494D53, 0xB8B8BE)
+    static let nimbleTextTertiary = adaptive(0x878B91, 0x8E8E93)
+    static let nimblePositive = adaptive(0x009E66, 0x30D17E)
+    static let nimbleNegative = adaptive(0xD84848, 0xFF6B6B)
+    static let nimbleModified = adaptive(0x005CFF, 0x5B8CFF)
+    static let nimbleUntracked = adaptive(0x9658F0, 0xB58CFF)
+    static let nimbleRenamed = adaptive(0x9848ED, 0xB58CFF)
+    static let nimbleNeutralFill = adaptive(0xE6E6E6, 0x3A3A3C)
+    static let nimbleAdditionHighlight = adaptive(0xE1F0E4, 0x1E3A2A)
+    static let nimbleDeletionHighlight = adaptive(0xFAE6E6, 0x3A2023)
     static let nimblePinned = Color(red: 0xE3 / 255.0, green: 0xA8 / 255.0, blue: 0x00 / 255.0)
     static let nimbleGroupOrange = Color(red: 0xFF / 255.0, green: 0x8E / 255.0, blue: 0x00 / 255.0)
     static let nimbleGroupPink = Color(red: 0xFF / 255.0, green: 0x3A / 255.0, blue: 0x98 / 255.0)
     static let nimbleGroupPurple = Color(red: 0x98 / 255.0, green: 0x48 / 255.0, blue: 0xED / 255.0)
     static let nimbleGroupTeal = Color(red: 0x00 / 255.0, green: 0xB3 / 255.0, blue: 0xBA / 255.0)
-    static let nimbleDivider = Color.black.opacity(0.08)
-    static let nimbleSidebar = Color(red: 0.929, green: 0.929, blue: 0.922)
-    static let nimbleSelection = Color(red: 0.851, green: 0.851, blue: 0.847)
+    static let nimbleDivider = adaptiveAlpha(0.08, 0.12)
+    static let nimbleSidebar = adaptive(0xEDEDEB, 0x242426)
+    static let nimbleSelection = adaptive(0xD9D9D8, 0x3A3A3E)
+    static let nimbleScrim = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor.black.withAlphaComponent(isDark ? 0.55 : 0.16)
+    })
+    static let nimbleWorkspaceDivider = adaptiveAlpha(0.20, 0.22)
 
     /// Filled action buttons. Sampled from the branch capsule the user picked:
     /// #265BF6 blue for normal actions, #C8524E red for destructive ones.

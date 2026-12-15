@@ -27,7 +27,7 @@ struct WorkspaceTabBar: View {
         VStack(spacing: 0) {
             header
             Rectangle()
-                .fill(Color.black.opacity(0.06))
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 1)
 
             ScrollView {
@@ -60,7 +60,7 @@ struct WorkspaceTabBar: View {
                 .frame(height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isAddHovered ? Color.black.opacity(0.045) : Color.clear)
+                        .fill(isAddHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -185,7 +185,7 @@ struct WorkspaceTabBar: View {
             .fill(
                 isSelected
                     ? KnotTheme.Colors.nimbleListHighlight
-                    : (isHovered ? Color.black.opacity(0.045) : Color.clear)
+                    : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
             )
     }
 }

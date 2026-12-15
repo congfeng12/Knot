@@ -135,13 +135,27 @@ enum SyntaxLanguage: String {
 }
 
 enum SyntaxHighlighter {
-    // Sampled from Nimble 0.0.49's diff rendering.
-    static let keywordColor = Color(knotHex: 0xC855A6)
-    static let numberColor = Color(knotHex: 0xB0733C)
-    static let stringColor = Color(knotHex: 0xC04A3F)
-    static let typeColor = Color(knotHex: 0x1B72FC)
-    static let commentColor = Color(knotHex: 0x878B91)
-    static let baseColor = Color(knotHex: 0x272A2F)
+    // Sampled from Nimble 0.0.49's diff rendering, with a brighter dark-mode
+    // variant so code stays readable on the dark diff background.
+    static let keywordColor = adaptive(0xC855A6, 0xFF7AC6)
+    static let numberColor = adaptive(0xB0733C, 0xE0A46A)
+    static let stringColor = adaptive(0xC04A3F, 0xFF8A7A)
+    static let typeColor = adaptive(0x1B72FC, 0x6FA8FF)
+    static let commentColor = adaptive(0x878B91, 0x8E9299)
+    static let baseColor = adaptive(0x272A2F, 0xF2F2F7)
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+    }
 
     private static let numberRegex = try? NSRegularExpression(
         pattern: #"\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#
@@ -164,7 +178,7 @@ enum SyntaxHighlighter {
         let fullRange = NSRange(location: 0, length: ns.length)
         let result = NSMutableAttributedString(
             string: text,
-            attributes: [.foregroundColor: NSColor(SyntaxHighlighter.baseColor)]
+            attributes: [.foregroundColor: baseColor]
         )
 
         var reserved = IndexSet()
@@ -201,7 +215,7 @@ enum SyntaxHighlighter {
         if let commentRange {
             result.addAttribute(
                 .foregroundColor,
-                value: NSColor(commentColor),
+                value: commentColor,
                 range: commentRange
             )
             reserved.insert(integersIn: commentRange.location..<(commentRange.location + commentRange.length))
@@ -211,7 +225,7 @@ enum SyntaxHighlighter {
         for match in stringMatches where !reserved.intersects(
             integersIn: match.range.location..<(match.range.location + match.range.length)
         ) {
-            result.addAttribute(.foregroundColor, value: NSColor(stringColor), range: match.range)
+            result.addAttribute(.foregroundColor, value: stringColor, range: match.range)
             reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
         }
 
@@ -220,7 +234,7 @@ enum SyntaxHighlighter {
             guard !reserved.intersects(
                 integersIn: match.range.location..<(match.range.location + match.range.length)
             ) else { continue }
-            result.addAttribute(.foregroundColor, value: NSColor(numberColor), range: match.range)
+            result.addAttribute(.foregroundColor, value: numberColor, range: match.range)
             reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
         }
 
@@ -235,7 +249,7 @@ enum SyntaxHighlighter {
                     guard !reserved.intersects(
                         integersIn: match.range.location..<(match.range.location + match.range.length)
                     ) else { continue }
-                    result.addAttribute(.foregroundColor, value: NSColor(keywordColor), range: match.range)
+                    result.addAttribute(.foregroundColor, value: keywordColor, range: match.range)
                     reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
                 }
             }
@@ -248,13 +262,13 @@ enum SyntaxHighlighter {
             ) else { continue }
             let word = ns.substring(with: match.range)
             guard !language.keywords.contains(word) else { continue }
-            result.addAttribute(.foregroundColor, value: NSColor(typeColor), range: match.range)
+            result.addAttribute(.foregroundColor, value: typeColor, range: match.range)
         }
 
         return AttributedString(result)
     }
 
     private static func styledPlain(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.foregroundColor: NSColor(baseColor)])
+        NSAttributedString(string: text, attributes: [.foregroundColor: baseColor])
     }
 }

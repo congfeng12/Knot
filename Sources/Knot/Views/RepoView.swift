@@ -229,7 +229,7 @@ private struct MainAreaView: View {
         switch model.section {
         case .history:
             HistoryView(model: model)
-                .background(Color.white)
+                .background(KnotTheme.Colors.nimbleBackground)
         case .changes:
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -240,12 +240,12 @@ private struct MainAreaView: View {
                         .frame(width: 1)
                     DiffDetailView(model: model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
+                        .background(KnotTheme.Colors.nimbleBackground)
                 }
                 .frame(maxHeight: .infinity)
                 if !hideCommitBox {
                     Rectangle()
-                        .fill(Color.black.opacity(0.08))
+                        .fill(KnotTheme.Colors.nimbleDivider)
                         .frame(height: 1)
                     CommitBar(model: model)
                 }
@@ -337,7 +337,7 @@ private struct SyncProgressPopup: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.7)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
         )
         .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .animation(.easeInOut(duration: 0.18), value: panel.phase)
@@ -395,7 +395,7 @@ private struct CopyNoticePopup: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.7)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
         )
         .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .accessibilityElement(children: .contain)
@@ -416,7 +416,7 @@ private struct SyncProgressRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.black.opacity(0.10), lineWidth: 2.5)
+                .stroke(KnotTheme.Colors.nimbleCardBorder, lineWidth: 2.5)
 
             if phase == .running {
                 if let fraction {
@@ -537,12 +537,12 @@ private struct ViewModeControl: View {
         .padding(ToolbarMetrics.groupPadding)
         .background(
             Capsule()
-                .fill(press.isPressed ? Color.black.opacity(0.05) : Color.white)
+                .fill(press.isPressed ? KnotTheme.Colors.nimbleControlFill : KnotTheme.Colors.nimbleCardBackground)
         )
         .overlay(
             Capsule()
                 .strokeBorder(
-                    Color.black.opacity(press.isPressed ? 0.14 : 0.08),
+                    press.isPressed ? KnotTheme.Colors.nimblePressedFill : KnotTheme.Colors.nimbleCardBorder,
                     lineWidth: 0.6
                 )
         )
@@ -671,8 +671,8 @@ private struct ViewModeSegment<Label: View>: View {
     }
 
     private var fill: Color {
-        if isSelected { return Color.black.opacity(0.10) }
-        return isHovered ? Color.black.opacity(0.035) : .clear
+        if isSelected { return KnotTheme.Colors.nimbleSelection }
+        return isHovered ? KnotTheme.Colors.nimbleHoverFill : .clear
     }
 }
 

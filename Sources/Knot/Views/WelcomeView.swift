@@ -25,12 +25,12 @@ struct WelcomeView: View {
             sidebar
                 .frame(width: sidebarWidth)
             Rectangle()
-                .fill(Color.black.opacity(0.06))
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(width: 1)
             detail
         }
         .frame(minWidth: KnotTheme.Metrics.windowMin.width, minHeight: KnotTheme.Metrics.windowMin.height)
-        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
+        .background(KnotTheme.Colors.nimbleBackground)
         .opacity(appeared ? 1 : 0)
         .environment(\.locale, appLocale)
         .onAppear {
@@ -139,7 +139,7 @@ struct WelcomeView: View {
             .frame(height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hoveredURL == url ? Color.black.opacity(0.045) : Color.clear)
+                    .fill(hoveredURL == url ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
             )
             .contentShape(Rectangle())
         }
@@ -203,7 +203,7 @@ struct WelcomeView: View {
 
             footer
         }
-        .background(Color(red: 0.98, green: 0.98, blue: 0.98))
+        .background(KnotTheme.Colors.nimbleBackground)
     }
 
     private var header: some View {
@@ -225,9 +225,10 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Welcome to Knot")
                         .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     Text("Native, fast and open-source Git for macOS")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 }
                 Spacer()
             }
@@ -237,25 +238,32 @@ struct WelcomeView: View {
     }
 
     private var listToggle: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             toggleSegment(selected: !isList, systemImage: "square.grid.2x2", help: L10n.t("网格视图")) { isList = false }
             toggleSegment(selected: isList, systemImage: "list.bullet", help: L10n.t("列表视图")) { isList = true }
         }
         .padding(2)
-        .background(Color.black.opacity(0.045), in: Capsule())
+        .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
     }
 
+    /// Matches the interface-language switch in Settings: one capsule with a
+    /// raised, bordered pill for the selected option.
     private func toggleSegment(selected: Bool, systemImage: String, help: String, action: @escaping () -> Void) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.15)) { action() }
         } label: {
             Image(systemName: systemImage)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .frame(width: 26, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? Color.black.opacity(0.08) : Color.clear)
+                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected
+                    ? KnotTheme.Colors.nimbleTextPrimary
+                    : KnotTheme.Colors.nimbleTextSecondary)
+                .frame(width: 30, height: 24)
+                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
+                .overlay(
+                    Capsule().strokeBorder(
+                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
+                        lineWidth: 0.5
+                    )
                 )
                 .contentShape(Rectangle())
         }
@@ -286,10 +294,10 @@ struct WelcomeView: View {
             .padding(14)
             .frame(height: 94)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(hoveredURL == url ? Color.black.opacity(0.14) : Color.black.opacity(0.06))
+                    .strokeBorder(hoveredURL == url ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5) : KnotTheme.Colors.nimbleCardBorder)
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -326,7 +334,7 @@ struct WelcomeView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 52)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -347,11 +355,11 @@ struct WelcomeView: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.45))
+                    .fill(KnotTheme.Colors.nimbleCardBackground.opacity(0.65))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -372,7 +380,7 @@ struct WelcomeView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .frame(height: 44)
-            .background(Color.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.7), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -381,10 +389,10 @@ struct WelcomeView: View {
     private func repoIcon(_ url: URL) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(red: 0.92, green: 0.93, blue: 0.95))
+                .fill(KnotTheme.Colors.nimbleNeutralFill)
             Text(String(url.lastPathComponent.prefix(2)).uppercased())
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Color(red: 0.34, green: 0.37, blue: 0.44))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
         }
         .frame(width: 38, height: 38)
     }
@@ -421,7 +429,7 @@ struct WelcomeView: View {
     private var footer: some View {
         VStack(spacing: 0) {
             Rectangle()
-                .fill(Color.black.opacity(0.07))
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 1)
             HStack(spacing: 10) {
                 Button {

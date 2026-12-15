@@ -179,11 +179,11 @@ struct NewTabSheet: View {
             .frame(height: 46)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.black.opacity(0.045) : Color.white)
+                    .fill(isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.black.opacity(isHovered ? 0.10 : 0.06), lineWidth: 0.5)
+                    .strokeBorder(isHovered ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5) : KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }

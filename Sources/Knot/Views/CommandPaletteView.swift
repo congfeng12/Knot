@@ -1,3 +1,4 @@
+import DesignSystem
 import AppKit
 import GitKit
 import SwiftUI
@@ -147,9 +148,9 @@ struct CommandPaletteView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
-            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+            Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
             scopeBar
-            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+            Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
 
             if items.isEmpty {
                 VStack(spacing: 6) {
@@ -176,14 +177,14 @@ struct CommandPaletteView: View {
                 .frame(maxHeight: 340)
             }
 
-            Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+            Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
             footer
         }
         .frame(width: 600)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.12))
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder)
         )
         .shadow(color: .black.opacity(0.24), radius: 34, y: 14)
         .onAppear {
@@ -229,7 +230,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(KnotTheme.Colors.nimbleControlFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
@@ -248,7 +249,7 @@ struct CommandPaletteView: View {
                         .frame(height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(scope == item ? Color.black.opacity(0.08) : Color.clear)
+                                .fill(scope == item ? KnotTheme.Colors.nimbleSelection : Color.clear)
                         )
                         .contentShape(Rectangle())
                 }
@@ -340,7 +341,7 @@ private struct PaletteRow: View {
             .frame(height: item.detail == nil ? 30 : 38)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hovered || isSelected ? Color.black.opacity(0.055) : Color.clear)
+                    .fill(hovered || isSelected ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                     .padding(.horizontal, 6)
             )
             .contentShape(Rectangle())

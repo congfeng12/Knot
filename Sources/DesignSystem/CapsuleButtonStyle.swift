@@ -90,7 +90,7 @@ public struct KnotCapsuleButtonStyle: ButtonStyle {
 
         private var fill: Color {
             guard isEnabled else {
-                return Color.black.opacity(0.055)
+                return KnotTheme.Colors.nimbleControlFill
             }
             switch kind {
             case .primary:
@@ -102,19 +102,18 @@ public struct KnotCapsuleButtonStyle: ButtonStyle {
                     configuration.isPressed ? 0.82 : (isHovered ? 0.90 : 1)
                 )
             case .secondary:
-                return Color.black.opacity(
-                    configuration.isPressed ? 0.11 : (isHovered ? 0.085 : 0.055)
-                )
+                if configuration.isPressed { return KnotTheme.Colors.nimblePressedFill }
+                return isHovered ? KnotTheme.Colors.nimbleControlFill : KnotTheme.Colors.nimbleHoverFill
             }
         }
 
         private var border: Color {
-            guard isEnabled else { return Color.black.opacity(0.04) }
+            guard isEnabled else { return KnotTheme.Colors.nimbleCardBorder.opacity(0.5) }
             switch kind {
             case .primary, .destructive:
                 return .clear
             case .secondary:
-                return Color.black.opacity(isHovered ? 0.12 : 0.08)
+                return KnotTheme.Colors.nimbleCardBorder
             }
         }
 
@@ -150,9 +149,9 @@ public struct KnotCircleButtonStyle: ButtonStyle {
                 .background(
                     Circle().fill(
                         isEnabled
-                            ? Color.black.opacity(
-                                configuration.isPressed ? 0.10 : (isHovered ? 0.065 : 0.035)
-                            )
+                            ? (configuration.isPressed
+                                ? KnotTheme.Colors.nimblePressedFill
+                                : (isHovered ? KnotTheme.Colors.nimbleControlFill : KnotTheme.Colors.nimbleHoverFill))
                             : Color.clear
                     )
                 )

@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 /// Knot's hand-drawn icon set.
@@ -551,12 +552,12 @@ struct ToolbarGroupCapsule<Content: View>: View {
         .padding(ToolbarMetrics.groupPadding)
         .background(
             Capsule()
-                .fill(press.isPressed ? Color.black.opacity(0.05) : Color.white)
+                .fill(press.isPressed ? KnotTheme.Colors.nimbleControlFill : KnotTheme.Colors.nimbleCardBackground)
         )
         .overlay(
             Capsule()
                 .strokeBorder(
-                    Color.black.opacity(press.isPressed ? 0.14 : 0.08),
+                    press.isPressed ? KnotTheme.Colors.nimblePressedFill : KnotTheme.Colors.nimbleCardBorder,
                     lineWidth: 0.6
                 )
         )

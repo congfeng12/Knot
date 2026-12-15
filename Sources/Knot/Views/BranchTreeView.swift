@@ -360,7 +360,7 @@ struct SidebarBranchRow: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .frame(height: 16)
-            .background(Color.black.opacity(0.05), in: Capsule())
+            .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
     }
 
     private var rowHelp: String {

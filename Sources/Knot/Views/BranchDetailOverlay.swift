@@ -26,7 +26,7 @@ struct BranchDetailOverlay: View {
 
     private var overlayContent: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.16)
+            KnotTheme.Colors.nimbleScrim
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { model.dismissBranchDetail() }
@@ -42,7 +42,7 @@ struct BranchDetailOverlay: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.10), lineWidth: 0.6)
+                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
             )
             .shadow(color: .black.opacity(0.22), radius: 28, y: 14)
             .padding(.top, 54)

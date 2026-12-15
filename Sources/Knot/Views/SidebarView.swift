@@ -237,11 +237,11 @@ struct SidebarView: View {
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.white.opacity(0.92))
+                .fill(KnotTheme.Colors.nimbleCardBackground)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
         )
     }
 
@@ -434,8 +434,8 @@ extension View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color(red: 0.851, green: 0.851, blue: 0.847)
-                            : (isHovered ? Color.black.opacity(0.035) : Color.clear)
+                            ? KnotTheme.Colors.nimbleSelection
+                            : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                     )
                     .padding(.horizontal, 5)
             }

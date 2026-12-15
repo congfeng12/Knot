@@ -24,6 +24,7 @@ struct HistoryView: View {
     @ObservedObject var model: RepoViewModel
     @AppStorage("settings.hideCommitAuthor") private var hideCommitAuthor = false
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage("settings.commitDetailPosition") private var commitDetailPosition = CommitDetailPosition.bottom.rawValue
     @State private var commitDateFormatter = RelativeCommitDateFormatter()
 
     /// Commit currently under the pointer (subtle hover tint).
@@ -31,6 +32,7 @@ struct HistoryView: View {
     @State private var isLoadMoreHovered = false
     @State private var pendingReset: PendingReset?
     @State private var commitDrawerHeight: CGFloat = 300
+    @Environment(\.colorScheme) private var colorScheme
 
     private struct PendingReset: Identifiable {
         let commit: Commit
@@ -52,7 +54,7 @@ struct HistoryView: View {
                 index = (index + 1) % AuthorBadgeStyle.paletteCount
             }
             used.insert(index)
-            result[key] = AuthorBadgeStyle.color(at: index)
+            result[key] = AuthorBadgeStyle.color(at: index, dark: colorScheme == .dark)
         }
         return result
     }
@@ -89,28 +91,13 @@ struct HistoryView: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(spacing: 0) {
-            historyFilterBar
-            historyList
-
-            if let commit = model.selectedCommit {
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(height: 1)
-
-                VStack(spacing: 0) {
-                    CommitDrawerResizeHandle(
-                        height: $commitDrawerHeight,
-                        minimum: 180,
-                        maximum: 620
-                    )
-                    CommitDetailDrawer(model: model, commit: commit)
-                }
-                .frame(height: commitDrawerHeight)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        Group {
+            if detailPosition == .trailing {
+                trailingLayout
+            } else {
+                bottomLayout
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.selectedCommit?.oid)
         .background(KnotTheme.Colors.nimbleBackground)
         .confirmationDialog(
             Text(L10n.t(resetTitle)),
@@ -132,6 +119,56 @@ struct HistoryView: View {
         }
         .onChange(of: appLanguage) { _, _ in
             commitDateFormatter = RelativeCommitDateFormatter()
+        }
+    }
+
+    private var detailPosition: CommitDetailPosition {
+        CommitDetailPosition(rawValue: commitDetailPosition) ?? .bottom
+    }
+
+    /// Bottom drawer. Kept as a plain conditional instead of a
+    /// transition-driven insertion: selecting a commit already changes the
+    /// list layout, and animating both edges made the panel visibly flash.
+    private var bottomLayout: some View {
+        VStack(spacing: 0) {
+            historyFilterBar
+            historyList
+
+            if let commit = model.selectedCommit {
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(height: 1)
+
+                VStack(spacing: 0) {
+                    CommitDrawerResizeHandle(
+                        height: $commitDrawerHeight,
+                        minimum: 180,
+                        maximum: 620
+                    )
+                    CommitDetailDrawer(model: model, commit: commit)
+                }
+                .frame(height: commitDrawerHeight)
+            }
+        }
+    }
+
+    /// Full-height inspector beside the commit list, with the same file list
+    /// and read-only diff used by the bottom presentation.
+    private var trailingLayout: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                historyFilterBar
+                historyList
+            }
+
+            if let commit = model.selectedCommit {
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(width: 1)
+
+                CommitDetailDrawer(model: model, commit: commit, isCompact: true)
+                    .frame(width: 420)
+            }
         }
     }
 
@@ -201,10 +238,10 @@ struct HistoryView: View {
                 .padding(.horizontal, 8)
                 .frame(height: 24)
                 .background(
-                    Capsule().fill(Color.white.opacity(0.9))
+                    Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
                 )
                 .overlay(
-                    Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    Capsule().strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                 )
             }
             .menuStyle(.borderlessButton)
@@ -327,7 +364,7 @@ struct HistoryView: View {
             String(HistoryPagination.maxLoadedCommits)
         ))
         .font(.system(size: 11.5))
-        .foregroundStyle(Color(knotHex: 0x878B91))
+        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
     }
@@ -366,12 +403,12 @@ struct HistoryView: View {
                     .fill(
                         isLoadMoreHovered
                             ? KnotTheme.Colors.nimbleListHighlight.opacity(0.55)
-                            : Color.white
+                            : KnotTheme.Colors.nimbleCardBackground
                     )
             }
             .overlay {
                 Capsule()
-                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.6)
+                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
             }
             .contentShape(Capsule())
         }
@@ -426,7 +463,7 @@ struct HistoryView: View {
                 let authorKey = AuthorBadgeStyle.key(
                     commit.authorEmail.isEmpty ? commit.authorName : commit.authorEmail
                 )
-                let tint = authorColors[authorKey] ?? AuthorBadgeStyle.color(for: authorKey)
+                let tint = authorColors[authorKey] ?? AuthorBadgeStyle.color(for: authorKey, dark: colorScheme == .dark)
                 Text(commit.authorName)
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(tint)
@@ -618,6 +655,20 @@ private enum AuthorBadgeStyle {
         Color(red: 0.58, green: 0.22, blue: 0.58),
     ]
 
+    /// The same hues lifted for the dark history background.
+    private static let darkPalette: [Color] = [
+        Color(red: 0.45, green: 0.65, blue: 1.00),
+        Color(red: 0.35, green: 0.85, blue: 0.60),
+        Color(red: 1.00, green: 0.70, blue: 0.35),
+        Color(red: 0.75, green: 0.60, blue: 1.00),
+        Color(red: 1.00, green: 0.45, blue: 0.55),
+        Color(red: 0.35, green: 0.85, blue: 0.85),
+        Color(red: 0.60, green: 0.60, blue: 1.00),
+        Color(red: 0.85, green: 0.65, blue: 0.45),
+        Color(red: 1.00, green: 0.50, blue: 0.75),
+        Color(red: 0.85, green: 0.55, blue: 0.95),
+    ]
+
     static let paletteCount = palette.count
 
     static func key(_ identity: String) -> String {
@@ -633,12 +684,13 @@ private enum AuthorBadgeStyle {
         return Int(hash % UInt64(palette.count))
     }
 
-    static func color(at index: Int) -> Color {
-        palette[index % palette.count]
+    static func color(at index: Int, dark: Bool = false) -> Color {
+        let colors = dark ? darkPalette : palette
+        return colors[index % colors.count]
     }
 
-    static func color(for identity: String) -> Color {
-        color(at: index(for: key(identity)))
+    static func color(for identity: String, dark: Bool = false) -> Color {
+        color(at: index(for: key(identity)), dark: dark)
     }
 }
 
@@ -978,7 +1030,7 @@ private struct CommitDrawerResizeHandle: View {
             Rectangle()
                 .fill(Color.clear)
             Capsule()
-                .fill(Color.black.opacity(0.16))
+                .fill(KnotTheme.Colors.nimbleTextTertiary.opacity(0.55))
                 .frame(width: 32, height: 4)
         }
         .frame(height: 10)

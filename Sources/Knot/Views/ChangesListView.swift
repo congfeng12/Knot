@@ -23,7 +23,7 @@ private enum NimblePalette {
     static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
     static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
     static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
-    static let divider = Color.black.opacity(0.08)
+    static let divider = KnotTheme.Colors.nimbleDivider
     static let checkboxFill = KnotTheme.Colors.nimbleNeutralFill
     static let disabledFill = KnotTheme.Colors.nimbleNeutralFill
 }
@@ -256,7 +256,7 @@ struct ChangesListView: View {
             } icon: {
                 ZStack {
                     Circle()
-                        .fill(Color.black.opacity(0.06))
+                        .fill(KnotTheme.Colors.nimbleHoverFill)
                     CheckGlyph(color: .secondary)
                         .frame(width: 18, height: 18)
                 }

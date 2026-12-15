@@ -124,12 +124,12 @@ struct NewBranchSheet: View {
                     .padding(.horizontal, 8)
                     .frame(height: 30)
                     .background(
-                        Color.white.opacity(0.72),
+                        KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                            .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                     )
                 }
             }
