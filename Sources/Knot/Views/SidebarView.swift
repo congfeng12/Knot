@@ -28,6 +28,8 @@ struct SidebarView: View {
     /// Branch tree folders the user collapsed. Persisted per repository so
     /// switching project tabs restores the folders that were open before.
     @State private var collapsedFolders: Set<String> = []
+    @State private var knownFolderIDs: Set<String> = []
+    @State private var knownFolderIDsRepositoryPath: String?
     @State private var didPrepareFolders = false
     /// Repository whose folder expansion state has been initialized. Switching
     /// project tabs loads that repository's saved state instead of reusing the
@@ -195,6 +197,12 @@ struct SidebarView: View {
             didPrepareFolders = false
             lastAutoExpandedBranch = nil
             collapsedFolders = []
+            knownFolderIDs = []
+            knownFolderIDsRepositoryPath = nil
+            // Branch search belongs to the active project only; never carry a
+            // query into another repository tab.
+            searchText = ""
+            tagDisplayLimit = 10
             prepareFoldersIfNeeded()
         }
         .onChange(of: collapsedFolders) { _, newValue in
@@ -206,11 +214,18 @@ struct SidebarView: View {
         .onChange(of: localBranches) { _, _ in
             prepareFoldersIfNeeded()
         }
-        .onChange(of: branchFolderIDs) { oldValue, newValue in
+        .onChange(of: branchFolderIDs) { _, newValue in
             guard didPrepareFolders,
-                  preparedRepositoryPath == model.repositoryURL.path else { return }
-            let added = newValue.subtracting(oldValue)
+                  let repositoryPath = preparedRepositoryPath,
+                  repositoryPath == model.repositoryURL.path else { return }
             collapsedFolders.formIntersection(newValue)
+            guard knownFolderIDsRepositoryPath == repositoryPath else {
+                knownFolderIDs = newValue
+                knownFolderIDsRepositoryPath = repositoryPath
+                return
+            }
+            let added = newValue.subtracting(knownFolderIDs)
+            knownFolderIDs = newValue
             guard !added.isEmpty else { return }
             let currentAncestors = currentBranchName.map {
                 BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: $0)
@@ -319,6 +334,8 @@ struct SidebarView: View {
         guard !didPrepareFolders, !localBranches.isEmpty else { return }
         didPrepareFolders = true
         let allFolders = BranchTreeBuilder.folderIDs(from: localBranches)
+        knownFolderIDs = allFolders
+        knownFolderIDsRepositoryPath = repositoryPath
         if let saved = loadCollapsedFolders(for: repositoryPath) {
             collapsedFolders = saved.intersection(allFolders)
         } else {

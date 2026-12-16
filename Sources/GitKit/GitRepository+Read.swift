@@ -257,6 +257,34 @@ extension GitRepository {
         return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
+    /// Commits reachable from the current branch's upstream remote ref but not
+    /// from local HEAD. Used by History to show and tag unpulled commits.
+    public func unpulledCommitOIDs(upstream: String?, limit: Int = 50_000) async -> Set<String> {
+        guard let upstream, !upstream.isEmpty,
+              !upstream.hasPrefix("-"),
+              upstream.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !Task.isCancelled, limit > 0 else {
+            return []
+        }
+        let arguments = [
+            "rev-list",
+            "--max-count=\(limit)",
+            upstream,
+            "--not",
+            "HEAD",
+        ]
+        guard let result = try? await run(arguments),
+              result.exitCode == 0 else {
+            return []
+        }
+        var oids = Set<String>()
+        for line in result.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
+            let oid = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !oid.isEmpty { oids.insert(oid) }
+        }
+        return oids
+    }
+
     /// Commits reachable from local branches but not from any remote-tracking
     /// branch. Used by History to mark local-only commits as unpushed.
     public func unpushedCommitOIDs(limit: Int = 50_000) async -> Set<String> {

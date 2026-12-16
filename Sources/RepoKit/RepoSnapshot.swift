@@ -104,6 +104,8 @@ public struct RepoSnapshot: Sendable {
     public var historyDataRevision: UInt64
     /// Commits reachable from local branches but not from remote-tracking refs.
     public var unpushedCommitOIDs: Set<String>
+    /// Commits reachable from the current branch's upstream but not local HEAD.
+    public var unpulledCommitOIDs: Set<String>
 
     public init(
         status: StatusSnapshot,
@@ -123,7 +125,8 @@ public struct RepoSnapshot: Sendable {
         statusRevision: UInt64 = 0,
         refsRevision: UInt64 = 0,
         historyDataRevision: UInt64 = 0,
-        unpushedCommitOIDs: Set<String> = []
+        unpushedCommitOIDs: Set<String> = [],
+        unpulledCommitOIDs: Set<String> = []
     ) {
         self.status = status
         self.commits = commits
@@ -143,6 +146,7 @@ public struct RepoSnapshot: Sendable {
         self.refsRevision = refsRevision
         self.historyDataRevision = historyDataRevision
         self.unpushedCommitOIDs = unpushedCommitOIDs
+        self.unpulledCommitOIDs = unpulledCommitOIDs
     }
 
     /// Placeholder used before the first successful refresh and by previews.

@@ -721,3 +721,5 @@
 "合并（Merge）" = "Merge";
 "变基（Rebase）" = "Rebase";
 "仅快进（Fast-forward only）" = "Fast-forward only";
+"未拉取" = "Unpulled";
+"此提交尚未拉取到本地" = "This commit has not been pulled into the local branch yet";

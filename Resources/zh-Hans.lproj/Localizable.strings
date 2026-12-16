@@ -869,3 +869,5 @@
 "合并（Merge）" = "合并（Merge）";
 "变基（Rebase）" = "变基（Rebase）";
 "仅快进（Fast-forward only）" = "仅快进（Fast-forward only）";
+"未拉取" = "未拉取";
+"此提交尚未拉取到本地" = "此提交尚未拉取到本地";

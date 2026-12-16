@@ -402,6 +402,12 @@ final class RepoViewModel: ObservableObject {
         snapshot.unpushedCommitOIDs.contains(commit.oid)
     }
 
+    /// True when the commit is on the current branch's upstream branch but has
+    /// not been pulled into the local branch yet.
+    func isUnpulled(_ commit: Commit) -> Bool {
+        snapshot.unpulledCommitOIDs.contains(commit.oid)
+    }
+
     private var pullStrategy: PullStrategy {
         PullStrategy(
             rawValue: UserDefaults.standard.string(forKey: "settings.pullStrategy") ?? ""

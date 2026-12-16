@@ -13,6 +13,7 @@ public enum RepoKitChecks {
         await historyPaginationChecks(c)
         await pinnedRootsAndRevisionChecks(c)
         await unpushedCommitChecks(c)
+        await unpulledCurrentBranchChecks(c)
         await commitGraphPathChecks(c)
         await currentBranchOnlyChecks(c)
         await emptyRepositoryChecks(c)
@@ -449,6 +450,63 @@ public enum RepoKitChecks {
                 "远端引用更新后清除未推送标记",
                 !refreshed.unpushedCommitOIDs.contains(localOID)
             )
+        }
+    }
+
+    private static func unpulledCurrentBranchChecks(_ c: Checker) async {
+        await c.run("RepoKit.UnpulledCurrentBranch") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            _ = try await fixture.gitChecked(["switch", "-c", "advance", baseOID])
+            try fixture.write("remote.txt", "remote\n")
+            try await fixture.commitAll("remote advance")
+            let remoteOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("local.txt", "local\n")
+            try await fixture.commitAll("local main")
+            let localOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            _ = try await fixture.gitChecked([
+                "config", "remote.origin.url", fixture.url.path,
+            ])
+            _ = try await fixture.gitChecked([
+                "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*",
+            ])
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/main", remoteOID,
+            ])
+            _ = try await fixture.gitChecked([
+                "branch", "--set-upstream-to=origin/main", "main",
+            ])
+
+            let repository = try await fixture.repository()
+            let session = try await RepoSession(
+                repository: repository,
+                commitLimit: 50,
+                historyCurrentBranchOnly: true
+            )
+            let snapshot = await session.snapshot
+            c.equal("当前分支识别上游", snapshot.status.branch.upstream, "origin/main")
+            c.check(
+                "当前分支筛选包含未拉取远端提交",
+                snapshot.commits.contains { $0.oid == remoteOID }
+            )
+            c.check(
+                "当前分支筛选包含本地未推送提交",
+                snapshot.commits.contains { $0.oid == localOID }
+            )
+            c.check("未推送集合包含本地提交", snapshot.unpushedCommitOIDs.contains(localOID))
+            c.check("未推送集合不包含远端已存在提交", !snapshot.unpushedCommitOIDs.contains(remoteOID))
+            c.check("未拉取集合包含远端提交", snapshot.unpulledCommitOIDs.contains(remoteOID))
+            c.check("未拉取集合不包含本地提交", !snapshot.unpulledCommitOIDs.contains(localOID))
         }
     }
 

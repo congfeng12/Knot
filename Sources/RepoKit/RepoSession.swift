@@ -353,6 +353,14 @@ public actor RepoSession {
         let refreshedUnpushed = refsChanged
             ? await repository.unpushedCommitOIDs()
             : nil
+        let refreshedUnpulled = refsChanged
+            ? await repository.unpulledCommitOIDs(
+                upstream: RepoSession.upstreamReference(
+                    status: metadata.status,
+                    refs: metadata.refs
+                )?.name
+            )
+            : nil
         try Task.checkCancellation()
         observedRefsFingerprint = metadata.scope.fingerprint
         let statusDidChange = self.statusChanged(previous.status, metadata.status)
@@ -381,6 +389,9 @@ public actor RepoSession {
             updated.historyStale = true
             if let refreshedUnpushed {
                 updated.unpushedCommitOIDs = refreshedUnpushed
+            }
+            if let refreshedUnpulled {
+                updated.unpulledCommitOIDs = refreshedUnpulled
             }
             updated.commits = CommitDecorations.apply(commits: previous.commits, refs: metadata.refs)
             let decoratedByOID = Dictionary(uniqueKeysWithValues: updated.commits.map { ($0.oid, $0) })
@@ -1626,13 +1637,20 @@ public actor RepoSession {
         } else {
             headSymbolic = nil
         }
+        let upstream = Self.upstreamReference(
+            status: loadedStatus,
+            refs: loadedRefs
+        )
         let scope = HistoryRevisionScope.make(
             refEntries: metadataRefs.historyEntries.map {
                 (name: $0.name, oid: $0.oid, objectType: $0.objectType, peeled: $0.peeled)
             },
             headOID: loadedStatus.branch.oid,
             headSymbolic: headSymbolic,
-            currentBranchOnly: filter.currentBranchOnly
+            currentBranchOnly: filter.currentBranchOnly,
+            additionalRoots: filter.currentBranchOnly
+                ? (upstream?.oid.map { [$0] } ?? [])
+                : []
         )
         return MetadataLoad(
             status: loadedStatus,
@@ -1643,6 +1661,28 @@ public actor RepoSession {
             tagCount: metadataRefs.tagCount,
             scope: scope
         )
+    }
+
+    /// Resolves the current branch's upstream remote ref (full ref name when
+    /// present in the loaded refs, plus its OID for History scope roots).
+    private static func upstreamReference(
+        status: StatusSnapshot,
+        refs: [RefInfo]
+    ) -> (name: String, oid: String?)? {
+        guard !status.branch.isDetached,
+              let upstream = status.branch.upstream,
+              !upstream.isEmpty,
+              !upstream.hasPrefix("-"),
+              upstream.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return nil
+        }
+        if let ref = refs.first(where: {
+            $0.kind == .remoteBranch
+                && ($0.shortName == upstream || $0.fullName == "refs/remotes/\(upstream)")
+        }) {
+            return (ref.fullName, ref.oid)
+        }
+        return (upstream, nil)
     }
 
     private static func loadFullSnapshot(
@@ -1676,6 +1716,14 @@ public actor RepoSession {
             }
         }
         let unpushedTask = Task { await repository.unpushedCommitOIDs() }
+        let unpulledTask = Task {
+            await repository.unpulledCommitOIDs(
+                upstream: RepoSession.upstreamReference(
+                    status: loadedMetadata.status,
+                    refs: loadedMetadata.refs
+                )?.name
+            )
+        }
         let loadedCommits: [Commit]
         do {
             loadedCommits = try await repository.log(
@@ -1690,6 +1738,7 @@ public actor RepoSession {
         } catch {
             countTask.cancel()
             unpushedTask.cancel()
+            unpulledTask.cancel()
             throw error
         }
         try Task.checkCancellation()
@@ -1707,6 +1756,7 @@ public actor RepoSession {
             totalCommits = visibleCommits.count
         }
         let unpushed = await unpushedTask.value
+        let unpulled = await unpulledTask.value
         try Task.checkCancellation()
 
         let layout = CommitGraphLayout.layoutWithState(commits: visibleCommits)
@@ -1723,7 +1773,8 @@ public actor RepoSession {
             totalCommits: totalCommits,
             historyLimitReached: false,
             loadedAt: Date(),
-            unpushedCommitOIDs: unpushed
+            unpushedCommitOIDs: unpushed,
+            unpulledCommitOIDs: unpulled
         )
         return LoadedSnapshot(snapshot: snapshot, graphState: layout.state, scope: loadedMetadata.scope)
     }

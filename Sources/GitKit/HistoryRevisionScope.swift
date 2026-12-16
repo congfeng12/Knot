@@ -23,19 +23,28 @@ public struct HistoryRevisionScope: Sendable, Equatable {
         refEntries: [(name: String, oid: String, objectType: String, peeled: String)],
         headOID: String?,
         headSymbolic: String?,
-        currentBranchOnly: Bool = false
+        currentBranchOnly: Bool = false,
+        additionalRoots: [String] = []
     ) -> HistoryRevisionScope {
         let symbolic = headSymbolic ?? ""
         if currentBranchOnly {
+            var roots: [String] = []
+            var lines: [String] = []
             if let headOID, !headOID.isEmpty {
-                return HistoryRevisionScope(
-                    roots: [headOID],
-                    fingerprint: "HEAD\u{0}\(headOID)\u{0}\(symbolic)"
-                )
+                roots.append(headOID)
+                lines.append("HEAD\u{0}\(headOID)\u{0}\(symbolic)")
+            } else {
+                lines.append("HEAD\u{0}\u{0}\(symbolic)")
+            }
+            // An upstream tip is included so unpulled remote-only commits are
+            // visible in "current branch only" History and can be tagged.
+            for root in additionalRoots where !root.isEmpty {
+                roots.append(root)
+                lines.append("UPSTREAM\u{0}\(root)")
             }
             return HistoryRevisionScope(
-                roots: [],
-                fingerprint: "HEAD\u{0}\u{0}\(symbolic)"
+                roots: Array(Set(roots)).sorted(),
+                fingerprint: lines.sorted().joined(separator: "\n")
             )
         }
         var lines: [String] = []

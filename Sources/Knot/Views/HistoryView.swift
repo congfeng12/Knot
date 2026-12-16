@@ -653,6 +653,30 @@ struct HistoryView: View {
                 .accessibilityLabel(L10n.t("未推送"))
             }
 
+            if model.isUnpulled(commit) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 8, weight: .bold))
+                    Text(L10n.t("未拉取"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .padding(.horizontal, 5)
+                .frame(height: 18)
+                .background(
+                    Capsule()
+                        .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(KnotTheme.Colors.nimbleModified.opacity(0.28), lineWidth: 0.5)
+                )
+                .padding(.leading, 5)
+                .fixedSize()
+                .help(L10n.t("此提交尚未拉取到本地"))
+                .accessibilityLabel(L10n.t("未拉取"))
+            }
+
             Text(highlightedSubject(commit.subject, query: model.historyMessageQuery))
                 .font(KnotTheme.Fonts.nimbleHistoryTitle)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
