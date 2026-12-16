@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A fast, native, open-source Git client for macOS.</strong><br>
-  一个用 Swift + SwiftUI / AppKit 打造的原生 macOS Git 客户端，界面与交互对标 <a href="https://nimble.gitclear.com">Nimble</a>。
+  一个用 Swift + SwiftUI / AppKit 打造的原生 macOS Git 客户端，界面与交互对标 <a href="https://gitnimble.com/">Nimble</a>。
 </p>
 
 <p align="center">
