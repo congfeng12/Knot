@@ -221,7 +221,12 @@ struct CommitDetailDrawer: View {
     @ViewBuilder
     private var detail: some View {
         if let file = selectedFile {
-            FileDiffView(model: model, file: file, showsHunkActions: false)
+            FileDiffView(
+                model: model,
+                file: file,
+                showsHunkActions: false,
+                markdownSource: .commit(commit.oid)
+            )
         } else if model.isLoadingCommit {
             ProgressView("正在加载提交…")
                 .controlSize(.small)

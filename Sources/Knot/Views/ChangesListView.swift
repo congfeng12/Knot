@@ -241,7 +241,7 @@ struct ChangesListView: View {
             )
             .disabled(selectedPaths.isEmpty || model.isBusy)
 
-            if !isStaged, selectedPaths.count > 1 {
+            if !isStaged, !selectedPaths.isEmpty {
                 Button {
                     requestDiscardSelection(selectedPaths.sorted())
                 } label: {

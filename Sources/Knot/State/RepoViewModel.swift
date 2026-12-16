@@ -64,12 +64,13 @@ final class RepoViewModel: ObservableObject {
     }
 
     /// A commit-summary sheet opened from History's context menu. The sheet is
-    /// shown immediately, then filled with the containing branches and
+    /// shown immediately, then filled with the commit's origin branch and
     /// file-level statistics.
     struct CommitDetailState: Identifiable {
         let id = UUID()
         let commit: Commit
-        var branches: [String] = []
+        /// The branch the commit was made on, not every branch containing it.
+        var originBranch: String?
         var statistics: CommitStatistics?
         var isLoading = true
         var error: String?
@@ -98,11 +99,11 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
-    /// A pending branch deletion. The destructive command only runs after the
-    /// DeleteBranchSheet has received the exact branch name from the user.
+    /// A pending branch deletion. Local branches only require confirmation;
+    /// remote branches additionally require typing the exact remote/branch name.
     struct BranchDeletionRequest: Identifiable {
         let id = UUID()
-        /// Text the user must type to confirm (local short name or remote full name).
+        /// Remote branches require typing this full name; local branches only show it.
         let targetName: String
         let localBranchName: String
         let remoteName: String?
@@ -507,6 +508,13 @@ final class RepoViewModel: ObservableObject {
         commitDetailDiffs = []
         commitDetailError = nil
         commitRequestID &+= 1
+    }
+
+    /// Loads text content for a read-only Markdown preview at the requested
+    /// snapshot (working tree, index or commit). `nil` means the file does not
+    /// exist in that snapshot.
+    func loadFileText(path: String, source: FileContentSource) async throws -> String? {
+        try await session.repository.textFile(path: path, source: source)
     }
 
     private func loadDiff(path: String, isStaged: Bool) async {
@@ -935,9 +943,9 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
-    /// Opens the typed-name confirmation sheet instead of deleting immediately.
-    /// Main branches are rejected here as well as in the menu, so a stale menu
-    /// state cannot bypass the protection.
+    /// Opens the confirmation sheet instead of deleting immediately. Main
+    /// branches are rejected here as well as in the menu, so a stale menu state
+    /// cannot bypass the protection.
     func requestDeleteBranch(name: String) {
         guard snapshot.refs.contains(where: { $0.kind == .branch && $0.shortName == name }) else {
             return
@@ -1292,28 +1300,33 @@ final class RepoViewModel: ObservableObject {
         commitSummaryTask = Task { [weak self] in
             guard let self else { return }
             let repository = self.session.repository
+            struct OriginBranchLookup: Sendable {
+                let name: String?
+            }
             async let branchesResult = Self.captureResult {
-                try await repository.branchesContaining(commit: commit.oid)
+                OriginBranchLookup(name: try await repository.commitOriginBranch(commit: commit.oid))
             }
             async let statisticsResult = Self.captureResult {
                 try await repository.commitStatistics(oid: commit.oid)
             }
-            let (branches, statistics) = await (branchesResult, statisticsResult)
+            let (branchLookup, statistics) = await (branchesResult, statisticsResult)
             guard !Task.isCancelled,
                   var current = self.commitDetailState,
                   current.id == request.id else { return }
-            current.branches = branches.value ?? []
+            current.originBranch = branchLookup.value?.name
             current.statistics = statistics.value
             current.isLoading = false
-            if branches.value == nil && statistics.value == nil {
+            let branchFailed = branchLookup.error != nil
+            let statisticsFailed = statistics.error != nil
+            if branchLookup.value == nil && statistics.value == nil {
                 current.error = L10n.t("无法读取提交详情。")
-            } else if branches.value == nil {
+            } else if branchFailed {
                 current.notice = L10n.t("无法读取提交所属分支。")
-            } else if statistics.value == nil {
+            } else if statisticsFailed {
                 current.notice = L10n.t("无法读取提交统计信息。")
             }
-            if let error = branches.error {
-                KnotLog.warning(.git, "commit detail branches failed: \(error)")
+            if let error = branchLookup.error {
+                KnotLog.warning(.git, "commit detail branch failed: \(error)")
             }
             if let error = statistics.error {
                 KnotLog.warning(.git, "commit detail statistics failed: \(error)")

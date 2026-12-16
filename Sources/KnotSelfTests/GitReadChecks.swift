@@ -16,6 +16,7 @@ public enum GitReadChecks {
         await diffUntracked(c)
         await diffCommit(c)
         await commitDetail(c)
+        await fileContent(c)
     }
 
     // MARK: - Pure parsers
@@ -663,6 +664,53 @@ public enum GitReadChecks {
 
             let missingPathDiff = try await repo.diff(commit: secondOID, path: "missing.txt")
             c.equal("不存在的 path 的提交 diff 为空", missingPathDiff.count, 0)
+        }
+    }
+
+    // MARK: - File content previews
+
+    private static func fileContent(_ c: Checker) async {
+        await c.run("GitRead file content") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+
+            try fixture.write("notes.md", "v1\n")
+            try await fixture.commitAll("initial")
+            let repo = try await fixture.repository()
+            let commitOID = try await repo.output(["rev-parse", "HEAD"])
+
+            try fixture.write("notes.md", "v2 staged\n")
+            try await fixture.gitChecked(["add", "notes.md"])
+            try fixture.write("notes.md", "v3 worktree\n")
+
+            let commitText = try await repo.textFile(path: "notes.md", source: .commit(commitOID))
+            let indexText = try await repo.textFile(path: "notes.md", source: .index)
+            let worktreeText = try await repo.textFile(path: "notes.md", source: .workingTree)
+            c.equal("预览读取提交版本", commitText, "v1\n")
+            c.equal("预览读取暂存版本", indexText, "v2 staged\n")
+            c.equal("预览读取工作区版本", worktreeText, "v3 worktree\n")
+
+            let missingWorktree = try await repo.textFile(path: "missing.md", source: .workingTree)
+            let missingCommit = try await repo.textFile(path: "missing.md", source: .commit(commitOID))
+            c.check("预览不存在的工作区文件返回 nil", missingWorktree == nil)
+            c.check("预览不存在的提交文件返回 nil", missingCommit == nil)
+
+            do {
+                _ = try await repo.textFile(path: "../outside.md", source: .workingTree)
+                c.check("预览拒绝越界路径", false)
+            } catch is GitError {
+                c.check("预览拒绝越界路径", true)
+            }
+
+            try Data([0x23, 0x20, 0x00, 0x0A]).write(
+                to: fixture.url.appendingPathComponent("binary.md")
+            )
+            do {
+                _ = try await repo.textFile(path: "binary.md", source: .workingTree)
+                c.check("预览拒绝二进制文件", false)
+            } catch is GitError {
+                c.check("预览拒绝二进制文件", true)
+            }
         }
     }
 

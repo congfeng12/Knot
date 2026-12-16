@@ -25,6 +25,8 @@ struct BranchDetailSheet: View {
     static let compactHeight: CGFloat = 264
     static let errorHeight: CGFloat = 360
 
+    @State private var copiedBranchName: String?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
@@ -323,6 +325,8 @@ struct BranchDetailSheet: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(branchName)
+                        copyButton(for: branchName)
                         if primary.confidence == .inferred {
                             badge(L10n.t("推断"), color: KnotTheme.Colors.nimbleGroupOrange)
                         }
@@ -418,6 +422,40 @@ struct BranchDetailSheet: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(name)
+            copyButton(for: name)
+        }
+    }
+
+    private func copyButton(for name: String) -> some View {
+        let copied = copiedBranchName == name
+        return Button {
+            copyBranchName(name)
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(
+                    copied
+                        ? KnotTheme.Colors.nimblePositive
+                        : KnotTheme.Colors.nimbleTextTertiary
+                )
+                .frame(width: 20, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t(copied ? "已复制" : "复制分支名"))
+        .accessibilityLabel(Text(L10n.t("复制分支名")))
+    }
+
+    private func copyBranchName(_ name: String) {
+        guard !name.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(name, forType: .string)
+        copiedBranchName = name
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if copiedBranchName == name {
+                copiedBranchName = nil
+            }
         }
     }
 

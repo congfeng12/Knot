@@ -32,7 +32,11 @@ struct DiffDetailView: View {
     var body: some View {
         Group {
             if let file = model.selectedDiff {
-                FileDiffView(model: model, file: file)
+                FileDiffView(
+                    model: model,
+                    file: file,
+                    markdownSource: previewSource(for: file)
+                )
             } else {
                 ContentUnavailableView(
                     "No file selected",
@@ -44,6 +48,15 @@ struct DiffDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(NimblePalette.background)
     }
+
+    /// Working-tree changes preview the file on disk; staged changes preview
+    /// the staged blob in the index so both panes match what they describe.
+    private func previewSource(for file: FileDiff) -> FileContentSource? {
+        let path = file.newPath.isEmpty ? file.oldPath : file.newPath
+        guard !path.isEmpty else { return nil }
+        if file.kind == .untracked { return .workingTree }
+        return model.selectedDiffIsStaged ? .index : .workingTree
+    }
 }
 
 // MARK: - File diff
@@ -54,18 +67,48 @@ struct FileDiffView: View {
     /// Commit details in the History drawer are read-only: hide the staging
     /// and discarding controls that belong to the working-tree Changes pane.
     var showsHunkActions: Bool = true
+    /// Snapshot to read for the Markdown preview. Nil disables the preview
+    /// toggle (for example a call site that has no file backing).
+    var markdownSource: FileContentSource? = nil
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     @State private var hunkToDiscard: DiffHunk?
+    @State private var viewMode: FileViewMode = .diff
+
+    private enum FileViewMode: Hashable {
+        case diff
+        case preview
+    }
 
     private var isUntracked: Bool { file.kind == .untracked }
+
+    private var previewPath: String {
+        file.newPath.isEmpty ? file.oldPath : file.newPath
+    }
+
+    private var isMarkdownFile: Bool {
+        let ext = (previewPath as NSString).pathExtension.lowercased()
+        return ["md", "markdown", "mdown", "mkd"].contains(ext)
+    }
+
+    private var canPreviewMarkdown: Bool {
+        isMarkdownFile && markdownSource != nil && !previewPath.isEmpty
+    }
 
     private var language: SyntaxLanguage {
         SyntaxLanguage(pathExtension: (file.displayPath as NSString).pathExtension)
     }
 
     var body: some View {
-        content
+        VStack(spacing: 0) {
+            if canPreviewMarkdown {
+                markdownToolbar
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: file.id) { _, _ in viewMode = .diff }
+        .onChange(of: markdownSource) { _, _ in viewMode = .diff }
         .confirmationDialog(
             Text(L10n.t("放弃此代码块？")),
             isPresented: Binding(
@@ -86,11 +129,43 @@ struct FileDiffView: View {
         }
     }
 
+    // MARK: Markdown preview toolbar
+
+    private var markdownToolbar: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Picker("", selection: $viewMode) {
+                Text(L10n.t("Diff")).tag(FileViewMode.diff)
+                Text(L10n.t("Preview")).tag(FileViewMode.preview)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 150)
+            .help(Text(L10n.t("切换 Diff 与 Markdown 预览")))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(NimblePalette.background)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(NimblePalette.divider)
+                .frame(height: 1)
+        }
+    }
+
     // MARK: Content
 
     @ViewBuilder
     private var content: some View {
-        if file.kind == .binary {
+        if viewMode == .preview, canPreviewMarkdown, let source = markdownSource {
+            MarkdownPreviewView(
+                model: model,
+                path: previewPath,
+                source: source,
+                refreshToken: model.snapshot.loadedAt
+            )
+        } else if file.kind == .binary {
             unavailable(
                 "Binary file",
                 systemImage: "doc.zipper",

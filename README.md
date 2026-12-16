@@ -152,9 +152,7 @@ Knot/
 │   └── KnotSelfTests/     # 无 XCTest 依赖的可执行自检套件
 ├── Resources/             # Info.plist、AppIcon.icns、中英文本地化资源
 ├── docs/
-│   ├── screenshots/       # README 使用的软件界面截图
-│   ├── nimble-ui-spec/    # Nimble 对标规格与参考截图
-│   └── *.md               # UI 规格与架构分析文档
+│   └── screenshots/       # README 使用的软件界面截图
 ├── scripts/               # 应用打包、本地化检查、样式检查与 UI 像素比对脚本
 ├── .github/
 │   ├── workflows/         # CI 与 Release 发布流水线

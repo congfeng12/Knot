@@ -568,3 +568,11 @@
 "无法读取提交所属分支。" = "Could not load the branches containing this commit.";
 "无法读取提交统计信息。" = "Could not load commit statistics.";
 "仅显示前 %d 个匹配项（共 %d 个）" = "Showing the first %d of %d matches";
+
+"Diff" = "Diff";
+"Preview" = "Preview";
+"切换 Diff 与 Markdown 预览" = "Switch between diff and Markdown preview";
+"正在加载预览…" = "Loading preview…";
+"文件为空" = "The file is empty";
+"文件在当前状态不存在，无法预览。" = "This file does not exist in this state, so it cannot be previewed.";
+"未找到提交所属的本地分支" = "No local branch for this commit";

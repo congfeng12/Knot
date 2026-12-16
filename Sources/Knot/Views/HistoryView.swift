@@ -17,7 +17,7 @@ import SwiftUI
 /// 5. the right-aligned date (`Today, 9:47` / `Yesterday, 19:45` /
 ///    `Nov 27 at 15:15`).
 ///
-/// Geometry was sampled from `docs/nimble-ui-spec/history-1200x700.png`:
+/// Geometry targets a 1200×700 window:
 /// row 30pt, lane pitch 16pt with 9pt gutter padding, row inset 6pt, 17pt
 /// trailing reserve for the scroller, 18pt-tall capsules.
 struct HistoryView: View {

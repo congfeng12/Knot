@@ -13,6 +13,7 @@ public enum GitWriteChecks {
         await checkCommit(c)
         await checkBranches(c)
         await checkBranchDetails(c)
+        await checkBranchOriginRegression(c)
         await checkIdentities(c)
         await checkTags(c)
         await checkStash(c)
@@ -632,6 +633,10 @@ private extension GitWriteChecks {
             let containing = try await repo.branchesContaining(commit: featureBranchOID)
             c.check("提交所属分支包含 feature", containing.contains("feature"))
             c.check("提交所属分支包含 side", containing.contains("side"))
+            let originForFeature = try await repo.commitOriginBranch(commit: featureBranchOID)
+            let originForBase = try await repo.commitOriginBranch(commit: baseOID)
+            c.equal("提交所属分支：feature 提交归属 feature", originForFeature, "feature")
+            c.equal("提交所属分支：初始提交归属 main", originForBase, "main")
 
             let main = try await session.branchDetails(name: "main")
             c.equal("详情：main 被 feature 合并", main.mergedIn.map(\.name), ["feature"])
@@ -694,6 +699,86 @@ private extension GitWriteChecks {
                 "详情：没有远端对应分支时不编造远端来源",
                 main.upstreamName == nil && main.remoteOrigin == nil
             )
+        }
+    }
+
+    // MARK: Branch origin regression
+
+    /// Reproduces the perf repository's `bug/cf_bug_20261211` shape: the
+    /// tracked remote branch is at the same commit as origin/master, while an
+    /// unrelated old remote branch has a closer merge base than origin/main.
+    /// The remote origin must be origin/master, and the self-tracking reflog
+    /// entry must not be reported as a separate local parent branch.
+    static func checkBranchOriginRegression(_ c: Checker) async {
+        await c.run("GitWrite branch origin regression") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try fixture.write("c1.txt", "c1\n")
+            try await fixture.commitAll("c1")
+            try fixture.write("c2.txt", "c2\n")
+            try await fixture.commitAll("c2")
+
+            // Old unrelated branch starts from c2 and adds its own commit. Its
+            // merge base with masterTip is closer than origin/main's base.
+            try await fixture.gitChecked(["switch", "-c", "001-refactor-jumpback-behavior"])
+            try fixture.write("old.txt", "old\n")
+            try await fixture.commitAll("old branch work")
+            let oldTip = try await output(fixture, ["rev-parse", "HEAD"])
+
+            try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("c3.txt", "c3\n")
+            try await fixture.commitAll("master work")
+            let masterTip = try await output(fixture, ["rev-parse", "HEAD"])
+
+            _ = try await fixture.gitChecked(["config", "remote.origin.url", "https://example.com/repo.git"])
+            _ = try await fixture.gitChecked(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/master", masterTip])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/main", baseOID])
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/001-refactor-jumpback-behavior", oldTip,
+            ])
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/bug/cf_bug_20261211", masterTip,
+            ])
+
+            // Local tracking branch created from the same-named remote branch:
+            // its creation reflog is the remote counterpart itself.
+            _ = try await fixture.gitChecked([
+                "switch", "-c", "bug/cf_bug_20261211",
+                "--track", "origin/bug/cf_bug_20261211",
+            ])
+
+            let repo = try await fixture.repository()
+            let session = try await RepoSession(repository: repo)
+            let details = try await session.branchDetails(name: "bug/cf_bug_20261211")
+            c.equal(
+                "perf 场景：远端切出分支为 origin/master",
+                details.remoteOrigin?.branchName,
+                "origin/master"
+            )
+            c.equal(
+                "perf 场景：远端切出节点为 master 尖端",
+                details.remoteOrigin?.commitOID,
+                masterTip
+            )
+            c.equal(
+                "perf 场景：自身上游 reflog 不当作本地切出分支",
+                details.origin.branchName,
+                nil
+            )
+            let oldOrigin = try await repo.commitOriginBranch(commit: oldTip)
+            let masterOrigin = try await repo.commitOriginBranch(commit: masterTip)
+            c.equal(
+                "perf 场景：仍能识别旧分支的提交归属",
+                oldOrigin,
+                "001-refactor-jumpback-behavior"
+            )
+            c.equal("perf 场景：master 提交归属 main", masterOrigin, "main")
         }
     }
 

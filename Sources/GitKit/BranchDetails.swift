@@ -228,7 +228,8 @@ extension GitRepository {
         let origin = await resolveOrigin(
             name: name,
             targetOID: target.oid,
-            branches: branches
+            branches: branches,
+            upstreamName: target.upstream
         )
         let forkOID = origin.commitOID
 
@@ -301,7 +302,8 @@ private extension GitRepository {
     func resolveOrigin(
         name: String,
         targetOID: String,
-        branches: [RefInfo]
+        branches: [RefInfo],
+        upstreamName: String? = nil
     ) async -> BranchOrigin {
         if let creation = await creationEntry(for: name) {
             let source = Self.creationSource(from: creation.message)
@@ -311,7 +313,8 @@ private extension GitRepository {
                     branchName: normalizeSourceName(
                         source,
                         localBranches: branches,
-                        targetName: name
+                        targetName: name,
+                        upstreamName: upstreamName
                     ),
                     commitOID: creation.oid,
                     confidence: .reflog,
@@ -329,7 +332,8 @@ private extension GitRepository {
                     branchName: normalizeSourceName(
                         resolved,
                         localBranches: branches,
-                        targetName: name
+                        targetName: name,
+                        upstreamName: upstreamName
                     ),
                     commitOID: creation.oid,
                     confidence: .reflog,
@@ -534,11 +538,40 @@ private extension GitRepository {
         localOrigin: BranchOrigin
     ) async -> BranchOrigin? {
         guard let upstreamName = target.upstream, !upstreamName.isEmpty else { return nil }
-        let remotes = refs.filter { $0.kind == .remoteBranch }
+        let remotes = refs.filter {
+            $0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")
+        }
         guard let upstream = remotes.first(where: {
             $0.shortName == upstreamName || $0.fullName == "refs/remotes/\(upstreamName)"
         }) else {
             return nil
+        }
+
+        // If the tracked remote branch is currently at the same commit as a
+        // remote mainline branch (for example a bug branch that was merged or
+        // fast-forwarded into master), that branch is the clearest origin. Do
+        // this before probing merge bases: it avoids choosing an unrelated old
+        // branch whose merge base merely happens to be closer than mainline's.
+        let sameTip = remotes.filter {
+            $0.fullName != upstream.fullName && $0.oid == upstream.oid
+        }
+        if !sameTip.isEmpty {
+            let bestSame = sameTip.sorted { lhs, rhs in
+                let lhsLocal = Self.matchesLocal(lhs.shortName, localOrigin.branchName)
+                let rhsLocal = Self.matchesLocal(rhs.shortName, localOrigin.branchName)
+                if lhsLocal != rhsLocal { return lhsLocal }
+                let lhsMainline = Self.isMainlineRemote(lhs.shortName)
+                let rhsMainline = Self.isMainlineRemote(rhs.shortName)
+                if lhsMainline != rhsMainline { return lhsMainline }
+                return lhs.shortName.localizedStandardCompare(rhs.shortName) == .orderedAscending
+            }.first
+            if let bestSame {
+                return await origin(
+                    branchName: bestSame.shortName,
+                    commitOID: upstream.oid,
+                    confidence: .inferred
+                )
+            }
         }
 
         let upstreamLeaf = Self.leafName(of: upstream.shortName)
@@ -709,8 +742,23 @@ private extension GitRepository {
     func normalizeSourceName(
         _ source: String,
         localBranches: [RefInfo],
-        targetName: String
-    ) -> String {
+        targetName: String,
+        upstreamName: String? = nil
+    ) -> String? {
+        let normalizedRemote: (String) -> String = { value in
+            value.hasPrefix("refs/remotes/")
+                ? String(value.dropFirst("refs/remotes/".count))
+                : value
+        }
+        // Checking out an existing remote branch makes Git record
+        // `Created from origin/<same-name>`. That is the remote counterpart
+        // itself, not a separate parent branch, so it must not be reported as
+        // the branch's local origin.
+        if let upstreamName,
+           !upstreamName.isEmpty,
+           normalizedRemote(source) == normalizedRemote(upstreamName) {
+            return nil
+        }
         if source.hasPrefix("refs/heads/") {
             return String(source.dropFirst("refs/heads/".count))
         }

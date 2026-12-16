@@ -16,6 +16,118 @@ public extension GitRepository {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
+    /// The single local branch where `oid` was most likely committed.
+    ///
+    /// `git branch --contains` answers "which branches contain this commit",
+    /// which grows to include every merged/release branch. Commit detail needs
+    /// the branch the commit was authored on instead: a branch reflog that
+    /// records `oid` directly wins; otherwise the closest containing branch is
+    /// used as a stable fallback.
+    func commitOriginBranch(commit oid: String) async throws -> String? {
+        guard Self.isCommitOID(oid) else { return nil }
+        let containing = try await branchesContaining(commit: oid)
+        guard !containing.isEmpty else { return nil }
+        if containing.count == 1 { return containing[0] }
+
+        if let recorded = await reflogOriginBranch(commit: oid, containing: containing) {
+            return recorded
+        }
+        return await closestContainingBranch(commit: oid, branches: containing)
+    }
+
+    /// Finds a containing local branch whose reflog shows this exact commit as
+    /// the branch tip it moved to. A commit recorded with `commit:` (or amend /
+    /// cherry-pick / revert) is preferred over a fast-forward/pull update.
+    private func reflogOriginBranch(commit oid: String, containing: [String]) async -> String? {
+        guard let raw = try? await output([
+            "reflog", "show", "--all",
+            "--format=%H%x09%gD%x09%gs"
+        ]) else {
+            return nil
+        }
+        let containingSet = Set(containing)
+        var best: (branch: String, rank: Int)?
+        for line in raw.components(separatedBy: "\n") {
+            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3,
+                  String(fields[0]) == oid,
+                  let branch = Self.localBranchName(fromReflogSelector: String(fields[1])),
+                  containingSet.contains(branch) else { continue }
+            let rank = Self.reflogRank(String(fields[2]))
+            if let current = best {
+                if rank < current.rank
+                    || (rank == current.rank && Self.preferBranch(branch, over: current.branch)) {
+                    best = (branch, rank)
+                }
+            } else {
+                best = (branch, rank)
+            }
+        }
+        return best?.branch
+    }
+
+    private static func localBranchName(fromReflogSelector selector: String) -> String? {
+        let prefix = "refs/heads/"
+        guard selector.hasPrefix(prefix),
+              let marker = selector.range(of: "@{", options: .backwards) else {
+            return nil
+        }
+        let name = String(selector[selector.index(selector.startIndex, offsetBy: prefix.count)..<marker.lowerBound])
+        return name.isEmpty ? nil : name
+    }
+
+    /// When two branches only record a fast-forward/pull update at the same
+    /// priority, prefer the mainline branch (for example a commit pulled into
+    /// master and then fast-forwarded into a bug branch belongs to master).
+    private static func preferBranch(_ lhs: String, over rhs: String) -> Bool {
+        let mainline: Set<String> = ["main", "master", "trunk", "develop", "development"]
+        let lhsMain = mainline.contains(lhs.lowercased())
+        let rhsMain = mainline.contains(rhs.lowercased())
+        if lhsMain != rhsMain { return lhsMain }
+        return lhs.localizedStandardCompare(rhs) == .orderedAscending
+    }
+
+    private static func reflogRank(_ message: String) -> Int {
+        let lower = message.lowercased()
+        if lower.hasPrefix("commit:")
+            || lower.hasPrefix("commit (initial):")
+            || lower.hasPrefix("commit (amend):") {
+            return 0
+        }
+        if lower.hasPrefix("rebase")
+            || lower.hasPrefix("cherry-pick:")
+            || lower.hasPrefix("revert:") {
+            return 1
+        }
+        if lower.hasPrefix("merge ") || lower.hasPrefix("merge:")
+            || lower.hasPrefix("pull ") || lower.hasPrefix("pull:") {
+            return 2
+        }
+        if lower.hasPrefix("branch: created from") { return 4 }
+        return 3
+    }
+
+    private func closestContainingBranch(commit oid: String, branches: [String]) async -> String? {
+        var best: (name: String, distance: Int)?
+        for branch in branches {
+            if Task.isCancelled { return nil }
+            guard let raw = try? await output(["rev-list", "--count", "\(oid)..\(branch)"]),
+                  let distance = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                continue
+            }
+            if let current = best {
+                if distance < current.distance
+                    || (distance == current.distance
+                        && branch.localizedStandardCompare(current.name) == .orderedAscending) {
+                    best = (branch, distance)
+                }
+            } else {
+                best = (branch, distance)
+            }
+        }
+        return best?.name ?? branches.first
+    }
+
     /// File-level statistics for one commit. `--first-parent` makes merges
     /// report the changes brought in from the merged branch, while `--root`
     /// keeps the initial commit from looking empty.

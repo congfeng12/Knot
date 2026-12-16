@@ -1,9 +1,9 @@
 import DesignSystem
 import SwiftUI
 
-/// Typed-name confirmation for branch deletion. The destructive Git command is
-/// never run from the context menu directly; the user must reproduce the exact
-/// branch name (or `remote/branch`) before the Delete button becomes enabled.
+/// Confirmation for branch deletion. Local branches only need an explicit
+/// destructive confirmation; deleting a remote branch also requires typing
+/// the exact `remote/branch` name because it affects all collaborators.
 struct DeleteBranchSheet: View {
     @ObservedObject var model: RepoViewModel
     let request: RepoViewModel.BranchDeletionRequest
@@ -38,7 +38,8 @@ struct DeleteBranchSheet: View {
     }
 
     private var canDelete: Bool {
-        typedName.trimmingCharacters(in: .whitespacesAndNewlines) == request.targetName
+        guard isRemote else { return true }
+        return typedName.trimmingCharacters(in: .whitespacesAndNewlines) == request.targetName
     }
 
     var body: some View {
@@ -72,15 +73,17 @@ struct DeleteBranchSheet: View {
                         .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                 )
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("请输入完整分支名以确认："))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+            if isRemote {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.t("请输入完整分支名以确认："))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
 
-                TextField(request.targetName, text: $typedName)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isNameFocused)
-                    .onSubmit { deleteIfConfirmed() }
+                    TextField(request.targetName, text: $typedName)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($isNameFocused)
+                        .onSubmit { deleteIfConfirmed() }
+                }
             }
 
             if !errorText.isEmpty {
@@ -114,7 +117,9 @@ struct DeleteBranchSheet: View {
         .frame(width: 440)
         .onAppear {
             errorText = ""
-            isNameFocused = true
+            if isRemote {
+                isNameFocused = true
+            }
         }
     }
 

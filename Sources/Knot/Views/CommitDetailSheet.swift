@@ -3,8 +3,8 @@ import GitKit
 import SwiftUI
 
 /// Read-only commit summary opened from History's context menu. It is the
-/// commit-level counterpart of `BranchDetailSheet` and intentionally shows the
-/// containing branches, author, time and file counts rather than the full diff.
+/// commit-level counterpart of `BranchDetailSheet` and shows the branch the
+/// commit was made on, author, time and file counts rather than the full diff.
 struct CommitDetailSheet: View {
     @ObservedObject var model: RepoViewModel
     let state: RepoViewModel.CommitDetailState
@@ -197,29 +197,22 @@ struct CommitDetailSheet: View {
             }
 
             infoRow(label: L10n.t("所属分支")) {
-                if state.branches.isEmpty {
-                    Text(L10n.t("未找到包含此提交的本地分支"))
+                if let branch = state.originBranch, !branch.isEmpty {
+                    Text(verbatim: branch)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(L10n.t("未找到提交所属的本地分支"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
-                        .lineLimit(1)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(state.branches, id: \.self) { branch in
-                                Text(verbatim: branch)
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .frame(height: 18)
-                                    .background(
-                                        KnotTheme.Colors.nimbleControlFill,
-                                        in: Capsule()
-                                    )
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
