@@ -53,6 +53,7 @@ struct ChangesListView: View {
     @State private var selectedStaged: Set<String> = []
     /// Paths waiting for the multi-file discard confirmation dialog.
     @State private var pendingDiscardPaths: [String] = []
+    @State private var isConfirmingAbort = false
 
     private var hasChanges: Bool {
         !(model.conflicts.isEmpty && model.stagedEntries.isEmpty && model.unstagedEntries.isEmpty)
@@ -82,6 +83,9 @@ struct ChangesListView: View {
                 if !hasChanges {
                     emptyState
                 } else {
+                    if !model.operation.isIdle {
+                        operationBanner
+                    }
                     if !model.conflicts.isEmpty {
                         sectionHeader(
                             title: "Conflicts",
@@ -151,6 +155,88 @@ struct ChangesListView: View {
             }
         } message: {
             Text("所选文件的未暂存更改将被丢弃，且无法撤销。")
+        }
+        .confirmationDialog(
+            Text(L10n.t("文件仍包含冲突标记")),
+            isPresented: Binding(
+                get: { model.conflictMarkerPrompt != nil },
+                set: { if !$0 { model.dismissConflictMarkerPrompt() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("仍然标记为已解决"), role: .destructive) {
+                Task { await model.confirmMarkConflictResolved() }
+            }
+            Button(L10n.t("取消"), role: .cancel) {
+                model.dismissConflictMarkerPrompt()
+            }
+        } message: {
+            Text(model.conflictMarkerPrompt?.message ?? "")
+        }
+        .confirmationDialog(
+            Text(L10n.t("中止当前操作？")),
+            isPresented: $isConfirmingAbort,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("中止"), role: .destructive) {
+                Task { await model.abortOperation() }
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        } message: {
+            Text(L10n.t("当前合并/变基进度将被丢弃。"))
+        }
+    }
+
+    private var operationBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(NimblePalette.negative)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(operationTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(NimblePalette.textPrimary)
+                if !model.conflicts.isEmpty {
+                    Text(L10n.tFormat("剩余 %d 个冲突文件", model.conflicts.count))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(NimblePalette.textSecondary)
+                } else {
+                    Text(L10n.t("所有冲突已解决，可以继续"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(NimblePalette.textSecondary)
+                }
+            }
+            Spacer(minLength: 4)
+            Button(L10n.t("继续")) {
+                Task { await model.continueOperation() }
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+            .disabled(!model.conflicts.isEmpty || model.isBusy)
+            Button(L10n.t("中止"), role: .destructive) {
+                isConfirmingAbort = true
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            .disabled(model.isBusy)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            NimblePalette.negative.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+    }
+
+    private var operationTitle: String {
+        switch model.operation {
+        case .merging: return L10n.t("正在合并")
+        case .rebasing: return L10n.t("正在变基")
+        case .cherryPicking: return L10n.t("正在拣选提交")
+        case .reverting: return L10n.t("正在还原提交")
+        case .applying: return L10n.t("正在应用补丁")
+        case .bisecting: return L10n.t("正在二分查找")
+        case .idle: return ""
         }
     }
 
@@ -455,6 +541,18 @@ struct ChangeRow: View {
 
     private var rowMenu: some View {
         Menu {
+            if entry.kind == .unmerged {
+                Button(L10n.t("保留当前版本")) {
+                    Task { await model.resolveConflict(entry: entry, side: .current) }
+                }
+                Button(L10n.t("保留传入版本")) {
+                    Task { await model.resolveConflict(entry: entry, side: .incoming) }
+                }
+                Button(L10n.t("在编辑器中打开")) {
+                    model.openConflictInEditor(path: entry.path)
+                }
+                Divider()
+            }
             Button(stageTitle) {
                 Task { await model.toggleStage(entry) }
             }

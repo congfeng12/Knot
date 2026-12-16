@@ -28,27 +28,57 @@ public enum CommitGraphLayout {
     private static let paletteCount = 3
 
     /// A live lane: the commit oid it waits for plus its palette colour.
-    private struct Lane {
+    fileprivate struct Lane: Sendable {
         var expectedOID: String?
         var colorIndex: Int
+    }
+
+    /// Incremental layout state so loading another History page does not
+    /// recompute every already-visible row.
+    public struct State: Sendable {
+        fileprivate var lanes: [Lane]
+        fileprivate var colorCursor: Int
+        fileprivate var seeded: Bool
+
+        fileprivate init(lanes: [Lane] = [], colorCursor: Int = 1, seeded: Bool = false) {
+            self.lanes = lanes
+            self.colorCursor = colorCursor
+            self.seeded = seeded
+        }
     }
 
     /// Lays out `commits` (newest first) into rows with lane assignments and the
     /// lane edges crossing the top and bottom edge of every row.
     public static func layout(commits: [Commit]) -> [CommitGraphRow] {
+        layoutWithState(commits: commits).rows
+    }
+
+    /// Lays out a fresh sequence and returns both the rows and the resumable state.
+    public static func layoutWithState(commits: [Commit]) -> (rows: [CommitGraphRow], state: State) {
+        var state = State()
+        let rows = append(commits: commits, to: &state)
+        return (rows, state)
+    }
+
+    /// Appends rows to an existing state. The first call seeds lane 0 with the
+    /// first commit to preserve the "top port" visual convention; subsequent
+    /// calls continue from the compacted lanes/color cursor.
+    public static func append(commits: [Commit], to state: inout State) -> [CommitGraphRow] {
         guard !commits.isEmpty else { return [] }
 
-        var lanes: [Lane] = []
         var rows: [CommitGraphRow] = []
         rows.reserveCapacity(commits.count)
 
-        // The visible window is a slice of a longer history: seed the newest
-        // commit as lane 0 so the first row already has a top port instead of
-        // starting with a dangling node.
-        var colorCursor = 1
-        lanes.append(Lane(expectedOID: commits[0].oid, colorIndex: 0))
+        if !state.seeded {
+            state.lanes = [Lane(expectedOID: commits[0].oid, colorIndex: 0)]
+            state.colorCursor = 1
+            state.seeded = true
+        }
 
         for commit in commits {
+            var lanes = state.lanes
+            var colorCursor = state.colorCursor
+
             // 1. Top ports: every lane that is alive when the row starts. A lane
             //    opened *on* this row has nothing above it, so it is not added.
             var topLanes: [Int: Int] = [:]
@@ -139,7 +169,8 @@ public enum CommitGraphLayout {
                 )
             )
 
-            lanes = compacted
+            state.lanes = compacted
+            state.colorCursor = colorCursor
         }
 
         return rows

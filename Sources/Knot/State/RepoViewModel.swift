@@ -46,6 +46,21 @@ final class RepoViewModel: ObservableObject {
         case running
         case success
         case failure
+        case cancelled
+    }
+
+    /// Pending dirty-worktree confirmation for the toolbar Pull action.
+    struct PullConfirmation: Identifiable {
+        let id = UUID()
+        let branchName: String
+        let dirtyPaths: [String]
+    }
+
+    /// Pending confirmation when a conflict file still contains markers.
+    struct ConflictMarkerPrompt: Identifiable {
+        let id = UUID()
+        let entry: StatusEntry
+        let message: String
     }
 
     /// A branch-details sheet request. The sheet is shown immediately with a
@@ -187,6 +202,10 @@ final class RepoViewModel: ObservableObject {
     @Published var activeSyncOperation: SyncOperation?
     /// Floating popup used by Fetch/Pull/Push for live progress and results.
     @Published var syncPanel: SyncState?
+    @Published var pullConfirmation: PullConfirmation?
+    @Published var conflictMarkerPrompt: ConflictMarkerPrompt?
+    private var activeSyncTask: Task<Void, Never>?
+    private var syncGeneration: UInt64 = 0
     /// Small confirmation shown after a branch name is copied. Dismisses
     /// itself after two seconds, like the sync popup's success state.
     @Published var copyNotice: CopyNotice?
@@ -290,7 +309,11 @@ final class RepoViewModel: ObservableObject {
     var mergeableBranches: [RefInfo] {
         snapshot.refs.filter { $0.kind == .branch && !$0.isHead }
     }
-    var canCommit: Bool { !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !stagedEntries.isEmpty }
+    var canCommit: Bool {
+        !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !stagedEntries.isEmpty
+            && conflicts.isEmpty
+    }
 
     /// Commits rendered in History. The current-branch filter is applied by
     /// git (`log HEAD`), so the rows are already exactly what should be shown.
@@ -672,6 +695,39 @@ final class RepoViewModel: ObservableObject {
     }
 
     func toggleStage(_ entry: StatusEntry) async {
+        if entry.kind == .unmerged && !entry.isStaged {
+            let url = repositoryURL.appendingPathComponent(entry.path)
+            switch ConflictMarkerScanner.scan(url: url) {
+            case .markersFound(let line, _):
+                conflictMarkerPrompt = ConflictMarkerPrompt(
+                    entry: entry,
+                    message: L10n.tFormat("文件第 %d 行仍包含冲突标记，是否仍然标记为已解决？", line)
+                )
+                return
+            case .unknown(let reason):
+                conflictMarkerPrompt = ConflictMarkerPrompt(
+                    entry: entry,
+                    message: reason
+                )
+                return
+            case .clean, .binary, .missing:
+                break
+            }
+        }
+        await toggleStageBypassingConflictScan(entry)
+    }
+
+    func confirmMarkConflictResolved() async {
+        guard let prompt = conflictMarkerPrompt else { return }
+        conflictMarkerPrompt = nil
+        await toggleStageBypassingConflictScan(prompt.entry)
+    }
+
+    func dismissConflictMarkerPrompt() {
+        conflictMarkerPrompt = nil
+    }
+
+    private func toggleStageBypassingConflictScan(_ entry: StatusEntry) async {
         isBusy = true
         defer { isBusy = false }
         do {
@@ -686,7 +742,75 @@ final class RepoViewModel: ObservableObject {
                 await loadDiff(path: entry.path, isStaged: !entry.isStaged)
             }
         } catch {
+            await adoptConflictFailure()
             errorMessage = describe(error)
+        }
+    }
+
+    func resolveConflict(entry: StatusEntry, side: ConflictSide) async {
+        await performConflictMutation(paths: [entry.path], clearSelection: false) {
+            try await session.resolveConflicts(paths: [entry.path], side: side)
+        }
+    }
+
+    func continueOperation() async {
+        await performConflictMutation(paths: nil, clearSelection: true) {
+            try await session.continueOperation()
+        }
+    }
+
+    func abortOperation() async {
+        await performConflictMutation(paths: nil, clearSelection: true) {
+            try await session.abortOperation()
+        }
+    }
+
+    func openConflictInEditor(path: String) {
+        let url = repositoryURL.appendingPathComponent(path)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.open(url)
+        } else {
+            errorMessage = L10n.t("文件不存在或已被删除，请使用“保留当前/传入版本”。")
+        }
+    }
+
+    private func performConflictMutation(
+        paths: [String]?,
+        clearSelection: Bool,
+        _ operation: () async throws -> RepoSnapshot
+    ) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let refreshed = try await operation()
+            snapshot = refreshed
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            errorMessage = nil
+            if clearSelection || (selectedPath.map { paths?.contains($0) ?? false } ?? false) {
+                selectedDiff = nil
+                selectedPath = nil
+                selectedDiffIsStaged = false
+            }
+        } catch {
+            await adoptConflictFailure()
+            errorMessage = describe(error)
+        }
+    }
+
+    private func adoptConflictFailure() async {
+        let latest = await session.currentSnapshot()
+        guard latest.snapshotRevision >= snapshot.snapshotRevision else { return }
+        snapshot = latest
+        reconcileBranchSelection()
+        reconcileHistorySelection()
+        if let path = selectedPath {
+            if let entry = latest.status.entries.first(where: { $0.path == path }), entry.isConflict {
+                await loadDiff(path: path, isStaged: false)
+            } else {
+                selectedDiff = nil
+                selectedPath = nil
+            }
         }
     }
 
@@ -861,6 +985,10 @@ final class RepoViewModel: ObservableObject {
     func commit() async -> Bool {
         let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isBusy else { return false }
+        guard conflicts.isEmpty else {
+            errorMessage = L10n.t("请先解决所有冲突文件再提交。")
+            return false
+        }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -902,6 +1030,29 @@ final class RepoViewModel: ObservableObject {
         await push()
     }
 
+    private func startSyncTask(_ body: @escaping @MainActor (RepoViewModel) async -> Void) {
+        guard !isBusy, activeSyncTask == nil else { return }
+        syncGeneration &+= 1
+        let generation = syncGeneration
+        activeSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await body(self)
+            if self.syncGeneration == generation {
+                self.activeSyncTask = nil
+            }
+        }
+    }
+
+    func startFetch() { startSyncTask { await $0.fetch() } }
+    func startPull() { startSyncTask { await $0.pull() } }
+    func startPush() { startSyncTask { await $0.push() } }
+    func startPull(branch name: String) { startSyncTask { await $0.pull(branch: name) } }
+    func startPush(branches names: [String]) { startSyncTask { await $0.push(branches: names) } }
+
+    func cancelActiveSync() {
+        activeSyncTask?.cancel()
+    }
+
     func fetch() async {
         guard !isBusy else { return }
         await performSync(.fetch) { progress in
@@ -909,11 +1060,21 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    func confirmPullWithAutostash() {
+        let confirmation = pullConfirmation
+        pullConfirmation = nil
+        startSyncTask { model in
+            await model.performPull(allowAutostash: true, heading: confirmation?.branchName)
+        }
+    }
+
+    func dismissPullConfirmation() {
+        pullConfirmation = nil
+    }
+
     func pull() async {
         guard !isBusy else { return }
-        await performSync(.pull) { progress in
-            try await session.pull(progress: progress)
-        }
+        await performPull(allowAutostash: false, heading: nil)
     }
 
     func push() async {
@@ -1246,33 +1407,51 @@ final class RepoViewModel: ObservableObject {
             activeSyncOperation = nil
         }
 
-        var refreshed = snapshot
         var failures: [String] = []
+        var completed = 0
+        var cancelled = false
+        let panelID = syncPanel?.id
         for branch in branches {
+            if Task.isCancelled {
+                cancelled = true
+                break
+            }
             let progress: @Sendable (String) -> Void = { [weak self] line in
                 Task { @MainActor [weak self] in
-                    self?.appendSyncProgress("\(branch) · \(line)")
+                    self?.appendSyncProgress("\(branch) · \(line)", panelID: panelID)
                 }
             }
             do {
                 do {
-                    refreshed = try await session.push(branch: branch, progress: progress)
+                    _ = try await session.push(branch: branch, progress: progress)
                 } catch {
                     guard isMissingUpstream(error) else { throw error }
-                    refreshed = try await session.push(
+                    _ = try await session.push(
                         branch: branch,
                         setUpstream: true,
                         progress: progress
                     )
                 }
+                completed += 1
             } catch {
+                if isCancellation(error) {
+                    cancelled = true
+                    break
+                }
                 failures.append("\(branch)：\(describe(error))")
             }
         }
 
-        snapshot = refreshed
+        await adoptSnapshot()
         reconcileBranchSelection()
-        if failures.isEmpty {
+        if cancelled {
+            if let panel = syncPanel, panel.phase == .success || panel.phase == .failure {
+                // keep a newer/final state if one was already set
+            }
+            cancelSyncPanel(
+                message: L10n.tFormat("已取消，已完成 %d 个分支", completed)
+            )
+        } else if failures.isEmpty {
             completeSyncPanel(L10n.tFormat("Pushed %d branches", branches.count))
         } else {
             failSyncPanel(failures.joined(separator: "\n\n"))
@@ -1446,7 +1625,7 @@ final class RepoViewModel: ObservableObject {
         projectDetailSummaryTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let summary = try await self.session.repository.repositorySummary()
+                let summary = try await self.session.repositorySummary()
                 guard !Task.isCancelled,
                       var current = self.projectDetailState,
                       current.id == request.id else { return }
@@ -1560,8 +1739,7 @@ final class RepoViewModel: ObservableObject {
     }
 
     /// Fetch/Pull/Push run inside a floating popup. Git's stderr progress is
-    /// forwarded line by line, and the popup keeps the final output visible
-    /// until the person closes it.
+    /// forwarded line by line, and failures stay readable until dismissed.
     private func performSync(
         _ sync: SyncOperation,
         heading: String? = nil,
@@ -1574,14 +1752,14 @@ final class RepoViewModel: ObservableObject {
             isBusy = false
             activeSyncOperation = nil
         }
+        let panelID = syncPanel?.id
+        let generation = syncGeneration
 
-        // Let SwiftUI present the popup before a very fast local Git command
-        // finishes and replaces its running state with the result.
         await Task.yield()
 
         let progress: @Sendable (String) -> Void = { [weak self] line in
             Task { @MainActor [weak self] in
-                self?.appendSyncProgress(line)
+                self?.appendSyncProgress(line, panelID: panelID)
             }
         }
 
@@ -1589,10 +1767,80 @@ final class RepoViewModel: ObservableObject {
             let refreshed = try await operation(progress)
             snapshot = refreshed
             reconcileBranchSelection()
+            reconcileHistorySelection()
             errorMessage = nil
-            completeSyncPanel(L10n.tFormat("%@ complete", sync.title))
+            if syncGeneration == generation {
+                completeSyncPanel(L10n.tFormat("%@ complete", sync.title))
+            }
         } catch {
-            failSyncPanel(describe(error))
+            await adoptSnapshot()
+            if isCancellation(error) {
+                if syncGeneration == generation { cancelSyncPanel() }
+            } else {
+                failSyncPanel(describe(error))
+            }
+        }
+    }
+
+    private func performPull(allowAutostash: Bool, heading: String?) async {
+        guard !isBusy else { return }
+        let title = heading ?? L10n.t("Pull")
+        beginSyncPanel(.pull, heading: title)
+        activeSyncOperation = .pull
+        isBusy = true
+        defer {
+            isBusy = false
+            activeSyncOperation = nil
+        }
+        let panelID = syncPanel?.id
+        let generation = syncGeneration
+        await Task.yield()
+        let progress: @Sendable (String) -> Void = { [weak self] line in
+            Task { @MainActor [weak self] in
+                self?.appendSyncProgress(line, panelID: panelID)
+            }
+        }
+        do {
+            let outcome = try await session.pullCurrentBranch(
+                allowAutostash: allowAutostash,
+                progress: progress
+            )
+            snapshot = outcome.snapshot
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            errorMessage = nil
+            if outcome.needsConfirmation {
+                if syncGeneration == generation { dismissSyncPanel() }
+                pullConfirmation = PullConfirmation(
+                    branchName: outcome.snapshot.status.branch.displayName,
+                    dirtyPaths: outcome.dirtyPaths
+                )
+                return
+            }
+            if outcome.autostashConflict {
+                errorMessage = L10n.t("已拉取更新，但恢复本地改动时产生冲突；本地改动保留在 stash 中，请解决冲突后手动处理 stash")
+            }
+            if syncGeneration == generation {
+                completeSyncPanel(L10n.tFormat("%@ complete", L10n.t("Pull")))
+            }
+        } catch {
+            await adoptSnapshot()
+            if isCancellation(error) {
+                if syncGeneration == generation { cancelSyncPanel() }
+            } else {
+                failSyncPanel(describe(error))
+            }
+        }
+    }
+
+    private func adoptSnapshot() async {
+        let latest = await session.currentSnapshot()
+        guard latest.snapshotRevision >= snapshot.snapshotRevision else { return }
+        snapshot = latest
+        reconcileBranchSelection()
+        reconcileHistorySelection()
+        if let path = selectedPath {
+            await loadDiff(path: path, isStaged: selectedDiffIsStaged)
         }
     }
 
@@ -1612,8 +1860,9 @@ final class RepoViewModel: ObservableObject {
         )
     }
 
-    private func appendSyncProgress(_ rawLine: String) {
+    private func appendSyncProgress(_ rawLine: String, panelID: UUID? = nil) {
         guard var panel = syncPanel, panel.phase == .running else { return }
+        if let panelID, panel.id != panelID { return }
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return }
         if panel.lines.last != line {
@@ -1646,9 +1895,16 @@ final class RepoViewModel: ObservableObject {
         panel.detail = message
         panel.fraction = nil
         syncPanel = panel
-        // Pull/push/fetch share the same compact popup contract as the copy
-        // notice: everything closes after two seconds, and the close button
-        // remains available the whole time.
+        // Failure stays readable/copyable until the user dismisses it (S5).
+    }
+
+    private func cancelSyncPanel(message: String? = nil) {
+        guard var panel = syncPanel else { return }
+        panel.phase = .cancelled
+        panel.message = message ?? L10n.t("已取消")
+        panel.detail = nil
+        panel.fraction = nil
+        syncPanel = panel
         scheduleSyncAutoDismiss()
     }
 
@@ -1658,8 +1914,7 @@ final class RepoViewModel: ObservableObject {
         syncPanel = nil
     }
 
-    /// Every sync popup lingers for two seconds, then fades out on its own;
-/// the close button can dismiss it sooner.
+    /// Success/cancelled popups fade out after two seconds; failures persist.
     private func scheduleSyncAutoDismiss() {
         syncAutoDismissTask?.cancel()
         syncAutoDismissTask = Task { @MainActor [weak self] in

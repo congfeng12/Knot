@@ -41,6 +41,7 @@ extension GitRepository {
         skip: Int = 0,
         all: Bool = true,
         revision: String? = nil,
+        revisionRoots: [String]? = nil,
         path: String? = nil,
         authorEmail: String? = nil,
         messageQuery: String? = nil,
@@ -80,8 +81,12 @@ extension GitRepository {
             // Walk only what this revision reaches (e.g. HEAD for the
             // "current branch only" filter).
             arguments.append(revision)
+        } else if let revisionRoots, !revisionRoots.isEmpty {
+            // Pinned roots for stable paging and explicit ref namespace.
+            arguments.append(contentsOf: revisionRoots)
         } else if all {
-            arguments.append("--all")
+            // Never use `--all`: it also walks refs/stash and custom refs.
+            arguments.append(contentsOf: ["--branches", "--remotes", "--tags", "HEAD"])
         }
         if let path, !path.isEmpty {
             arguments.append("--")
@@ -93,9 +98,12 @@ extension GitRepository {
             result = try await runChecked(arguments)
         } catch let error as GitError {
             // A freshly initialized repository has no commits yet; `git log`
-            // exits non-zero, but an empty history is a perfectly valid state.
+            // exits non-zero (sometimes with an ambiguous-HEAD message from the
+            // explicit --branches/--remotes/--tags form), which is a valid
+            // empty history rather than an error.
             if case .commandFailed(_, _, let message) = error,
-               message.contains("does not have any commits yet") {
+               message.contains("does not have any commits yet")
+                || message.contains("ambiguous argument 'HEAD'") {
                 return []
             }
             throw error
@@ -110,38 +118,7 @@ extension GitRepository {
         } else {
             loadedRefs = try await refs(tagLimit: tagLimit)
         }
-        var decorationsByOID: [String: [String]] = [:]
-        for ref in loadedRefs {
-            let label: String
-            if ref.kind == .branch && ref.isHead {
-                label = "HEAD -> \(ref.shortName)"
-            } else {
-                label = ref.shortName
-            }
-            decorationsByOID[ref.oid, default: []].append(label)
-        }
-
-        return commits.map { commit in
-            var decorations = decorationsByOID[commit.oid] ?? []
-            // Show the HEAD branch first, then keep the rest deterministic.
-            decorations.sort { lhs, rhs in
-                let leftIsHead = lhs.hasPrefix("HEAD -> ")
-                let rightIsHead = rhs.hasPrefix("HEAD -> ")
-                if leftIsHead != rightIsHead { return leftIsHead }
-                return lhs < rhs
-            }
-            return Commit(
-                oid: commit.oid,
-                shortOID: commit.shortOID,
-                parents: commit.parents,
-                authorName: commit.authorName,
-                authorEmail: commit.authorEmail,
-                authorDate: commit.authorDate,
-                subject: commit.subject,
-                body: commit.body,
-                decorations: decorations
-            )
-        }
+        return CommitDecorations.apply(commits: commits, refs: loadedRefs)
     }
 
     // MARK: - Refs / remotes / stashes
@@ -179,14 +156,14 @@ extension GitRepository {
         return try RefParser.parse(result.stdout)
     }
 
-    /// Number of commits reachable from every ref — the same revision set
-    /// `log(all: true)` walks, so it matches what History pages through.
+    /// Number of commits reachable from the same explicit revision set History
+    /// walks (never `--all`, which would include stash/custom refs).
     public func commitCount(
         revision: String? = nil,
+        revisionRoots: [String]? = nil,
         authorEmail: String? = nil,
         messageQuery: String? = nil
     ) async throws -> Int {
-        let target = (revision?.isEmpty == false) ? revision ?? "--all" : "--all"
         var arguments = ["rev-list", "--count"]
         if let authorEmail, !authorEmail.isEmpty {
             arguments.append("--fixed-strings")
@@ -200,7 +177,13 @@ extension GitRepository {
                 arguments.append("--grep=\(trimmed)")
             }
         }
-        arguments.append(target)
+        if let revision, !revision.isEmpty {
+            arguments.append(revision)
+        } else if let revisionRoots, !revisionRoots.isEmpty {
+            arguments.append(contentsOf: revisionRoots)
+        } else {
+            arguments.append(contentsOf: ["--branches", "--remotes", "--tags", "HEAD"])
+        }
         let result = try await runChecked(arguments)
         return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }

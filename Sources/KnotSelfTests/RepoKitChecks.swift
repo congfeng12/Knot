@@ -16,6 +16,8 @@ public enum RepoKitChecks {
         await summaryChecks(c)
         await watcherChecks(c)
         await graphEdgeChecks(c)
+        await historyScopeChecks(c)
+        await incrementalGraphChecks(c)
     }
 
     // MARK: - Log parser (NUL-safe)
@@ -291,8 +293,12 @@ public enum RepoKitChecks {
             c.equal("最后一页最旧提交", third.commits.last?.subject, "commit 1")
 
             let refreshed = try await session.refresh()
-            c.equal("刷新保留已加载页数", refreshed.commits.count, 7)
-            c.check("刷新后历史已完整", !refreshed.hasMoreCommits)
+            c.equal("手动刷新回到第一页", refreshed.commits.count, 3)
+            c.check("手动刷新后仍可继续加载", refreshed.hasMoreCommits)
+            c.equal("刷新后图行数等于提交数", refreshed.graph.count, 3)
+
+            let moreRefreshed = try await session.loadMoreCommits(pageSize: 3)
+            c.equal("刷新后可继续追加一页", moreRefreshed.commits.count, 6)
 
             let reset = try await session.setCommitLimit(3)
             c.equal("修改设置后回到第一页", reset.commits.count, 3)
@@ -728,6 +734,59 @@ extension RepoKitChecks {
                 } else {
                     throw error
                 }
+            }
+        }
+    }
+
+    // MARK: - History scope excludes stash/custom refs
+
+    private static func historyScopeChecks(_ c: Checker) async {
+        await c.run("RepoKit.HistoryScope") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write("a.txt", "one\n")
+            try await fixture.commitAll("first")
+            try fixture.write("a.txt", "two\n")
+            try await fixture.commitAll("second")
+            try fixture.write("a.txt", "dirty\n")
+            let stashRaw = try await fixture.gitChecked(["stash", "create"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            c.check("stash create 生成对象", !stashRaw.isEmpty)
+            if !stashRaw.isEmpty {
+                _ = try await fixture.gitChecked(["update-ref", "refs/knot/undo/test", stashRaw])
+            }
+            let session = try await RepoSession(repository: try await fixture.repository())
+            let snapshot = await session.currentSnapshot()
+            c.equal("History 不包含 stash WIP 提交", snapshot.commits.count, 2)
+            c.equal("History 计数不包含自定义 ref", snapshot.totalCommits, 2)
+            c.check("History 不出现 stash 提交信息", !snapshot.commits.contains { $0.subject.contains("WIP on") })
+        }
+    }
+
+    private static func incrementalGraphChecks(_ c: Checker) async {
+        await c.run("RepoKit.GraphIncremental") {
+            let root = makeCommit(oid: oid(101), parents: [], subject: "root")
+            let main = makeCommit(oid: oid(102), parents: [oid(101)], subject: "main")
+            let feature = makeCommit(oid: oid(103), parents: [oid(101)], subject: "feature")
+            let merge = makeCommit(oid: oid(104), parents: [oid(102), oid(103)], subject: "merge")
+            let all = [merge, feature, main, root]
+            let full = CommitGraphLayout.layout(commits: all)
+            let first = CommitGraphLayout.layoutWithState(commits: [merge])
+            var state = first.state
+            let rest = CommitGraphLayout.append(commits: [feature, main, root], to: &state)
+            let incremental = first.rows + rest
+            c.equal("增量布局行数一致", incremental.count, full.count)
+            for (lhs, rhs) in zip(incremental, full) {
+                c.check(
+                    "增量布局行与全量一致：\(rhs.commit.oid)",
+                    lhs.commit.oid == rhs.commit.oid
+                        && lhs.lane == rhs.lane
+                        && lhs.laneCount == rhs.laneCount
+                        && lhs.colorIndex == rhs.colorIndex
+                        && lhs.topLanes == rhs.topLanes
+                        && lhs.bottomLanes == rhs.bottomLanes
+                        && lhs.incomingLanes == rhs.incomingLanes
+                )
             }
         }
     }

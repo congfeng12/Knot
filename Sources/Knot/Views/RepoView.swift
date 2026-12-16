@@ -75,6 +75,25 @@ struct RepoView: View {
                 } message: {
                     Text(model.errorMessage ?? "")
                 }
+                .confirmationDialog(
+                    L10n.t("工作区有未提交改动"),
+                    isPresented: Binding(
+                        get: { model.pullConfirmation != nil },
+                        set: { if !$0 { model.dismissPullConfirmation() } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button(L10n.t("暂存改动并拉取")) {
+                        model.confirmPullWithAutostash()
+                    }
+                    Button(L10n.t("取消"), role: .cancel) {
+                        model.dismissPullConfirmation()
+                    }
+                } message: {
+                    if let confirmation = model.pullConfirmation {
+                        Text(L10n.tFormat("%@ 有 %d 个未提交的改动。", confirmation.branchName, confirmation.dirtyPaths.count))
+                    }
+                }
         }
         .background(ToolbarSystemChromeRemover())
         .environment(\.locale, appLocale)
@@ -201,7 +220,7 @@ struct RepoView: View {
                         isSelected: model.activeSyncOperation == .fetch,
                         isEnabled: !model.isBusy
                     ) {
-                        Task { await model.fetch() }
+                        model.startFetch()
                     } label: {
                         if model.activeSyncOperation == .fetch {
                             ProgressView()
@@ -217,7 +236,7 @@ struct RepoView: View {
                         isSelected: model.activeSyncOperation == .pull,
                         isEnabled: !model.isBusy
                     ) {
-                        Task { await model.pull() }
+                        model.startPull()
                     } label: {
                         if model.activeSyncOperation == .pull {
                             ProgressView()
@@ -233,7 +252,7 @@ struct RepoView: View {
                         isSelected: model.activeSyncOperation == .push,
                         isEnabled: !model.isBusy
                     ) {
-                        Task { await model.push() }
+                        model.startPush()
                     } label: {
                         if model.activeSyncOperation == .push {
                             ProgressView()
@@ -316,6 +335,16 @@ private struct SyncProgressPopup: View {
                 }
 
                 Spacer(minLength: 6)
+
+                if panel.phase == .running {
+                    Button {
+                        model.cancelActiveSync()
+                    } label: {
+                        Text(L10n.t("取消"))
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    .accessibilityLabel(Text(L10n.t("取消")))
+                }
 
                 Button {
                     model.dismissSyncPanel()
@@ -507,6 +536,10 @@ private struct SyncProgressRing: View {
             Image(systemName: "exclamationmark")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(ringColor)
+        case .cancelled:
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(ringColor)
         }
     }
 
@@ -523,6 +556,7 @@ private struct SyncProgressRing: View {
         case .running: return Color.accentColor
         case .success: return Color(red: 0.10, green: 0.52, blue: 0.24)
         case .failure: return Color.red
+        case .cancelled: return Color.secondary
         }
     }
 }

@@ -15,6 +15,19 @@ public enum ResetMode: String, Sendable, CaseIterable {
     }
 }
 
+/// Resolved upstream target for a non-checked-out branch Pull.
+public struct PullTarget: Equatable, Sendable {
+    public let remote: String
+    public let remoteBranch: String
+    public let localBranch: String
+
+    public init(remote: String, remoteBranch: String, localBranch: String) {
+        self.remote = remote
+        self.remoteBranch = remoteBranch
+        self.localBranch = localBranch
+    }
+}
+
 // MARK: - Mutating operations
 
 extension GitRepository {
@@ -427,7 +440,17 @@ extension GitRepository {
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws {
+        try await pull(autostash: false, progress: progress)
+    }
+
+    /// Pulls the current branch. `autostash` is deliberately required on this
+    /// overload so it cannot collide with the legacy `pull(progress:)` call.
+    public func pull(
+        autostash: Bool,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
         var arguments = ["pull", "--no-edit"]
+        if autostash { arguments.append("--autostash") }
         if progress != nil { arguments.append("--progress") }
         try await runChecked(
             arguments,
@@ -459,13 +482,15 @@ extension GitRepository {
     }
 
     /// Fast-forwards a non-checked-out local branch from its remote branch.
-    /// This is the branch-menu Pull operation for branches that cannot use
-    /// `git pull` without changing the working tree.
+    /// This is the legacy branch-menu Pull operation with the historical
+    /// `origin` + same-name default; new callers should use
+    /// `fastForwardToUpstream(branch:progress:)` so custom upstreams work.
     public func fastForward(
         branch: String,
         remote: String = "origin",
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
+        try BranchName.validate(branch)
         var arguments = ["fetch"]
         if progress != nil { arguments.append("--progress") }
         arguments += [remote, "refs/heads/\(branch):refs/heads/\(branch)"]
@@ -473,6 +498,139 @@ extension GitRepository {
             arguments,
             options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
         )
+    }
+
+    /// Resolves `branch.<name>.remote` / `branch.<name>.merge`, falling back
+    /// only when neither value is configured. A half-configured branch (remote
+    /// present, merge missing) is an explicit error rather than a guess.
+    public func resolvePullTarget(for branch: String) async throws -> PullTarget {
+        try BranchName.validate(branch)
+        let remoteValue = try await configValue("branch.\(branch).remote")
+        let mergeValue = try await configValue("branch.\(branch).merge")
+
+        if let remoteValue {
+            guard remoteValue != "." else {
+                throw GitError.invalidOutput(
+                    command: "config",
+                    detail: "分支 \(branch) 指向本地跟踪（remote=\".\"），不适用于远端 Pull"
+                )
+            }
+            guard let mergeValue else {
+                throw GitError.invalidOutput(
+                    command: "config",
+                    detail: "分支 \(branch) 的上游配置不完整：缺少 branch.\(branch).merge"
+                )
+            }
+            let remoteBranch = try Self.remoteBranchName(fromMerge: mergeValue, branch: branch)
+            return PullTarget(remote: remoteValue, remoteBranch: remoteBranch, localBranch: branch)
+        }
+        guard mergeValue == nil else {
+            throw GitError.invalidOutput(
+                command: "config",
+                detail: "分支 \(branch) 的上游配置不完整：缺少 branch.\(branch).remote"
+            )
+        }
+
+        let names = ((try? await output(["remote"])) ?? "")
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        let remote: String
+        if names.count == 1 {
+            remote = names[0]
+        } else if names.contains("origin") {
+            remote = "origin"
+        } else {
+            throw GitError.invalidOutput(
+                command: "pull",
+                detail: "分支 \(branch) 没有配置上游，也没有可用远端"
+            )
+        }
+        guard !remote.hasPrefix("-"), remote.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw GitError.invalidOutput(command: "pull", detail: "远端名称非法：\(remote)")
+        }
+        return PullTarget(remote: remote, remoteBranch: branch, localBranch: branch)
+    }
+
+    /// Resolves and fast-forwards a non-checked-out branch from its configured
+    /// upstream, using an explicit refspec and rejecting worktree-checked-out
+    /// branches before touching anything.
+    public func fastForwardToUpstream(
+        branch: String,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        let target = try await resolvePullTarget(for: branch)
+        if let path = try await worktreeBranchCheckout(branch: branch), !path.isEmpty {
+            throw GitError.invalidOutput(
+                command: "fetch",
+                detail: "分支 \(branch) 正在其他 worktree（\(path)）中检出，无法直接更新；请先在该工作区同步或从终端处理。"
+            )
+        }
+        var arguments = ["fetch"]
+        if progress != nil { arguments.append("--progress") }
+        arguments += [
+            target.remote,
+            "refs/heads/\(target.remoteBranch):refs/heads/\(target.localBranch)",
+        ]
+        try await runChecked(
+            arguments,
+            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+        )
+    }
+
+    /// Returns the worktree path where `branch` is checked out, if any.
+    public func worktreeBranchCheckout(branch: String) async throws -> String? {
+        try BranchName.validate(branch)
+        let result = try await runChecked(["worktree", "list", "--porcelain"])
+        var currentPath: String?
+        for rawLine in result.stdoutString.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(rawLine)
+            if line.isEmpty {
+                currentPath = nil
+                continue
+            }
+            if line.hasPrefix("worktree ") {
+                currentPath = String(line.dropFirst("worktree ".count))
+                continue
+            }
+            if line == "branch refs/heads/\(branch)" {
+                return currentPath
+            }
+        }
+        return nil
+    }
+
+    private func configValue(_ key: String) async throws -> String? {
+        let result = try await run(["config", "--get", key])
+        if result.exitCode != 0 { return nil }
+        let value = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func remoteBranchName(fromMerge merge: String, branch: String) throws -> String {
+        let prefix = "refs/heads/"
+        guard merge.hasPrefix(prefix) else {
+            throw GitError.invalidOutput(
+                command: "config",
+                detail: "分支 \(branch) 的上游 merge 不是 refs/heads/ 引用：\(merge)"
+            )
+        }
+        let name = String(merge.dropFirst(prefix.count))
+        guard !name.isEmpty else {
+            throw GitError.invalidOutput(
+                command: "config",
+                detail: "分支 \(branch) 的上游分支名为空"
+            )
+        }
+        do {
+            try BranchName.validate(name)
+        } catch {
+            throw GitError.invalidOutput(
+                command: "config",
+                detail: "分支 \(branch) 的上游分支名非法：\(name)"
+            )
+        }
+        return name
     }
 
     public func push(

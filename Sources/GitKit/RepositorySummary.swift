@@ -127,14 +127,22 @@ public extension GitRepository {
     /// Aggregates contributors, language bytes and other overview data without
     /// touching the working tree or refs. Git failures are propagated so the
     /// UI can distinguish an empty repository from a broken query.
-    func repositorySummary() async throws -> RepositorySummary {
-        let head = try await run(["rev-parse", "--verify", "HEAD"])
-        guard head.exitCode == 0 else {
-            // Unborn HEAD: a valid repository with no commits yet.
-            return .empty
+    func repositorySummary(revision: String? = nil) async throws -> RepositorySummary {
+        let resolvedRevision: String
+        if let revision, !revision.isEmpty {
+            resolvedRevision = revision
+        } else {
+            let head = try await run(["rev-parse", "--verify", "HEAD"])
+            guard head.exitCode == 0 else {
+                // Unborn HEAD: a valid repository with no commits yet.
+                return .empty
+            }
+            let value = head.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { return .empty }
+            resolvedRevision = value
         }
-        async let contributors = contributorSummary()
-        async let languages = languageBreakdown()
+        async let contributors = contributorSummary(revision: resolvedRevision)
+        async let languages = languageBreakdown(revision: resolvedRevision)
         let (authors, languageResult) = try await (contributors, languages)
         return RepositorySummary(
             contributors: authors,
@@ -143,11 +151,19 @@ public extension GitRepository {
         )
     }
 
+    /// Resolves the current HEAD commit, returning nil for an unborn repository.
+    func resolvedHEAD() async throws -> String? {
+        let head = try await run(["rev-parse", "--verify", "HEAD"])
+        guard head.exitCode == 0 else { return nil }
+        let value = head.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     /// Authors across the current HEAD history, newest counts first.
-    func contributorSummary() async throws -> [RepositoryContributor] {
+    func contributorSummary(revision: String = "HEAD") async throws -> [RepositoryContributor] {
         let arguments = [
             "-c", "i18n.logOutputEncoding=UTF-8",
-            "shortlog", "-sne", "--no-color", "HEAD"
+            "shortlog", "-sne", "--no-color", revision
         ]
         let result = try await run(arguments)
         guard result.exitCode == 0 else {
@@ -200,8 +216,8 @@ public extension GitRepository {
 
     /// Language share by tracked blob size at HEAD. Binary/unknown files are
     /// excluded so the percentages always add up to 100% of recognized code.
-    func languageBreakdown() async throws -> (languages: [RepositoryLanguage], totalBytes: Int) {
-        let arguments = ["ls-tree", "-r", "-l", "-z", "HEAD"]
+    func languageBreakdown(revision: String = "HEAD") async throws -> (languages: [RepositoryLanguage], totalBytes: Int) {
+        let arguments = ["ls-tree", "-r", "-l", "-z", revision]
         let result = try await run(arguments)
         guard result.exitCode == 0 else {
             throw GitError.commandFailed(

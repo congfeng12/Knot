@@ -20,15 +20,85 @@ public struct CommitOutcome: Sendable {
     }
 }
 
+fileprivate struct HistoryFilter: Equatable, Sendable {
+    let currentBranchOnly: Bool
+    let authorEmail: String?
+    let messageQuery: String?
+    let tagLimit: Int?
+}
+
+fileprivate struct HistoryAnchor: Equatable, Sendable {
+    let revision: UInt64
+    let filter: HistoryFilter
+    let roots: [String]
+    let offset: Int
+    let lastCommitOID: String?
+}
+
+fileprivate struct MetadataLoad: Sendable {
+    let status: StatusSnapshot
+    let refs: [RefInfo]
+    let remotes: [RemoteInfo]
+    let stashes: [StashEntry]
+    let operation: OperationState
+    let tagCount: Int
+    let scope: HistoryRevisionScope
+}
+
+fileprivate struct LoadedSnapshot: Sendable {
+    let snapshot: RepoSnapshot
+    let graphState: CommitGraphLayout.State
+    let scope: HistoryRevisionScope
+}
+
+fileprivate struct SavedSessionState {
+    let snapshot: RepoSnapshot
+    let pageSize: Int
+    let tagLimit: Int?
+    let historyCurrentBranchOnly: Bool
+    let historyAuthorEmail: String?
+    let historyMessageQuery: String?
+    let snapshotRevision: UInt64
+    let historyRevision: UInt64
+    let historyAnchor: HistoryAnchor?
+    let graphState: CommitGraphLayout.State?
+    let observedRefsFingerprint: String
+}
+
+fileprivate enum SyncSuccessRefresh {
+    case full
+    case metadata
+}
+
+/// Result of a current-branch Pull attempt, including the dirty-worktree
+/// handshake and the autostash-restore-conflict signal.
+public struct PullOutcome: Sendable {
+    public let snapshot: RepoSnapshot
+    public let needsConfirmation: Bool
+    public let dirtyPaths: [String]
+    public let autostashConflict: Bool
+
+    public init(
+        snapshot: RepoSnapshot,
+        needsConfirmation: Bool = false,
+        dirtyPaths: [String] = [],
+        autostashConflict: Bool = false
+    ) {
+        self.snapshot = snapshot
+        self.needsConfirmation = needsConfirmation
+        self.dirtyPaths = dirtyPaths
+        self.autostashConflict = autostashConflict
+    }
+}
+
 /// A per-repository session actor.
 ///
 /// Every git invocation for a repository flows through one `RepoSession`
-/// instance. Reads may overlap; *write* operations are serialised by
-/// `mutationGate` because actor reentrancy is otherwise not a mutex. Snapshots
-/// are immutable value types, but their fields are read by concurrent git
-/// calls, so a snapshot is best-effort coherent rather than a transactional
-/// point-in-time view. Mutating operations return the refreshed snapshot so
-/// callers normally need no follow-up round trip.
+/// instance. Reads may overlap; *write* operations and snapshot publication are
+/// serialised by `mutationGate` because actor reentrancy is otherwise not a
+/// mutex. Snapshots are immutable value types, but their fields are read by
+/// concurrent git calls, so a snapshot is best-effort coherent rather than a
+/// transactional point-in-time view.
 public actor RepoSession {
     public nonisolated let repository: GitRepository
 
@@ -36,8 +106,9 @@ public actor RepoSession {
     /// the initial load / first refresh completes.
     public private(set) var snapshot: RepoSnapshot
 
-    /// Number of commits kept in the History window. Grows one page at a time.
-    private var commitLimit: Int
+    /// Preferred History page size. Loading more pages grows only the visible
+    /// window, never this preference.
+    private var pageSize: Int
 
     /// Tags are loaded lazily in the sidebar. Only the newest ten are read at
     /// startup; `loadAllTags()` switches the session to the full list.
@@ -59,13 +130,38 @@ public actor RepoSession {
     /// via `--grep` so paging/total counts describe the same filtered history.
     private var historyMessageQuery: String?
 
-    /// Serializes write operations. Actor reentrancy alone does not prevent a
-    /// second stage/commit from starting while the first awaits git.
+    /// Serializes writes and snapshot publication. Actor reentrancy alone does
+    /// not prevent a second stage/commit from starting while the first awaits.
     private let mutationGate = AsyncGate()
 
+    private var snapshotRevision: UInt64 = 0
+    private var historyRevision: UInt64 = 0
+    private var historyAnchor: HistoryAnchor?
+    private var graphState: CommitGraphLayout.State?
+    private var observedRefsFingerprint: String = ""
+    private var isLoadingMore = false
+    private var summaryCache: [String: (summary: RepositorySummary, access: UInt64)] = [:]
+    private var summaryAccessCounter: UInt64 = 0
+
+    private var activeHistoryFilter: HistoryFilter {
+        HistoryFilter(
+            currentBranchOnly: historyCurrentBranchOnly,
+            authorEmail: historyAuthorEmail,
+            messageQuery: historyMessageQuery,
+            tagLimit: tagLimit
+        )
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let gitError = error as? GitError, case .cancelled = gitError { return true }
+        return false
+    }
+
     private func withMutation<T>(_ operation: () async throws -> T) async throws -> T {
-        await mutationGate.acquire()
+        try await mutationGate.acquire()
         do {
+            try Task.checkCancellation()
             let result = try await operation()
             await mutationGate.release()
             return result
@@ -88,29 +184,56 @@ public actor RepoSession {
     ) async throws {
         self.repository = repository
         self.snapshot = .empty
-        self.commitLimit = HistoryPagination.normalized(commitLimit)
+        self.pageSize = HistoryPagination.normalized(commitLimit)
         self.historyCurrentBranchOnly = historyCurrentBranchOnly
         self.historyAuthorEmail = historyAuthorEmail
         let normalizedQuery = historyMessageQuery?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.historyMessageQuery = (normalizedQuery?.isEmpty == false) ? normalizedQuery : nil
+        let initialQuery = (normalizedQuery?.isEmpty == false) ? normalizedQuery : nil
+        self.historyMessageQuery = initialQuery
 
-        // An unborn HEAD is valid: status/refs/stashes still load, only the
-        // commit list is empty. Let `loadSnapshot` handle both cases.
-        self.snapshot = try await RepoSession.loadSnapshot(
-            repository: repository,
-            commitLimit: self.commitLimit,
-            tagLimit: RepoSession.defaultTagLimit,
+        let filter = HistoryFilter(
             currentBranchOnly: historyCurrentBranchOnly,
             authorEmail: historyAuthorEmail,
-            messageQuery: historyMessageQuery
+            messageQuery: initialQuery,
+            tagLimit: RepoSession.defaultTagLimit
         )
+        let metadata = try await RepoSession.loadMetadata(
+            repository: repository,
+            tagLimit: RepoSession.defaultTagLimit,
+            filter: filter
+        )
+        let loaded = try await RepoSession.loadFullSnapshot(
+            repository: repository,
+            pageSize: self.pageSize,
+            filter: filter,
+            metadata: metadata
+        )
+        self.historyRevision = 1
+        self.snapshotRevision = 1
+        self.observedRefsFingerprint = loaded.scope.fingerprint
+        self.graphState = loaded.graphState
+        var initial = loaded.snapshot
+        initial.snapshotRevision = 1
+        initial.historyStale = false
+        self.snapshot = initial
+        self.historyAnchor = HistoryAnchor(
+            revision: 1,
+            filter: filter,
+            roots: loaded.scope.roots,
+            offset: initial.commits.count,
+            lastCommitOID: initial.commits.last?.oid
+        )
+    }
+
+    /// Public read-only snapshot accessor for callers adopting post-failure state.
+    public func currentSnapshot() -> RepoSnapshot {
+        snapshot
     }
 
     /// Lightweight refresh used for filesystem watch notifications: reads only
     /// `git status` so externally edited files show up in the Changes list
-    /// immediately, even in repositories with thousands of refs. When HEAD or
-    /// the upstream branch moved, this transparently falls back to a full
-    /// refresh so history and decorations stay in sync.
+    /// immediately. When HEAD or the upstream branch moved, this transparently
+    /// falls back to a full refresh so history and decorations stay in sync.
     public func refreshStatus() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
         try await withMutation {
             try await refreshStatusLocked()
@@ -118,11 +241,10 @@ public actor RepoSession {
     }
 
     /// Status-only refresh that must be called while already holding
-    /// `mutationGate` (e.g. from a file/index mutation). Avoids reloading
-    /// history, refs and the commit graph on every stage/discard.
+    /// `mutationGate`.
     private func refreshStatusLocked() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
         try Task.checkCancellation()
-        let status = try await repository.status()
+        let status = try await self.repository.status()
         try Task.checkCancellation()
         let previous = snapshot.status.branch
         let current = status.branch
@@ -130,40 +252,170 @@ public actor RepoSession {
             || current.headline != previous.headline
             || current.upstream != previous.upstream
         if headChanged {
-            let refreshed = try await refresh()
+            let refreshed = try await refreshLocked()
             return (refreshed, true)
         }
         var updated = snapshot
         updated.status = status
         updated.loadedAt = Date()
+        snapshotRevision &+= 1
+        updated.snapshotRevision = snapshotRevision
         snapshot = updated
         return (updated, false)
     }
 
     /// Reloads status, history, refs, remotes, stashes, operation state and the
     /// commit graph concurrently, then atomically publishes the new snapshot.
-    ///
-    /// Any failing git call is propagated — a partial snapshot is never stored.
     @discardableResult
     public func refresh() async throws -> RepoSnapshot {
-        let refreshed = try await RepoSession.loadSnapshot(
+        try await withMutation {
+            try await refreshLocked()
+        }
+    }
+
+    /// Reloads metadata only (status/refs/stashes/operation) and preserves the
+    /// loaded History window unless HEAD changed or refs changed within a single
+    /// page. Must be called while holding `mutationGate`.
+    private func refreshMetadataLocked() async throws -> RepoSnapshot {
+        try Task.checkCancellation()
+        let filter = activeHistoryFilter
+        let metadata = try await RepoSession.loadMetadata(
             repository: repository,
-            commitLimit: commitLimit,
             tagLimit: tagLimit,
-            currentBranchOnly: historyCurrentBranchOnly,
-            authorEmail: historyAuthorEmail,
-            messageQuery: historyMessageQuery
+            filter: filter
         )
-        snapshot = refreshed
-        return refreshed
+        try Task.checkCancellation()
+        let previous = snapshot
+        let headChanged = metadata.status.branch.oid != previous.status.branch.oid
+            || metadata.status.branch.headline != previous.status.branch.headline
+            || metadata.status.branch.upstream != previous.status.branch.upstream
+        let refsChanged = metadata.scope.fingerprint != observedRefsFingerprint
+        if headChanged || (refsChanged && previous.commits.count <= pageSize) {
+            let loaded = try await RepoSession.loadFullSnapshot(
+                repository: repository,
+                pageSize: pageSize,
+                filter: filter,
+                metadata: metadata
+            )
+            return publishFullLocked(loaded)
+        }
+
+        observedRefsFingerprint = metadata.scope.fingerprint
+        var updated = previous
+        updated.status = metadata.status
+        updated.refs = metadata.refs
+        updated.remotes = metadata.remotes
+        updated.stashes = metadata.stashes
+        updated.operation = metadata.operation
+        updated.tagCount = metadata.tagCount
+        updated.loadedAt = Date()
+        if refsChanged {
+            updated.historyStale = true
+            updated.commits = CommitDecorations.apply(commits: previous.commits, refs: metadata.refs)
+            let decoratedByOID = Dictionary(uniqueKeysWithValues: updated.commits.map { ($0.oid, $0) })
+            updated.graph = previous.graph.map { row in
+                guard let commit = decoratedByOID[row.commit.oid] else { return row }
+                return CommitGraphRow(
+                    commit: commit,
+                    lane: row.lane,
+                    laneCount: row.laneCount,
+                    colorIndex: row.colorIndex,
+                    topLanes: row.topLanes,
+                    bottomLanes: row.bottomLanes,
+                    incomingLanes: row.incomingLanes
+                )
+            }
+        }
+        snapshotRevision &+= 1
+        updated.snapshotRevision = snapshotRevision
+        snapshot = updated
+        return updated
+    }
+
+    /// Public metadata refresh (used by watchers/periodic refresh paths).
+    public func refreshMetadata() async throws -> RepoSnapshot {
+        try await withMutation {
+            try await refreshMetadataLocked()
+        }
+    }
+
+    /// Full refresh reloading the first page in the active filter. Must be
+    /// called while holding `mutationGate`.
+    private func refreshLocked() async throws -> RepoSnapshot {
+        try Task.checkCancellation()
+        let filter = activeHistoryFilter
+        let loaded = try await RepoSession.loadFullSnapshot(
+            repository: repository,
+            pageSize: pageSize,
+            filter: filter,
+            metadata: nil
+        )
+        return publishFullLocked(loaded)
+    }
+
+    private func publishFullLocked(_ loaded: LoadedSnapshot) -> RepoSnapshot {
+        historyRevision &+= 1
+        snapshotRevision &+= 1
+        var updated = loaded.snapshot
+        updated.snapshotRevision = snapshotRevision
+        updated.historyStale = false
+        snapshot = updated
+        graphState = loaded.graphState
+        observedRefsFingerprint = loaded.scope.fingerprint
+        historyAnchor = HistoryAnchor(
+            revision: historyRevision,
+            filter: activeHistoryFilter,
+            roots: loaded.scope.roots,
+            offset: updated.commits.count,
+            lastCommitOID: updated.commits.last?.oid
+        )
+        return updated
+    }
+
+    private func captureState() -> SavedSessionState {
+        SavedSessionState(
+            snapshot: snapshot,
+            pageSize: pageSize,
+            tagLimit: tagLimit,
+            historyCurrentBranchOnly: historyCurrentBranchOnly,
+            historyAuthorEmail: historyAuthorEmail,
+            historyMessageQuery: historyMessageQuery,
+            snapshotRevision: snapshotRevision,
+            historyRevision: historyRevision,
+            historyAnchor: historyAnchor,
+            graphState: graphState,
+            observedRefsFingerprint: observedRefsFingerprint
+        )
+    }
+
+    private func restoreState(_ saved: SavedSessionState) {
+        snapshot = saved.snapshot
+        pageSize = saved.pageSize
+        tagLimit = saved.tagLimit
+        historyCurrentBranchOnly = saved.historyCurrentBranchOnly
+        historyAuthorEmail = saved.historyAuthorEmail
+        historyMessageQuery = saved.historyMessageQuery
+        snapshotRevision = saved.snapshotRevision
+        historyRevision = saved.historyRevision
+        historyAnchor = saved.historyAnchor
+        graphState = saved.graphState
+        observedRefsFingerprint = saved.observedRefsFingerprint
     }
 
     /// Resets the History window to `limit` commits, discarding pages loaded
     /// with “Load more”. Used when the preference page size changes.
     @discardableResult
     public func setCommitLimit(_ limit: Int) async throws -> RepoSnapshot {
-        commitLimit = HistoryPagination.normalized(limit)
-        return try await refresh()
+        try await withMutation {
+            let saved = captureState()
+            pageSize = HistoryPagination.normalized(limit)
+            do {
+                return try await refreshLocked()
+            } catch {
+                restoreState(saved)
+                throw error
+            }
+        }
     }
 
     /// Switches History between "every ref" and "only what HEAD reaches".
@@ -171,11 +423,17 @@ public actor RepoSession {
     /// list rather than a partially filtered one.
     @discardableResult
     public func setHistoryCurrentBranchOnly(_ enabled: Bool) async throws -> RepoSnapshot {
-        guard enabled != historyCurrentBranchOnly else { return snapshot }
-        historyCurrentBranchOnly = enabled
-        // Keep the same window size, but re-read it from the filtered history.
-        commitLimit = HistoryPagination.normalized(commitLimit)
-        return try await refresh()
+        try await withMutation {
+            guard enabled != historyCurrentBranchOnly else { return snapshot }
+            let saved = captureState()
+            historyCurrentBranchOnly = enabled
+            do {
+                return try await refreshLocked()
+            } catch {
+                restoreState(saved)
+                throw error
+            }
+        }
     }
 
     /// Filters History by the exact author email. `nil` restores all authors.
@@ -183,10 +441,17 @@ public actor RepoSession {
     public func setHistoryAuthorFilter(_ email: String?) async throws -> RepoSnapshot {
         let normalized = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = (normalized?.isEmpty == false) ? normalized : nil
-        guard value != historyAuthorEmail else { return snapshot }
-        historyAuthorEmail = value
-        commitLimit = HistoryPagination.normalized(commitLimit)
-        return try await refresh()
+        return try await withMutation {
+            guard value != historyAuthorEmail else { return snapshot }
+            let saved = captureState()
+            historyAuthorEmail = value
+            do {
+                return try await refreshLocked()
+            } catch {
+                restoreState(saved)
+                throw error
+            }
+        }
     }
 
     /// Filters History by a literal, case-insensitive commit-message query.
@@ -195,120 +460,232 @@ public actor RepoSession {
     public func setHistoryMessageQuery(_ query: String?) async throws -> RepoSnapshot {
         let normalized = query?.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = (normalized?.isEmpty == false) ? normalized : nil
-        guard value != historyMessageQuery else { return snapshot }
-        historyMessageQuery = value
-        commitLimit = HistoryPagination.normalized(commitLimit)
-        return try await refresh()
+        return try await withMutation {
+            guard value != historyMessageQuery else { return snapshot }
+            let saved = captureState()
+            historyMessageQuery = value
+            do {
+                return try await refreshLocked()
+            } catch {
+                restoreState(saved)
+                throw error
+            }
+        }
     }
 
-    /// Appends one page of older commits. `git log --skip` reads only the next
-    /// page (plus one probe row to know whether another page exists), so “Load
-    /// more” does not re-read the commits already on screen.
+    /// Appends one page of older commits using the pinned revision roots from
+    /// the current History window. Reading happens outside the write gate;
+    /// applying the page acquires `mutationGate` and validates the anchor so a
+    /// stale page can never corrupt the visible window.
     @discardableResult
-    public func loadMoreCommits(pageSize: Int) async throws -> RepoSnapshot {
-        guard snapshot.hasMoreCommits else { return snapshot }
-
-        let pageSize = HistoryPagination.normalized(pageSize)
+    public func loadMoreCommits(pageSize requestedPageSize: Int) async throws -> RepoSnapshot {
+        guard !isLoadingMore, snapshot.hasMoreCommits, let anchor = historyAnchor else {
+            return snapshot
+        }
+        let pageSize = HistoryPagination.normalized(requestedPageSize)
         let offset = snapshot.commits.count
-        let page = try await repository.log(
+        let filter = activeHistoryFilter
+        let knownRefs = snapshot.refs
+        let roots = anchor.roots
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+
+        let page = try await self.repository.log(
             limit: pageSize + 1,
             skip: offset,
-            all: !historyCurrentBranchOnly,
-            revision: historyCurrentBranchOnly ? "HEAD" : nil,
-            authorEmail: historyAuthorEmail,
-            messageQuery: historyMessageQuery,
-            tagLimit: tagLimit,
-            knownRefs: snapshot.refs
+            all: !filter.currentBranchOnly,
+            revision: filter.currentBranchOnly ? "HEAD" : nil,
+            revisionRoots: roots.isEmpty ? nil : roots,
+            authorEmail: filter.authorEmail,
+            messageQuery: filter.messageQuery,
+            tagLimit: filter.tagLimit,
+            knownRefs: knownRefs
         )
-        let nextCommits = Array(page.prefix(pageSize))
-        var merged = snapshot.commits
-        var seen = Set(merged.map(\.oid))
-        for commit in nextCommits where seen.insert(commit.oid).inserted {
-            merged.append(commit)
-        }
-        let limitReached = merged.count >= HistoryPagination.maxLoadedCommits
-        if limitReached {
-            merged = Array(merged.prefix(HistoryPagination.maxLoadedCommits))
-        }
+        try Task.checkCancellation()
 
-        var refreshed = snapshot
-        refreshed.commits = merged
-        refreshed.graph = CommitGraphLayout.layout(commits: merged)
-        refreshed.hasMoreCommits = page.count > pageSize && !limitReached
-        refreshed.historyLimitReached = limitReached
-        if refreshed.hasMoreCommits {
-            if refreshed.totalCommits == nil {
-                refreshed.totalCommits = try? await repository.commitCount(
-                    revision: historyCurrentBranchOnly ? "HEAD" : nil,
-                    authorEmail: historyAuthorEmail,
-                    messageQuery: historyMessageQuery
+        let rawCount = page.count
+        let nextCommits = Array(page.prefix(pageSize))
+        var fetchedTotal: Int?
+        if snapshot.totalCommits == nil, rawCount > pageSize {
+            do {
+                fetchedTotal = try await self.repository.commitCount(
+                    revisionRoots: roots.isEmpty ? nil : roots,
+                    authorEmail: filter.authorEmail,
+                    messageQuery: filter.messageQuery
                 )
+            } catch {
+                if RepoSession.isCancellation(error) { throw error }
+                fetchedTotal = nil
             }
-        } else if !limitReached {
-            // The whole history is on screen now; the counter is exact.
-            refreshed.totalCommits = merged.count
         }
-        refreshed.loadedAt = Date()
-        snapshot = refreshed
-        commitLimit = HistoryPagination.normalized(merged.count)
-        return refreshed
+        try Task.checkCancellation()
+
+        return try await withMutation {
+            try Task.checkCancellation()
+            guard historyRevision == anchor.revision,
+                  activeHistoryFilter == anchor.filter,
+                  historyAnchor?.roots == roots else {
+                // A newer full load/filter change already published a coherent window.
+                return snapshot
+            }
+            guard snapshot.commits.count == offset,
+                  snapshot.commits.last?.oid == anchor.lastCommitOID else {
+                return try await refreshLocked()
+            }
+
+            var seen = Set(snapshot.commits.map(\.oid))
+            var newlySeen: [Commit] = []
+            newlySeen.reserveCapacity(nextCommits.count)
+            for commit in nextCommits where seen.insert(commit.oid).inserted {
+                newlySeen.append(commit)
+            }
+            var merged = snapshot.commits + newlySeen
+            let limitReached = merged.count >= HistoryPagination.maxLoadedCommits
+            if limitReached {
+                merged = Array(merged.prefix(HistoryPagination.maxLoadedCommits))
+            }
+
+            var rows = snapshot.graph
+            var newState = graphState
+            if newlySeen.isEmpty {
+                // Keep the existing rows/state untouched.
+            } else if var state = newState {
+                let newRows = CommitGraphLayout.append(commits: newlySeen, to: &state)
+                rows.append(contentsOf: newRows)
+                newState = state
+            } else {
+                let layout = CommitGraphLayout.layoutWithState(commits: merged)
+                rows = layout.rows
+                newState = layout.state
+            }
+            if rows.count > merged.count {
+                rows = Array(rows.prefix(merged.count))
+            }
+
+            let pageHasMore = rawCount > pageSize && !limitReached
+            var refreshed = snapshot
+            refreshed.commits = merged
+            refreshed.graph = rows
+            refreshed.hasMoreCommits = pageHasMore
+            refreshed.historyLimitReached = limitReached
+            if pageHasMore {
+                if refreshed.totalCommits == nil, let fetchedTotal {
+                    refreshed.totalCommits = fetchedTotal
+                }
+            } else if !limitReached {
+                refreshed.totalCommits = merged.count
+            }
+            refreshed.loadedAt = Date()
+            snapshotRevision &+= 1
+            refreshed.snapshotRevision = snapshotRevision
+            snapshot = refreshed
+            graphState = newState
+            historyAnchor = HistoryAnchor(
+                revision: historyRevision,
+                filter: activeHistoryFilter,
+                roots: roots,
+                offset: merged.count,
+                lastCommitOID: merged.last?.oid
+            )
+            return refreshed
+        }
     }
 
-    /// Loads every tag and merges them into the current snapshot without
-    /// rebuilding the commit graph. The session remembers the choice, so a
-    /// later refresh continues to load the full tag list.
+    /// Loads every tag and reloads the visible page so tag decorations update.
     @discardableResult
     public func loadAllTags() async throws -> RepoSnapshot {
-        // Reload the visible page after switching to the full tag list: simply
-        // appending refs leaves already-loaded commits without their new tag
-        // decorations, so a tag on screen would appear only after reopening.
-        tagLimit = nil
-        return try await refresh()
+        try await withMutation {
+            let saved = captureState()
+            tagLimit = nil
+            do {
+                return try await refreshLocked()
+            } catch {
+                restoreState(saved)
+                throw error
+            }
+        }
     }
 
     // MARK: - Mutations
-    //
-    // Each mutation runs its git command through GitKit and then reloads the
-    // snapshot, returning the post-mutation state.
+
+    private func refreshAfterCancellation() async {
+        // The calling Task is cancelled; GitExecutor would immediately cancel
+        // any new child process it starts. Run the best-effort refresh in a
+        // detached task that does not inherit cancellation, after the gate has
+        // been released by withMutation.
+        let session = self
+        _ = try? await Task.detached(priority: .utility) {
+            try await session.refreshMetadata()
+        }.value
+    }
+
+    private func withSyncMutation(
+        _ command: @escaping () async throws -> Void,
+        successRefresh: SyncSuccessRefresh
+    ) async throws -> RepoSnapshot {
+        do {
+            return try await withMutation {
+                do {
+                    try await command()
+                } catch {
+                    if !RepoSession.isCancellation(error) {
+                        _ = try? await refreshMetadataLocked()
+                    }
+                    throw error
+                }
+                switch successRefresh {
+                case .full:
+                    return try await refreshLocked()
+                case .metadata:
+                    return try await refreshMetadataLocked()
+                }
+            }
+        } catch {
+            if RepoSession.isCancellation(error) {
+                await refreshAfterCancellation()
+            }
+            throw error
+        }
+    }
 
     public func stage(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.stage(paths: paths)
+            try await self.repository.stage(paths: paths)
             return try await refreshStatusLocked().snapshot
         }
     }
 
     public func unstage(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.unstage(paths: paths)
+            try await self.repository.unstage(paths: paths)
             return try await refreshStatusLocked().snapshot
         }
     }
 
     public func discard(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.discard(paths: paths)
+            try await self.repository.discard(paths: paths)
             return try await refreshStatusLocked().snapshot
         }
     }
 
     public func stage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.stage(hunk: hunk, in: file)
+            try await self.repository.stage(hunk: hunk, in: file)
             return try await refreshStatusLocked().snapshot
         }
     }
 
     public func unstage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.unstage(hunk: hunk, in: file)
+            try await self.repository.unstage(hunk: hunk, in: file)
             return try await refreshStatusLocked().snapshot
         }
     }
 
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
-            try await repository.discard(hunk: hunk, in: file)
+            try await self.repository.discard(hunk: hunk, in: file)
             return try await refreshStatusLocked().snapshot
         }
     }
@@ -318,10 +695,10 @@ public actor RepoSession {
     /// one; callers can still push and show a warning.
     public func commitOutcome(message: String, amend: Bool = false) async throws -> CommitOutcome {
         try await withMutation {
-            try await repository.commit(message: message, amend: amend)
+            try await self.repository.commit(message: message, amend: amend)
             let oid = try? await repository.output(["rev-parse", "--verify", "HEAD"])
             do {
-                let refreshed = try await refresh()
+                let refreshed = try await refreshMetadataLocked()
                 return CommitOutcome(
                     committed: true,
                     oid: oid,
@@ -351,17 +728,17 @@ public actor RepoSession {
     }
 
     public func checkout(branch: String) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.switchTo(branch: branch)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.switchTo(branch: branch) },
+            successRefresh: .full
+        )
     }
 
     public func checkoutRemoteBranch(localName: String, remoteRef: String) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.createTrackingBranch(localName: localName, remoteRef: remoteRef)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.createTrackingBranch(localName: localName, remoteRef: remoteRef) },
+            successRefresh: .full
+        )
     }
 
     public func createBranch(
@@ -369,55 +746,89 @@ public actor RepoSession {
         startPoint: String? = nil,
         checkout: Bool = true
     ) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.createBranch(name, startPoint: startPoint, checkout: checkout)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.createBranch(name, startPoint: startPoint, checkout: checkout) },
+            successRefresh: .full
+        )
     }
 
     public func deleteBranch(name: String, force: Bool = false) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.deleteBranch(name, force: force)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.deleteBranch(name, force: force) },
+            successRefresh: .full
+        )
     }
 
     /// Deletes a remote-tracking branch on its remote. The UI wraps this in a
     /// typed-name confirmation; this layer keeps the destructive command in
     /// one place and reloads the refs afterwards.
     public func deleteRemoteBranch(remote: String, branch: String) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.deleteRemoteBranch(branch, remote: remote)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.deleteRemoteBranch(branch, remote: remote) },
+            successRefresh: .full
+        )
     }
 
     /// Merges `branch` into the checked-out branch without opening an editor.
     /// The snapshot is refreshed even when git stops on conflicts, so the UI
     /// can show the unmerged entries; the command still throws afterwards.
     public func merge(branch: String) async throws -> RepoSnapshot {
+        try await withSyncMutation(
+            {
+                let arguments = ["merge", "--no-edit", branch]
+                let result = try await self.repository.run(arguments)
+                guard result.exitCode == 0 else {
+                    throw GitError.commandFailed(
+                        arguments: arguments,
+                        exitCode: result.exitCode,
+                        message: result.stderrString
+                    )
+                }
+            },
+            successRefresh: .full
+        )
+    }
+
+    /// Resolves one or more conflict paths by keeping the selected side.
+    /// Successful paths are published even if another path fails.
+    public func resolveConflicts(
+        paths: [String],
+        side: ConflictSide
+    ) async throws -> RepoSnapshot {
         try await withMutation {
-            let arguments = ["merge", "--no-edit", branch]
-            let result = try await repository.run(arguments)
-
-            guard result.exitCode == 0 else {
-                // A conflicted merge still changes the index and work tree, so try
-                // to publish that state before reporting the git failure. A refresh
-                // failure must never replace the real merge error.
-                _ = try? await refresh()
-                throw GitError.commandFailed(
-                    arguments: arguments,
-                    exitCode: result.exitCode,
-                    message: result.stderrString
-                )
-            }
-
             do {
-                return try await refresh()
+                let outcome = try await self.repository.resolveConflict(paths: paths, side: side)
+                if !outcome.failures.isEmpty {
+                    let message = outcome.failures
+                        .map { "\($0.path)：\($0.message)" }
+                        .joined(separator: "\n")
+                    _ = try? await refreshMetadataLocked()
+                    throw GitError.invalidOutput(command: "resolve", detail: message)
+                }
+                return try await refreshMetadataLocked()
             } catch {
-                throw GitError.io("合并已完成，但刷新仓库状态失败：\(error.localizedDescription)")
+                if !RepoSession.isCancellation(error) {
+                    _ = try? await refreshMetadataLocked()
+                }
+                throw error
             }
         }
+    }
+
+    /// Continues the in-progress merge/rebase/cherry-pick/revert operation.
+    public func continueOperation() async throws -> RepoSnapshot {
+        try await withSyncMutation(
+            { try await self.repository.continueOperation() },
+            successRefresh: .full
+        )
+    }
+
+    /// Aborts the in-progress merge/rebase/cherry-pick/revert operation.
+    public func abortOperation() async throws -> RepoSnapshot {
+        try await withSyncMutation(
+            { try await self.repository.abortOperation() },
+            successRefresh: .full
+        )
     }
 
     /// Reads a branch's creation point and direct merge relationships without
@@ -427,7 +838,7 @@ public actor RepoSession {
         name: String,
         progress: (@Sendable (BranchDetailProgress) -> Void)? = nil
     ) async throws -> BranchDetails {
-        return try await repository.branchDetails(
+        return try await self.repository.branchDetails(
             forBranch: name,
             refs: snapshot.refs,
             progress: progress
@@ -435,43 +846,110 @@ public actor RepoSession {
     }
 
     public func fetch(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.fetch(progress: progress)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.fetch(progress: progress) },
+            successRefresh: .metadata
+        )
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.pull(progress: progress)
-            return try await refresh()
+        try await withSyncMutation(
+            { try await self.repository.pull(progress: progress) },
+            successRefresh: .full
+        )
+    }
+
+    /// Required-parameter overload to avoid ambiguity with `pull(progress:)`.
+    public func pull(
+        autostash: Bool,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> RepoSnapshot {
+        try await withSyncMutation(
+            { try await self.repository.pull(autostash: autostash, progress: progress) },
+            successRefresh: .full
+        )
+    }
+
+    /// Current-branch Pull with a gate-protected dirty check.
+    ///
+    /// When the worktree is dirty and `allowAutostash` is false this returns
+    /// `.needsConfirmation` without running any Git write; the UI confirms and
+    /// calls again with `allowAutostash: true`, which re-checks inside the gate.
+    public func pullCurrentBranch(
+        allowAutostash: Bool,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> PullOutcome {
+        do {
+            return try await withMutation {
+                let latest = try await refreshStatusLocked().snapshot
+                let dirtyPaths = latest.status.entries
+                    .filter { $0.kind != .ignored }
+                    .map(\.path)
+                if !dirtyPaths.isEmpty && !allowAutostash {
+                    return PullOutcome(
+                        snapshot: latest,
+                        needsConfirmation: true,
+                        dirtyPaths: dirtyPaths
+                    )
+                }
+                do {
+                    try await self.repository.pull(autostash: allowAutostash, progress: progress)
+                } catch {
+                    if !RepoSession.isCancellation(error) {
+                        _ = try? await refreshMetadataLocked()
+                    }
+                    throw error
+                }
+                let refreshed = try await refreshLocked()
+                let autostashConflict = allowAutostash
+                    && !refreshed.status.conflicts.isEmpty
+                    && refreshed.operation.isIdle
+                return PullOutcome(
+                    snapshot: refreshed,
+                    needsConfirmation: false,
+                    dirtyPaths: [],
+                    autostashConflict: autostashConflict
+                )
+            }
+        } catch {
+            if RepoSession.isCancellation(error) {
+                await refreshAfterCancellation()
+            }
+            throw error
         }
     }
 
-    /// Pulls a specific sidebar branch without checking it out. The checked-out
-    /// branch uses the regular merge-capable pull; other branches are fast-
-    /// forwarded from origin because they have no working tree to merge.
+    /// Pulls a specific sidebar branch without checking it out. The current
+    /// branch is determined from a fresh status read inside the gate; other
+    /// branches fast-forward from their configured upstream.
     public func pull(
         branch: String,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
-        if snapshot.status.branch.headline == branch {
-            return try await pull(progress: progress)
-        }
-        return try await withMutation {
-            try await repository.fastForward(branch: branch, progress: progress)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            {
+                let latest = try await self.repository.status()
+                if latest.branch.headline == branch {
+                    try await self.repository.pull(progress: progress)
+                } else {
+                    try await self.repository.fastForwardToUpstream(
+                        branch: branch,
+                        progress: progress
+                    )
+                }
+            },
+            successRefresh: .full
+        )
     }
 
     public func push(
         setUpstream: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.push(setUpstream: setUpstream, progress: progress)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.push(setUpstream: setUpstream, progress: progress) },
+            successRefresh: .metadata
+        )
     }
 
     public func push(
@@ -479,97 +957,91 @@ public actor RepoSession {
         setUpstream: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.push(
-                branch: branch,
-                setUpstream: setUpstream,
-                progress: progress
-            )
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            {
+                try await self.repository.push(
+                    branch: branch,
+                    setUpstream: setUpstream,
+                    progress: progress
+                )
+            },
+            successRefresh: .metadata
+        )
     }
 
     public func stash(message: String? = nil) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.stash(message: message)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.stash(message: message) },
+            successRefresh: .metadata
+        )
     }
 
     public func applyStash(index: Int, pop: Bool = false) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.applyStash(index: index, pop: pop)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.applyStash(index: index, pop: pop) },
+            successRefresh: .metadata
+        )
     }
 
     public func dropStash(index: Int) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.dropStash(index: index)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.dropStash(index: index) },
+            successRefresh: .metadata
+        )
     }
 
     public func reset(to oid: String, mode: ResetMode) async throws -> RepoSnapshot {
-        try await withMutation {
-            try await repository.reset(to: oid, mode: mode)
-            return try await refresh()
-        }
+        try await withSyncMutation(
+            { try await self.repository.reset(to: oid, mode: mode) },
+            successRefresh: .full
+        )
     }
 
-    // MARK: - Loading
+    // MARK: - Repository summary cache
 
-    /// Loads every slice of the snapshot concurrently and assembles it.
-    private static func loadSnapshot(
+    /// Returns the repository summary cached by immutable HEAD OID. The query
+    /// does not take `mutationGate`, so opening project details never waits for
+    /// a long fetch/pull. A fresh HEAD resolution guarantees the key and the
+    /// query result describe the same commit.
+    public func repositorySummary() async throws -> RepositorySummary {
+        guard let oid = try await repository.resolvedHEAD() else {
+            return .empty
+        }
+        let repoPath = repository.rootURL.resolvingSymlinksInPath().path
+        let key = "\(repoPath)|\(oid)"
+        if var entry = summaryCache[key] {
+            summaryAccessCounter &+= 1
+            entry.access = summaryAccessCounter
+            summaryCache[key] = entry
+            return entry.summary
+        }
+        let summary = try await repository.repositorySummary(revision: oid)
+        try Task.checkCancellation()
+        summaryAccessCounter &+= 1
+        summaryCache[key] = (summary, summaryAccessCounter)
+        if summaryCache.count > 3 {
+            let oldest = summaryCache.min { lhs, rhs in lhs.value.access < rhs.value.access }?.key
+            if let oldest { summaryCache.removeValue(forKey: oldest) }
+        }
+        return summary
+    }
+
+    // MARK: - Loading helpers
+
+    private static func loadMetadata(
         repository: GitRepository,
-        commitLimit: Int,
         tagLimit: Int?,
-        currentBranchOnly: Bool,
-        authorEmail: String?,
-        messageQuery: String?
-    ) async throws -> RepoSnapshot {
+        filter: HistoryFilter
+    ) async throws -> MetadataLoad {
         async let status = repository.status()
         async let refs = repository.refs(tagLimit: tagLimit)
         async let remotes = repository.remotes()
         async let stashes = repository.stashes()
         async let operation = repository.operationState()
+        async let scope = repository.historyRevisionScope(currentBranchOnly: filter.currentBranchOnly)
 
-        // Reuse one ref read for both the sidebar and commit decorations;
-        // `git log` would otherwise spawn an identical `for-each-ref`.
-        let loadedRefs = try await refs
-        // One extra row tells the UI whether another page exists without a
-        // second `rev-list --count` process.
-        let loadedCommits = try await repository.log(
-            limit: commitLimit + 1,
-            all: !currentBranchOnly,
-            revision: currentBranchOnly ? "HEAD" : nil,
-            authorEmail: authorEmail,
-            messageQuery: messageQuery,
-            tagLimit: tagLimit,
-            knownRefs: loadedRefs
-        )
-        let (loadedStatus, loadedRemotes, loadedStashes, loadedOperation) =
-            try await (status, remotes, stashes, operation)
-
-        let hasMoreCommits = loadedCommits.count > commitLimit
-        let visibleCommits = hasMoreCommits
-            ? Array(loadedCommits.prefix(commitLimit))
-            : loadedCommits
-
-        // The footer shows "loaded / total", so the size of the full history is
-        // only needed while another page exists. A freshly initialized empty
-        // repository simply reports what it loaded.
-        let totalCommits: Int?
-        if hasMoreCommits {
-            totalCommits = try? await repository.commitCount(
-                revision: currentBranchOnly ? "HEAD" : nil,
-                authorEmail: authorEmail,
-                messageQuery: messageQuery
-            )
-        } else {
-            totalCommits = visibleCommits.count
-        }
-
+        let (loadedStatus, loadedRefs, loadedRemotes, loadedStashes, loadedOperation, loadedScope) =
+            try await (status, refs, remotes, stashes, operation, scope)
         let loadedTagCount: Int
         if let tagLimit,
            loadedRefs.filter({ $0.kind == .tag }).count >= tagLimit {
@@ -577,19 +1049,83 @@ public actor RepoSession {
         } else {
             loadedTagCount = loadedRefs.filter { $0.kind == .tag }.count
         }
-
-        return RepoSnapshot(
+        return MetadataLoad(
             status: loadedStatus,
-            commits: visibleCommits,
             refs: loadedRefs,
-            tagCount: loadedTagCount,
             remotes: loadedRemotes,
             stashes: loadedStashes,
             operation: loadedOperation,
-            graph: CommitGraphLayout.layout(commits: visibleCommits),
+            tagCount: loadedTagCount,
+            scope: loadedScope
+        )
+    }
+
+    private static func loadFullSnapshot(
+        repository: GitRepository,
+        pageSize: Int,
+        filter: HistoryFilter,
+        metadata: MetadataLoad?
+    ) async throws -> LoadedSnapshot {
+        let loadedMetadata: MetadataLoad
+        if let metadata {
+            loadedMetadata = metadata
+        } else {
+            loadedMetadata = try await loadMetadata(
+                repository: repository,
+                tagLimit: filter.tagLimit,
+                filter: filter
+            )
+        }
+        try Task.checkCancellation()
+        let roots = loadedMetadata.scope.roots
+        let loadedCommits = try await repository.log(
+            limit: pageSize + 1,
+            all: !filter.currentBranchOnly,
+            revision: filter.currentBranchOnly ? "HEAD" : nil,
+            revisionRoots: roots.isEmpty ? nil : roots,
+            authorEmail: filter.authorEmail,
+            messageQuery: filter.messageQuery,
+            tagLimit: filter.tagLimit,
+            knownRefs: loadedMetadata.refs
+        )
+        try Task.checkCancellation()
+
+        let hasMoreCommits = loadedCommits.count > pageSize
+        let visibleCommits = hasMoreCommits
+            ? Array(loadedCommits.prefix(pageSize))
+            : loadedCommits
+
+        let totalCommits: Int?
+        if hasMoreCommits {
+            do {
+                totalCommits = try await repository.commitCount(
+                    revisionRoots: roots.isEmpty ? nil : roots,
+                    authorEmail: filter.authorEmail,
+                    messageQuery: filter.messageQuery
+                )
+            } catch {
+                if RepoSession.isCancellation(error) { throw error }
+                totalCommits = nil
+            }
+        } else {
+            totalCommits = visibleCommits.count
+        }
+
+        let layout = CommitGraphLayout.layoutWithState(commits: visibleCommits)
+        let snapshot = RepoSnapshot(
+            status: loadedMetadata.status,
+            commits: visibleCommits,
+            refs: loadedMetadata.refs,
+            tagCount: loadedMetadata.tagCount,
+            remotes: loadedMetadata.remotes,
+            stashes: loadedMetadata.stashes,
+            operation: loadedMetadata.operation,
+            graph: layout.rows,
             hasMoreCommits: hasMoreCommits,
             totalCommits: totalCommits,
+            historyLimitReached: false,
             loadedAt: Date()
         )
+        return LoadedSnapshot(snapshot: snapshot, graphState: layout.state, scope: loadedMetadata.scope)
     }
 }

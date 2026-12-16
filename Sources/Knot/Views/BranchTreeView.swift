@@ -512,10 +512,10 @@ struct SidebarBranchRow: View {
         }
 
         Button(L10n.t("Pull")) {
-            Task { await model.pull(branch: branch.shortName) }
+            model.startPull(branch: branch.shortName)
         }
         Button(pushActionTitle) {
-            Task { await model.push(branches: contextBranchNames) }
+            model.startPush(branches: contextBranchNames)
         }
         Divider()
 

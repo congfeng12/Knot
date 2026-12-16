@@ -21,6 +21,8 @@ public enum GitWriteChecks {
         await checkResetAndDetached(c)
         await checkRemotes(c)
         await checkSynchronisation(c)
+        await checkConflictResolution(c)
+        await checkPullTargets(c)
         let failed = c.failures.filter { $0.group.hasPrefix("GitWrite") }.count
         print("  GitWriteChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
     }
@@ -1117,6 +1119,82 @@ private extension GitWriteChecks {
                 "移除不存在的远程抛 commandFailed",
                 { try await repo.removeRemote(name: "upstream") },
                 matching: isCommandFailed
+            )
+        }
+    }
+
+    static func checkConflictResolution(_ c: Checker) async {
+        await c.run("GitWrite conflict resolve/abort") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("f.txt", "base\n")
+            try await fixture.commitAll("base")
+            try await fixture.gitChecked(["checkout", "-b", "other"])
+            try fixture.write("f.txt", "other\n")
+            try await fixture.commitAll("other")
+            try await fixture.gitChecked(["checkout", "main"])
+            try fixture.write("f.txt", "main\n")
+            try await fixture.commitAll("main")
+            _ = try await fixture.git(["merge", "other"])
+            let repo = try await fixture.repository()
+            let conflicted = try await repo.status()
+            c.check("merge 后处于冲突状态", !conflicted.conflicts.isEmpty)
+            let outcome = try await repo.resolveConflict(paths: ["f.txt"], side: .current)
+            c.check("resolve current 成功", outcome.failures.isEmpty && outcome.resolved == ["f.txt"])
+            let resolvedStatus = try await repo.status()
+            c.check("resolve 后无 unmerged", resolvedStatus.conflicts.isEmpty)
+            c.equal("resolve current 保留当前侧内容", try fixture.read("f.txt"), "main\n")
+            try await repo.abortOperation()
+            let afterAbort = try await repo.status()
+            c.check("abort 后冲突清空", afterAbort.conflicts.isEmpty)
+            c.equal("abort 恢复工作区", try fixture.read("f.txt"), "main\n")
+            let state = await repo.operationState()
+            c.check("abort 后回到 idle", state.isIdle)
+
+            // modify/delete: keep the deleted side with git rm -f
+            try fixture.write("d.txt", "base\n")
+            try await fixture.commitAll("add d")
+            try await fixture.gitChecked(["checkout", "-b", "delete-branch"])
+            try fixture.delete("d.txt")
+            try await fixture.commitAll("delete d")
+            try await fixture.gitChecked(["checkout", "main"])
+            try fixture.write("d.txt", "modified\n")
+            try await fixture.commitAll("modify d")
+            _ = try await fixture.git(["merge", "delete-branch"])
+            let deleteOutcome = try await repo.resolveConflict(paths: ["d.txt"], side: .incoming)
+            c.check("缺失侧选择删除成功", deleteOutcome.failures.isEmpty)
+            let deleteStatus = try await repo.status()
+            c.check("删除侧 resolve 后无冲突", deleteStatus.conflicts.isEmpty)
+            c.check("删除侧选择删除后文件不存在", !FileManager.default.fileExists(
+                atPath: fixture.url.appendingPathComponent("d.txt").path
+            ))
+            try await repo.abortOperation()
+        }
+    }
+
+    static func checkPullTargets(_ c: Checker) async {
+        await c.run("GitWrite pull target resolution") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("f.txt", "one\n")
+            try await fixture.commitAll("base")
+            _ = try await fixture.gitChecked(["config", "branch.main.remote", "upstream"])
+            _ = try await fixture.gitChecked(["config", "branch.main.merge", "refs/heads/mainline"])
+            let repo = try await fixture.repository()
+            let target = try await repo.resolvePullTarget(for: "main")
+            c.equal("解析 remote", target.remote, "upstream")
+            c.equal("解析不同名 remoteBranch", target.remoteBranch, "mainline")
+            c.equal("解析 localBranch", target.localBranch, "main")
+            _ = try await fixture.gitChecked(["config", "--unset", "branch.main.merge"])
+            await c.expectThrows(
+                "remote 存在但 merge 缺失明确报错",
+                { _ = try await repo.resolvePullTarget(for: "main") },
+                matching: { error in
+                    if case GitError.invalidOutput(_, let detail) = error {
+                        return detail.contains("上游配置不完整")
+                    }
+                    return false
+                }
             )
         }
     }

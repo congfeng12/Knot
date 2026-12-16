@@ -66,13 +66,13 @@ struct CommandPaletteView: View {
                 Task { await model.refresh() }
             },
             PaletteItem(title: "Fetch all remotes", detail: "git fetch --all --prune", shortcut: shortcutLabel(.fetch), icon: .fetch) {
-                Task { await model.fetch() }
+                model.startFetch()
             },
             PaletteItem(title: "Pull", detail: "git pull", shortcut: shortcutLabel(.pull), icon: .pull) {
-                Task { await model.pull() }
+                model.startPull()
             },
             PaletteItem(title: "Push", detail: "git push", shortcut: shortcutLabel(.push), icon: .push) {
-                Task { await model.push() }
+                model.startPush()
             },
             PaletteItem(title: "Stage all changes", detail: "git add -A", shortcut: shortcutLabel(.stageAll), icon: .command) {
                 Task { await model.stageAll() }

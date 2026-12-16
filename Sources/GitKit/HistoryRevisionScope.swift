@@ -1,0 +1,103 @@
+import Foundation
+
+/// The immutable revision set and a fingerprint describing the History scope.
+///
+/// History deliberately does not use `git log --all`: `--all` includes
+/// `refs/stash` and any custom refs (for example undo/helper refs), which would
+/// leak WIP commits into History and inflate commit counts. The explicit roots
+/// below cover branches, remote-tracking branches, tags and HEAD; pinning the
+/// resolved OIDs lets later History pages stay consistent even if refs move.
+public struct HistoryRevisionScope: Sendable, Equatable {
+    public let roots: [String]
+    public let fingerprint: String
+
+    public init(roots: [String], fingerprint: String) {
+        self.roots = roots
+        self.fingerprint = fingerprint
+    }
+}
+
+public extension GitRepository {
+    /// Resolves the current History revision roots and a fingerprint of all
+    /// refs that affect History (and the current HEAD).
+    func historyRevisionScope(currentBranchOnly: Bool) async throws -> HistoryRevisionScope {
+        let headResult = try await run(["rev-parse", "--verify", "HEAD"])
+        let headOID: String? = headResult.exitCode == 0
+            ? headResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        if currentBranchOnly {
+            guard let headOID, !headOID.isEmpty else {
+                return HistoryRevisionScope(roots: [], fingerprint: "HEAD\u{0}")
+            }
+            return HistoryRevisionScope(
+                roots: [headOID],
+                fingerprint: "HEAD\u{0}\(headOID)"
+            )
+        }
+
+        let refResult = try await runChecked([
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)",
+            "refs/heads",
+            "refs/remotes",
+            "refs/tags",
+        ])
+        var lines: [String] = []
+        var roots: [String] = []
+        for raw in refResult.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
+            let fields = raw.split(separator: "\u{0}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 3 else { continue }
+            let name = fields[0]
+            let objectOID = fields[1]
+            let objectType = fields[2]
+            let peeled = fields.count > 3 ? fields[3] : ""
+            let commitOID = (objectType == "tag" && !peeled.isEmpty) ? peeled : objectOID
+            guard !commitOID.isEmpty else { continue }
+            lines.append("\(name)\u{0}\(objectOID)\u{0}\(objectType)\u{0}\(peeled)")
+            roots.append(commitOID)
+        }
+        if let headOID, !headOID.isEmpty {
+            roots.append(headOID)
+            lines.append("HEAD\u{0}\(headOID)")
+        }
+        let uniqueRoots = Array(Set(roots)).sorted()
+        let fingerprint = lines.sorted().joined(separator: "\n")
+        return HistoryRevisionScope(roots: uniqueRoots, fingerprint: fingerprint)
+    }
+}
+
+/// Shared commit-decoration application used by both `log` and metadata refresh.
+public enum CommitDecorations {
+    public static func apply(commits: [Commit], refs: [RefInfo]) -> [Commit] {
+        var decorationsByOID: [String: [String]] = [:]
+        for ref in refs {
+            let label: String
+            if ref.kind == .branch && ref.isHead {
+                label = "HEAD -> \(ref.shortName)"
+            } else {
+                label = ref.shortName
+            }
+            decorationsByOID[ref.oid, default: []].append(label)
+        }
+        return commits.map { commit in
+            var decorations = decorationsByOID[commit.oid] ?? []
+            decorations.sort { lhs, rhs in
+                let leftIsHead = lhs.hasPrefix("HEAD -> ")
+                let rightIsHead = rhs.hasPrefix("HEAD -> ")
+                if leftIsHead != rightIsHead { return leftIsHead }
+                return lhs < rhs
+            }
+            return Commit(
+                oid: commit.oid,
+                shortOID: commit.shortOID,
+                parents: commit.parents,
+                authorName: commit.authorName,
+                authorEmail: commit.authorEmail,
+                authorDate: commit.authorDate,
+                subject: commit.subject,
+                body: commit.body,
+                decorations: decorations
+            )
+        }
+    }
+}

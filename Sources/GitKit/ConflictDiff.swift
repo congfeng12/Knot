@@ -12,31 +12,15 @@ public extension GitRepository {
     /// diff so the UI can show "No differences" instead of "No file selected".
     func conflictDiff(path: String) async throws -> FileDiff? {
         guard !path.isEmpty else { return nil }
-        let listing = try await runChecked([
-            "--literal-pathspecs",
-            "ls-files",
-            "-u",
-            "-z",
-            "--",
-            path,
-        ])
+        let stages = try await unmergedStages(for: path)
         var oursOID: String?
         var theirsOID: String?
-        for record in listing.stdout.split(separator: UInt8(0)) {
-            let text = String(decoding: record, as: UTF8.self)
-            guard let tab = text.firstIndex(of: "\t") else { continue }
-            let recordPath = String(text[text.index(after: tab)...])
-            guard recordPath == path else { continue }
-            let metadata = text[..<tab].split(separator: " ", omittingEmptySubsequences: true)
-            guard metadata.count >= 3,
-                  let stage = Int(metadata[2]) else { continue }
-            let oid = String(metadata[1])
-            guard Self.isValidConflictObjectID(oid) else { continue }
-            switch stage {
+        for entry in stages where Self.isValidConflictObjectID(entry.oid) {
+            switch entry.stage {
             case 2:
-                oursOID = oid
+                oursOID = entry.oid
             case 3:
-                theirsOID = oid
+                theirsOID = entry.oid
             default:
                 break
             }
