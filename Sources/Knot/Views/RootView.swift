@@ -103,6 +103,12 @@ struct RootView: View {
         .sheet(isPresented: $appModel.showMergeSheet) {
             MergeSheet()
         }
+        .sheet(item: $appModel.updatePrompt, onDismiss: {
+            appModel.dismissUpdatePrompt()
+        }) { update in
+            UpdatePromptSheet(update: update)
+                .environmentObject(appModel)
+        }
         .alert("Error", isPresented: errorBinding) {
             if appModel.isGitMissingError {
                 Button("Retry") {

@@ -623,7 +623,7 @@ struct SettingsView: View {
             settingsSection("Updates") {
                 SettingsCard(
                     "Automatically check for updates",
-                    description: "Check GitHub Releases shortly after launch. Knot will only notify you; it never installs a build without your action.",
+                    description: "Check GitHub Releases shortly after launch and prompt when a newer version is available.",
                     isOn: $autoCheckUpdates
                 )
 
@@ -632,13 +632,18 @@ struct SettingsView: View {
                         Task { await appModel.checkForUpdates(manual: true) }
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                    .disabled(appModel.isCheckingForUpdates)
+                    .disabled(appModel.isCheckingForUpdates || appModel.isUpdating)
 
                     if let update = appModel.availableUpdate {
-                        Button(L10n.tFormat("下载 %@", update.version)) {
-                            NSWorkspace.shared.open(update.htmlURL)
+                        Button(
+                            appModel.isUpdating
+                                ? L10n.t("正在更新…")
+                                : L10n.tFormat("更新到 %@", update.version)
+                        ) {
+                            appModel.startUpdateInstall()
                         }
                         .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                        .disabled(appModel.isUpdating)
                     }
 
                     if appModel.isCheckingForUpdates {
@@ -654,12 +659,14 @@ struct SettingsView: View {
                 }
 
                 if let update = appModel.availableUpdate {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(L10n.tFormat("新版本 %@ 可用", update.version))
                             .font(.system(size: 12, weight: .semibold))
-                        Text(L10n.t("打开下载页面即可获取最新版本。"))
+                        Text(L10n.t("点击更新将自动下载安装包，并在完成后重启 Knot。"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        updateProgressCard(update)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
@@ -676,6 +683,84 @@ struct SettingsView: View {
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary))
                 Spacer()
             }
+        }
+    }
+
+    @ViewBuilder
+    private func updateProgressCard(_ update: AppUpdateInfo) -> some View {
+        switch appModel.updateInstallState {
+        case .idle:
+            EmptyView()
+        case .downloading(let progress, let received, let total):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("正在下载更新…"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 8)
+                    if total > 0 {
+                        Text(verbatim: "\(Int((progress * 100).rounded()))%")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                DetailLoadingProgressBar(progress: total > 0 ? progress : nil)
+                HStack(spacing: 8) {
+                    if let bytes = UpdateDownloadProgress(
+                        fraction: progress,
+                        receivedBytes: received,
+                        totalBytes: total
+                    ).formattedByteProgress {
+                        Text(verbatim: bytes)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(L10n.t("取消下载")) {
+                        appModel.cancelUpdateInstall()
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                KnotTheme.Colors.nimbleBackground.opacity(0.7),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+        case .extracting:
+            DetailLoadingCard(title: L10n.t("正在解压更新包…"))
+        case .installing:
+            DetailLoadingCard(title: L10n.t("正在安装更新…"))
+        case .restarting:
+            DetailLoadingCard(
+                title: L10n.t("更新完成，正在重启…"),
+                detail: L10n.t("Knot 将自动重新启动以完成更新。")
+            )
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                HStack(spacing: 8) {
+                    Button(L10n.t("重试")) {
+                        appModel.startUpdateInstall()
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    Button(L10n.t("打开下载页面")) {
+                        NSWorkspace.shared.open(update.htmlURL)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                KnotTheme.Colors.nimbleNegative.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
         }
     }
 

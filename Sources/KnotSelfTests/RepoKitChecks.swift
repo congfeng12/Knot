@@ -266,6 +266,7 @@ public enum RepoKitChecks {
                 try await fixture.commitAll("commit \(index)")
             }
 
+            c.equal("默认历史页大小", HistoryPagination.defaultPageSize, 200)
             let repository = try await fixture.repository()
             let session = try await RepoSession(repository: repository, commitLimit: 3)
             let first = await session.snapshot

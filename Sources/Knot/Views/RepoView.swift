@@ -700,8 +700,8 @@ private struct ViewModeSegment<Label: View>: View {
     }
 
     private var fill: Color {
-        if isSelected { return KnotTheme.Colors.nimbleSelection }
-        return isHovered ? KnotTheme.Colors.nimbleHoverFill : .clear
+        if isSelected { return KnotTheme.Colors.nimbleBranchColumn }
+        return isHovered ? KnotTheme.Colors.nimbleProjectColumn : .clear
     }
 }
 
@@ -812,10 +812,10 @@ private struct ToolbarGlyphButtonStyle: ButtonStyle {
 
     private func fill(isPressed: Bool) -> Color {
         if isSelected || isPressed {
-            return KnotTheme.Colors.nimbleListHighlight
+            return KnotTheme.Colors.nimbleBranchColumn
         }
         return isHovered
-            ? KnotTheme.Colors.nimbleListHighlight.opacity(0.45)
+            ? KnotTheme.Colors.nimbleProjectColumn
             : .clear
     }
 }

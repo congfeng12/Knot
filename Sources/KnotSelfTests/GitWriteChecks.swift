@@ -631,6 +631,11 @@ private extension GitWriteChecks {
             c.equal("提交统计：新增文件", commitStats.addedFiles, 1)
             c.equal("提交统计：删除文件", commitStats.deletedFiles, 0)
             c.equal("提交统计：修改文件", commitStats.modifiedFiles, 0)
+            c.equal("提交统计：新增文件列表", commitStats.addedFilePaths, ["feature.txt"])
+            c.check(
+                "提交统计：删除与修改文件列表为空",
+                commitStats.deletedFilePaths.isEmpty && commitStats.modifiedFilePaths.isEmpty
+            )
             let containing = try await repo.branchesContaining(commit: featureBranchOID)
             c.check("提交所属分支包含 feature", containing.contains("feature"))
             c.check("提交所属分支包含 side", containing.contains("side"))

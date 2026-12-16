@@ -1,21 +1,47 @@
 import Foundation
 
+/// One downloadable GitHub release asset.
+struct AppUpdateAsset: Identifiable, Equatable, Sendable {
+    let name: String
+    let downloadURL: URL
+    let size: Int?
+
+    var id: String { name }
+}
+
 /// A GitHub release that is newer than the running build.
 struct AppUpdateInfo: Identifiable, Equatable, Sendable {
     let version: String
     let name: String
     let htmlURL: URL
     let notes: String
+    let assets: [AppUpdateAsset]
 
     var id: String { version }
+
+    /// Prefers the app zip published by the release workflow, then any macOS
+    /// zip so older or custom releases still install in place.
+    var preferredDownloadAsset: AppUpdateAsset? {
+        let expected = "Knot-\(version)-macOS.zip"
+        if let exact = assets.first(where: { $0.name == expected }) { return exact }
+        if let macOSZip = assets.first(where: {
+            $0.name.lowercased().hasSuffix(".zip") && $0.name.contains("macOS")
+        }) {
+            return macOSZip
+        }
+        return assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
+    }
+
+    var preferredDownloadURL: URL? { preferredDownloadAsset?.downloadURL }
+    var downloadSize: Int? { preferredDownloadAsset?.size }
 }
 
 /// Lightweight update check against the public GitHub Releases API.
 ///
-/// Knot does not ship an embedded updater; this service only discovers a
-/// release and opens its download page. Keeping the network/parsing separate
-/// from the Settings view makes the behaviour testable and lets automatic
-/// checks stay silent when offline.
+/// The service discovers the latest compatible release and its downloadable
+/// assets; `AppUpdateInstaller` handles downloading, extracting and relaunching
+/// after the user confirms the update prompt. Keeping network/parsing separate
+/// also lets automatic checks stay silent when offline.
 enum UpdateChecker {
     private static let releasesEndpoint: URL? = URLComponents(
         string: "https://api.github.com/repos/congfeng12/Knot/releases?per_page=50"
@@ -72,11 +98,24 @@ enum UpdateChecker {
             if !includePrereleases && (prerelease || isPrereleaseVersion(version)) {
                 return nil
             }
+            let assets: [AppUpdateAsset] = (object["assets"] as? [[String: Any]] ?? []).compactMap { asset in
+                guard let assetName = asset["name"] as? String, !assetName.isEmpty,
+                      let downloadString = asset["browser_download_url"] as? String,
+                      let downloadURL = URL(string: downloadString) else {
+                    return nil
+                }
+                return AppUpdateAsset(
+                    name: assetName,
+                    downloadURL: downloadURL,
+                    size: asset["size"] as? Int
+                )
+            }
             return AppUpdateInfo(
                 version: version,
                 name: object["name"] as? String ?? tag,
                 htmlURL: url,
-                notes: object["body"] as? String ?? ""
+                notes: object["body"] as? String ?? "",
+                assets: assets
             )
         }
         guard !candidates.isEmpty else { return nil }

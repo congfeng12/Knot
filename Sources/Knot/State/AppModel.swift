@@ -21,6 +21,16 @@ enum StartupBehavior: String, CaseIterable, Identifiable {
     }
 }
 
+/// Progress of an in-app update download/install.
+enum UpdateInstallState: Equatable {
+    case idle
+    case downloading(progress: Double, receivedBytes: Int64, totalBytes: Int64)
+    case extracting
+    case installing
+    case restarting
+    case failed(String)
+}
+
 /// Application-level state: git discovery, recent repositories and the active repository view model.
 @MainActor
 final class AppModel: ObservableObject {
@@ -71,6 +81,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var availableUpdate: AppUpdateInfo?
     @Published private(set) var isCheckingForUpdates = false
     @Published private(set) var updateStatus: String?
+    /// Popup prompt shown when GitHub has a newer release.
+    @Published var updatePrompt: AppUpdateInfo?
+    /// Download/extract/install progress for the update flow.
+    @Published private(set) var updateInstallState: UpdateInstallState = .idle
+    private var updateInstallTask: Task<Void, Never>?
+    private var updateInstallGeneration = 0
+    private var promptedUpdateVersions: Set<String> = []
     private var didCheckForUpdates = false
 
     /// Persisted project tab state so reopening the app with the tab bar
@@ -165,10 +182,19 @@ final class AppModel: ObservableObject {
 
     // MARK: - Updates
 
+    var isUpdating: Bool {
+        switch updateInstallState {
+        case .downloading, .extracting, .installing, .restarting:
+            return true
+        case .idle, .failed:
+            return false
+        }
+    }
+
     /// Checks GitHub Releases. Automatic checks stay silent when offline; a
     /// manual check always reports a status so the button never appears dead.
     func checkForUpdates(manual: Bool = false) async {
-        guard !isCheckingForUpdates else { return }
+        guard !isCheckingForUpdates, !isUpdating else { return }
         isCheckingForUpdates = true
         defer { isCheckingForUpdates = false }
 
@@ -181,8 +207,13 @@ final class AppModel: ObservableObject {
             if let release, UpdateChecker.isNewer(release.version, than: current) {
                 availableUpdate = release
                 updateStatus = L10n.tFormat("发现新版本 %@", release.version)
+                if manual || promptedUpdateVersions.insert(release.version).inserted {
+                    presentUpdatePrompt(release)
+                }
             } else {
                 availableUpdate = nil
+                updatePrompt = nil
+                updateInstallState = .idle
                 if manual { updateStatus = L10n.t("当前已是最新版本") }
             }
         } catch {
@@ -191,6 +222,111 @@ final class AppModel: ObservableObject {
                 updateStatus = L10n.tFormat("检查更新失败：%@", describe(error))
             }
         }
+    }
+
+    /// Shows the update prompt and brings the main window forward if the check
+    /// was started from the Settings window.
+    private func presentUpdatePrompt(_ release: AppUpdateInfo) {
+        updatePrompt = release
+        if let window = NSApp.windows.first(where: {
+            $0.identifier?.rawValue == "knot.main"
+        }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func dismissUpdatePrompt() {
+        guard !isUpdating else { return }
+        updatePrompt = nil
+        if case .failed = updateInstallState {
+            updateInstallState = .idle
+        }
+    }
+
+    /// Downloads the release zip with progress, validates/extracts the app
+    /// bundle, swaps it in after this process exits, and relaunches Knot.
+    func startUpdateInstall() {
+        guard !isUpdating else { return }
+        guard let update = availableUpdate ?? updatePrompt else { return }
+        guard let downloadURL = update.preferredDownloadURL else {
+            updateInstallState = .failed(UpdateInstallError.missingDownloadURL.localizedDescription)
+            return
+        }
+        updateInstallState = .downloading(
+            progress: 0,
+            receivedBytes: 0,
+            totalBytes: Int64(update.downloadSize ?? 0)
+        )
+        updateInstallTask?.cancel()
+        updateInstallGeneration += 1
+        let generation = updateInstallGeneration
+        updateInstallTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let root = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("knot-update-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                let zipURL = root.appendingPathComponent("update.zip")
+                let progressHandler: @Sendable (UpdateDownloadProgress) -> Void = { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.updateInstallGeneration == generation else { return }
+                        self.applyUpdateDownloadProgress(progress)
+                    }
+                }
+                try await AppUpdateInstaller.download(
+                    from: downloadURL,
+                    to: zipURL,
+                    onProgress: progressHandler
+                )
+                try Task.checkCancellation()
+                guard self.updateInstallGeneration == generation else { return }
+                self.updateInstallState = .extracting
+                let appURL = try await AppUpdateInstaller.extractApp(
+                    from: zipURL,
+                    expectedVersion: update.version
+                )
+                try Task.checkCancellation()
+                guard self.updateInstallGeneration == generation else { return }
+                self.updateInstallState = .installing
+                try AppUpdateInstaller.scheduleInstallAndRelaunch(sourceApp: appURL)
+                guard self.updateInstallGeneration == generation else { return }
+                self.updateInstallState = .restarting
+                self.updatePrompt = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    NSApplication.shared.terminate(nil)
+                }
+            } catch is CancellationError {
+                guard self.updateInstallGeneration == generation else { return }
+                self.updateInstallState = .idle
+            } catch {
+                guard self.updateInstallGeneration == generation else { return }
+                if let urlError = error as? URLError, urlError.code == .cancelled {
+                    self.updateInstallState = .idle
+                } else {
+                    self.updateInstallState = .failed(self.describe(error))
+                }
+            }
+            guard self.updateInstallGeneration == generation else { return }
+            self.updateInstallTask = nil
+        }
+    }
+
+    private func applyUpdateDownloadProgress(_ progress: UpdateDownloadProgress) {
+        guard case .downloading = updateInstallState else { return }
+        updateInstallState = .downloading(
+            progress: progress.fraction,
+            receivedBytes: progress.receivedBytes,
+            totalBytes: progress.totalBytes
+        )
+    }
+
+    func cancelUpdateInstall() {
+        guard isUpdating else { return }
+        updateInstallGeneration += 1
+        updateInstallTask?.cancel()
+        updateInstallTask = nil
+        updateInstallState = .idle
     }
 
     func checkForUpdatesIfNeeded() async {

@@ -145,11 +145,15 @@ public extension GitRepository {
             "--root",
             oid,
         ])
-        let counts = NameStatusCounts.parse(raw)
+        let details = NameStatusDetails.parse(raw)
+        let counts = details.counts
         return CommitStatistics(
             addedFiles: counts.added,
             deletedFiles: counts.deleted,
-            modifiedFiles: counts.modified
+            modifiedFiles: counts.modified,
+            addedFilePaths: details.added,
+            deletedFilePaths: details.deleted,
+            modifiedFilePaths: details.modified
         )
     }
 

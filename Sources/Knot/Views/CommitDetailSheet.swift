@@ -2,6 +2,31 @@ import DesignSystem
 import GitKit
 import SwiftUI
 
+private enum CommitStatisticCategory: String, Identifiable {
+    case added
+    case deleted
+    case modified
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .added: return "新增文件"
+        case .deleted: return "删除文件"
+        case .modified: return "修改文件"
+        }
+    }
+
+    func paths(from statistics: CommitStatistics?) -> [String] {
+        guard let statistics else { return [] }
+        switch self {
+        case .added: return statistics.addedFilePaths
+        case .deleted: return statistics.deletedFilePaths
+        case .modified: return statistics.modifiedFilePaths
+        }
+    }
+}
+
 /// Read-only commit summary opened from History's context menu. It is the
 /// commit-level counterpart of `BranchDetailSheet` and shows the branch the
 /// commit was made on, author, time and file counts rather than the full diff.
@@ -14,6 +39,8 @@ struct CommitDetailSheet: View {
     static let contentHeight: CGFloat = 460
     static let compactHeight: CGFloat = 250
     static let errorHeight: CGFloat = 286
+
+    @State private var selectedCategory: CommitStatisticCategory?
 
     private var commit: Commit { state.commit }
 
@@ -48,6 +75,9 @@ struct CommitDetailSheet: View {
         .padding(18)
         .frame(width: Self.contentWidth, height: Self.contentHeight, alignment: .top)
         .background(KnotTheme.Colors.nimbleBackground)
+        .onChange(of: state.id) { _, _ in
+            selectedCategory = nil
+        }
     }
 
     // MARK: - Header
@@ -237,20 +267,29 @@ struct CommitDetailSheet: View {
                 .frame(height: 1)
 
             HStack(spacing: 8) {
-                metric(
+                metricButton(
+                    category: .added,
                     title: L10n.t("新增文件"),
                     value: state.statistics?.addedFiles,
                     color: KnotTheme.Colors.nimblePositive
                 )
-                metric(
+                metricButton(
+                    category: .deleted,
                     title: L10n.t("删除文件"),
                     value: state.statistics?.deletedFiles,
                     color: KnotTheme.Colors.nimbleNegative
                 )
-                metric(
+                metricButton(
+                    category: .modified,
                     title: L10n.t("修改文件"),
                     value: state.statistics?.modifiedFiles,
                     color: KnotTheme.Colors.nimbleGroupOrange
+                )
+            }
+            .popover(item: $selectedCategory, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { category in
+                CommitStatisticsFilePopover(
+                    category: category,
+                    paths: category.paths(from: state.statistics)
                 )
             }
         }
@@ -304,13 +343,47 @@ struct CommitDetailSheet: View {
         }
     }
 
-    private func metric(title: String, value: Int?, color: Color) -> some View {
+    private func metricButton(
+        category: CommitStatisticCategory,
+        title: String,
+        value: Int?,
+        color: Color
+    ) -> some View {
+        let isSelected = selectedCategory == category
+        return Button {
+            selectedCategory = isSelected ? nil : category
+        } label: {
+            metric(
+                title: title,
+                value: value,
+                color: color,
+                isSelected: isSelected
+            )
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("查看文件列表"))
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: value.map(String.init) ?? "—"))
+    }
+
+    private func metric(
+        title: String,
+        value: Int?,
+        color: Color,
+        isSelected: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: value.map { String($0) } ?? "—")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: value.map { String($0) } ?? "—")
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                Image(systemName: isSelected ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(isSelected ? color : KnotTheme.Colors.nimbleTextTertiary)
+            }
             Text(verbatim: title)
                 .font(.system(size: 9.5))
                 .foregroundStyle(.secondary)
@@ -320,9 +393,17 @@ struct CommitDetailSheet: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            color.opacity(0.08),
+            color.opacity(isSelected ? 0.16 : 0.08),
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    isSelected ? color.opacity(0.50) : Color.clear,
+                    lineWidth: 0.8
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private func errorMessageView(_ message: String) -> some View {
@@ -352,5 +433,63 @@ struct CommitDetailSheet: View {
             .buttonStyle(KnotCapsuleButtonStyle(.secondary))
             .keyboardShortcut(.cancelAction)
         }
+    }
+}
+
+
+/// Popover listing the files behind a commit statistic count.
+private struct CommitStatisticsFilePopover: View {
+    let category: CommitStatisticCategory
+    let paths: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(verbatim: L10n.t(category.titleKey))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                Text(verbatim: "\(paths.count)")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 5)
+                    .frame(height: 15)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+                Spacer(minLength: 0)
+            }
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleDivider)
+                .frame(height: 1)
+
+            if paths.isEmpty {
+                Text(L10n.t("无文件"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 4)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
+                            let displayPath = path.components(separatedBy: " → ").last ?? path
+                            HStack(spacing: 6) {
+                                FileTypeIcon(path: displayPath, size: 14)
+                                Text(verbatim: path)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(path)
+                                    .textSelection(.enabled)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(height: 24)
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+            }
+        }
+        .padding(12)
+        .frame(width: 340, alignment: .leading)
+        .background(KnotTheme.Colors.nimbleBackground)
     }
 }
