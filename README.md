@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.3.1--beta-purple" alt="0.3.1-beta">
+  <img src="https://img.shields.io/badge/version-0.3.2--beta-purple" alt="0.3.2-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.1-beta">0.3.1 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.2-beta">0.3.2 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.3.1 Beta** — 新增 Markdown 预览与分支/提交详情体验优化；冲突处理、撤销栈与性能基准仍在开发中。
+> 状态：**0.3.2 Beta** — 优化大提交详情加载性能并修复 Beta 版更新检查；冲突处理、撤销栈与性能基准仍在开发中。
 
 ---
 
@@ -98,8 +98,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.3.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.3.1-beta.dmg`：打开磁盘映像并拖入「应用程序」；
+- `Knot-0.3.2-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.3.2-beta.dmg`：打开磁盘映像并拖入「应用程序」；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -206,6 +206,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **M2** 界面重做：对标 Nimble 重做侧栏 / 工具栏 / History / Changes / 设置，多语言
 - [x] **0.3.0 Beta**：项目详情（贡献者 / 语言 / 可见性）、提交详情增强、多选放弃更改、多标签恢复、弹窗与刷新性能优化
 - [x] **0.3.1 Beta**：Markdown 预览切换、分支切出推断与复制、提交所属分支修正、本地分支删除确认简化
+- [x] **0.3.2 Beta**：优化大提交解析性能、修复预发布版本更新检查与语义化版本比较
 - [ ] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
