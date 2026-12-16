@@ -342,6 +342,8 @@ struct HistoryView: View {
             }
 
             Spacer(minLength: 0)
+                .contentShape(Rectangle())
+                .onTapGesture { searchFieldFocused = false }
 
             if let total = model.snapshot.totalCommits, total > 0 {
                 Text(verbatim: commitProgress(loaded: model.snapshot.commits.count, total: total))
@@ -364,8 +366,7 @@ struct HistoryView: View {
     }
 
     private var messageSearchField: some View {
-        let hasQuery = !(model.historyMessageQuery ?? "").isEmpty
-        let isActive = hasQuery || searchFieldFocused
+        let isActive = searchFieldFocused
         return HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10.5, weight: .medium))
@@ -524,6 +525,8 @@ struct HistoryView: View {
                 }
                 .padding(.top, Metrics.topPadding)
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { searchFieldFocused = false })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -626,7 +629,7 @@ struct HistoryView: View {
 
             refCapsules(for: commit, tint: nodeColor, references: references)
 
-            Text(commit.subject.isEmpty ? L10n.t("(无提交信息)") : commit.subject)
+            Text(highlightedSubject(commit.subject, query: model.historyMessageQuery))
                 .font(KnotTheme.Fonts.nimbleHistoryTitle)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .lineLimit(1)
@@ -684,6 +687,7 @@ struct HistoryView: View {
             hoveredOID = hovering ? commit.oid : (hoveredOID == commit.oid ? nil : hoveredOID)
         }
         .onTapGesture {
+            searchFieldFocused = false
             Task { await model.selectCommit(commit) }
         }
         .contextMenu {
@@ -706,6 +710,32 @@ struct HistoryView: View {
                 }
             }
         }
+    }
+
+    /// Highlights literal case-insensitive matches of the active search query
+    /// inside a commit subject.
+    private func highlightedSubject(_ subject: String, query: String?) -> AttributedString {
+        let display = subject.isEmpty ? L10n.t("(无提交信息)") : subject
+        guard let query, !query.isEmpty, !subject.isEmpty else {
+            return AttributedString(display)
+        }
+        var result = AttributedString()
+        var cursor = subject.startIndex
+        while cursor < subject.endIndex,
+              let range = subject.range(
+                  of: query,
+                  options: [.caseInsensitive],
+                  range: cursor..<subject.endIndex
+              ) {
+            result += AttributedString(String(subject[cursor..<range.lowerBound]))
+            var match = AttributedString(String(subject[range]))
+            match.backgroundColor = KnotTheme.Colors.nimbleModified.opacity(0.24)
+            match.foregroundColor = KnotTheme.Colors.nimbleModified
+            result += match
+            cursor = range.upperBound
+        }
+        result += AttributedString(String(subject[cursor...]))
+        return result
     }
 
     // MARK: - Ref capsules

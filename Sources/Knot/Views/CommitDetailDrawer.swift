@@ -25,6 +25,9 @@ struct CommitDetailDrawer: View {
 
     private var additions: Int { files.reduce(0) { $0 + $1.additions } }
     private var removals: Int { files.reduce(0) { $0 + $1.removals } }
+    private var lineStats: LineChangeStatistics {
+        LineChangeStatisticsParser.statistics(from: files)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,10 +109,15 @@ struct CommitDetailDrawer: View {
 
                     if !files.isEmpty {
                         Text("·")
-                        Text("+\(additions)")
+                        Text("+\(lineStats.addedLines)")
                             .foregroundStyle(KnotTheme.Colors.nimblePositive)
-                        Text("−\(removals)")
+                            .help(L10n.t("新增行"))
+                        Text("~\(lineStats.modifiedLines)")
+                            .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
+                            .help(L10n.t("修改行"))
+                        Text("−\(lineStats.deletedLines)")
                             .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                            .help(L10n.t("删除行"))
                     }
                 }
                 .font(.system(size: 10.5))

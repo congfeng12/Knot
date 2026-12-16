@@ -683,3 +683,6 @@
 "文件不存在或已被删除，请使用“保留当前/传入版本”。" = "The file does not exist or was deleted; use Keep Current/Incoming Version.";
 "请先解决所有冲突文件再提交。" = "Resolve all conflict files before committing.";
 "文件第 %d 行仍包含冲突标记，是否仍然标记为已解决？" = "Line %d still contains conflict markers. Mark as resolved anyway?";
+"新增行" = "Added lines";
+"修改行" = "Modified lines";
+"删除行" = "Deleted lines";

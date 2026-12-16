@@ -94,6 +94,9 @@ public struct BranchStatistics: Sendable, Hashable {
     public let addedFilePaths: [String]
     public let deletedFilePaths: [String]
     public let modifiedFilePaths: [String]
+    public let addedLines: Int
+    public let modifiedLines: Int
+    public let deletedLines: Int
 
     public init(
         commitCount: Int,
@@ -102,7 +105,10 @@ public struct BranchStatistics: Sendable, Hashable {
         modifiedFiles: Int,
         addedFilePaths: [String] = [],
         deletedFilePaths: [String] = [],
-        modifiedFilePaths: [String] = []
+        modifiedFilePaths: [String] = [],
+        addedLines: Int = 0,
+        modifiedLines: Int = 0,
+        deletedLines: Int = 0
     ) {
         self.commitCount = max(0, commitCount)
         self.addedFiles = max(0, addedFiles)
@@ -111,6 +117,9 @@ public struct BranchStatistics: Sendable, Hashable {
         self.addedFilePaths = addedFilePaths
         self.deletedFilePaths = deletedFilePaths
         self.modifiedFilePaths = modifiedFilePaths
+        self.addedLines = max(0, addedLines)
+        self.modifiedLines = max(0, modifiedLines)
+        self.deletedLines = max(0, deletedLines)
     }
 
     public var totalFiles: Int {
@@ -1370,6 +1379,7 @@ private extension GitRepository {
             return nil
         }
         let counts = changed.counts
+        let lineStats = await lineChangeStatistics(from: forkOID, to: upstream.oid)
         return (
             upstream.oid,
             BranchStatistics(
@@ -1379,9 +1389,26 @@ private extension GitRepository {
                 modifiedFiles: counts.modified,
                 addedFilePaths: changed.added,
                 deletedFilePaths: changed.deleted,
-                modifiedFilePaths: changed.modified
+                modifiedFilePaths: changed.modified,
+                addedLines: lineStats.addedLines,
+                modifiedLines: lineStats.modifiedLines,
+                deletedLines: lineStats.deletedLines
             )
         )
+    }
+
+    func lineChangeStatistics(from base: String, to tip: String) async -> LineChangeStatistics {
+        guard let raw = try? await output([
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--unified=0",
+            "--find-renames",
+            "\(base)..\(tip)",
+        ]) else {
+            return .zero
+        }
+        return LineChangeStatisticsParser.parse(diff: raw)
     }
 
     func nameStatusDetails(

@@ -512,6 +512,24 @@ struct BranchDetailSheet: View {
                     )
                 }
 
+                HStack(spacing: 8) {
+                    statisticsMetric(
+                        title: L10n.t("新增行"),
+                        value: statistics.addedLines,
+                        color: KnotTheme.Colors.nimblePositive
+                    )
+                    statisticsMetric(
+                        title: L10n.t("修改行"),
+                        value: statistics.modifiedLines,
+                        color: KnotTheme.Colors.nimbleGroupOrange
+                    )
+                    statisticsMetric(
+                        title: L10n.t("删除行"),
+                        value: statistics.deletedLines,
+                        color: KnotTheme.Colors.nimbleNegative
+                    )
+                }
+
                 if let expanded = expandedStatistic {
                     statisticsFileList(statistics, kind: expanded)
                         .transition(.opacity.combined(with: .move(edge: .top)))

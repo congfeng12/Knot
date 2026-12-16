@@ -147,13 +147,38 @@ public extension GitRepository {
         ])
         let details = NameStatusDetails.parse(raw)
         let counts = details.counts
+        let lineStats: LineChangeStatistics
+        do {
+            let diff = try await output([
+                "show",
+                "--format=",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=0",
+                "--find-renames",
+                "--first-parent",
+                "--root",
+                oid,
+            ])
+            lineStats = LineChangeStatisticsParser.parse(diff: diff)
+        } catch let error as CancellationError {
+            throw error
+        } catch let error as GitError {
+            if case .cancelled = error { throw error }
+            lineStats = .zero
+        } catch {
+            lineStats = .zero
+        }
         return CommitStatistics(
             addedFiles: counts.added,
             deletedFiles: counts.deleted,
             modifiedFiles: counts.modified,
             addedFilePaths: details.added,
             deletedFilePaths: details.deleted,
-            modifiedFilePaths: details.modified
+            modifiedFilePaths: details.modified,
+            addedLines: lineStats.addedLines,
+            modifiedLines: lineStats.modifiedLines,
+            deletedLines: lineStats.deletedLines
         )
     }
 

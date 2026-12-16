@@ -52,6 +52,9 @@ public struct CommitStatistics: Sendable, Hashable {
     public let addedFilePaths: [String]
     public let deletedFilePaths: [String]
     public let modifiedFilePaths: [String]
+    public let addedLines: Int
+    public let modifiedLines: Int
+    public let deletedLines: Int
 
     public init(
         addedFiles: Int,
@@ -59,7 +62,10 @@ public struct CommitStatistics: Sendable, Hashable {
         modifiedFiles: Int,
         addedFilePaths: [String] = [],
         deletedFilePaths: [String] = [],
-        modifiedFilePaths: [String] = []
+        modifiedFilePaths: [String] = [],
+        addedLines: Int = 0,
+        modifiedLines: Int = 0,
+        deletedLines: Int = 0
     ) {
         self.addedFiles = addedFiles
         self.deletedFiles = deletedFiles
@@ -67,6 +73,9 @@ public struct CommitStatistics: Sendable, Hashable {
         self.addedFilePaths = addedFilePaths
         self.deletedFilePaths = deletedFilePaths
         self.modifiedFilePaths = modifiedFilePaths
+        self.addedLines = max(0, addedLines)
+        self.modifiedLines = max(0, modifiedLines)
+        self.deletedLines = max(0, deletedLines)
     }
 
     public var totalFiles: Int {

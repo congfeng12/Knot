@@ -286,10 +286,22 @@ struct CommitDetailSheet: View {
                     color: KnotTheme.Colors.nimbleGroupOrange
                 )
             }
-            .popover(item: $selectedCategory, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { category in
-                CommitStatisticsFilePopover(
-                    category: category,
-                    paths: category.paths(from: state.statistics)
+
+            HStack(spacing: 8) {
+                lineMetric(
+                    title: L10n.t("新增行"),
+                    value: state.statistics?.addedLines,
+                    color: KnotTheme.Colors.nimblePositive
+                )
+                lineMetric(
+                    title: L10n.t("修改行"),
+                    value: state.statistics?.modifiedLines,
+                    color: KnotTheme.Colors.nimbleGroupOrange
+                )
+                lineMetric(
+                    title: L10n.t("删除行"),
+                    value: state.statistics?.deletedLines,
+                    color: KnotTheme.Colors.nimbleNegative
                 )
             }
         }
@@ -350,6 +362,16 @@ struct CommitDetailSheet: View {
         color: Color
     ) -> some View {
         let isSelected = selectedCategory == category
+        let popoverSelection = Binding<CommitStatisticCategory?>(
+            get: { selectedCategory == category ? category : nil },
+            set: { newValue in
+                if let newValue {
+                    selectedCategory = newValue
+                } else if selectedCategory == category {
+                    selectedCategory = nil
+                }
+            }
+        )
         return Button {
             selectedCategory = isSelected ? nil : category
         } label: {
@@ -361,9 +383,40 @@ struct CommitDetailSheet: View {
             )
         }
         .buttonStyle(.plain)
+        .popover(
+            item: popoverSelection,
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .bottom
+        ) { selected in
+            CommitStatisticsFilePopover(
+                category: selected,
+                paths: selected.paths(from: state.statistics)
+            )
+        }
         .help(L10n.t("查看文件列表"))
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(verbatim: value.map(String.init) ?? "—"))
+    }
+
+    private func lineMetric(title: String, value: Int?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: value.map { String($0) } ?? "—")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(verbatim: title)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            color.opacity(0.07),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
     }
 
     private func metric(

@@ -1,0 +1,97 @@
+import Foundation
+
+/// Line-level change totals. A replacement block (deleted lines followed by
+/// added lines in the same hunk) is paired into `modifiedLines`; surplus lines
+/// are reported as pure additions or deletions.
+public struct LineChangeStatistics: Sendable, Hashable, Equatable {
+    public let addedLines: Int
+    public let modifiedLines: Int
+    public let deletedLines: Int
+
+    public init(addedLines: Int = 0, modifiedLines: Int = 0, deletedLines: Int = 0) {
+        self.addedLines = max(0, addedLines)
+        self.modifiedLines = max(0, modifiedLines)
+        self.deletedLines = max(0, deletedLines)
+    }
+
+    public static let zero = LineChangeStatistics()
+
+    public var totalChangedLines: Int {
+        addedLines + modifiedLines + deletedLines
+    }
+}
+
+/// Lightweight parser for unified diffs generated with `--unified=0`.
+public enum LineChangeStatisticsParser {
+    public static func parse(diff: String) -> LineChangeStatistics {
+        var addedTotal = 0
+        var modifiedTotal = 0
+        var deletedTotal = 0
+        var hunkAdded = 0
+        var hunkDeleted = 0
+        var inHunk = false
+
+        func flushHunk() {
+            guard inHunk else { return }
+            let paired = min(hunkAdded, hunkDeleted)
+            modifiedTotal += paired
+            addedTotal += max(0, hunkAdded - paired)
+            deletedTotal += max(0, hunkDeleted - paired)
+            hunkAdded = 0
+            hunkDeleted = 0
+        }
+
+        for rawLine in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(rawLine)
+            if line.hasPrefix("diff --git ")
+                || line.hasPrefix("diff --cc ")
+                || line.hasPrefix("diff --combined ")
+                || line.hasPrefix("Binary files ") {
+                flushHunk()
+                inHunk = false
+                continue
+            }
+            if line.hasPrefix("@@") {
+                flushHunk()
+                inHunk = true
+                continue
+            }
+            guard inHunk else { continue }
+            if line.hasPrefix("\\") { continue }
+            if line.hasPrefix("+") {
+                hunkAdded += 1
+            } else if line.hasPrefix("-") {
+                hunkDeleted += 1
+            }
+        }
+        flushHunk()
+        return LineChangeStatistics(
+            addedLines: addedTotal,
+            modifiedLines: modifiedTotal,
+            deletedLines: deletedTotal
+        )
+    }
+
+    /// Computes line statistics from already-parsed changed files (used by the
+    /// commit detail drawer, which already owns the diff).
+    public static func statistics(from files: [FileDiff]) -> LineChangeStatistics {
+        var added = 0
+        var modified = 0
+        var deleted = 0
+        for file in files {
+            for hunk in file.hunks {
+                let hunkAdded = hunk.lines.filter { $0.kind == .addition }.count
+                let hunkDeleted = hunk.lines.filter { $0.kind == .deletion }.count
+                let paired = min(hunkAdded, hunkDeleted)
+                modified += paired
+                added += max(0, hunkAdded - paired)
+                deleted += max(0, hunkDeleted - paired)
+            }
+        }
+        return LineChangeStatistics(
+            addedLines: added,
+            modifiedLines: modified,
+            deletedLines: deleted
+        )
+    }
+}

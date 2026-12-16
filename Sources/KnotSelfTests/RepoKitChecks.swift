@@ -18,6 +18,7 @@ public enum RepoKitChecks {
         await graphEdgeChecks(c)
         await historyScopeChecks(c)
         await incrementalGraphChecks(c)
+        await lineChangeStatisticsChecks(c)
     }
 
     // MARK: - Log parser (NUL-safe)
@@ -788,6 +789,30 @@ extension RepoKitChecks {
                         && lhs.incomingLanes == rhs.incomingLanes
                 )
             }
+        }
+    }
+
+    private static func lineChangeStatisticsChecks(_ c: Checker) async {
+        await c.run("GitKit.LineChangeStatistics") {
+            let diff = """
+            diff --git a/a.txt b/a.txt
+            --- a/a.txt
+            +++ b/a.txt
+            @@ -1 +1 @@
+            -old
+            +new
+            @@ -5,0 +6,2 @@
+            +added one
+            +added two
+            @@ -9,2 +11,0 @@
+            -deleted one
+            -deleted two
+            """
+            let stats = LineChangeStatisticsParser.parse(diff: diff)
+            c.equal("行统计修改行", stats.modifiedLines, 1)
+            c.equal("行统计新增行", stats.addedLines, 2)
+            c.equal("行统计删除行", stats.deletedLines, 2)
+            c.equal("行统计总变更行", stats.totalChangedLines, 5)
         }
     }
 }
