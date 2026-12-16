@@ -895,7 +895,7 @@ final class AppModel: ObservableObject {
 
         refreshExecutionTask = Task { @MainActor [weak self] in
             if gitChanged {
-                await model.refresh(showError: false)
+                await model.refreshMetadata(showError: false)
             } else if worktreeChanged {
                 await model.refreshStatus(showError: false)
             }

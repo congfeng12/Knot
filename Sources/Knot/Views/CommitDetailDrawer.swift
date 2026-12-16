@@ -23,10 +23,8 @@ struct CommitDetailDrawer: View {
         return files.first { $0.id == selectedFileID } ?? files.first
     }
 
-    private var additions: Int { files.reduce(0) { $0 + $1.additions } }
-    private var removals: Int { files.reduce(0) { $0 + $1.removals } }
     private var lineStats: LineChangeStatistics {
-        LineChangeStatisticsParser.statistics(from: files)
+        model.commitDiffSummary.lineStats
     }
 
     var body: some View {
@@ -244,7 +242,8 @@ struct CommitDetailDrawer: View {
                 model: model,
                 file: file,
                 showsHunkActions: false,
-                markdownSource: .commit(commit.oid)
+                markdownSource: .commit(commit.oid),
+                presentationKey: "\(commit.oid)|\(file.id)"
             )
         } else if model.isLoadingCommit {
             DetailLoadingCard(title: L10n.t("正在读取提交详情…"))

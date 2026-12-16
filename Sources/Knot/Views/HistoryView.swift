@@ -505,15 +505,17 @@ struct HistoryView: View {
                 refs: model.snapshot.refs,
                 remotes: model.snapshot.remotes
             )
+            let colors = authorColors
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(graph.enumerated()), id: \.element.id) { index, row in
+                    ForEach(graph.indices, id: \.self) { index in
                         commitRow(
-                            row,
+                            graph[index],
                             isFirstRow: index == 0,
                             isLastRow: index == graph.count - 1
                                 && !model.snapshot.hasMoreCommits,
-                            references: references
+                            references: references,
+                            authorColors: colors
                         )
                     }
 
@@ -611,7 +613,8 @@ struct HistoryView: View {
         _ row: CommitGraphRow,
         isFirstRow: Bool,
         isLastRow: Bool,
-        references: ReferenceIndex
+        references: ReferenceIndex,
+        authorColors: [String: Color]
     ) -> some View {
         let commit = row.commit
         let isSelected = model.selectedCommit?.oid == commit.oid

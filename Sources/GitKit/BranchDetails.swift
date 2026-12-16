@@ -242,6 +242,11 @@ extension GitRepository {
         }
 
         try Task.checkCancellation()
+        // Building the graph costs one git log; amortize it only when there are
+        // enough branch candidates for the batch queries to pay off.
+        if branches.count >= 8 {
+            await self.graphCache.prepare(repository: self)
+        }
         progress?(BranchDetailProgress(phase: .readingTip, fraction: 0.04))
         let tipSubject = await commitSubject(for: target.oid)
         try Task.checkCancellation()
@@ -1480,6 +1485,17 @@ private extension GitRepository {
         if let cached = await BranchDetailsCache.shared.mergeBase(repo: repo, a: lhs, b: rhs) {
             return cached
         }
+        switch await graphCache.mergeBase(repository: self, lhs: lhs, rhs: rhs) {
+        case .value(let base):
+            if let base, !Task.isCancelled {
+                await BranchDetailsCache.shared.storeMergeBase(
+                    repo: repo, a: lhs, b: rhs, value: base
+                )
+            }
+            return base
+        case .unavailable:
+            break
+        }
         guard let result = try? await run(["merge-base", lhs, rhs]),
               result.exitCode == 0 else {
             return nil
@@ -1500,6 +1516,19 @@ private extension GitRepository {
         ) {
             return cached
         }
+        switch await graphCache.isAncestor(
+            repository: self, ancestor: ancestor, descendant: descendant
+        ) {
+        case .value(let isAncestor):
+            if !Task.isCancelled {
+                await BranchDetailsCache.shared.storeIsAncestor(
+                    repo: repo, ancestor: ancestor, descendant: descendant, value: isAncestor
+                )
+            }
+            return isAncestor
+        case .unavailable:
+            break
+        }
         guard let result = try? await run(["merge-base", "--is-ancestor", ancestor, descendant]) else {
             return false
         }
@@ -1517,6 +1546,17 @@ private extension GitRepository {
         let repo = cacheRepoPath
         if let cached = await BranchDetailsCache.shared.revListCount(repo: repo, from: base, to: tip) {
             return cached
+        }
+        switch await graphCache.revListCount(repository: self, base: base, tip: tip) {
+        case .value(let count):
+            if !Task.isCancelled {
+                await BranchDetailsCache.shared.storeRevListCount(
+                    repo: repo, from: base, to: tip, value: count
+                )
+            }
+            return count
+        case .unavailable:
+            break
         }
         guard let raw = try? await output(["rev-list", "--count", "\(base)..\(tip)"]),
               let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {

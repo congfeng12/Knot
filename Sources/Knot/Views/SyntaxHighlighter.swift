@@ -167,11 +167,50 @@ enum SyntaxHighlighter {
         pattern: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#
     )
 
+    /// Compiled once per language instead of once per rendered line.
+    private static let keywordRegexes: [SyntaxLanguage: NSRegularExpression] = {
+        var compiled: [SyntaxLanguage: NSRegularExpression] = [:]
+        for language in [
+            SyntaxLanguage.swift, .java, .kotlin, .javascript, .typescript,
+            .python, .ruby, .go, .rust, .cFamily, .shell,
+        ] {
+            let keywords = language.keywords
+            guard !keywords.isEmpty else { continue }
+            let escaped = keywords
+                .sorted()
+                .map(NSRegularExpression.escapedPattern(for:))
+                .joined(separator: "|")
+            if let regex = try? NSRegularExpression(pattern: "\\b(?:\(escaped))\\b") {
+                compiled[language] = regex
+            }
+        }
+        return compiled
+    }()
+
+    /// Bounded per-line highlight cache. Colors are adaptive `NSColor`s, so a
+    /// cached string still resolves correctly when the system appearance changes.
+    private static let cache: NSCache<NSString, NSAttributedString> = {
+        let cache = NSCache<NSString, NSAttributedString>()
+        cache.countLimit = 4096
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
     /// Highlights one line of code. Comments consume the remainder of the line,
     /// so strings/keywords inside them stay muted.
-    static func highlighted(_ text: String, language: SyntaxLanguage, enabled: Bool = true) -> AttributedString {
+    static func highlighted(
+        _ text: String,
+        language: SyntaxLanguage,
+        enabled: Bool = true,
+        appearance: String = ""
+    ) -> AttributedString {
         guard enabled, language != .plain, !text.isEmpty else {
             return AttributedString(styledPlain(text))
+        }
+
+        let cacheKey = "\(language.rawValue)\u{0}\(appearance)\u{0}\(text)" as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return AttributedString(cached)
         }
 
         let ns = text as NSString
@@ -242,16 +281,13 @@ enum SyntaxHighlighter {
         // index scan passed scalar offsets to NSString, which breaks on emoji
         // and other surrogate pairs.
         let keywords = language.keywords
-        if !keywords.isEmpty {
-            let escaped = keywords.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-            if let keywordRegex = try? NSRegularExpression(pattern: "\\b(?:\(escaped))\\b") {
-                for match in keywordRegex.matches(in: text, range: fullRange) {
-                    guard !reserved.intersects(
-                        integersIn: match.range.location..<(match.range.location + match.range.length)
-                    ) else { continue }
-                    result.addAttribute(.foregroundColor, value: keywordColor, range: match.range)
-                    reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
-                }
+        if !keywords.isEmpty, let keywordRegex = keywordRegexes[language] {
+            for match in keywordRegex.matches(in: text, range: fullRange) {
+                guard !reserved.intersects(
+                    integersIn: match.range.location..<(match.range.location + match.range.length)
+                ) else { continue }
+                result.addAttribute(.foregroundColor, value: keywordColor, range: match.range)
+                reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
             }
         }
 
@@ -265,7 +301,9 @@ enum SyntaxHighlighter {
             result.addAttribute(.foregroundColor, value: typeColor, range: match.range)
         }
 
-        return AttributedString(result)
+        let immutable = NSAttributedString(attributedString: result)
+        cache.setObject(immutable, forKey: cacheKey, cost: text.utf8.count)
+        return AttributedString(immutable)
     }
 
     private static func styledPlain(_ text: String) -> NSAttributedString {

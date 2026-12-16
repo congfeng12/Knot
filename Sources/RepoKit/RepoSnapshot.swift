@@ -96,6 +96,12 @@ public struct RepoSnapshot: Sendable {
     public var historyStale: Bool
     /// Monotonic publication counter for discarding stale async results.
     public var snapshotRevision: UInt64
+    /// Changes only when status entries, branch tracking or operation state change.
+    public var statusRevision: UInt64
+    /// Changes when refs, displayed tags, tag count or HEAD symbolic state change.
+    public var refsRevision: UInt64
+    /// Changes on a full History reload, filter change or loaded page append.
+    public var historyDataRevision: UInt64
 
     public init(
         status: StatusSnapshot,
@@ -111,7 +117,10 @@ public struct RepoSnapshot: Sendable {
         historyLimitReached: Bool = false,
         loadedAt: Date,
         historyStale: Bool = false,
-        snapshotRevision: UInt64 = 0
+        snapshotRevision: UInt64 = 0,
+        statusRevision: UInt64 = 0,
+        refsRevision: UInt64 = 0,
+        historyDataRevision: UInt64 = 0
     ) {
         self.status = status
         self.commits = commits
@@ -127,6 +136,9 @@ public struct RepoSnapshot: Sendable {
         self.loadedAt = loadedAt
         self.historyStale = historyStale
         self.snapshotRevision = snapshotRevision
+        self.statusRevision = statusRevision
+        self.refsRevision = refsRevision
+        self.historyDataRevision = historyDataRevision
     }
 
     /// Placeholder used before the first successful refresh and by previews.

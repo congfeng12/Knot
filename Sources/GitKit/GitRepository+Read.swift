@@ -77,13 +77,20 @@ extension GitRepository {
                 arguments.append("--grep=\(trimmed)")
             }
         }
-        if let revision, !revision.isEmpty {
-            // Walk only what this revision reaches (e.g. HEAD for the
-            // "current branch only" filter).
+        var stdinInput: Data?
+        if let revisionRoots, !revisionRoots.isEmpty {
+            // Pinned roots must win over the legacy single-revision argument;
+            // otherwise paging follows a moving HEAD instead of the anchor.
+            if (path ?? "").isEmpty, revisionRoots.count > Self.stdinRootThreshold {
+                arguments.append("--stdin")
+                stdinInput = Data((revisionRoots.joined(separator: "\n") + "\n").utf8)
+            } else {
+                arguments.append(contentsOf: revisionRoots)
+            }
+        } else if let revision, !revision.isEmpty {
+            // Walk only what this revision reaches (e.g. HEAD for a caller
+            // that has not pinned roots).
             arguments.append(revision)
-        } else if let revisionRoots, !revisionRoots.isEmpty {
-            // Pinned roots for stable paging and explicit ref namespace.
-            arguments.append(contentsOf: revisionRoots)
         } else if all {
             // Never use `--all`: it also walks refs/stash and custom refs.
             arguments.append(contentsOf: ["--branches", "--remotes", "--tags", "HEAD"])
@@ -95,7 +102,8 @@ extension GitRepository {
 
         let result: GitProcessResult
         do {
-            result = try await runChecked(arguments)
+            let options = stdinInput.map { GitRunOptions(standardInput: $0) } ?? GitRunOptions()
+            result = try await runChecked(arguments, options: options)
         } catch let error as GitError {
             // A freshly initialized repository has no commits yet; `git log`
             // exits non-zero (sometimes with an ambiguous-HEAD message from the
@@ -177,14 +185,21 @@ extension GitRepository {
                 arguments.append("--grep=\(trimmed)")
             }
         }
-        if let revision, !revision.isEmpty {
+        var stdinInput: Data?
+        if let revisionRoots, !revisionRoots.isEmpty {
+            if revisionRoots.count > Self.stdinRootThreshold {
+                arguments.append("--stdin")
+                stdinInput = Data((revisionRoots.joined(separator: "\n") + "\n").utf8)
+            } else {
+                arguments.append(contentsOf: revisionRoots)
+            }
+        } else if let revision, !revision.isEmpty {
             arguments.append(revision)
-        } else if let revisionRoots, !revisionRoots.isEmpty {
-            arguments.append(contentsOf: revisionRoots)
         } else {
             arguments.append(contentsOf: ["--branches", "--remotes", "--tags", "HEAD"])
         }
-        let result = try await runChecked(arguments)
+        let options = stdinInput.map { GitRunOptions(standardInput: $0) } ?? GitRunOptions()
+        let result = try await runChecked(arguments, options: options)
         return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 

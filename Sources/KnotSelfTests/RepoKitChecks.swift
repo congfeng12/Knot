@@ -11,6 +11,8 @@ public enum RepoKitChecks {
         await snapshotBasicsChecks(c)
         await sessionChecks(c)
         await historyPaginationChecks(c)
+        await pinnedRootsAndRevisionChecks(c)
+        await commitGraphPathChecks(c)
         await currentBranchOnlyChecks(c)
         await emptyRepositoryChecks(c)
         await summaryChecks(c)
@@ -325,6 +327,128 @@ public enum RepoKitChecks {
             let cleared = try await session.setHistoryMessageQuery(nil)
             c.equal("清除提交说明搜索恢复历史", cleared.commits.first?.subject, "commit 7")
             c.equal("清除提交说明搜索恢复总数", cleared.totalCommits, 7)
+        }
+    }
+
+    private static func pinnedRootsAndRevisionChecks(_ c: Checker) async {
+        await c.run("RepoKit.PinnedRootsAndRevisions") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            for index in 1...5 {
+                try fixture.write("page-\(index).txt", "page \(index)\n")
+                try await fixture.commitAll("commit \(index)")
+            }
+            let repository = try await fixture.repository()
+            let oldHead = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let session = try await RepoSession(repository: repository, commitLimit: 2)
+            let first = await session.snapshot
+            c.equal("PinnedRoots 首页条数", first.commits.count, 2)
+            let initialHistory = first.historyDataRevision
+            let initialStatus = first.statusRevision
+            let initialRefs = first.refsRevision
+
+            // Status-only refresh bumps statusRevision but not history/refs.
+            try fixture.write("untracked.txt", "dirty\n")
+            let statusRefreshed = try await session.refreshStatus()
+            c.equal(
+                "状态刷新不重新加载历史",
+                statusRefreshed.snapshot.historyDataRevision,
+                initialHistory
+            )
+            c.check(
+                "状态刷新递增 statusRevision",
+                statusRefreshed.snapshot.statusRevision > initialStatus
+            )
+            c.equal(
+                "状态刷新不递增 refsRevision",
+                statusRefreshed.snapshot.refsRevision,
+                initialRefs
+            )
+
+            // Move HEAD after the session pinned its roots; loadMore must keep
+            // walking the old roots and must not include the new commit.
+            try await fixture.commitAll("commit 6")
+            let second = try await session.loadMoreCommits(pageSize: 2)
+            c.equal("PinnedRoots 第二页延续旧锚点", second.commits.count, 4)
+            c.check(
+                "PinnedRoots 续页不跟随新 HEAD",
+                !second.commits.contains { $0.subject == "commit 6" }
+            )
+            c.equal("PinnedRoots 第二页最旧提交", second.commits.last?.subject, "commit 2")
+            c.check(
+                "PinnedRoots loadMore 递增 historyDataRevision",
+                second.historyDataRevision > statusRefreshed.snapshot.historyDataRevision
+            )
+
+            // More roots than the argv threshold use --stdin.
+            let manyRoots = Array(repeating: oldHead, count: 300)
+            let stdinLog = try await repository.log(limit: 3, revisionRoots: manyRoots)
+            c.equal("--stdin roots 历史查询", stdinLog.map(\.subject), ["commit 5", "commit 4", "commit 3"])
+            let stdinCount = try await repository.commitCount(revisionRoots: manyRoots)
+            c.equal("--stdin roots 总数查询", stdinCount, 5)
+
+            // Same-OID branch switch must be visible as a new HEAD/refs state.
+            let branchFixture = try await GitFixture.make()
+            defer { branchFixture.destroy() }
+            try branchFixture.write("a.txt", "a\n")
+            try await branchFixture.commitAll("base")
+            _ = try await branchFixture.gitChecked(["branch", "other"])
+            let branchRepo = try await branchFixture.repository()
+            let branchSession = try await RepoSession(repository: branchRepo, commitLimit: 20)
+            let before = await branchSession.snapshot
+            _ = try await branchFixture.gitChecked(["checkout", "other"])
+            let after = try await branchSession.refreshMetadata()
+            c.equal("同 OID 切分支后当前分支名", after.status.branch.headline, "other")
+            c.check(
+                "同 OID 切分支递增 refsRevision",
+                after.refsRevision > before.refsRevision
+            )
+            c.check(
+                "同 OID 切分支递增 historyDataRevision",
+                after.historyDataRevision > before.historyDataRevision
+            )
+        }
+    }
+
+    private static func commitGraphPathChecks(_ c: Checker) async {
+        await c.run("GitKit.CommitGraphIndex") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            for index in 1...7 {
+                _ = try await fixture.gitChecked(["switch", "-c", "topic\(index)", baseOID])
+                try fixture.write("topic\(index).txt", "topic \(index)\n")
+                try await fixture.commitAll("topic \(index)")
+            }
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main.txt", "main\n")
+            try await fixture.commitAll("main work")
+            _ = try await fixture.gitChecked(["switch", "-c", "feature", baseOID])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature work")
+            _ = try await fixture.gitChecked(["switch", "main"])
+            let merge = try await fixture.git(["merge", "--no-ff", "feature", "-m", "merge feature"])
+            c.equal("构图夹具 merge 成功", merge.exitCode, 0)
+
+            let repository = try await fixture.repository()
+            let refs = try await repository.refs()
+            let details = try await repository.branchDetails(forBranch: "main", refs: refs)
+            c.check("CommitGraph 分支详情保留 fork", details.forkOID != nil)
+            c.check(
+                "CommitGraph 分支详情识别 mergedIn",
+                details.mergedIn.contains { $0.name == "feature" }
+            )
+            let feature = try await repository.branchDetails(forBranch: "feature", refs: refs)
+            c.equal("CommitGraph 分支详情 mergedInto", feature.mergedInto.map(\.name), ["main"])
+
+            // CommitStatistics cache returns the same immutable result twice.
+            let first = try await repository.commitStatistics(oid: baseOID)
+            let second = try await repository.commitStatistics(oid: baseOID)
+            c.equal("提交统计缓存一致", first, second)
         }
     }
 

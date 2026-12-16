@@ -2,10 +2,16 @@ import Foundation
 
 /// A handle to a repository on disk. All git access goes through `GitExecutor`.
 public final class GitRepository: @unchecked Sendable {
+    /// Root count above which revision arguments are passed via `--stdin`.
+    static let stdinRootThreshold = 256
     public let rootURL: URL
     public let gitDirectoryURL: URL
     public let executor: GitExecutor
     public let isBare: Bool
+    /// Bounded per-repository detail cache; cleared when the repository handle
+    /// is replaced (repository/session close).
+    let detailCache = CommitDetailCache()
+    let graphCache = CommitGraphCache()
 
     public init(executor: GitExecutor, rootURL: URL, gitDirectoryURL: URL, isBare: Bool = false) {
         self.executor = executor

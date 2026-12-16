@@ -39,7 +39,8 @@ struct DiffDetailView: View {
                     showsHunkActions: !isConflict,
                     forceSideBySide: isConflict,
                     showsConflictLabels: isConflict,
-                    markdownSource: isConflict ? nil : previewSource(for: file)
+                    markdownSource: isConflict ? nil : previewSource(for: file),
+                    presentationKey: "selected-\(model.selectedDiffVersion)"
                 )
             } else {
                 ContentUnavailableView(
@@ -79,10 +80,15 @@ struct FileDiffView: View {
     /// Snapshot to read for the Markdown preview. Nil disables the preview
     /// toggle (for example a call site that has no file backing).
     var markdownSource: FileContentSource? = nil
+    /// Changes whenever the diff content may have changed (file load version or
+    /// commit OID). Never use the path-only `FileDiff.id` as the cache key.
+    var presentationKey: String = ""
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     @State private var hunkToDiscard: DiffHunk?
     @State private var viewMode: FileViewMode = .diff
+    @State private var presentation: DiffPresentation?
+    @State private var presentationKeyValue: String?
 
     private enum FileViewMode: Hashable {
         case diff
@@ -109,6 +115,14 @@ struct FileDiffView: View {
     }
 
     var body: some View {
+        let key = presentationKey.isEmpty
+            ? "\(file.id)|\(file.hunks.count)|\(file.additions)|\(file.removals)"
+            : presentationKey
+        let cached = presentationKeyValue == key ? presentation : nil
+        let small = DiffPresentation.lineCount(of: file) <= 1200
+        let active = cached
+            ?? DiffPresentationStore.cached(forKey: key)
+            ?? (small ? DiffPresentation(file: file) : nil)
         VStack(spacing: 0) {
             if canPreviewMarkdown {
                 markdownToolbar
@@ -126,8 +140,31 @@ struct FileDiffView: View {
                 .padding(.vertical, 6)
                 .background(KnotTheme.Colors.nimbleGroupOrange.opacity(0.10))
             }
-            content
+            content(presentation: active)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .task(id: key) {
+            if let cached = DiffPresentationStore.cached(forKey: key) {
+                presentation = cached
+                presentationKeyValue = key
+                return
+            }
+            if small {
+                let built = DiffPresentation(file: file)
+                DiffPresentationStore.store(built, forKey: key)
+                presentation = built
+                presentationKeyValue = key
+                return
+            }
+            presentation = nil
+            presentationKeyValue = key
+            let built = await Task.detached(priority: .userInitiated) {
+                DiffPresentation(file: file)
+            }.value
+            guard !Task.isCancelled else { return }
+            DiffPresentationStore.store(built, forKey: key)
+            presentation = built
+            presentationKeyValue = key
         }
         .onChange(of: file.id) { _, _ in viewMode = .diff }
         .onChange(of: markdownSource) { _, _ in viewMode = .diff }
@@ -179,7 +216,7 @@ struct FileDiffView: View {
     // MARK: Content
 
     @ViewBuilder
-    private var content: some View {
+    private func content(presentation: DiffPresentation?) -> some View {
         if viewMode == .preview, canPreviewMarkdown, let source = markdownSource {
             MarkdownPreviewView(
                 model: model,
@@ -199,10 +236,16 @@ struct FileDiffView: View {
                 systemImage: "equal.circle",
                 description: file.notice ?? "The file matches the repository version."
             )
-        } else if forceSideBySide || model.diffLayout == .sideBySide {
-            sideBySideContent
+        } else if let presentation {
+            if forceSideBySide || model.diffLayout == .sideBySide {
+                sideBySideContent(presentation)
+            } else {
+                unifiedContent(presentation)
+            }
         } else {
-            unifiedContent
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -213,9 +256,9 @@ struct FileDiffView: View {
 
     // MARK: Unified layout
 
-    private var unifiedContent: some View {
+    private func unifiedContent(_ presentation: DiffPresentation) -> some View {
         GeometryReader { proxy in
-            let contentWidth = max(proxy.size.width, estimatedUnifiedWidth)
+            let contentWidth = max(proxy.size.width, presentation.unifiedWidth)
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(file.hunks.indices, id: \.self) { index in
@@ -238,12 +281,12 @@ struct FileDiffView: View {
 
     // MARK: Side-by-side layout
 
-    private var sideBySideContent: some View {
+    private func sideBySideContent(_ presentation: DiffPresentation) -> some View {
         GeometryReader { proxy in
             // Leave room for the 1pt gutter between the two columns so the
             // columns never overflow the pane (which would add a scrollbar).
             let minimumColumn = max((proxy.size.width - 1) / 2, 150)
-            let sideWidths = estimatedSideWidths
+            let sideWidths = presentation.sideWidths
             let columnWidth = max(minimumColumn, sideWidths.old, sideWidths.new)
             let contentWidth = columnWidth * 2 + 1
             VStack(spacing: 0) {
@@ -254,7 +297,7 @@ struct FileDiffView: View {
                     // One flat lazy list instead of a VStack per hunk. A large
                     // hunk now only creates the rows near the viewport.
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(sideBySideItems) { item in
+                        ForEach(presentation.sideBySideItems) { item in
                             switch item {
                             case .header(let hunk, let index):
                                 chunkHeader(hunk, index: index)
@@ -319,29 +362,6 @@ struct FileDiffView: View {
         }
     }
 
-    private enum SideBySideItem: Identifiable {
-        case header(DiffHunk, Int)
-        case row(AlignedDiffRow)
-
-        var id: String {
-            switch self {
-            case .header(let hunk, let index):
-                return "h-\(index)-\(hunk.id)"
-            case .row(let row):
-                return "r-\(row.id)"
-            }
-        }
-    }
-
-    private var sideBySideItems: [SideBySideItem] {
-        var items: [SideBySideItem] = []
-        for (index, hunk) in file.hunks.enumerated() {
-            items.append(.header(hunk, index))
-            items.append(contentsOf: Self.alignedRows(for: hunk).map(SideBySideItem.row))
-        }
-        return items
-    }
-
     // MARK: Chunk header
 
     private func chunkHeader(_ hunk: DiffHunk, index: Int) -> some View {
@@ -358,94 +378,6 @@ struct FileDiffView: View {
             onUnstage: { Task { await model.unstage(hunk: hunk, in: file) } },
             onDiscard: { hunkToDiscard = hunk }
         )
-    }
-
-    // MARK: Width estimation (horizontal scrolling + full-width highlights)
-
-    private var estimatedUnifiedWidth: CGFloat {
-        let longest = file.hunks.reduce(0) { partial, hunk in
-            max(partial, hunk.lines.reduce(0) { max($0, Self.displayLength(of: $1.text)) })
-        }
-        // two 30pt line-number columns + 12pt marker + text + horizontal padding
-        return 30 * 2 + 12 + CGFloat(longest) * diffMonospacedAdvance + 16 * 2 + 12
-    }
-
-    private var estimatedSideWidths: (old: CGFloat, new: CGFloat) {
-        var oldLongest = 0
-        var newLongest = 0
-        for hunk in file.hunks {
-            for line in hunk.lines {
-                let length = Self.displayLength(of: line.text)
-                switch line.kind {
-                case .context:
-                    oldLongest = max(oldLongest, length)
-                    newLongest = max(newLongest, length)
-                case .deletion:
-                    oldLongest = max(oldLongest, length)
-                case .addition:
-                    newLongest = max(newLongest, length)
-                }
-            }
-        }
-        // one 30pt line-number column + 12pt marker + text + cell padding
-        return (
-            old: 30 + 12 + CGFloat(oldLongest) * diffMonospacedAdvance + 36,
-            new: 30 + 12 + CGFloat(newLongest) * diffMonospacedAdvance + 36
-        )
-    }
-
-    /// Tabs render wider than a single character; account for that when estimating.
-    private static func displayLength(of text: String) -> Int {
-        var length = 0
-        for character in text {
-            length += character == "\t" ? 4 : 1
-        }
-        return length
-    }
-
-    // MARK: Alignment
-
-    /// Pairs each run of deletions with the following run of additions so that a
-    /// side-by-side row shows "old on the left, new on the right"; context rows
-    /// appear on both sides and unpaired lines leave one side blank.
-    private static func alignedRows(for hunk: DiffHunk) -> [AlignedDiffRow] {
-        var rows: [AlignedDiffRow] = []
-        var nextID = 0
-        var index = 0
-        let lines = hunk.lines
-
-        while index < lines.count {
-            if lines[index].kind == .context {
-                rows.append(AlignedDiffRow(id: nextID, left: lines[index], right: lines[index]))
-                nextID += 1
-                index += 1
-                continue
-            }
-
-            var deletions: [DiffLine] = []
-            var additions: [DiffLine] = []
-            while index < lines.count, lines[index].kind == .deletion {
-                deletions.append(lines[index])
-                index += 1
-            }
-            while index < lines.count, lines[index].kind == .addition {
-                additions.append(lines[index])
-                index += 1
-            }
-
-            let count = max(deletions.count, additions.count)
-            for offset in 0..<count {
-                rows.append(
-                    AlignedDiffRow(
-                        id: nextID,
-                        left: offset < deletions.count ? deletions[offset] : nil,
-                        right: offset < additions.count ? additions[offset] : nil
-                    )
-                )
-                nextID += 1
-            }
-        }
-        return rows
     }
 }
 
@@ -522,6 +454,7 @@ private enum DiffMetrics {
 private struct UnifiedDiffLineRow: View {
     let line: DiffLine
     let language: SyntaxLanguage
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     var body: some View {
@@ -535,7 +468,12 @@ private struct UnifiedDiffLineRow: View {
                 .frame(width: DiffMetrics.markerWidth)
                 .padding(.leading, DiffMetrics.markerGap)
 
-            Text(SyntaxHighlighter.highlighted(DiffLineStyle.displayText(for: line), language: language, enabled: syntaxHighlighting))
+            Text(SyntaxHighlighter.highlighted(
+                DiffLineStyle.displayText(for: line),
+                language: language,
+                enabled: syntaxHighlighting,
+                appearance: colorScheme == .dark ? "dark" : "light"
+            ))
                 .font(.system(size: 11.5, design: .monospaced))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -565,12 +503,6 @@ private struct UnifiedDiffLineRow: View {
 
 // MARK: - Side-by-side rows
 
-private struct AlignedDiffRow: Identifiable {
-    let id: Int
-    let left: DiffLine?
-    let right: DiffLine?
-}
-
 private struct SideBySideCell: View {
     enum Side {
         case old
@@ -581,6 +513,7 @@ private struct SideBySideCell: View {
     let side: Side
     let width: CGFloat
     let language: SyntaxLanguage
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     var body: some View {
@@ -597,7 +530,12 @@ private struct SideBySideCell: View {
                     .frame(width: DiffMetrics.markerWidth)
                     .padding(.leading, 6)
 
-                Text(SyntaxHighlighter.highlighted(DiffLineStyle.displayText(for: line), language: language, enabled: syntaxHighlighting))
+                Text(SyntaxHighlighter.highlighted(
+                    DiffLineStyle.displayText(for: line),
+                    language: language,
+                    enabled: syntaxHighlighting,
+                    appearance: colorScheme == .dark ? "dark" : "light"
+                ))
                     .font(.system(size: 11.5, design: .monospaced))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -657,10 +595,3 @@ private enum DiffLineStyle {
         line.text.isEmpty ? " " : line.text
     }
 }
-
-/// Advance of one character of the 11.5pt monospaced code font, used to size
-/// horizontally scrollable diff content.
-private let diffMonospacedAdvance: CGFloat = {
-    let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-    return ("0" as NSString).size(withAttributes: [.font: font]).width
-}()

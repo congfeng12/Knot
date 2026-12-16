@@ -21,17 +21,26 @@ public extension GitRepository {
     /// Resolves the current History revision roots and a fingerprint of all
     /// refs that affect History (and the current HEAD).
     func historyRevisionScope(currentBranchOnly: Bool) async throws -> HistoryRevisionScope {
-        let headResult = try await run(["rev-parse", "--verify", "HEAD"])
+        async let headRun = run(["rev-parse", "--verify", "HEAD"])
+        async let symbolicRun = run(["symbolic-ref", "-q", "HEAD"])
+        let headResult = try await headRun
+        let symbolicResult = try await symbolicRun
         let headOID: String? = headResult.exitCode == 0
             ? headResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
+        let headSymbolic = symbolicResult.exitCode == 0
+            ? symbolicResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
         if currentBranchOnly {
             guard let headOID, !headOID.isEmpty else {
-                return HistoryRevisionScope(roots: [], fingerprint: "HEAD\u{0}")
+                return HistoryRevisionScope(
+                    roots: [],
+                    fingerprint: "HEAD\u{0}\u{0}\(headSymbolic)"
+                )
             }
             return HistoryRevisionScope(
                 roots: [headOID],
-                fingerprint: "HEAD\u{0}\(headOID)"
+                fingerprint: "HEAD\u{0}\(headOID)\u{0}\(headSymbolic)"
             )
         }
 
@@ -58,7 +67,9 @@ public extension GitRepository {
         }
         if let headOID, !headOID.isEmpty {
             roots.append(headOID)
-            lines.append("HEAD\u{0}\(headOID)")
+            lines.append("HEAD\u{0}\(headOID)\u{0}\(headSymbolic)")
+        } else {
+            lines.append("HEAD\u{0}\u{0}\(headSymbolic)")
         }
         let uniqueRoots = Array(Set(roots)).sorted()
         let fingerprint = lines.sorted().joined(separator: "\n")

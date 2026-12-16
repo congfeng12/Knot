@@ -60,6 +60,9 @@ fileprivate struct SavedSessionState {
     let historyMessageQuery: String?
     let snapshotRevision: UInt64
     let historyRevision: UInt64
+    let historyDataRevision: UInt64
+    let statusRevision: UInt64
+    let refsRevision: UInt64
     let historyAnchor: HistoryAnchor?
     let graphState: CommitGraphLayout.State?
     let observedRefsFingerprint: String
@@ -136,6 +139,9 @@ public actor RepoSession {
 
     private var snapshotRevision: UInt64 = 0
     private var historyRevision: UInt64 = 0
+    private var historyDataRevision: UInt64 = 0
+    private var statusRevision: UInt64 = 0
+    private var refsRevision: UInt64 = 0
     private var historyAnchor: HistoryAnchor?
     private var graphState: CommitGraphLayout.State?
     private var observedRefsFingerprint: String = ""
@@ -159,6 +165,23 @@ public actor RepoSession {
         if error is CancellationError { return true }
         if let gitError = error as? GitError, case .cancelled = gitError { return true }
         return false
+    }
+
+    private func statusChanged(_ old: StatusSnapshot, _ new: StatusSnapshot) -> Bool {
+        old.branch != new.branch
+            || old.entries != new.entries
+            || old.stashCount != new.stashCount
+    }
+
+    private func refsChanged(
+        previous: RepoSnapshot,
+        refs: [RefInfo],
+        tagCount: Int,
+        headline: String?
+    ) -> Bool {
+        previous.refs != refs
+            || previous.tagCount != tagCount
+            || previous.status.branch.headline != headline
     }
 
     private func withMutation<T>(_ operation: () async throws -> T) async throws -> T {
@@ -214,11 +237,17 @@ public actor RepoSession {
             metadata: metadata
         )
         self.historyRevision = 1
+        self.historyDataRevision = 1
+        self.statusRevision = 1
+        self.refsRevision = 1
         self.snapshotRevision = 1
         self.observedRefsFingerprint = loaded.scope.fingerprint
         self.graphState = loaded.graphState
         var initial = loaded.snapshot
         initial.snapshotRevision = 1
+        initial.statusRevision = 1
+        initial.refsRevision = 1
+        initial.historyDataRevision = 1
         initial.historyStale = false
         self.snapshot = initial
         self.historyAnchor = HistoryAnchor(
@@ -260,11 +289,17 @@ public actor RepoSession {
             let refreshed = try await refreshLocked()
             return (refreshed, true)
         }
+        if self.statusChanged(snapshot.status, status) {
+            statusRevision &+= 1
+        }
         var updated = snapshot
         updated.status = status
         updated.loadedAt = Date()
         snapshotRevision &+= 1
         updated.snapshotRevision = snapshotRevision
+        updated.statusRevision = statusRevision
+        updated.refsRevision = refsRevision
+        updated.historyDataRevision = historyDataRevision
         snapshot = updated
         return (updated, false)
     }
@@ -295,6 +330,9 @@ public actor RepoSession {
             || metadata.status.branch.headline != previous.status.branch.headline
             || metadata.status.branch.upstream != previous.status.branch.upstream
         let refsChanged = metadata.scope.fingerprint != observedRefsFingerprint
+        if headChanged || refsChanged {
+            await repository.invalidateGraphCache()
+        }
         if headChanged || (refsChanged && previous.commits.count <= pageSize) {
             let loaded = try await RepoSession.loadFullSnapshot(
                 repository: repository,
@@ -306,6 +344,20 @@ public actor RepoSession {
         }
 
         observedRefsFingerprint = metadata.scope.fingerprint
+        let statusDidChange = self.statusChanged(previous.status, metadata.status)
+            || previous.operation != metadata.operation
+        let refsDidChange = self.refsChanged(
+            previous: previous,
+            refs: metadata.refs,
+            tagCount: metadata.tagCount,
+            headline: metadata.status.branch.headline
+        )
+        if statusDidChange {
+            statusRevision &+= 1
+        }
+        if refsDidChange {
+            refsRevision &+= 1
+        }
         var updated = previous
         updated.status = metadata.status
         updated.refs = metadata.refs
@@ -333,6 +385,9 @@ public actor RepoSession {
         }
         snapshotRevision &+= 1
         updated.snapshotRevision = snapshotRevision
+        updated.statusRevision = statusRevision
+        updated.refsRevision = refsRevision
+        updated.historyDataRevision = historyDataRevision
         snapshot = updated
         return updated
     }
@@ -359,10 +414,27 @@ public actor RepoSession {
     }
 
     private func publishFullLocked(_ loaded: LoadedSnapshot) -> RepoSnapshot {
+        let previous = snapshot
         historyRevision &+= 1
+        historyDataRevision &+= 1
         snapshotRevision &+= 1
         var updated = loaded.snapshot
+        if self.statusChanged(previous.status, updated.status)
+            || previous.operation != updated.operation {
+            statusRevision &+= 1
+        }
+        if self.refsChanged(
+            previous: previous,
+            refs: updated.refs,
+            tagCount: updated.tagCount,
+            headline: updated.status.branch.headline
+        ) {
+            refsRevision &+= 1
+        }
         updated.snapshotRevision = snapshotRevision
+        updated.statusRevision = statusRevision
+        updated.refsRevision = refsRevision
+        updated.historyDataRevision = historyDataRevision
         updated.historyStale = false
         snapshot = updated
         graphState = loaded.graphState
@@ -387,6 +459,9 @@ public actor RepoSession {
             historyMessageQuery: historyMessageQuery,
             snapshotRevision: snapshotRevision,
             historyRevision: historyRevision,
+            historyDataRevision: historyDataRevision,
+            statusRevision: statusRevision,
+            refsRevision: refsRevision,
             historyAnchor: historyAnchor,
             graphState: graphState,
             observedRefsFingerprint: observedRefsFingerprint
@@ -402,6 +477,9 @@ public actor RepoSession {
         historyMessageQuery = saved.historyMessageQuery
         snapshotRevision = saved.snapshotRevision
         historyRevision = saved.historyRevision
+        historyDataRevision = saved.historyDataRevision
+        statusRevision = saved.statusRevision
+        refsRevision = saved.refsRevision
         historyAnchor = saved.historyAnchor
         graphState = saved.graphState
         observedRefsFingerprint = saved.observedRefsFingerprint
@@ -495,33 +573,47 @@ public actor RepoSession {
         isLoadingMore = true
         defer { isLoadingMore = false }
 
-        let page = try await self.repository.log(
-            limit: pageSize + 1,
-            skip: offset,
-            all: !filter.currentBranchOnly,
-            revision: filter.currentBranchOnly ? "HEAD" : nil,
-            revisionRoots: roots.isEmpty ? nil : roots,
-            authorEmail: filter.authorEmail,
-            messageQuery: filter.messageQuery,
-            tagLimit: filter.tagLimit,
-            knownRefs: knownRefs
-        )
+        let countTask: Task<Int?, Never>?
+        if snapshot.totalCommits == nil {
+            countTask = Task {
+                do {
+                    return try await self.repository.commitCount(
+                        revisionRoots: roots.isEmpty ? nil : roots,
+                        authorEmail: filter.authorEmail,
+                        messageQuery: filter.messageQuery
+                    )
+                } catch {
+                    return nil
+                }
+            }
+        } else {
+            countTask = nil
+        }
+        let page: [Commit]
+        do {
+            page = try await self.repository.log(
+                limit: pageSize + 1,
+                skip: offset,
+                all: !filter.currentBranchOnly,
+                revisionRoots: roots.isEmpty ? nil : roots,
+                authorEmail: filter.authorEmail,
+                messageQuery: filter.messageQuery,
+                tagLimit: filter.tagLimit,
+                knownRefs: knownRefs
+            )
+        } catch {
+            countTask?.cancel()
+            throw error
+        }
         try Task.checkCancellation()
 
         let rawCount = page.count
         let nextCommits = Array(page.prefix(pageSize))
         var fetchedTotal: Int?
-        if snapshot.totalCommits == nil, rawCount > pageSize {
-            do {
-                fetchedTotal = try await self.repository.commitCount(
-                    revisionRoots: roots.isEmpty ? nil : roots,
-                    authorEmail: filter.authorEmail,
-                    messageQuery: filter.messageQuery
-                )
-            } catch {
-                if RepoSession.isCancellation(error) { throw error }
-                fetchedTotal = nil
-            }
+        if rawCount > pageSize, let countTask {
+            fetchedTotal = await countTask.value
+        } else {
+            countTask?.cancel()
         }
         try Task.checkCancellation()
 
@@ -582,7 +674,11 @@ public actor RepoSession {
             }
             refreshed.loadedAt = Date()
             snapshotRevision &+= 1
+            historyDataRevision &+= 1
             refreshed.snapshotRevision = snapshotRevision
+            refreshed.statusRevision = statusRevision
+            refreshed.refsRevision = refsRevision
+            refreshed.historyDataRevision = historyDataRevision
             snapshot = refreshed
             graphState = newState
             historyAnchor = HistoryAnchor(
@@ -1457,6 +1553,7 @@ public actor RepoSession {
         filter: HistoryFilter,
         metadata: MetadataLoad?
     ) async throws -> LoadedSnapshot {
+        await repository.invalidateGraphCache()
         let loadedMetadata: MetadataLoad
         if let metadata {
             loadedMetadata = metadata
@@ -1469,16 +1566,32 @@ public actor RepoSession {
         }
         try Task.checkCancellation()
         let roots = loadedMetadata.scope.roots
-        let loadedCommits = try await repository.log(
-            limit: pageSize + 1,
-            all: !filter.currentBranchOnly,
-            revision: filter.currentBranchOnly ? "HEAD" : nil,
-            revisionRoots: roots.isEmpty ? nil : roots,
-            authorEmail: filter.authorEmail,
-            messageQuery: filter.messageQuery,
-            tagLimit: filter.tagLimit,
-            knownRefs: loadedMetadata.refs
-        )
+        let countTask = Task<Int?, Never> {
+            do {
+                return try await repository.commitCount(
+                    revisionRoots: roots.isEmpty ? nil : roots,
+                    authorEmail: filter.authorEmail,
+                    messageQuery: filter.messageQuery
+                )
+            } catch {
+                return nil
+            }
+        }
+        let loadedCommits: [Commit]
+        do {
+            loadedCommits = try await repository.log(
+                limit: pageSize + 1,
+                all: !filter.currentBranchOnly,
+                revisionRoots: roots.isEmpty ? nil : roots,
+                authorEmail: filter.authorEmail,
+                messageQuery: filter.messageQuery,
+                tagLimit: filter.tagLimit,
+                knownRefs: loadedMetadata.refs
+            )
+        } catch {
+            countTask.cancel()
+            throw error
+        }
         try Task.checkCancellation()
 
         let hasMoreCommits = loadedCommits.count > pageSize
@@ -1488,19 +1601,12 @@ public actor RepoSession {
 
         let totalCommits: Int?
         if hasMoreCommits {
-            do {
-                totalCommits = try await repository.commitCount(
-                    revisionRoots: roots.isEmpty ? nil : roots,
-                    authorEmail: filter.authorEmail,
-                    messageQuery: filter.messageQuery
-                )
-            } catch {
-                if RepoSession.isCancellation(error) { throw error }
-                totalCommits = nil
-            }
+            totalCommits = await countTask.value
         } else {
+            countTask.cancel()
             totalCommits = visibleCommits.count
         }
+        try Task.checkCancellation()
 
         let layout = CommitGraphLayout.layoutWithState(commits: visibleCommits)
         let snapshot = RepoSnapshot(

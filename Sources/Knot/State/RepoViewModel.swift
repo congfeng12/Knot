@@ -5,6 +5,38 @@ import PlatformKit
 import RepoKit
 import SwiftUI
 
+/// Cached summary for the commit-detail drawer so its body does not rescan
+/// every hunk on each SwiftUI update.
+struct CommitDiffSummary: Sendable, Equatable {
+    let additions: Int
+    let removals: Int
+    let lineStats: LineChangeStatistics
+
+    static let empty = CommitDiffSummary(
+        additions: 0,
+        removals: 0,
+        lineStats: .zero
+    )
+
+    init(files: [FileDiff]) {
+        var additions = 0
+        var removals = 0
+        for file in files {
+            additions += file.additions
+            removals += file.removals
+        }
+        self.additions = additions
+        self.removals = removals
+        self.lineStats = LineChangeStatisticsParser.statistics(from: files)
+    }
+
+    init(additions: Int, removals: Int, lineStats: LineChangeStatistics) {
+        self.additions = additions
+        self.removals = removals
+        self.lineStats = lineStats
+    }
+}
+
 /// Per-repository UI state: snapshot, selection, diff loading and user actions.
 @MainActor
 final class RepoViewModel: ObservableObject {
@@ -188,13 +220,22 @@ final class RepoViewModel: ObservableObject {
 
     let session: RepoSession
 
-    @Published private(set) var snapshot: RepoSnapshot = .empty
+    @Published private(set) var snapshot: RepoSnapshot = .empty {
+        didSet {
+            guard oldValue.historyDataRevision != snapshot.historyDataRevision else { return }
+            self.refreshHistoryDerived()
+        }
+    }
     @Published var section: Section = .changes
     @Published var selectedPath: String?
     @Published var selectedDiff: FileDiff?
+    @Published private(set) var selectedDiffVersion: UInt64 = 0
     @Published var selectedDiffIsStaged = false
     @Published var selectedCommit: Commit?
-    @Published var commitDetailDiffs: [FileDiff] = []
+    @Published var commitDetailDiffs: [FileDiff] = [] {
+        didSet { commitDiffSummary = CommitDiffSummary(files: commitDetailDiffs) }
+    }
+    @Published private(set) var commitDiffSummary: CommitDiffSummary = .empty
     /// Monotonic request tokens: a slow diff/commit read must never overwrite
     /// the selection the person made afterwards.
     private var diffRequestID = 0
@@ -259,6 +300,8 @@ final class RepoViewModel: ObservableObject {
     /// Literal commit-message query currently filtering History. Nil means all.
     @Published private(set) var historyMessageQuery: String?
     @Published private(set) var knownHistoryAuthors: [HistoryAuthor] = []
+    @Published private(set) var historyAuthors: [HistoryAuthor] = []
+    private var historyCommitOIDs: Set<String> = []
     /// Guards against a slow History request overwriting a newer filter result.
     private var historyGeneration = 0
     /// Number of commits the initial History page and each “Load more” request
@@ -282,6 +325,8 @@ final class RepoViewModel: ObservableObject {
             self.snapshot = snapshot
         }
         self.knownHistoryAuthors = Self.authors(in: self.snapshot.commits)
+        self.historyAuthors = self.knownHistoryAuthors
+        self.historyCommitOIDs = Set(self.snapshot.commits.map(\.oid))
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: "settings.showWholeFile") {
             showWholeFile = true
@@ -333,16 +378,20 @@ final class RepoViewModel: ObservableObject {
     /// git (`log HEAD`), so the rows are already exactly what should be shown.
     var historyGraph: [CommitGraphRow] { snapshot.graph }
 
-    var historyAuthors: [HistoryAuthor] {
+    private func refreshHistoryDerived() {
+        let current = Self.authors(in: snapshot.commits)
         var seen = Set<String>()
-        var result: [HistoryAuthor] = []
-        for author in knownHistoryAuthors + Self.authors(in: snapshot.commits) {
+        var merged: [HistoryAuthor] = []
+        for author in knownHistoryAuthors + current {
             guard seen.insert(author.email).inserted else { continue }
-            result.append(author)
+            merged.append(author)
         }
-        return result.sorted {
+        merged.sort {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+        knownHistoryAuthors = merged
+        historyAuthors = merged
+        historyCommitOIDs = Set(snapshot.commits.map(\.oid))
     }
 
     private static func authors(in commits: [Commit]) -> [HistoryAuthor] {
@@ -479,7 +528,7 @@ final class RepoViewModel: ObservableObject {
 
     private func reconcileHistorySelection() {
         guard let commit = selectedCommit else { return }
-        if !historyGraph.contains(where: { $0.id == commit.oid }) {
+        if !historyCommitOIDs.contains(commit.oid) {
             clearCommitSelection()
         }
     }
@@ -518,6 +567,33 @@ final class RepoViewModel: ObservableObject {
             }
             if result.refreshedFully, let commit = selectedCommit {
                 await loadCommit(commit)
+            }
+        } catch {
+            guard !self.isCancellation(error) else { return }
+            if showError { errorMessage = describe(error) }
+        }
+    }
+
+    /// Watcher-driven lightweight refresh. Metadata-only updates avoid reloading
+    /// the History window; a full history update (HEAD/ref change) still
+    /// reloads the selected diff/commit because its base may have moved.
+    func refreshMetadata(showError: Bool = false) async {
+        let previousHistory = snapshot.historyDataRevision
+        let previousStatus = snapshot.statusRevision
+        do {
+            let refreshed = try await session.refreshMetadata()
+            snapshot = refreshed
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            if refreshed.historyDataRevision != previousHistory
+                || refreshed.statusRevision != previousStatus {
+                if let path = selectedPath {
+                    await loadDiff(path: path, isStaged: selectedDiffIsStaged)
+                }
+                if refreshed.historyDataRevision != previousHistory,
+                   let commit = selectedCommit {
+                    await loadCommit(commit)
+                }
             }
         } catch {
             guard !self.isCancellation(error) else { return }
@@ -627,6 +703,7 @@ final class RepoViewModel: ObservableObject {
                 diff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
             }
             guard requestID == diffRequestID else { return }
+            selectedDiffVersion &+= 1
             selectedDiff = diff
         } catch {
             guard !self.isCancellation(error) else { return }

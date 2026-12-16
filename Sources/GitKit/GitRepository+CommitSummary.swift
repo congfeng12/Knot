@@ -135,41 +135,61 @@ public extension GitRepository {
         guard Self.isCommitOID(oid) else {
             throw GitError.invalidOutput(command: "show", detail: "提交 ID 无效")
         }
-        let raw = try await output([
-            "show",
-            "--format=",
-            "--name-status",
-            "-z",
-            "--find-renames",
-            "--first-parent",
-            "--root",
-            oid,
-        ])
-        let details = NameStatusDetails.parse(raw)
-        let counts = details.counts
-        let lineStats: LineChangeStatistics
+        if let cached = await detailCache.cachedStatistics(oid: oid) {
+            return cached
+        }
+        let diffTask = Task<CommitDiffFetchResult, Never> { [self] in
+            do {
+                let diff = try await output([
+                    "show",
+                    "--format=",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--unified=0",
+                    "--find-renames",
+                    "--first-parent",
+                    "--root",
+                    oid,
+                ])
+                return .success(diff)
+            } catch is CancellationError {
+                return .cancelled
+            } catch let error as GitError {
+                if case .cancelled = error { return .cancelled }
+                return .failed
+            } catch {
+                return .failed
+            }
+        }
+        let raw: String
         do {
-            let diff = try await output([
+            raw = try await output([
                 "show",
                 "--format=",
-                "--no-color",
-                "--no-ext-diff",
-                "--unified=0",
+                "--name-status",
+                "-z",
                 "--find-renames",
                 "--first-parent",
                 "--root",
                 oid,
             ])
-            lineStats = LineChangeStatisticsParser.parse(diff: diff)
-        } catch let error as CancellationError {
-            throw error
-        } catch let error as GitError {
-            if case .cancelled = error { throw error }
-            lineStats = .zero
         } catch {
+            diffTask.cancel()
+            throw error
+        }
+        let details = NameStatusDetails.parse(raw)
+        let counts = details.counts
+        let lineStats: LineChangeStatistics
+        switch await diffTask.value {
+        case .success(let diff):
+            lineStats = LineChangeStatisticsParser.parse(diff: diff)
+        case .cancelled:
+            throw CancellationError()
+        case .failed:
             lineStats = .zero
         }
-        return CommitStatistics(
+        try Task.checkCancellation()
+        let statistics = CommitStatistics(
             addedFiles: counts.added,
             deletedFiles: counts.deleted,
             modifiedFiles: counts.modified,
@@ -180,9 +200,17 @@ public extension GitRepository {
             modifiedLines: lineStats.modifiedLines,
             deletedLines: lineStats.deletedLines
         )
+        await detailCache.storeStatistics(statistics, oid: oid)
+        return statistics
     }
 
     private static func isCommitOID(_ value: String) -> Bool {
         (7...64).contains(value.count) && value.allSatisfy(\.isHexDigit)
     }
+}
+
+private enum CommitDiffFetchResult: Sendable {
+    case success(String)
+    case cancelled
+    case failed
 }

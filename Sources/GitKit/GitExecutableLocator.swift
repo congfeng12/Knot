@@ -101,9 +101,6 @@ public enum GitExecutableLocator {
         logger.info("\(message, privacy: .public)")
         #if DEBUG
         guard let logPath = ProcessInfo.processInfo.environment["KNOT_GIT_LOG"], !logPath.isEmpty else { return }
-        #else
-        return
-        #endif
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "[\(stamp)] \(message)\n"
         if let handle = FileHandle(forWritingAtPath: logPath) {
@@ -113,6 +110,7 @@ public enum GitExecutableLocator {
         } else {
             try? line.write(toFile: logPath, atomically: true, encoding: .utf8)
         }
+        #endif
     }
 }
 
