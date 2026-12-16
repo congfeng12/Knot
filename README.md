@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.3.5--beta-purple" alt="0.3.5-beta">
+  <img src="https://img.shields.io/badge/version-0.3.6--beta-purple" alt="0.3.6-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.5-beta">0.3.5 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.6-beta">0.3.6 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.3.5 Beta** — 新增应用内更新弹窗与进度条自动更新、History 提交说明搜索、标签详情与详情文件列表；同时修复仓库可见性、分支切出人识别并优化弹窗与侧栏交互。冲突解决流程、撤销栈与大仓库性能基准仍在开发中。
+> 状态：**0.3.6 Beta** — 首页欢迎标题改用 Knot 应用图标，并包含 0.3.5 的应用内更新弹窗与进度条自动更新、History 提交说明搜索、标签详情与详情文件列表等能力；冲突解决流程、撤销栈与大仓库性能基准仍在开发中。
 
 ---
 
@@ -103,8 +103,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.3.5-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.3.5-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.3.6-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.3.6-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -215,6 +215,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **0.3.3 Beta**：DMG 拖拽安装界面与 Applications 快捷方式、分支详情与语言统计修正、项目拖拽排序与首页多选删除
 - [x] **0.3.4 Beta**：冲突文件左右差异对比、可配置操作快捷键（默认不设）、分支文件夹状态记忆与全部展开/关闭、侧栏配色与分割线优化、恢复语言占比原始统计逻辑
 - [x] **0.3.5 Beta**：应用内更新弹窗与进度条自动下载重启、History 提交说明搜索（默认 200 条）、标签详情与详情文件列表、仓库可见性与切出人修复、弹窗进度条与侧栏文件夹动效
+- [x] **0.3.6 Beta**：首页欢迎标题改用 Knot 应用图标
 - [ ] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
