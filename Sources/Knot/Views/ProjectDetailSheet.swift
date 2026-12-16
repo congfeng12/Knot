@@ -67,30 +67,20 @@ struct ProjectDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 24))
-            .help(L10n.t("Close"))
         }
     }
 
     // MARK: - Loading
 
     private var loadingView: some View {
-        VStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-            Text(L10n.t("正在读取项目详情…"))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            DetailLoadingCard(
+                title: L10n.t("正在读取项目详情…"),
+                detail: L10n.t("正在统计贡献者与语言占比")
+            )
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
     }
 
     private func errorView(_ message: String) -> some View {
@@ -159,9 +149,9 @@ struct ProjectDetailSheet: View {
     @ViewBuilder
     private var visibilityView: some View {
         if state.isLoadingVisibility {
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.mini)
+            HStack(spacing: 8) {
+                DetailLoadingProgressBar()
+                    .frame(width: 96)
                 Text(L10n.t("检测中…"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)

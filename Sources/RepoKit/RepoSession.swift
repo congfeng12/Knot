@@ -55,6 +55,10 @@ public actor RepoSession {
     /// email identity so aliases with the same name do not get mixed.
     private var historyAuthorEmail: String?
 
+    /// Optional literal, case-insensitive commit-message filter. Applied by Git
+    /// via `--grep` so paging/total counts describe the same filtered history.
+    private var historyMessageQuery: String?
+
     /// Serializes write operations. Actor reentrancy alone does not prevent a
     /// second stage/commit from starting while the first awaits git.
     private let mutationGate = AsyncGate()
@@ -79,13 +83,16 @@ public actor RepoSession {
         repository: GitRepository,
         commitLimit: Int = HistoryPagination.defaultPageSize,
         historyCurrentBranchOnly: Bool = false,
-        historyAuthorEmail: String? = nil
+        historyAuthorEmail: String? = nil,
+        historyMessageQuery: String? = nil
     ) async throws {
         self.repository = repository
         self.snapshot = .empty
         self.commitLimit = HistoryPagination.normalized(commitLimit)
         self.historyCurrentBranchOnly = historyCurrentBranchOnly
         self.historyAuthorEmail = historyAuthorEmail
+        let normalizedQuery = historyMessageQuery?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.historyMessageQuery = (normalizedQuery?.isEmpty == false) ? normalizedQuery : nil
 
         // An unborn HEAD is valid: status/refs/stashes still load, only the
         // commit list is empty. Let `loadSnapshot` handle both cases.
@@ -94,7 +101,8 @@ public actor RepoSession {
             commitLimit: self.commitLimit,
             tagLimit: RepoSession.defaultTagLimit,
             currentBranchOnly: historyCurrentBranchOnly,
-            authorEmail: historyAuthorEmail
+            authorEmail: historyAuthorEmail,
+            messageQuery: historyMessageQuery
         )
     }
 
@@ -143,7 +151,8 @@ public actor RepoSession {
             commitLimit: commitLimit,
             tagLimit: tagLimit,
             currentBranchOnly: historyCurrentBranchOnly,
-            authorEmail: historyAuthorEmail
+            authorEmail: historyAuthorEmail,
+            messageQuery: historyMessageQuery
         )
         snapshot = refreshed
         return refreshed
@@ -180,6 +189,18 @@ public actor RepoSession {
         return try await refresh()
     }
 
+    /// Filters History by a literal, case-insensitive commit-message query.
+    /// `nil` or blank restores all commit messages.
+    @discardableResult
+    public func setHistoryMessageQuery(_ query: String?) async throws -> RepoSnapshot {
+        let normalized = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (normalized?.isEmpty == false) ? normalized : nil
+        guard value != historyMessageQuery else { return snapshot }
+        historyMessageQuery = value
+        commitLimit = HistoryPagination.normalized(commitLimit)
+        return try await refresh()
+    }
+
     /// Appends one page of older commits. `git log --skip` reads only the next
     /// page (plus one probe row to know whether another page exists), so “Load
     /// more” does not re-read the commits already on screen.
@@ -195,6 +216,7 @@ public actor RepoSession {
             all: !historyCurrentBranchOnly,
             revision: historyCurrentBranchOnly ? "HEAD" : nil,
             authorEmail: historyAuthorEmail,
+            messageQuery: historyMessageQuery,
             tagLimit: tagLimit,
             knownRefs: snapshot.refs
         )
@@ -218,7 +240,8 @@ public actor RepoSession {
             if refreshed.totalCommits == nil {
                 refreshed.totalCommits = try? await repository.commitCount(
                     revision: historyCurrentBranchOnly ? "HEAD" : nil,
-                    authorEmail: historyAuthorEmail
+                    authorEmail: historyAuthorEmail,
+                    messageQuery: historyMessageQuery
                 )
             }
         } else if !limitReached {
@@ -502,7 +525,8 @@ public actor RepoSession {
         commitLimit: Int,
         tagLimit: Int?,
         currentBranchOnly: Bool,
-        authorEmail: String?
+        authorEmail: String?,
+        messageQuery: String?
     ) async throws -> RepoSnapshot {
         async let status = repository.status()
         async let refs = repository.refs(tagLimit: tagLimit)
@@ -520,6 +544,7 @@ public actor RepoSession {
             all: !currentBranchOnly,
             revision: currentBranchOnly ? "HEAD" : nil,
             authorEmail: authorEmail,
+            messageQuery: messageQuery,
             tagLimit: tagLimit,
             knownRefs: loadedRefs
         )
@@ -538,7 +563,8 @@ public actor RepoSession {
         if hasMoreCommits {
             totalCommits = try? await repository.commitCount(
                 revision: currentBranchOnly ? "HEAD" : nil,
-                authorEmail: authorEmail
+                authorEmail: authorEmail,
+                messageQuery: messageQuery
             )
         } else {
             totalCommits = visibleCommits.count

@@ -617,3 +617,15 @@
 "根据 Git 标签记录读取" = "Read from Git tag metadata";
 "无法确定" = "Unknown";
 "未记录" = "Not recorded";
+"搜索提交说明…" = "Search commit messages…";
+"没有匹配的提交" = "No matching commits";
+"没有提交说明包含“%@”的提交。" = "No commits whose message contains “%@”.";
+"按提交说明搜索历史" = "Search history by commit message";
+"正在统计贡献者与语言占比" = "Counting contributors and language share";
+"正在读取所属分支与文件统计" = "Reading origin branch and file statistics";
+"正在读取标签与指向提交" = "Reading tag and target commit";
+"已收起" = "Collapsed";
+"已展开" = "Expanded";
+"无文件" = "No files";
+"展开文件列表" = "Show file list";
+"收起文件列表" = "Hide file list";

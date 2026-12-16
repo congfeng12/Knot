@@ -655,6 +655,8 @@ private extension GitWriteChecks {
             // recognised as its remote fork, at the main tip commit.
             _ = try await fixture.gitChecked(["switch", "-c", "topic", "main"])
             try fixture.write("topic.txt", "topic\n")
+            try fixture.write("file.txt", "modified by topic\n")
+            try fixture.delete("feature.txt")
             try await fixture.commitAll("topic commit")
             let topicTip = try await fixture.gitChecked(["rev-parse", "topic"])
                 .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -691,8 +693,23 @@ private extension GitWriteChecks {
             )
             c.equal("详情：远端统计的提交数", remoteTopic.remoteStatistics?.commitCount, 1)
             c.equal("详情：远端统计的新增文件数", remoteTopic.remoteStatistics?.addedFiles, 1)
-            c.equal("详情：远端统计的删除文件数", remoteTopic.remoteStatistics?.deletedFiles, 0)
-            c.equal("详情：远端统计的修改文件数", remoteTopic.remoteStatistics?.modifiedFiles, 0)
+            c.equal("详情：远端统计的删除文件数", remoteTopic.remoteStatistics?.deletedFiles, 1)
+            c.equal("详情：远端统计的修改文件数", remoteTopic.remoteStatistics?.modifiedFiles, 1)
+            c.equal(
+                "详情：远端统计新增文件列表",
+                remoteTopic.remoteStatistics?.addedFilePaths,
+                ["topic.txt"]
+            )
+            c.equal(
+                "详情：远端统计删除文件列表",
+                remoteTopic.remoteStatistics?.deletedFilePaths,
+                ["feature.txt"]
+            )
+            c.equal(
+                "详情：远端统计修改文件列表",
+                remoteTopic.remoteStatistics?.modifiedFilePaths,
+                ["file.txt"]
+            )
             c.equal("详情：远端统计对应远端尖端", remoteTopic.remoteTipOID, topicTip)
             c.check("详情：本地切出时间来自 reflog", remoteTopic.origin.createdAt != nil)
             c.check("详情：远端切出时间有值", remoteTopic.remoteOrigin?.createdAt != nil)

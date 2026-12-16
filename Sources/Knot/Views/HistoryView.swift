@@ -31,6 +31,12 @@ struct HistoryView: View {
     @State private var hoveredOID: String?
     @State private var isLoadMoreHovered = false
     @State private var isAuthorFilterHovered = false
+    @State private var isSearchHovered = false
+    @State private var messageSearchText = ""
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchGeneration = 0
+    @State private var isSearchingHistory = false
+    @FocusState private var searchFieldFocused: Bool
     @State private var pendingReset: PendingReset?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -119,6 +125,19 @@ struct HistoryView: View {
         }
         .onChange(of: appLanguage) { _, _ in
             commitDateFormatter = RelativeCommitDateFormatter()
+        }
+        .onAppear {
+            messageSearchText = model.historyMessageQuery ?? ""
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            isSearchingHistory = false
+        }
+        .onChange(of: model.historyMessageQuery) { _, query in
+            let target = query ?? ""
+            if messageSearchText.trimmingCharacters(in: .whitespacesAndNewlines) != target {
+                messageSearchText = target
+            }
         }
     }
 
@@ -331,6 +350,8 @@ struct HistoryView: View {
                     .monospacedDigit()
                     .help(L10n.t("已加载提交数 / 历史总数"))
             }
+
+            messageSearchField
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
@@ -342,15 +363,107 @@ struct HistoryView: View {
         }
     }
 
+    private var messageSearchField: some View {
+        let hasQuery = !(model.historyMessageQuery ?? "").isEmpty
+        let isActive = hasQuery || searchFieldFocused
+        return HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(
+                    isActive ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary
+                )
+            TextField(L10n.t("搜索提交说明…"), text: $messageSearchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .focused($searchFieldFocused)
+                .onSubmit {
+                    scheduleMessageSearch(messageSearchText, immediate: true)
+                }
+            if isSearchingHistory {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 12, height: 12)
+            }
+            if !messageSearchText.isEmpty {
+                Button {
+                    messageSearchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("清除搜索"))
+                .accessibilityLabel(Text(L10n.t("清除搜索")))
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 26)
+        .frame(minWidth: 140, idealWidth: 200, maxWidth: 230)
+        .background(
+            Capsule().fill(
+                isActive
+                    ? KnotTheme.Colors.nimbleModified.opacity(0.10)
+                    : (isSearchHovered
+                        ? KnotTheme.Colors.nimbleHoverFill
+                        : KnotTheme.Colors.nimbleCardBackground)
+            )
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                isActive
+                    ? KnotTheme.Colors.nimbleModified.opacity(0.38)
+                    : (isSearchHovered
+                        ? KnotTheme.Colors.nimbleModified.opacity(0.22)
+                        : KnotTheme.Colors.nimbleCardBorder),
+                lineWidth: isActive ? 0.8 : 0.55
+            )
+        )
+        .contentShape(Capsule())
+        .onHover { isSearchHovered = $0 }
+        .onChange(of: messageSearchText) { _, newValue in
+            let normalized = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            scheduleMessageSearch(newValue, immediate: normalized.isEmpty)
+        }
+        .help(L10n.t("按提交说明搜索历史"))
+        .accessibilityLabel(Text(L10n.t("按提交说明搜索历史")))
+    }
+
+    private func scheduleMessageSearch(_ raw: String, immediate: Bool) {
+        searchTask?.cancel()
+        searchGeneration += 1
+        let generation = searchGeneration
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = normalized.isEmpty ? nil : normalized
+        guard target != model.historyMessageQuery else {
+            isSearchingHistory = false
+            return
+        }
+        isSearchingHistory = true
+        searchTask = Task { @MainActor in
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 220_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            await model.setHistoryMessageQuery(target)
+            guard !Task.isCancelled, generation == searchGeneration else { return }
+            isSearchingHistory = false
+        }
+    }
+
     @ViewBuilder
     private var historyList: some View {
         let graph = model.historyGraph
+        let searchQuery = model.historyMessageQuery
 
         if graph.isEmpty {
             VStack(spacing: 0) {
                 ContentUnavailableView {
                     Label {
-                        if model.snapshot.hasMoreCommits {
+                        if let searchQuery, !searchQuery.isEmpty {
+                            Text(L10n.t("没有匹配的提交"))
+                        } else if model.snapshot.hasMoreCommits {
                             Text(L10n.t(model.historyCurrentBranchOnly
                                  ? "当前页没有当前分支的提交"
                                  : "当前页没有提交"))
@@ -364,7 +477,9 @@ struct HistoryView: View {
                             .frame(width: 40, height: 40)
                     }
                 } description: {
-                    if model.snapshot.hasMoreCommits {
+                    if let searchQuery, !searchQuery.isEmpty {
+                        Text(L10n.tFormat("没有提交说明包含“%@”的提交。", searchQuery))
+                    } else if model.snapshot.hasMoreCommits {
                         Text(L10n.t(model.historyCurrentBranchOnly
                              ? "继续加载更早的提交，或关闭“只看当前分支”查看全部。"
                              : "继续加载更早的提交。"))

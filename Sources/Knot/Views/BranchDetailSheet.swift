@@ -26,6 +26,31 @@ struct BranchDetailSheet: View {
     static let errorHeight: CGFloat = 360
 
     @State private var copiedBranchName: String?
+    @State private var expandedStatistic: RemoteStatisticKind?
+
+    private enum RemoteStatisticKind: String, Identifiable {
+        case added
+        case deleted
+        case modified
+
+        var id: String { rawValue }
+
+        var titleKey: String {
+            switch self {
+            case .added: return "新增文件"
+            case .deleted: return "删除文件"
+            case .modified: return "修改文件"
+            }
+        }
+
+        func paths(from statistics: BranchStatistics) -> [String] {
+            switch self {
+            case .added: return statistics.addedFilePaths
+            case .deleted: return statistics.deletedFilePaths
+            case .modified: return statistics.modifiedFilePaths
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -60,6 +85,9 @@ struct BranchDetailSheet: View {
         .onAppear { reportPreferredHeight() }
         .onChange(of: model.branchDetailState?.isLoading) { _, _ in
             reportPreferredHeight()
+        }
+        .onChange(of: model.branchDetailState?.id) { _, _ in
+            expandedStatistic = nil
         }
     }
 
@@ -111,16 +139,6 @@ struct BranchDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 24))
-            .help(L10n.t("Close"))
         }
     }
 
@@ -176,26 +194,7 @@ struct BranchDetailSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(KnotTheme.Colors.nimbleHoverFill)
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    KnotTheme.Colors.nimbleModified.opacity(0.60),
-                                    KnotTheme.Colors.nimbleModified
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(6, proxy.size.width * CGFloat(state.progress)))
-                }
-            }
-            .frame(height: 6)
-            .animation(.easeOut(duration: 0.30), value: state.progress)
+            DetailLoadingProgressBar(progress: state.progress)
 
             HStack(spacing: 6) {
                 Circle()
@@ -493,21 +492,29 @@ struct BranchDetailSheet: View {
                         value: statistics.commitCount,
                         color: KnotTheme.Colors.nimbleModified
                     )
-                    statisticsMetric(
+                    expandableStatisticsMetric(
+                        kind: .added,
                         title: L10n.t("新增文件"),
                         value: statistics.addedFiles,
                         color: KnotTheme.Colors.nimblePositive
                     )
-                    statisticsMetric(
+                    expandableStatisticsMetric(
+                        kind: .deleted,
                         title: L10n.t("删除文件"),
                         value: statistics.deletedFiles,
                         color: KnotTheme.Colors.nimbleNegative
                     )
-                    statisticsMetric(
+                    expandableStatisticsMetric(
+                        kind: .modified,
                         title: L10n.t("修改文件"),
                         value: statistics.modifiedFiles,
                         color: KnotTheme.Colors.nimbleGroupOrange
                     )
+                }
+
+                if let expanded = expandedStatistic {
+                    statisticsFileList(statistics, kind: expanded)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if let tip = details.remoteTipOID {
@@ -519,13 +526,53 @@ struct BranchDetailSheet: View {
         }
     }
 
-    private func statisticsMetric(title: String, value: Int, color: Color) -> some View {
+    private func expandableStatisticsMetric(
+        kind: RemoteStatisticKind,
+        title: String,
+        value: Int,
+        color: Color
+    ) -> some View {
+        let isSelected = expandedStatistic == kind
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                expandedStatistic = isSelected ? nil : kind
+            }
+        } label: {
+            statisticsMetric(
+                title: title,
+                value: value,
+                color: color,
+                isSelected: isSelected,
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t(isSelected ? "收起文件列表" : "展开文件列表"))
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: "\(value)"))
+    }
+
+    private func statisticsMetric(
+        title: String,
+        value: Int,
+        color: Color,
+        isSelected: Bool = false,
+        showsDisclosure: Bool = false
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: "\(value)")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: "\(value)")
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                if showsDisclosure {
+                    Image(systemName: isSelected ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(isSelected ? color : Color(nsColor: .tertiaryLabelColor))
+                }
+            }
             Text(verbatim: title)
                 .font(.system(size: 9.5))
                 .foregroundStyle(.secondary)
@@ -535,8 +582,71 @@ struct BranchDetailSheet: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            color.opacity(0.08),
+            color.opacity(isSelected ? 0.16 : 0.08),
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    isSelected ? color.opacity(0.55) : Color.clear,
+                    lineWidth: 0.8
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private func statisticsFileList(
+        _ statistics: BranchStatistics,
+        kind: RemoteStatisticKind
+    ) -> some View {
+        let paths = kind.paths(from: statistics)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(verbatim: L10n.t(kind.titleKey))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                Text(verbatim: "\(paths.count)")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 5)
+                    .frame(height: 15)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+                Spacer(minLength: 0)
+            }
+            if paths.isEmpty {
+                Text(L10n.t("无文件"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 2)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
+                        let displayPath = path.components(separatedBy: " → ").last ?? path
+                        HStack(spacing: 6) {
+                            FileTypeIcon(path: displayPath, size: 14)
+                            Text(verbatim: path)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(path)
+                                .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: 22)
+                    }
+                }
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
         )
     }
 
@@ -579,6 +689,7 @@ struct BranchDetailSheet: View {
                                     .truncationMode(.middle)
                                     .layoutPriority(1)
                                     .help(relation.subject ?? "")
+                                CopyIconButton(text: relation.name, help: "复制分支名")
                                 ForEach(relation.authors) { author in
                                     AuthorTag(author: author, compact: true)
                                 }

@@ -86,12 +86,14 @@ enum RepositoryVisibilityService {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .unknown }
+            guard let http = response as? HTTPURLResponse else {
+                return await self.webFallback(location: location, apiNoteKey: nil)
+            }
             switch http.statusCode {
             case 200..<300:
                 guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let isPrivate = object["private"] as? Bool else {
-                    return .unknown
+                    return await self.webFallback(location: location, apiNoteKey: nil)
                 }
                 return RepositoryVisibilityResult(
                     visibility: isPrivate ? .privateRepo : .publicRepo,
@@ -100,22 +102,32 @@ enum RepositoryVisibilityService {
             case 404:
                 // Anonymous GitHub hides private repositories behind 404. With
                 // a token the repository may simply not exist or be renamed.
+                // When a token is invalid/rate-limited, the web page can still
+                // distinguish a public repository from a private/nonexistent one.
+                let web = await detectViaWeb(location: location)
+                if web.visibility == .publicRepo { return web }
                 return RepositoryVisibilityResult(
                     visibility: hasToken ? .unknown : .privateRepo,
                     noteKey: "仓库不存在或无权访问"
                 )
             default:
-                return RepositoryVisibilityResult(
-                    visibility: .unknown,
-                    noteKey: "无法访问远端仓库"
-                )
+                // Rate-limited/invalid-token API responses (401/403/429) and
+                // temporary API outages should not hide the visibility of a
+                // public repository; fall back to the bounded web probe.
+                return await self.webFallback(location: location, apiNoteKey: "无法访问远端仓库")
             }
         } catch {
-            return RepositoryVisibilityResult(
-                visibility: .unknown,
-                noteKey: "无法访问远端仓库"
-            )
+            return await self.webFallback(location: location, apiNoteKey: "无法访问远端仓库")
         }
+    }
+
+    private static func webFallback(
+        location: RemoteRepositoryLocation,
+        apiNoteKey: String?
+    ) async -> RepositoryVisibilityResult {
+        let web = await detectViaWeb(location: location)
+        if web.visibility != .unknown { return web }
+        return RepositoryVisibilityResult(visibility: .unknown, noteKey: apiNoteKey)
     }
 
     private static func detectViaWeb(location: RemoteRepositoryLocation) async -> RepositoryVisibilityResult {

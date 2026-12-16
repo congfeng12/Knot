@@ -223,6 +223,8 @@ final class RepoViewModel: ObservableObject {
     /// Exact author email currently filtering History. Nil means all authors.
     @Published private(set) var historyAuthorEmail: String?
     @Published private(set) var historyAuthorName: String?
+    /// Literal commit-message query currently filtering History. Nil means all.
+    @Published private(set) var historyMessageQuery: String?
     @Published private(set) var knownHistoryAuthors: [HistoryAuthor] = []
     /// Guards against a slow History request overwriting a newer filter result.
     private var historyGeneration = 0
@@ -340,6 +342,29 @@ final class RepoViewModel: ObservableObject {
             historyAuthorEmail = previousEmail
             historyAuthorName = previousName
             _ = try? await session.setHistoryAuthorFilter(previousEmail)
+            errorMessage = describe(error)
+        }
+    }
+
+    /// Applies a commit-message search through the session so paging and the
+    /// total counter continue to describe the same filtered history.
+    func setHistoryMessageQuery(_ query: String?) async {
+        let normalized = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (normalized?.isEmpty == false) ? normalized : nil
+        guard value != historyMessageQuery else { return }
+        let previous = historyMessageQuery
+        historyGeneration += 1
+        let generation = historyGeneration
+        historyMessageQuery = value
+        do {
+            let refreshed = try await session.setHistoryMessageQuery(value)
+            guard generation == historyGeneration else { return }
+            snapshot = refreshed
+            reconcileHistorySelection()
+        } catch {
+            guard generation == historyGeneration else { return }
+            historyMessageQuery = previous
+            _ = try? await session.setHistoryMessageQuery(previous)
             errorMessage = describe(error)
         }
     }

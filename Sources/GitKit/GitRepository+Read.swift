@@ -43,6 +43,7 @@ extension GitRepository {
         revision: String? = nil,
         path: String? = nil,
         authorEmail: String? = nil,
+        messageQuery: String? = nil,
         tagLimit: Int? = 10,
         knownRefs: [RefInfo]? = nil
     ) async throws -> [Commit] {
@@ -66,6 +67,14 @@ extension GitRepository {
             // metacharacters; the UI filters by the exact email identity.
             arguments.append("--fixed-strings")
             arguments.append("--author=\(authorEmail)")
+        }
+        if let messageQuery {
+            let trimmed = messageQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                arguments.append("--fixed-strings")
+                arguments.append("--regexp-ignore-case")
+                arguments.append("--grep=\(trimmed)")
+            }
         }
         if let revision, !revision.isEmpty {
             // Walk only what this revision reaches (e.g. HEAD for the
@@ -172,12 +181,24 @@ extension GitRepository {
 
     /// Number of commits reachable from every ref — the same revision set
     /// `log(all: true)` walks, so it matches what History pages through.
-    public func commitCount(revision: String? = nil, authorEmail: String? = nil) async throws -> Int {
+    public func commitCount(
+        revision: String? = nil,
+        authorEmail: String? = nil,
+        messageQuery: String? = nil
+    ) async throws -> Int {
         let target = (revision?.isEmpty == false) ? revision ?? "--all" : "--all"
         var arguments = ["rev-list", "--count"]
         if let authorEmail, !authorEmail.isEmpty {
             arguments.append("--fixed-strings")
             arguments.append("--author=\(authorEmail)")
+        }
+        if let messageQuery {
+            let trimmed = messageQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                arguments.append("--fixed-strings")
+                arguments.append("--regexp-ignore-case")
+                arguments.append("--grep=\(trimmed)")
+            }
         }
         arguments.append(target)
         let result = try await runChecked(arguments)

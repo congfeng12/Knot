@@ -35,7 +35,7 @@ struct RootView: View {
         HStack(spacing: 0) {
             if showsProjectColumn {
                 WorkspaceTabBar()
-                    .frame(width: 184)
+                    .frame(width: KnotTheme.Metrics.sidebarWidth)
             }
 
             Group {

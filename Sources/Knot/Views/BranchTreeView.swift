@@ -192,10 +192,12 @@ struct BranchTreeView: View {
     }
 
     private func toggle(_ folderID: String) {
-        if collapsedFolders.contains(folderID) {
-            collapsedFolders.remove(folderID)
-        } else {
-            collapsedFolders.insert(folderID)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if collapsedFolders.contains(folderID) {
+                collapsedFolders.remove(folderID)
+            } else {
+                collapsedFolders.insert(folderID)
+            }
         }
     }
 }
@@ -212,26 +214,52 @@ struct SidebarFolderRow: View {
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
+        Button(action: onToggle) {
+            HStack(spacing: 6) {
+                ZStack {
+                    FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
+                        .opacity(isCollapsed ? 1 : 0)
+                        .scaleEffect(isCollapsed ? 1 : 0.82)
+                    OpenFolderGlyph(color: KnotTheme.Colors.nimbleModified)
+                        .opacity(isCollapsed ? 0 : 1)
+                        .scaleEffect(isCollapsed ? 0.82 : 1)
+                }
                 .frame(width: 16, height: 16)
-            Text(node.name)
-                .font(.system(size: 12.5))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if hovered {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .transition(.opacity)
+                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isCollapsed)
+
+                Text(node.name)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if hovered {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.16), value: isCollapsed)
+                }
             }
+            .sidebarRowHighlight(depth: depth, height: 32, isHovered: hovered)
+            .contentShape(Rectangle())
         }
-        .sidebarRowHighlight(depth: depth, height: 32, isHovered: hovered)
+        .buttonStyle(SidebarFolderButtonStyle())
         .onHover { hovered = $0 }
-        .onTapGesture(perform: onToggle)
         .animation(.easeInOut(duration: 0.12), value: hovered)
         .help(Text(L10n.tFormat(isCollapsed ? "展开 %@" : "收起 %@", node.name)))
         .accessibilityLabel(Text(L10n.tFormat("文件夹 %@", node.name)))
+        .accessibilityValue(Text(L10n.t(isCollapsed ? "已收起" : "已展开")))
+    }
+}
+
+/// Press/hover feedback matching the toolbar button groups: a subtle scale
+/// and opacity change on click, with the row's hover wash handled above.
+private struct SidebarFolderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .opacity(configuration.isPressed ? 0.90 : 1)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }
 

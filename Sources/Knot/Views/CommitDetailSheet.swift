@@ -90,33 +90,20 @@ struct CommitDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(KnotTheme.Colors.nimbleControlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t("关闭提交详情"))
         }
     }
 
     // MARK: - Content
 
     private var loading: some View {
-        VStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-            Text(L10n.t("正在读取提交详情…"))
-                .font(.system(size: 11))
-                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+        VStack(alignment: .leading, spacing: 10) {
+            DetailLoadingCard(
+                title: L10n.t("正在读取提交详情…"),
+                detail: L10n.t("正在读取所属分支与文件统计")
+            )
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, minHeight: 150)
+        .transition(.opacity)
     }
 
     private var content: some View {
@@ -198,14 +185,17 @@ struct CommitDetailSheet: View {
 
             infoRow(label: L10n.t("所属分支")) {
                 if let branch = state.originBranch, !branch.isEmpty {
-                    Text(verbatim: branch)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .top, spacing: 4) {
+                        Text(verbatim: branch)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                            .lineLimit(nil)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        CopyIconButton(text: branch, help: "复制分支名")
+                    }
                 } else {
                     Text(L10n.t("未找到提交所属的本地分支"))
                         .font(.system(size: 10.5))

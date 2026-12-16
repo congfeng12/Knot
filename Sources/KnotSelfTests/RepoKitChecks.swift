@@ -297,6 +297,24 @@ public enum RepoKitChecks {
             c.equal("修改设置后回到第一页", reset.commits.count, 3)
             c.check("缩小后重新出现更多提交", reset.hasMoreCommits)
             c.equal("重置后仍报告历史总数", reset.totalCommits, 7)
+
+            let exactSearch = try await session.setHistoryMessageQuery("commit 2")
+            c.equal("提交说明搜索仅匹配目标提交", exactSearch.commits.map(\.subject), ["commit 2"])
+            c.equal("提交说明搜索总数", exactSearch.totalCommits, 1)
+            c.check("提交说明搜索结束后无更多提交", !exactSearch.hasMoreCommits)
+
+            let caseInsensitive = try await session.setHistoryMessageQuery("COMMIT")
+            c.equal("提交说明搜索忽略大小写", caseInsensitive.totalCommits, 7)
+            c.equal("提交说明搜索沿用分页大小", caseInsensitive.commits.count, 3)
+            c.check("提交说明搜索仍有更多提交", caseInsensitive.hasMoreCommits)
+
+            let moreMatches = try await session.loadMoreCommits(pageSize: 3)
+            c.equal("提交说明搜索可继续加载", moreMatches.commits.count, 6)
+            c.equal("提交说明搜索分页顺序", moreMatches.commits.last?.subject, "commit 2")
+
+            let cleared = try await session.setHistoryMessageQuery(nil)
+            c.equal("清除提交说明搜索恢复历史", cleared.commits.first?.subject, "commit 7")
+            c.equal("清除提交说明搜索恢复总数", cleared.totalCommits, 7)
         }
     }
 

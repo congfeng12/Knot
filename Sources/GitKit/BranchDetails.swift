@@ -89,17 +89,28 @@ public struct BranchStatistics: Sendable, Hashable {
     public let addedFiles: Int
     public let deletedFiles: Int
     public let modifiedFiles: Int
+    /// Files behind each count, relative to the remote fork point. Renames are
+    /// listed as `old → new` under modified files to match `modifiedFiles`.
+    public let addedFilePaths: [String]
+    public let deletedFilePaths: [String]
+    public let modifiedFilePaths: [String]
 
     public init(
         commitCount: Int,
         addedFiles: Int,
         deletedFiles: Int,
-        modifiedFiles: Int
+        modifiedFiles: Int,
+        addedFilePaths: [String] = [],
+        deletedFilePaths: [String] = [],
+        modifiedFilePaths: [String] = []
     ) {
         self.commitCount = max(0, commitCount)
         self.addedFiles = max(0, addedFiles)
         self.deletedFiles = max(0, deletedFiles)
         self.modifiedFiles = max(0, modifiedFiles)
+        self.addedFilePaths = addedFilePaths
+        self.deletedFilePaths = deletedFilePaths
+        self.modifiedFilePaths = modifiedFilePaths
     }
 
     public var totalFiles: Int {
@@ -1355,32 +1366,34 @@ private extension GitRepository {
             }
             commitCount = measured
         }
-        guard let changed = await nameStatusCounts(from: forkOID, to: upstream.oid) else {
+        guard let changed = await nameStatusDetails(from: forkOID, to: upstream.oid) else {
             return nil
         }
+        let counts = changed.counts
         return (
             upstream.oid,
             BranchStatistics(
                 commitCount: commitCount,
-                addedFiles: changed.added,
-                deletedFiles: changed.deleted,
-                modifiedFiles: changed.modified
+                addedFiles: counts.added,
+                deletedFiles: counts.deleted,
+                modifiedFiles: counts.modified,
+                addedFilePaths: changed.added,
+                deletedFilePaths: changed.deleted,
+                modifiedFilePaths: changed.modified
             )
         )
     }
 
-    func nameStatusCounts(
+    func nameStatusDetails(
         from base: String,
         to tip: String
-    ) async -> (added: Int, deleted: Int, modified: Int)? {
+    ) async -> NameStatusDetails? {
         guard let raw = try? await output([
             "diff", "--name-status", "-z", "--find-renames", "\(base)..\(tip)"
         ]) else {
             return nil
         }
-
-        let counts = NameStatusCounts.parse(raw)
-        return (counts.added, counts.deleted, counts.modified)
+        return NameStatusDetails.parse(raw)
     }
 
     func mergeBase(_ lhs: String, _ rhs: String) async -> String? {

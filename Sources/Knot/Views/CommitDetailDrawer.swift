@@ -188,12 +188,23 @@ struct CommitDetailDrawer: View {
             .frame(height: 30)
 
             if files.isEmpty {
-                Text(model.commitDetailError
-                     ?? L10n.t(model.isLoadingCommit ? "正在加载提交…" : "此提交没有可显示的文本修改"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                if model.isLoadingCommit {
+                    VStack(spacing: 8) {
+                        Text(L10n.t("正在加载提交…"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                        DetailLoadingProgressBar()
+                            .frame(width: 120)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .padding(.horizontal, 12)
+                } else {
+                    Text(model.commitDetailError ?? L10n.t("此提交没有可显示的文本修改"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .padding(.horizontal, 12)
+                }
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -228,8 +239,8 @@ struct CommitDetailDrawer: View {
                 markdownSource: .commit(commit.oid)
             )
         } else if model.isLoadingCommit {
-            ProgressView("正在加载提交…")
-                .controlSize(.small)
+            DetailLoadingCard(title: L10n.t("正在读取提交详情…"))
+                .frame(maxWidth: 280)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView(

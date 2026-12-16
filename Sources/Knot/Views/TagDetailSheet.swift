@@ -91,16 +91,6 @@ struct TagDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 24))
-            .help(L10n.t("Close"))
         }
     }
 
@@ -129,14 +119,14 @@ struct TagDetailSheet: View {
     // MARK: - Loading / Error
 
     private var loadingView: some View {
-        VStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-            Text(L10n.t("正在读取标签详情…"))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            DetailLoadingCard(
+                title: L10n.t("正在读取标签详情…"),
+                detail: L10n.t("正在读取标签与指向提交")
+            )
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
     }
 
     private func errorView(_ error: String, tagName: String) -> some View {

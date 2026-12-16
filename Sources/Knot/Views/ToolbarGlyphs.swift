@@ -384,6 +384,46 @@ struct FolderGlyph: View {
     }
 }
 
+/// Filled open-folder glyph shown when a sidebar branch folder is expanded.
+struct OpenFolderGlyph: View {
+    var color: Color = .primary
+
+    var body: some View {
+        Canvas { context, size in
+            let s = min(size.width, size.height) / 16
+
+            var back = Path()
+            back.move(to: point(1.8, 13.0, s))
+            back.addLine(to: point(1.8, 3.6, s))
+            back.addQuadCurve(to: point(3.4, 2.5, s), control: point(1.8, 2.5, s))
+            back.addLine(to: point(5.9, 2.5, s))
+            back.addQuadCurve(to: point(7.2, 3.4, s), control: point(6.7, 2.5, s))
+            back.addLine(to: point(7.9, 4.6, s))
+            back.addLine(to: point(13.7, 4.6, s))
+            back.addQuadCurve(to: point(14.6, 5.6, s), control: point(14.4, 4.6, s))
+            back.addLine(to: point(14.6, 12.4, s))
+            back.addQuadCurve(to: point(13.4, 13.5, s), control: point(14.6, 13.5, s))
+            back.addLine(to: point(2.6, 13.5, s))
+            back.addQuadCurve(to: point(1.8, 13.0, s), control: point(2.0, 13.5, s))
+            back.closeSubpath()
+            context.fill(back, with: .color(color.opacity(0.22)))
+
+            var front = Path()
+            front.move(to: point(1.8, 13.0, s))
+            front.addLine(to: point(3.4, 7.2, s))
+            front.addQuadCurve(to: point(4.6, 6.4, s), control: point(3.9, 6.4, s))
+            front.addLine(to: point(14.9, 6.4, s))
+            front.addQuadCurve(to: point(15.3, 7.3, s), control: point(15.2, 6.4, s))
+            front.addLine(to: point(13.4, 13.5, s))
+            front.addLine(to: point(2.6, 13.5, s))
+            front.closeSubpath()
+            context.fill(front, with: .color(color))
+        }
+        .frame(width: 16, height: 16)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Scalloped ring used for branch rows, Nimble's seal outline.
 struct BranchSealGlyph: View {
     var color: Color = .primary
