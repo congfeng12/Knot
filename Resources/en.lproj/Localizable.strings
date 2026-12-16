@@ -715,3 +715,9 @@
 "当前分支已经是主分支，无需合并。" = "The current branch is already the main branch; no merge is needed.";
 "当前有进行中的操作，请先完成或中止后再执行。" = "Another Git operation is in progress; finish or abort it first.";
 "当前有操作正在进行，请稍后再试。" = "Another operation is running; please try again shortly.";
+"未推送" = "Unpushed";
+"此提交尚未推送到远端" = "This commit has not been pushed to a remote yet";
+"拉取方式" = "Pull strategy";
+"合并（Merge）" = "Merge";
+"变基（Rebase）" = "Rebase";
+"仅快进（Fast-forward only）" = "Fast-forward only";

@@ -203,6 +203,29 @@ extension GitRepository {
         return Int(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
+    /// Commits reachable from local branches but not from any remote-tracking
+    /// branch. Used by History to mark local-only commits as unpushed.
+    public func unpushedCommitOIDs(limit: Int = 50_000) async -> Set<String> {
+        guard !Task.isCancelled, limit > 0 else { return [] }
+        let arguments = [
+            "rev-list",
+            "--branches",
+            "--not",
+            "--remotes",
+            "--max-count=\(limit)",
+        ]
+        guard let result = try? await run(arguments),
+              result.exitCode == 0 else {
+            return []
+        }
+        var resultSet = Set<String>()
+        for line in result.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
+            let oid = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !oid.isEmpty { resultSet.insert(oid) }
+        }
+        return resultSet
+    }
+
     /// Total number of tags. Reads only ref names, not tag subjects or peeled
     /// objects, so it stays cheap even in repositories with many tags.
     public func tagCount() async throws -> Int {

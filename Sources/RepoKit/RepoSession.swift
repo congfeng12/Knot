@@ -343,6 +343,10 @@ public actor RepoSession {
             return publishFullLocked(loaded)
         }
 
+        let refreshedUnpushed = refsChanged
+            ? await repository.unpushedCommitOIDs()
+            : nil
+        try Task.checkCancellation()
         observedRefsFingerprint = metadata.scope.fingerprint
         let statusDidChange = self.statusChanged(previous.status, metadata.status)
             || previous.operation != metadata.operation
@@ -368,6 +372,9 @@ public actor RepoSession {
         updated.loadedAt = Date()
         if refsChanged {
             updated.historyStale = true
+            if let refreshedUnpushed {
+                updated.unpushedCommitOIDs = refreshedUnpushed
+            }
             updated.commits = CommitDecorations.apply(commits: previous.commits, refs: metadata.refs)
             let decoratedByOID = Dictionary(uniqueKeysWithValues: updated.commits.map { ($0.oid, $0) })
             updated.graph = previous.graph.map { row in
@@ -1059,19 +1066,23 @@ public actor RepoSession {
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
-        try await withSyncMutation(
-            { try await self.repository.pull(progress: progress) },
-            successRefresh: .full
-        )
+        try await pull(autostash: false, strategy: .merge, progress: progress)
     }
 
     /// Required-parameter overload to avoid ambiguity with `pull(progress:)`.
     public func pull(
         autostash: Bool,
+        strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
         try await withSyncMutation(
-            { try await self.repository.pull(autostash: autostash, progress: progress) },
+            {
+                try await self.repository.pull(
+                    autostash: autostash,
+                    strategy: strategy,
+                    progress: progress
+                )
+            },
             successRefresh: .full
         )
     }
@@ -1083,6 +1094,7 @@ public actor RepoSession {
     /// calls again with `allowAutostash: true`, which re-checks inside the gate.
     public func pullCurrentBranch(
         allowAutostash: Bool,
+        strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> PullOutcome {
         do {
@@ -1099,7 +1111,11 @@ public actor RepoSession {
                     )
                 }
                 do {
-                    try await self.repository.pull(autostash: allowAutostash, progress: progress)
+                    try await self.repository.pull(
+                        autostash: allowAutostash,
+                        strategy: strategy,
+                        progress: progress
+                    )
                 } catch {
                     if !RepoSession.isCancellation(error) {
                         _ = try? await refreshMetadataLocked()
@@ -1130,13 +1146,18 @@ public actor RepoSession {
     /// branches fast-forward from their configured upstream.
     public func pull(
         branch: String,
+        strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> RepoSnapshot {
         try await withSyncMutation(
             {
                 let latest = try await self.repository.status()
                 if latest.branch.headline == branch {
-                    try await self.repository.pull(progress: progress)
+                    try await self.repository.pull(
+                        autostash: false,
+                        strategy: strategy,
+                        progress: progress
+                    )
                 } else {
                     try await self.repository.fastForwardToUpstream(
                         branch: branch,
@@ -1577,6 +1598,7 @@ public actor RepoSession {
                 return nil
             }
         }
+        let unpushedTask = Task { await repository.unpushedCommitOIDs() }
         let loadedCommits: [Commit]
         do {
             loadedCommits = try await repository.log(
@@ -1590,6 +1612,7 @@ public actor RepoSession {
             )
         } catch {
             countTask.cancel()
+            unpushedTask.cancel()
             throw error
         }
         try Task.checkCancellation()
@@ -1606,6 +1629,7 @@ public actor RepoSession {
             countTask.cancel()
             totalCommits = visibleCommits.count
         }
+        let unpushed = await unpushedTask.value
         try Task.checkCancellation()
 
         let layout = CommitGraphLayout.layoutWithState(commits: visibleCommits)
@@ -1621,7 +1645,8 @@ public actor RepoSession {
             hasMoreCommits: hasMoreCommits,
             totalCommits: totalCommits,
             historyLimitReached: false,
-            loadedAt: Date()
+            loadedAt: Date(),
+            unpushedCommitOIDs: unpushed
         )
         return LoadedSnapshot(snapshot: snapshot, graphState: layout.state, scope: loadedMetadata.scope)
     }

@@ -21,6 +21,7 @@ public enum GitWriteChecks {
         await checkResetAndDetached(c)
         await checkRemotes(c)
         await checkSynchronisation(c)
+        await checkDivergedPullAndStrategy(c)
         await checkConflictResolution(c)
         await checkPullTargets(c)
         await checkMainBranchMergeGuard(c)
@@ -1224,6 +1225,118 @@ private extension GitWriteChecks {
     }
 
     // MARK: Synchronisation against a local bare remote
+
+    static func checkDivergedPullAndStrategy(_ c: Checker) async {
+        await c.run("GitWrite diverged pull") {
+            let fixture = try await GitFixture.make()
+            let scratch = fixture.url.deletingLastPathComponent()
+                .appendingPathComponent("diverged-\(UUID().uuidString)", isDirectory: true)
+            defer {
+                cleanup(fixture)
+                try? FileManager.default.removeItem(at: scratch)
+            }
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            let repo = try await fixture.repository()
+            try fixture.write("file.txt", "base\n")
+            try await fixture.commitAll("base")
+
+            let bareURL = scratch.appendingPathComponent("remote.git", isDirectory: true)
+            _ = try await fixture.executor.runChecked(["init", "--bare", "-q", bareURL.path], in: scratch)
+            _ = try await fixture.executor.runChecked(["symbolic-ref", "HEAD", "refs/heads/main"], in: bareURL)
+            try await repo.addRemote(name: "origin", url: bareURL.path)
+            try await repo.push(setUpstream: true)
+
+            let cloneURL = scratch.appendingPathComponent("clone", isDirectory: true)
+            _ = try await fixture.executor.runChecked(["clone", "-q", "-b", "main", bareURL.path, cloneURL.path], in: scratch)
+            for (key, value) in [("user.name", "Knot Clone"), ("user.email", "clone@knot.local")] {
+                _ = try await fixture.executor.runChecked(["config", key, value], in: cloneURL)
+            }
+
+            // Non-current branch diverged: push a base version, advance the
+            // remote in the clone, then add a different local commit.
+            try await repo.createBranch("feature", startPoint: "main", checkout: true)
+            try fixture.write("feature.txt", "local1\n")
+            try await fixture.commitAll("feature base")
+            try await repo.push(setUpstream: true)
+            try await repo.switchTo(branch: "main")
+
+            _ = try await fixture.executor.runChecked(["fetch", "origin"], in: cloneURL)
+            _ = try await fixture.executor.runChecked([
+                "checkout", "-q", "-B", "feature", "origin/feature",
+            ], in: cloneURL)
+            try "remote\n".write(
+                to: cloneURL.appendingPathComponent("feature-remote.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+            _ = try await fixture.executor.runChecked(["add", "-A"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["commit", "-q", "-m", "remote feature"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["push", "origin", "feature"], in: cloneURL)
+
+            _ = try await fixture.gitChecked(["switch", "feature"])
+            try fixture.write("feature-local.txt", "local2\n")
+            try await fixture.commitAll("local feature")
+            let aheadOID = try await output(fixture, ["rev-parse", "feature"])
+            _ = try await fixture.gitChecked(["switch", "main"])
+
+            await c.expectThrows(
+                "分叉的非当前分支拉取明确报分叉",
+                { try await repo.fastForwardToUpstream(branch: "feature") },
+                matching: { error in
+                    if case GitError.invalidOutput(_, let detail) = error {
+                        return detail.contains("已分叉")
+                    }
+                    return false
+                }
+            )
+            let featureAfterFailedPull = try await output(fixture, ["rev-parse", "feature"])
+            c.equal(
+                "分叉失败不改写本地分支",
+                featureAfterFailedPull,
+                aheadOID
+            )
+
+            // Local-ahead-only branch: pull must be a harmless no-op.
+            try await repo.createBranch("ahead-only", startPoint: "main", checkout: false)
+            try await repo.push(branch: "ahead-only")
+            _ = try await fixture.gitChecked(["switch", "ahead-only"])
+            try fixture.write("ahead.txt", "ahead\n")
+            try await fixture.commitAll("ahead local")
+            let aheadOnlyOID = try await output(fixture, ["rev-parse", "ahead-only"])
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try await repo.fastForwardToUpstream(branch: "ahead-only")
+            let aheadOnlyAfterPull = try await output(fixture, ["rev-parse", "ahead-only"])
+            c.equal(
+                "本地领先时拉取保持本地提交",
+                aheadOnlyAfterPull,
+                aheadOnlyOID
+            )
+
+            // Diverged current branch with --rebase strategy succeeds without
+            // producing a merge commit and preserves both sides.
+            try fixture.write("main-local.txt", "local\n")
+            try await fixture.commitAll("local main")
+            let localMainOID = try await output(fixture, ["rev-parse", "main"])
+            _ = try await fixture.executor.runChecked(["switch", "main"], in: cloneURL)
+            try "remote main\n".write(
+                to: cloneURL.appendingPathComponent("main-remote.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+            _ = try await fixture.executor.runChecked(["add", "-A"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["commit", "-q", "-m", "remote main"], in: cloneURL)
+            _ = try await fixture.executor.runChecked(["push", "origin", "main"], in: cloneURL)
+
+            try await repo.pull(autostash: false, strategy: .rebase)
+            let rebasedMain = try await output(fixture, ["rev-parse", "main"])
+            c.check("rebase 拉取后 HEAD 变化", rebasedMain != localMainOID)
+            let subjects = try await output(fixture, ["log", "--format=%s", "-3"])
+            c.check("rebase 保留本地提交", subjects.contains("local main"))
+            c.check("rebase 包含远端提交", subjects.contains("remote main"))
+            let mergeCount = try await output(fixture, ["rev-list", "--merges", "--count", "origin/main..main"])
+            c.equal("rebase 不产生合并提交", mergeCount, "0")
+        }
+    }
 
     static func checkSynchronisation(_ c: Checker) async {
         await c.run("GitWrite sync push/fetch/pull") {

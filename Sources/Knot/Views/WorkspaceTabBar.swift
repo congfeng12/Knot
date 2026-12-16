@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Vertical project strip shown to the left of the branch/tag sidebar.
 ///
@@ -15,9 +16,15 @@ struct WorkspaceTabBar: View {
     // discard toolbar identity and accessibility labels.)
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredTabID: UUID?
-    @State private var dragHoverTabID: UUID?
+    @State private var draggingTabID: UUID?
+    @State private var dropTarget: TabDropTarget?
     @State private var isAddHovered = false
     @State private var languageRevision = 0
+
+    private struct TabDropTarget: Equatable {
+        let tabID: UUID
+        let insertAfter: Bool
+    }
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -118,7 +125,6 @@ struct WorkspaceTabBar: View {
     private func tabRow(_ tab: AppModel.RepoTab) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
-        let isDropTarget = dragHoverTabID == tab.id
 
         return HStack(spacing: 7) {
             Image(systemName: "folder")
@@ -134,7 +140,7 @@ struct WorkspaceTabBar: View {
         .padding(.leading, 8)
         .padding(.trailing, 24)
         .frame(height: 30)
-        .background(rowBackground(isSelected: isSelected, isHovered: isHovered || isDropTarget))
+        .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
         .contentShape(Rectangle())
         .onTapGesture {
             appModel.selectTab(tab.id)
@@ -158,10 +164,13 @@ struct WorkspaceTabBar: View {
                 .padding(.trailing, 4)
             }
         }
-        .overlay {
-            if isDropTarget {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(KnotTheme.Colors.nimbleModified.opacity(0.65), lineWidth: 1.5)
+        .overlay(alignment: dropTarget?.tabID == tab.id
+            ? (dropTarget?.insertAfter == true ? .bottom : .top)
+            : .center
+        ) {
+            if let dropTarget, dropTarget.tabID == tab.id {
+                TabInsertionIndicator()
+                    .offset(y: dropTarget.insertAfter ? 4 : -4)
                     .allowsHitTesting(false)
             }
         }
@@ -177,34 +186,72 @@ struct WorkspaceTabBar: View {
             }
         }
         .help(L10n.t("拖动可调整项目顺序") + " · " + tab.url.path)
-        .draggable(tab.id.uuidString) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .font(.system(size: 11, weight: .medium))
-                Text(tab.title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .onDrag {
+            draggingTabID = tab.id
+            return NSItemProvider(object: tab.id.uuidString as NSString)
+        } preview: {
+            tabDragPreview(tab)
         }
-        .dropDestination(for: String.self) { items, location in
-            guard let raw = items.first,
-                  let draggedID = UUID(uuidString: raw),
-                  draggedID != tab.id else { return false }
-            let targetIndex = appModel.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0
-            let insertIndex = location.y > 15 ? targetIndex + 1 : targetIndex
-            appModel.moveTab(draggedID, to: insertIndex)
-            dragHoverTabID = nil
-            return true
-        } isTargeted: { targeted in
-            if targeted {
-                dragHoverTabID = tab.id
-            } else if dragHoverTabID == tab.id {
-                dragHoverTabID = nil
+        .onDrop(
+            of: [UTType.plainText],
+            delegate: TabDropDelegate(
+                tabID: tab.id,
+                onHover: { targetID, insertAfter in
+                    guard targetID != draggingTabID else {
+                        dropTarget = nil
+                        return
+                    }
+                    let target = TabDropTarget(tabID: targetID, insertAfter: insertAfter)
+                    if dropTarget != target { dropTarget = target }
+                },
+                onLeave: { targetID in
+                    if dropTarget?.tabID == targetID { dropTarget = nil }
+                },
+                onDrop: { targetID, insertAfter, providers in
+                    handleTabDrop(
+                        targetID: targetID,
+                        insertAfter: insertAfter,
+                        providers: providers
+                    )
+                }
+            )
+        )
+    }
+
+    private func tabDragPreview(_ tab: AppModel.RepoTab) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .font(.system(size: 11, weight: .medium))
+            Text(tab.title)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func handleTabDrop(
+        targetID: UUID,
+        insertAfter: Bool,
+        providers: [NSItemProvider]
+    ) -> Bool {
+        guard let provider = providers.first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let draggedID = UUID(uuidString: raw) else { return }
+            Task { @MainActor in
+                dropTarget = nil
+                draggingTabID = nil
+                guard draggedID != targetID,
+                      let targetIndex = appModel.tabs.firstIndex(where: { $0.id == targetID }) else {
+                    return
+                }
+                let insertIndex = targetIndex + (insertAfter ? 1 : 0)
+                appModel.moveTab(draggedID, to: insertIndex)
             }
         }
+        return true
     }
 
     private func rowBackground(isSelected: Bool, isHovered: Bool) -> some View {
@@ -214,5 +261,57 @@ struct WorkspaceTabBar: View {
                     ? KnotTheme.Colors.nimbleListHighlight
                     : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
             )
+    }
+}
+
+/// Thin accent line with a leading dot shown in the gap before/after the
+/// hovered project row, so the drop position is unambiguous.
+private struct TabInsertionIndicator: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(KnotTheme.Colors.nimbleModified)
+                .frame(width: 6, height: 6)
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleModified)
+                .frame(height: 2)
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TabDropDelegate: DropDelegate {
+    let tabID: UUID
+    let onHover: (UUID, Bool) -> Void
+    let onLeave: (UUID) -> Void
+    let onDrop: (UUID, Bool, [NSItemProvider]) -> Bool
+
+    private func insertsAfter(_ info: DropInfo) -> Bool {
+        info.location.y > 15
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        !info.itemProviders(for: [.plainText]).isEmpty
+    }
+
+    func dropEntered(info: DropInfo) {
+        onHover(tabID, insertsAfter(info))
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        onHover(tabID, insertsAfter(info))
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        onLeave(tabID)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let providers = info.itemProviders(for: [.plainText])
+        let handled = onDrop(tabID, insertsAfter(info), providers)
+        onLeave(tabID)
+        return handled
     }
 }

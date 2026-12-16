@@ -12,6 +12,7 @@ public enum RepoKitChecks {
         await sessionChecks(c)
         await historyPaginationChecks(c)
         await pinnedRootsAndRevisionChecks(c)
+        await unpushedCommitChecks(c)
         await commitGraphPathChecks(c)
         await currentBranchOnlyChecks(c)
         await emptyRepositoryChecks(c)
@@ -407,6 +408,46 @@ public enum RepoKitChecks {
             c.check(
                 "同 OID 切分支递增 historyDataRevision",
                 after.historyDataRevision > before.historyDataRevision
+            )
+        }
+    }
+
+    private static func unpushedCommitChecks(_ c: Checker) async {
+        await c.run("RepoKit.UnpushedCommits") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write("a.txt", "a\n")
+            try await fixture.commitAll("pushed")
+            let pushedOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            try fixture.write("b.txt", "b\n")
+            try await fixture.commitAll("local only")
+            let localOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/main", pushedOID
+            ])
+
+            let repository = try await fixture.repository()
+            let session = try await RepoSession(repository: repository, commitLimit: 20)
+            let initial = await session.snapshot
+            c.check(
+                "已推送到远端跟踪引用的提交不标记",
+                !initial.unpushedCommitOIDs.contains(pushedOID)
+            )
+            c.check(
+                "本地未推送提交被标记",
+                initial.unpushedCommitOIDs.contains(localOID)
+            )
+
+            // Advancing the remote-tracking ref clears the badge on metadata refresh.
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/main", localOID
+            ])
+            let refreshed = try await session.refreshMetadata()
+            c.check(
+                "远端引用更新后清除未推送标记",
+                !refreshed.unpushedCommitOIDs.contains(localOID)
             )
         }
     }

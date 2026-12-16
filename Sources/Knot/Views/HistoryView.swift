@@ -632,6 +632,30 @@ struct HistoryView: View {
 
             refCapsules(for: commit, tint: nodeColor, references: references)
 
+            if model.isUnpushed(commit) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 8, weight: .bold))
+                    Text(L10n.t("未推送"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
+                .padding(.horizontal, 5)
+                .frame(height: 18)
+                .background(
+                    Capsule()
+                        .fill(KnotTheme.Colors.nimbleGroupOrange.opacity(0.12))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(KnotTheme.Colors.nimbleGroupOrange.opacity(0.28), lineWidth: 0.5)
+                )
+                .padding(.leading, 5)
+                .fixedSize()
+                .help(L10n.t("此提交尚未推送到远端"))
+                .accessibilityLabel(L10n.t("未推送"))
+            }
+
             Text(highlightedSubject(commit.subject, query: model.historyMessageQuery))
                 .font(KnotTheme.Fonts.nimbleHistoryTitle)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)

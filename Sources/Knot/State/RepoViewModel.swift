@@ -378,6 +378,18 @@ final class RepoViewModel: ObservableObject {
     /// git (`log HEAD`), so the rows are already exactly what should be shown.
     var historyGraph: [CommitGraphRow] { snapshot.graph }
 
+    /// True when the commit is reachable from a local branch but not from any
+    /// remote-tracking branch, i.e. it still needs to be pushed.
+    func isUnpushed(_ commit: Commit) -> Bool {
+        snapshot.unpushedCommitOIDs.contains(commit.oid)
+    }
+
+    private var pullStrategy: PullStrategy {
+        PullStrategy(
+            rawValue: UserDefaults.standard.string(forKey: "settings.pullStrategy") ?? ""
+        ) ?? .merge
+    }
+
     private func refreshHistoryDerived() {
         let current = Self.authors(in: snapshot.commits)
         var seen = Set<String>()
@@ -1288,7 +1300,7 @@ final class RepoViewModel: ObservableObject {
         isBusy = true
         defer { isBusy = false }
         do {
-            let refreshed = try await session.pull(branch: name)
+            let refreshed = try await session.pull(branch: name, strategy: pullStrategy)
             snapshot = refreshed
             reconcileBranchSelection()
             reconcileHistorySelection()
@@ -1604,7 +1616,11 @@ final class RepoViewModel: ObservableObject {
             .pull,
             heading: "\(L10n.t("Pull")) · \(name)"
         ) { progress in
-            try await session.pull(branch: name, progress: progress)
+            try await session.pull(
+                branch: name,
+                strategy: pullStrategy,
+                progress: progress
+            )
         }
     }
 
@@ -2064,6 +2080,7 @@ final class RepoViewModel: ObservableObject {
         do {
             let outcome = try await session.pullCurrentBranch(
                 allowAutostash: allowAutostash,
+                strategy: pullStrategy,
                 progress: progress
             )
             snapshot = outcome.snapshot

@@ -483,16 +483,27 @@ extension GitRepository {
     }
 
     public func pull(progress: (@Sendable (String) -> Void)? = nil) async throws {
-        try await pull(autostash: false, progress: progress)
+        try await pull(autostash: false, strategy: .merge, progress: progress)
     }
 
     /// Pulls the current branch. `autostash` is deliberately required on this
     /// overload so it cannot collide with the legacy `pull(progress:)` call.
+    /// `strategy` makes merge/rebase/ff-only explicit instead of depending on
+    /// the user's global git pull configuration.
     public func pull(
         autostash: Bool,
+        strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
-        var arguments = ["pull", "--no-edit"]
+        var arguments = ["pull"]
+        switch strategy {
+        case .merge:
+            arguments += ["--no-edit", "--no-rebase"]
+        case .rebase:
+            arguments += ["--rebase"]
+        case .fastForwardOnly:
+            arguments += ["--ff-only"]
+        }
         if autostash { arguments.append("--autostash") }
         if progress != nil { arguments.append("--progress") }
         try await runChecked(
@@ -533,13 +544,11 @@ extension GitRepository {
         remote: String = "origin",
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
-        try BranchName.validate(branch)
-        var arguments = ["fetch"]
-        if progress != nil { arguments.append("--progress") }
-        arguments += [remote, "refs/heads/\(branch):refs/heads/\(branch)"]
-        try await runChecked(
-            arguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+        try await fastForwardBranch(
+            branch: branch,
+            remote: remote,
+            remoteBranch: branch,
+            progress: progress
         )
     }
 
@@ -595,29 +604,97 @@ extension GitRepository {
         return PullTarget(remote: remote, remoteBranch: branch, localBranch: branch)
     }
 
-    /// Resolves and fast-forwards a non-checked-out branch from its configured
-    /// upstream, using an explicit refspec and rejecting worktree-checked-out
-    /// branches before touching anything.
+    /// Resolves a non-checked-out branch's configured upstream, fetches the
+    /// remote branch into its remote-tracking ref, and fast-forwards the local
+    /// branch only when that is lossless. Diverged histories are never
+    /// overwritten and report an actionable error instead of a raw fetch
+    /// non-fast-forward rejection.
     public func fastForwardToUpstream(
         branch: String,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
         let target = try await resolvePullTarget(for: branch)
+        try await fastForwardBranch(
+            branch: target.localBranch,
+            remote: target.remote,
+            remoteBranch: target.remoteBranch,
+            progress: progress
+        )
+    }
+
+    private func fastForwardBranch(
+        branch: String,
+        remote: String,
+        remoteBranch: String,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        try BranchName.validate(branch)
+        try BranchName.validate(remoteBranch)
+        guard !remote.hasPrefix("-"),
+              remote.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw GitError.invalidOutput(command: "fetch", detail: "远端名称非法：\(remote)")
+        }
         if let path = try await worktreeBranchCheckout(branch: branch), !path.isEmpty {
             throw GitError.invalidOutput(
                 command: "fetch",
-                detail: "分支 \(branch) 正在其他 worktree（\(path)）中检出，无法直接更新；请先在该工作区同步或从终端处理。"
+                detail: "分支 \(branch) 已在工作区（\(path)）中检出，无法直接更新；请切换到该分支后执行拉取。"
             )
         }
-        var arguments = ["fetch"]
-        if progress != nil { arguments.append("--progress") }
-        arguments += [
-            target.remote,
-            "refs/heads/\(target.remoteBranch):refs/heads/\(target.localBranch)",
+
+        let localRef = "refs/heads/\(branch)"
+        let trackingRef = "refs/remotes/\(remote)/\(remoteBranch)"
+        let localTip = try await output(["rev-parse", "--verify", localRef])
+        guard !localTip.isEmpty else {
+            throw GitError.invalidOutput(command: "pull", detail: "本地分支 \(branch) 不存在")
+        }
+
+        var fetchArguments = ["fetch"]
+        if progress != nil { fetchArguments.append("--progress") }
+        // Remote-tracking refs mirror the remote and must accept force-push
+        // updates; the local branch is updated separately only if fast-forward.
+        fetchArguments += [
+            remote,
+            "+refs/heads/\(remoteBranch):\(trackingRef)",
         ]
         try await runChecked(
-            arguments,
+            fetchArguments,
             options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+        )
+
+        let remoteTip = try await output(["rev-parse", "--verify", trackingRef])
+        guard !remoteTip.isEmpty else {
+            throw GitError.invalidOutput(command: "fetch", detail: "无法解析远端分支 \(remote)/\(remoteBranch)")
+        }
+        if localTip == remoteTip { return }
+        if try await isAncestorForFastForward(localTip, remoteTip) {
+            try await runChecked([
+                "update-ref",
+                "-m",
+                "knot: pull fast-forward",
+                localRef,
+                remoteTip,
+                localTip,
+            ])
+            return
+        }
+        if try await isAncestorForFastForward(remoteTip, localTip) {
+            // Local branch already contains everything from upstream.
+            return
+        }
+        throw GitError.invalidOutput(
+            command: "pull",
+            detail: "分支 \(branch) 与 \(remote)/\(remoteBranch) 已分叉，无法直接快进。请切换到该分支后使用合并（Merge）或变基（Rebase）拉取。"
+        )
+    }
+
+    private func isAncestorForFastForward(_ ancestor: String, _ descendant: String) async throws -> Bool {
+        let result = try await run(["merge-base", "--is-ancestor", ancestor, descendant])
+        if result.exitCode == 0 { return true }
+        if result.exitCode == 1 { return false }
+        throw GitError.commandFailed(
+            arguments: ["merge-base", "--is-ancestor", ancestor, descendant],
+            exitCode: result.exitCode,
+            message: result.stderrString
         )
     }
 

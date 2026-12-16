@@ -232,6 +232,16 @@ struct SettingsView: View {
                     description: "Refresh remote refs in the background after a repository opens.",
                     isOn: $fetchOnOpen
                 )
+                SettingsPickerRow(
+                    title: "拉取方式",
+                    value: $pullStrategy,
+                    options: PullStrategy.allCases.map(\.rawValue),
+                    labels: Dictionary(
+                        uniqueKeysWithValues: PullStrategy.allCases.map {
+                            ($0.rawValue, pullStrategyTitle($0))
+                        }
+                    )
+                )
             }
 
         }
@@ -835,12 +845,24 @@ struct SettingsView: View {
     @AppStorage("settings.historyPageSize") private var historyPageSize = HistoryPagination.defaultPageSize
     @AppStorage("settings.confirmDiscard") private var confirmDiscard = true
     @AppStorage("settings.fetchOnOpen") private var fetchOnOpen = true
+    @AppStorage("settings.pullStrategy") private var pullStrategy = PullStrategy.merge.rawValue
     @AppStorage("settings.localLoggingEnabled") private var localLoggingEnabled = false
     @AppStorage("settings.localLogPath") private var localLogPath = KnotLog.defaultDirectoryPath
     @AppStorage("settings.localLogRetentionDays") private var localLogRetentionDays = KnotLog.defaultRetentionDays
     @AppStorage("settings.authorName") private var authorName = ""
     @AppStorage("settings.authorEmail") private var authorEmail = ""
     private static let aiKeychain = KeychainStore(service: "com.knot.gitclient.ai")
+
+    private func pullStrategyTitle(_ strategy: PullStrategy) -> String {
+        switch strategy {
+        case .merge:
+            return L10n.t("合并（Merge）")
+        case .rebase:
+            return L10n.t("变基（Rebase）")
+        case .fastForwardOnly:
+            return L10n.t("仅快进（Fast-forward only）")
+        }
+    }
 
     @State private var identityMessage = ""
     @State private var projectIdentities = ProjectGitIdentityStore.load()
