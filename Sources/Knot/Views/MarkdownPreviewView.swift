@@ -13,7 +13,7 @@ struct MarkdownPreviewView: View {
     let source: FileContentSource
     let refreshToken: Date
 
-    @State private var state: LoadState = .loading
+    @State private var state: LoadState
     @State private var reloadToken = 0
 
     private enum LoadState {
@@ -21,6 +21,33 @@ struct MarkdownPreviewView: View {
         case loaded(String)
         case unavailable(String)
         case failed(String)
+    }
+
+    init(model: RepoViewModel, path: String, source: FileContentSource, refreshToken: Date) {
+        self.model = model
+        self.path = path
+        self.source = source
+        self.refreshToken = refreshToken
+        _state = State(initialValue: Self.initialState(model: model, path: path, source: source))
+    }
+
+    /// Unstaged files live directly on disk, so the working-tree snapshot can
+    /// be read synchronously and shown immediately. Index/commit snapshots
+    /// still load asynchronously through Git.
+    private static func initialState(
+        model: RepoViewModel,
+        path: String,
+        source: FileContentSource
+    ) -> LoadState {
+        guard case .workingTree = source else { return .loading }
+        do {
+            if let text = try model.loadWorkingTreeTextSync(path: path) {
+                return .loaded(text)
+            }
+            return .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
+        } catch {
+            return .failed(model.describe(error))
+        }
     }
 
     private var taskIdentity: String {
@@ -96,6 +123,18 @@ struct MarkdownPreviewView: View {
     }
 
     private func load() async {
+        if case .workingTree = source {
+            do {
+                if let text = try model.loadWorkingTreeTextSync(path: path) {
+                    state = .loaded(text)
+                } else {
+                    state = .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
+                }
+            } catch {
+                state = .failed(model.describe(error))
+            }
+            return
+        }
         state = .loading
         do {
             let text = try await model.loadFileText(path: path, source: source)

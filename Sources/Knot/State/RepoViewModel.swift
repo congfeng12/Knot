@@ -63,6 +63,15 @@ final class RepoViewModel: ObservableObject {
         var phase: BranchDetailProgress.Phase = .readingTip
     }
 
+    /// Tag metadata opened from a tag's context menu.
+    struct TagDetailState: Identifiable {
+        let id = UUID()
+        let tagName: String
+        var isLoading = true
+        var details: TagDetails?
+        var error: String?
+    }
+
     /// A commit-summary sheet opened from History's context menu. The sheet is
     /// shown immediately, then filled with the commit's origin branch and
     /// file-level statistics.
@@ -189,6 +198,9 @@ final class RepoViewModel: ObservableObject {
     /// In-flight branch-detail query. Dismissing the sheet cancels it so a
     /// slow repository does not keep walking history in the background.
     private var branchDetailTask: Task<Void, Never>?
+    /// Tag details opened from the sidebar tag context menu.
+    @Published var tagDetailState: TagDetailState?
+    private var tagDetailTask: Task<Void, Never>?
     /// Sheet state for History's “提交详情” action.
     @Published var commitDetailState: CommitDetailState?
     private var commitSummaryTask: Task<Void, Never>?
@@ -523,6 +535,12 @@ final class RepoViewModel: ObservableObject {
     /// exist in that snapshot.
     func loadFileText(path: String, source: FileContentSource) async throws -> String? {
         try await session.repository.textFile(path: path, source: source)
+    }
+
+    /// Reads a working-tree file without an async hop so an unstaged Markdown
+    /// preview renders on first frame instead of flashing a loading spinner.
+    func loadWorkingTreeTextSync(path: String) throws -> String? {
+        try session.repository.workingTreeTextFile(path: path)
     }
 
     private func loadDiff(path: String, isStaged: Bool) async {
@@ -1298,6 +1316,40 @@ final class RepoViewModel: ObservableObject {
         branchDetailTask?.cancel()
         branchDetailTask = nil
         branchDetailState = nil
+    }
+
+    // MARK: - Tag details
+
+    /// Opens the read-only tag detail overlay for a tag name from the sidebar.
+    func loadTagDetail(tag name: String) {
+        let request = TagDetailState(tagName: name)
+        tagDetailState = request
+        tagDetailTask?.cancel()
+        tagDetailTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let details = try await self.session.repository.tagDetails(named: name)
+                try Task.checkCancellation()
+                guard var current = self.tagDetailState, current.id == request.id else { return }
+                current.details = details
+                current.isLoading = false
+                current.error = nil
+                self.tagDetailState = current
+            } catch is CancellationError {
+                return
+            } catch {
+                guard var current = self.tagDetailState, current.id == request.id else { return }
+                current.isLoading = false
+                current.error = self.describe(error)
+                self.tagDetailState = current
+            }
+        }
+    }
+
+    func dismissTagDetail() {
+        tagDetailTask?.cancel()
+        tagDetailTask = nil
+        tagDetailState = nil
     }
 
     // MARK: - Commit summary

@@ -52,6 +52,7 @@ struct RootView: View {
             if let model = appModel.viewModel {
                 ZStack {
                     BranchDetailOverlay(model: model)
+                    TagDetailOverlay(model: model)
                     CommitDetailOverlay(model: model)
                     ProjectDetailOverlay(model: model)
                 }

@@ -338,9 +338,8 @@ struct WelcomeView: View {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ))
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
+                    FolderGlyph(color: .white)
+                        .frame(width: 19, height: 19)
                 }
                 .frame(width: 40, height: 40)
 

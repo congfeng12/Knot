@@ -588,7 +588,8 @@ private extension GitRepository {
                 return await origin(
                     branchName: bestSame.shortName,
                     commitOID: forkOID,
-                    confidence: .inferred
+                    confidence: .inferred,
+                    authors: localOrigin.authors
                 )
             }
         }
@@ -683,7 +684,8 @@ private extension GitRepository {
             return await origin(
                 branchName: best.name,
                 commitOID: best.base,
-                confidence: .inferred
+                confidence: .inferred,
+                authors: localOrigin.authors
             )
         }
 
@@ -694,7 +696,8 @@ private extension GitRepository {
             return await origin(
                 branchName: matched.shortName,
                 commitOID: localOrigin.commitOID,
-                confidence: localOrigin.confidence
+                confidence: localOrigin.confidence,
+                authors: localOrigin.authors
             )
         }
         return nil

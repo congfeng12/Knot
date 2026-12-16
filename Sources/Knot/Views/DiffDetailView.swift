@@ -114,7 +114,7 @@ struct FileDiffView: View {
                 markdownToolbar
             }
             content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onChange(of: file.id) { _, _ in viewMode = .diff }
         .onChange(of: markdownSource) { _, _ in viewMode = .diff }
@@ -218,6 +218,7 @@ struct FileDiffView: View {
                 }
                 .padding(.bottom, 16)
                 .frame(width: contentWidth, alignment: .leading)
+                .frame(minHeight: proxy.size.height, alignment: .topLeading)
             }
         }
     }
@@ -269,6 +270,10 @@ struct FileDiffView: View {
                     }
                     .padding(.bottom, 16)
                     .frame(width: max(contentWidth, proxy.size.width), alignment: .leading)
+                    .frame(
+                        minHeight: max(proxy.size.height - (showsConflictLabels ? 26 : 0), 0),
+                        alignment: .top
+                    )
                 }
             }
         }

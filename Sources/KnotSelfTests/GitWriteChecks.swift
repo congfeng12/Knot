@@ -748,7 +748,11 @@ private extension GitWriteChecks {
             ])
 
             // Local tracking branch created from the same-named remote branch:
-            // its creation reflog is the remote counterpart itself.
+            // its creation reflog is the remote counterpart itself. Change the
+            // committer identity first so the branch creator differs from the
+            // author of the fork commit.
+            _ = try await fixture.gitChecked(["config", "user.name", "Branch Creator"])
+            _ = try await fixture.gitChecked(["config", "user.email", "creator@example.com"])
             _ = try await fixture.gitChecked([
                 "switch", "-c", "bug/cf_bug_20261211",
                 "--track", "origin/bug/cf_bug_20261211",
@@ -771,6 +775,11 @@ private extension GitWriteChecks {
                 "perf 场景：自身上游 reflog 不当作本地切出分支",
                 details.origin.branchName,
                 nil
+            )
+            c.equal(
+                "perf 场景：切出人取自定义分支的 reflog 操作人",
+                details.remoteOrigin?.authors.first?.name,
+                "Branch Creator"
             )
             let oldOrigin = try await repo.commitOriginBranch(commit: oldTip)
             let masterOrigin = try await repo.commitOriginBranch(commit: masterTip)

@@ -117,7 +117,7 @@ struct SidebarView: View {
 
                         if branchesExpanded {
                             if filteredBranches.isEmpty {
-                                emptyHint(query.isEmpty ? "No local branches" : "No matching branches")
+                                emptyBranchState
                             } else {
                                 BranchTreeView(
                                     model: model,
@@ -147,7 +147,7 @@ struct SidebarView: View {
                                 emptyHint("No matching tags")
                             } else {
                                 ForEach(visibleTags) { tag in
-                                    SidebarTagRow(tag: tag)
+                                    SidebarTagRow(model: model, tag: tag)
                                 }
                             }
 
@@ -399,6 +399,43 @@ struct SidebarView: View {
             .padding(.trailing, 12)
             .padding(.vertical, 8)
     }
+
+    /// Empty search result in the Branches section (neither local nor remote
+    /// branches match) offers a direct shortcut to create a new branch.
+    private var emptyBranchState: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            emptyHint(query.isEmpty ? "No local branches" : "No matching branches")
+                .padding(.horizontal, 0)
+                .padding(.vertical, 0)
+            Button {
+                appModel.showNewBranchSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(L10n.t("新建分支"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(
+                    KnotTheme.Colors.nimbleCardBackground,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("新建分支"))
+            .padding(.leading, 30)
+        }
+        .padding(.trailing, 12)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 // MARK: - Root section row
@@ -537,6 +574,7 @@ private struct SidebarSectionRow: View {
 // MARK: - Tag row
 
 private struct SidebarTagRow: View {
+    @ObservedObject var model: RepoViewModel
     let tag: RefInfo
 
     @State private var hovered = false
@@ -559,6 +597,10 @@ private struct SidebarTagRow: View {
         .sidebarRowHighlight(depth: 1, height: 30, isHovered: hovered)
         .onHover { hovered = $0 }
         .contextMenu {
+            Button(L10n.t("标签详情")) {
+                model.loadTagDetail(tag: tag.shortName)
+            }
+            Divider()
             Button("复制标签名") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(tag.shortName, forType: .string)

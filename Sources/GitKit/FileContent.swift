@@ -35,7 +35,8 @@ public extension GitRepository {
         }
     }
 
-    private func workingTreeTextFile(path: String) throws -> String? {
+    /// Synchronous working-tree text read for instant Markdown previews.
+    public func workingTreeTextFile(path: String) throws -> String? {
         let fileURL = try fileURL(forRelativePath: path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory) else {

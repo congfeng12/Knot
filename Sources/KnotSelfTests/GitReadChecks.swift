@@ -9,6 +9,7 @@ public enum GitReadChecks {
         await status(c)
         await log(c)
         await refs(c)
+        await tagDetails(c)
         await remotes(c)
         await stashes(c)
         await operationState(c)
@@ -416,6 +417,44 @@ public enum GitReadChecks {
             c.check("refs OID 长度", refs.allSatisfy { $0.oid.count == 40 })
             c.check("HEAD 唯一", refs.filter(\.isHead).count == 1)
             c.check("refs 主题非空", lightTag?.subject == "initial")
+        }
+    }
+
+    // MARK: - Tag details
+
+    private static func tagDetails(_ c: Checker) async {
+        await c.run("GitRead tag details") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+
+            try fixture.write("a.txt", "a\n")
+            try await fixture.commitAll("initial")
+            let head = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked([
+                "-c", "user.name=Tag Author",
+                "-c", "user.email=tag@example.com",
+                "tag", "-a", "v1.0", "-m", "release 1.0",
+            ])
+            _ = try await fixture.gitChecked(["tag", "v0.9"])
+
+            let repo = try await fixture.repository()
+            let annotated = try await repo.tagDetails(named: "v1.0")
+            c.check("附注标签识别", annotated.isAnnotated)
+            c.equal("附注标签指向提交", annotated.targetOID, head)
+            c.equal("附注标签打标签人", annotated.tagger?.name, "Tag Author")
+            c.equal("附注标签打标签邮箱", annotated.tagger?.email, "tag@example.com")
+            c.check("附注标签时间存在", annotated.taggedAt != nil)
+            c.equal("附注标签说明", annotated.message, "release 1.0")
+            c.equal("附注标签所属分支", annotated.branchName, "main")
+            c.equal("附注标签目标提交主题", annotated.targetSubject, "initial")
+
+            let lightweight = try await repo.tagDetails(named: "v0.9")
+            c.check("轻量标签识别", !lightweight.isAnnotated)
+            c.check("轻量标签无独立打标签人", lightweight.tagger == nil && lightweight.taggedAt == nil)
+            c.equal("轻量标签指向提交", lightweight.targetOID, head)
+            c.equal("轻量标签回退提交作者", lightweight.targetAuthor?.name, "Knot Tests")
+            c.equal("轻量标签所属分支", lightweight.branchName, "main")
         }
     }
 
