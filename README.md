@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.3.3--beta-purple" alt="0.3.3-beta">
+  <img src="https://img.shields.io/badge/version-0.3.4--beta-purple" alt="0.3.4-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.3-beta">0.3.3 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.4-beta">0.3.4 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.3.3 Beta** — 新增带 Applications 快捷方式与拖拽引导的 DMG 安装包，优化项目列表交互与分支/语言分析；冲突处理、撤销栈与性能基准仍在开发中。
+> 状态：**0.3.4 Beta** — 新增冲突文件左右差异对比与可配置快捷键，优化分支文件夹状态记忆、侧栏配色与列表视觉；冲突解决流程、撤销栈与大仓库性能基准仍在开发中。
 
 ---
 
@@ -56,6 +56,7 @@
 - 勾选文件后可批量「暂存 / 取消暂存」；勾选任意未暂存文件即可「放弃更改」（带确认）。
 - Markdown 文件在未暂存、已暂存与提交详情中支持切换 Diff / 渲染预览。
 - 支持按 hunk 暂存、丢弃（丢弃前确认）、统一 Diff 与并排 Diff、整文件上下文。
+- 冲突文件在差异窗口内左右并排展示两侧版本，仅显示存在差异的位置。
 - Diff 语法高亮覆盖 Swift、Java、Kotlin、JS/TS、Python、Ruby、Go、Rust、C 系、Shell 等语言。
 - 底部提交条：提交信息、Push changes、Commit；操作快捷键可在设置中自定义（默认不设置）。
 
@@ -67,7 +68,7 @@
 - 文件列表按类型显示图标与状态标签，点击可查看只读差异。
 
 ### 分支与分支详情
-- 本地 / 远端分支树，按 `/` 折叠分组；默认仅展开当前分支所在文件夹，支持搜索本地分支、远端分支与标签。
+- 本地 / 远端分支树，按 `/` 折叠分组；默认仅展开当前分支所在文件夹，按项目记忆文件夹展开状态，并在分支标题行提供「全部关闭 / 全部打开」按钮；支持搜索本地分支、远端分支与标签。
 - 当前分支高亮并显示与上游的 ahead / behind 角标；支持新建、切换、合并、删除分支。
 - **分支详情**：解析 reflog 与远端历史，展示「从何分支切出」、切出提交、切出时间与操作人，以及被合并过 / 合并到过的分支列表；切出分支与关联分支名支持一键复制。
 - 删除本地分支仅需弹窗确认；删除远端分支前需手动输入分支名确认；主分支默认受保护。
@@ -86,7 +87,7 @@
 
 ### 外观、设置与安全
 - 浅色 / 深色 / 跟随系统外观；设置窗口与主窗口统一视觉（整高侧栏、胶囊按钮、卡片式分组）。
-- 界面语言即时切换；工具栏悬浮提示延迟可配置。
+- 界面语言即时切换；操作快捷键可在设置中自定义（默认不设置，支持录制与清除）；工具栏悬浮提示延迟可配置。
 - 支持全局与项目级 Git 身份覆盖、GitHub 账号令牌验证与连接检查、本地诊断日志。
 - 无账号体系、无遥测；凭据保存在系统 Keychain / credential helper / ssh-agent。
 
@@ -98,8 +99,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.3.3-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.3.3-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.3.4-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.3.4-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -117,7 +118,7 @@
 # 构建调试产物
 make build
 
-# 运行 598 项自检（无 XCTest 依赖）
+# 运行 604 项自检（无 XCTest 依赖）
 make test
 
 # 组装 build/Knot.app
@@ -190,8 +191,8 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 598 项自测：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 摘要与刷新
-python3 scripts/check-localization.py  # 检查 435 个用户文案键的中英文覆盖
+make test                              # 604 项自测：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 摘要与刷新
+python3 scripts/check-localization.py  # 检查 441 个用户文案键的中英文覆盖
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
 ```
 
@@ -208,6 +209,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **0.3.1 Beta**：Markdown 预览切换、分支切出推断与复制、提交所属分支修正、本地分支删除确认简化
 - [x] **0.3.2 Beta**：优化大提交解析性能、修复预发布版本更新检查与语义化版本比较
 - [x] **0.3.3 Beta**：DMG 拖拽安装界面与 Applications 快捷方式、分支详情与语言统计修正、项目拖拽排序与首页多选删除
+- [x] **0.3.4 Beta**：冲突文件左右差异对比、可配置操作快捷键（默认不设）、分支文件夹状态记忆与全部展开/关闭、侧栏配色与分割线优化、恢复语言占比原始统计逻辑
 - [ ] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
