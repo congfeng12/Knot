@@ -154,6 +154,12 @@ final class RepoViewModel: ObservableObject {
         let title: String
     }
 
+    struct MainBranchSyncRequest: Identifiable {
+        let id = UUID()
+        let mainBranchName: String
+        let currentBranchName: String
+    }
+
     struct HistoryAuthor: Identifiable, Hashable {
         let name: String
         let email: String
@@ -215,6 +221,7 @@ final class RepoViewModel: ObservableObject {
     /// itself after two seconds, like the sync popup's success state.
     @Published var copyNotice: CopyNotice?
     @Published var undoNotice: UndoNotice?
+    @Published var mainBranchSyncRequest: MainBranchSyncRequest?
     private var undoNoticeTask: Task<Void, Never>?
     /// True while the sidebar is fetching every tag for “Load more” or a
     /// tag search that needs tags outside the newest-ten window.
@@ -1133,6 +1140,130 @@ final class RepoViewModel: ObservableObject {
 
     var currentLocalBranchName: String? {
         snapshot.refs.first { $0.kind == .branch && $0.isHead }?.shortName
+    }
+
+    /// The project's primary branch, preferring local main/master/trunk and
+    /// falling back to a matching remote-tracking branch when a local copy has
+    /// not been created yet.
+    var primaryMainBranchName: String? {
+        let priorities = ["main", "master", "trunk"]
+        let locals = snapshot.refs.filter { $0.kind == .branch }
+        for candidate in priorities {
+            if let local = locals.first(where: {
+                $0.shortName.caseInsensitiveCompare(candidate) == .orderedSame
+            }) {
+                return local.shortName
+            }
+        }
+        for candidate in priorities {
+            if let remote = snapshot.refs.first(where: {
+                $0.kind == .remoteBranch
+                    && !$0.shortName.hasSuffix("/HEAD")
+                    && ($0.shortName.split(separator: "/").last.map(String.init) ?? "")
+                        .caseInsensitiveCompare(candidate) == .orderedSame
+            }) {
+                return remote.shortName.split(separator: "/").last.map(String.init) ?? candidate
+            }
+        }
+        return nil
+    }
+
+    /// Opens the two-step main-branch sync sheet without touching Git yet.
+    func requestMainBranchSyncMerge() {
+        guard !isBusy else { return }
+        guard let current = currentLocalBranchName else {
+            errorMessage = L10n.t("当前不在本地分支上，无法执行该操作。")
+            return
+        }
+        guard let main = primaryMainBranchName else {
+            errorMessage = L10n.t("未找到主分支（main、master 或 trunk）。")
+            return
+        }
+        guard main.caseInsensitiveCompare(current) != .orderedSame else {
+            errorMessage = L10n.t("当前分支已经是主分支，无需合并。")
+            return
+        }
+        guard operation.isIdle else {
+            errorMessage = L10n.t("当前有进行中的操作，请先完成或中止后再执行。")
+            return
+        }
+        errorMessage = nil
+        mainBranchSyncRequest = MainBranchSyncRequest(
+            mainBranchName: main,
+            currentBranchName: current
+        )
+    }
+
+    func dismissMainBranchSyncRequest() {
+        mainBranchSyncRequest = nil
+    }
+
+    /// Step 1 of the sheet: fast-forward/update the primary branch without
+    /// checking it out, preserving the current branch and working tree.
+    @discardableResult
+    func updateMainBranchForSync(name: String) async throws -> RepoSnapshot {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "pull",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let refreshed = try await session.pull(branch: name)
+            snapshot = refreshed
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            return refreshed
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                reconcileBranchSelection()
+                reconcileHistorySelection()
+            }
+            throw error
+        }
+    }
+
+    /// Step 2 of the sheet: merge the updated primary branch into the current
+    /// branch after verifying the checked-out branch has not changed.
+    @discardableResult
+    func mergeMainBranchIntoCurrentForSync(
+        source: String,
+        expectedCurrentBranch: String
+    ) async throws -> RepoSnapshot {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "merge",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let refreshed = try await session.merge(
+                branch: source,
+                expectedCurrentBranch: expectedCurrentBranch
+            )
+            snapshot = refreshed
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            selectedDiff = nil
+            selectedPath = nil
+            selectedDiffIsStaged = false
+            errorMessage = nil
+            return refreshed
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                reconcileBranchSelection()
+                reconcileHistorySelection()
+            }
+            throw error
+        }
     }
 
     /// Switches to the matching local branch when it already exists; otherwise

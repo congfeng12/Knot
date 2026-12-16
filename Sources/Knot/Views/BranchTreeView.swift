@@ -511,6 +511,17 @@ struct SidebarBranchRow: View {
             Divider()
         }
 
+        if isCurrent,
+           let mainName = model.primaryMainBranchName,
+           mainName.caseInsensitiveCompare(branch.shortName) != .orderedSame,
+           model.operation.isIdle {
+            Button(L10n.t("更新主分支并合并到当前分支")) {
+                model.requestMainBranchSyncMerge()
+            }
+            .disabled(model.isBusy)
+            Divider()
+        }
+
         Button(L10n.t("Pull")) {
             model.startPull(branch: branch.shortName)
         }

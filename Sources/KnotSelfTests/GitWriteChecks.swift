@@ -23,6 +23,7 @@ public enum GitWriteChecks {
         await checkSynchronisation(c)
         await checkConflictResolution(c)
         await checkPullTargets(c)
+        await checkMainBranchMergeGuard(c)
         let failed = c.failures.filter { $0.group.hasPrefix("GitWrite") }.count
         print("  GitWriteChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
     }
@@ -1169,6 +1170,29 @@ private extension GitWriteChecks {
                 atPath: fixture.url.appendingPathComponent("d.txt").path
             ))
             try await repo.abortOperation()
+        }
+    }
+
+    static func checkMainBranchMergeGuard(_ c: Checker) async {
+        await c.run("GitWrite main branch merge guard") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("file.txt", "base\n")
+            try await fixture.commitAll("base")
+            try await fixture.gitChecked(["checkout", "-b", "feature"])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature")
+            let session = try await RepoSession(repository: try await fixture.repository())
+            await c.expectThrows(
+                "合并前当前分支变化会被拒绝",
+                { _ = try await session.merge(branch: "main", expectedCurrentBranch: "main") },
+                matching: { error in
+                    if case GitError.invalidOutput(_, let detail) = error {
+                        return detail.contains("当前分支已切换")
+                    }
+                    return false
+                }
+            )
         }
     }
 

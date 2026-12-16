@@ -248,6 +248,12 @@ struct SidebarView: View {
         ) { request in
             DeleteBranchSheet(model: model, request: request)
         }
+        .sheet(
+            item: $model.mainBranchSyncRequest,
+            onDismiss: { model.dismissMainBranchSyncRequest() }
+        ) { request in
+            MainBranchSyncSheet(model: model, request: request)
+        }
     }
 
     // MARK: - Header

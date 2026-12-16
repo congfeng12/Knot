@@ -859,19 +859,44 @@ public actor RepoSession {
     /// can show the unmerged entries; the command still throws afterwards.
     public func merge(branch: String) async throws -> RepoSnapshot {
         try await withSyncMutation(
+            { try await self.runMergeCommand(branch: branch) },
+            successRefresh: .full
+        )
+    }
+
+    /// Merges `branch` only when the checked-out branch still matches the
+    /// branch confirmed by the user. Guards against an external checkout while
+    /// a confirmation sheet is open.
+    public func merge(
+        branch: String,
+        expectedCurrentBranch: String
+    ) async throws -> RepoSnapshot {
+        try await withSyncMutation(
             {
-                let arguments = ["merge", "--no-edit", branch]
-                let result = try await self.repository.run(arguments)
-                guard result.exitCode == 0 else {
-                    throw GitError.commandFailed(
-                        arguments: arguments,
-                        exitCode: result.exitCode,
-                        message: result.stderrString
+                let latest = try await self.repository.status()
+                guard !latest.branch.isDetached,
+                      latest.branch.headline == expectedCurrentBranch else {
+                    throw GitError.invalidOutput(
+                        command: "merge",
+                        detail: "当前分支已切换，无法继续合并"
                     )
                 }
+                try await self.runMergeCommand(branch: branch)
             },
             successRefresh: .full
         )
+    }
+
+    private func runMergeCommand(branch: String) async throws {
+        let arguments = ["merge", "--no-edit", branch]
+        let result = try await self.repository.run(arguments)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
     }
 
     /// Resolves one or more conflict paths by keeping the selected side.
