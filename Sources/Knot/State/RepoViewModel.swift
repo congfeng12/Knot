@@ -262,6 +262,14 @@ final class RepoViewModel: ObservableObject {
     var unstagedEntries: [StatusEntry] { snapshot.status.unstaged }
     var conflicts: [StatusEntry] { snapshot.status.conflicts }
     var operation: OperationState { snapshot.operation }
+    /// Currently selected change is an unresolved merge conflict. Its diff is
+    /// rendered as a side-by-side comparison of both index stages.
+    var selectedDiffIsConflict: Bool {
+        guard let selectedPath else { return false }
+        return snapshot.status.entries.contains {
+            $0.path == selectedPath && $0.kind == .unmerged
+        }
+    }
 
     /// Local branches that can be merged into the branch currently checked out.
     /// Nimble's Merge view excludes HEAD and remote-only refs.
@@ -529,7 +537,9 @@ final class RepoViewModel: ObservableObject {
             let repository = session.repository
             let contextLines = showWholeFile ? 100_000 : 3
             let diff: FileDiff?
-            if let entry, entry.kind == .untracked {
+            if let entry, entry.kind == .unmerged {
+                diff = try await repository.conflictDiff(path: path)
+            } else if let entry, entry.kind == .untracked {
                 diff = try await repository.diffUntracked(file: path)
             } else if isStaged {
                 diff = try await repository.diffStaged(path: path, contextLines: contextLines).first

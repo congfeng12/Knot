@@ -32,10 +32,14 @@ struct DiffDetailView: View {
     var body: some View {
         Group {
             if let file = model.selectedDiff {
+                let isConflict = model.selectedDiffIsConflict
                 FileDiffView(
                     model: model,
                     file: file,
-                    markdownSource: previewSource(for: file)
+                    showsHunkActions: !isConflict,
+                    forceSideBySide: isConflict,
+                    showsConflictLabels: isConflict,
+                    markdownSource: isConflict ? nil : previewSource(for: file)
                 )
             } else {
                 ContentUnavailableView(
@@ -67,6 +71,11 @@ struct FileDiffView: View {
     /// Commit details in the History drawer are read-only: hide the staging
     /// and discarding controls that belong to the working-tree Changes pane.
     var showsHunkActions: Bool = true
+    /// Unresolved conflicts always compare the two index stages left/right
+    /// with only differing lines, regardless of the global diff layout.
+    var forceSideBySide: Bool = false
+    /// Show explicit left/right captions above a conflict comparison.
+    var showsConflictLabels: Bool = false
     /// Snapshot to read for the Markdown preview. Nil disables the preview
     /// toggle (for example a call site that has no file backing).
     var markdownSource: FileContentSource? = nil
@@ -177,7 +186,7 @@ struct FileDiffView: View {
                 systemImage: "equal.circle",
                 description: file.notice ?? "The file matches the repository version."
             )
-        } else if model.diffLayout == .sideBySide {
+        } else if forceSideBySide || model.diffLayout == .sideBySide {
             sideBySideContent
         } else {
             unifiedContent
@@ -223,40 +232,72 @@ struct FileDiffView: View {
             let sideWidths = estimatedSideWidths
             let columnWidth = max(minimumColumn, sideWidths.old, sideWidths.new)
             let contentWidth = columnWidth * 2 + 1
-            ScrollView([.vertical, .horizontal]) {
-                // One flat lazy list instead of a VStack per hunk. A large
-                // hunk now only creates the rows near the viewport.
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(sideBySideItems) { item in
-                        switch item {
-                        case .header(let hunk, let index):
-                            chunkHeader(hunk, index: index)
-                                .padding(.top, index == 0 ? 22 : 14)
-                        case .row(let row):
-                            HStack(spacing: 0) {
-                                SideBySideCell(
-                                    line: row.left,
-                                    side: .old,
-                                    width: columnWidth,
-                                    language: language
-                                )
-                                Rectangle()
-                                    .fill(NimblePalette.divider)
-                                    .frame(width: 1)
-                                SideBySideCell(
-                                    line: row.right,
-                                    side: .new,
-                                    width: columnWidth,
-                                    language: language
-                                )
+            VStack(spacing: 0) {
+                if showsConflictLabels {
+                    conflictLabels
+                }
+                ScrollView([.vertical, .horizontal]) {
+                    // One flat lazy list instead of a VStack per hunk. A large
+                    // hunk now only creates the rows near the viewport.
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(sideBySideItems) { item in
+                            switch item {
+                            case .header(let hunk, let index):
+                                chunkHeader(hunk, index: index)
+                                    .padding(.top, index == 0 ? 22 : 14)
+                            case .row(let row):
+                                HStack(spacing: 0) {
+                                    SideBySideCell(
+                                        line: row.left,
+                                        side: .old,
+                                        width: columnWidth,
+                                        language: language
+                                    )
+                                    Rectangle()
+                                        .fill(NimblePalette.divider)
+                                        .frame(width: 1)
+                                    SideBySideCell(
+                                        line: row.right,
+                                        side: .new,
+                                        width: columnWidth,
+                                        language: language
+                                    )
+                                }
+                                .frame(height: 22)
                             }
-                            .frame(height: 22)
                         }
                     }
+                    .padding(.bottom, 16)
+                    .frame(width: max(contentWidth, proxy.size.width), alignment: .leading)
                 }
-                .padding(.bottom, 16)
-                .frame(width: max(contentWidth, proxy.size.width), alignment: .leading)
             }
+        }
+    }
+
+    /// Explicit column captions for conflict comparisons. Left is index stage 2
+    /// (ours / current checked-out side), right is stage 3 (theirs / incoming).
+    private var conflictLabels: some View {
+        HStack(spacing: 0) {
+            Text(L10n.t("当前分支版本（Ours）"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(NimblePalette.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 12)
+            Rectangle()
+                .fill(NimblePalette.divider)
+                .frame(width: 1)
+            Text(L10n.t("传入分支版本（Theirs）"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(NimblePalette.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 12)
+        }
+        .frame(height: 26)
+        .background(NimblePalette.background)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(NimblePalette.divider)
+                .frame(height: 1)
         }
     }
 

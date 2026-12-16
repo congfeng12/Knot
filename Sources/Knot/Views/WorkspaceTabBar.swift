@@ -71,7 +71,7 @@ struct WorkspaceTabBar: View {
             .padding(.bottom, 8)
             .help(L10n.t("新建标签页"))
         }
-        .background(KnotTheme.Colors.nimbleSidebar)
+        .background(KnotTheme.Colors.nimbleProjectColumn)
         .environment(\.locale, appLocale)
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1

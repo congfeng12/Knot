@@ -577,8 +577,6 @@
 "文件在当前状态不存在，无法预览。" = "This file does not exist in this state, so it cannot be previewed.";
 "未找到提交所属的本地分支" = "No local branch for this commit";
 
-"Other" = "Other";
-"按 GitHub 风格统计代码文件大小（排除文档、配置与数据文件）" = "GitHub-style tracked file size statistics (excluding documentation, configuration and data files)";
 "清除筛选" = "Clear filter";
 
 "多选" = "Select";
@@ -587,3 +585,15 @@
 "移除所选 %d" = "Remove %d selected";
 "从列表中移除所选" = "Remove selected from list";
 "拖动可调整项目顺序" = "Drag to reorder projects";
+"全部关闭" = "Close All";
+"全部打开" = "Expand All";
+"当前分支版本（Ours）" = "Current branch (Ours)";
+"传入分支版本（Theirs）" = "Incoming branch (Theirs)";
+"获取远端更新" = "Fetch remote updates";
+"点击右侧快捷键按钮后按下新的组合键；按 Esc 取消，按 Delete 清除。默认不设置快捷键。" = "Click the shortcut button on the right and press a new combination. Press Esc to cancel and press Delete to clear. No shortcuts are assigned by default.";
+"按下快捷键…" = "Press shortcut…";
+"未设置" = "Not set";
+"请按下包含 ⌘、⌥ 或 ⌃ 的快捷键" = "Press a shortcut that includes ⌘, ⌥, or ⌃";
+"重置快捷键" = "Reset shortcuts";
+"清除快捷键" = "Clear shortcut";
+"点击修改快捷键" = "Click to change shortcut";

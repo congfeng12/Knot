@@ -13,10 +13,12 @@ struct SettingsView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
     @EnvironmentObject private var appModel: AppModel
+    @EnvironmentObject private var shortcutStore: ShortcutStore
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var pane: SettingsPane = SettingsPane.previewInitial
     @State private var diagnosticsMessage = L10n.t("No issues found")
     @State private var logConfigurationError: String?
+    @StateObject private var shortcutRecorder = ShortcutRecorder()
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
     @AppStorage("settings.commitDetailPosition") private var commitDetailPosition = CommitDetailPosition.bottom.rawValue
@@ -80,6 +82,14 @@ struct SettingsView: View {
         }
         .onChange(of: localLogRetentionDays) { _, _ in
             applyLoggingSettings()
+        }
+        .onChange(of: pane) { _, newValue in
+            if newValue != .shortcuts {
+                shortcutRecorder.stop()
+            }
+        }
+        .onDisappear {
+            shortcutRecorder.stop()
         }
     }
 
@@ -229,19 +239,32 @@ struct SettingsView: View {
 
     private var shortcutsPane: some View {
         VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("点击右侧快捷键按钮后按下新的组合键；按 Esc 取消，按 Delete 清除。默认不设置快捷键。"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let message = shortcutRecorder.message {
+                    Text(verbatim: message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                }
+            }
+            .padding(.horizontal, 2)
+
             settingsSection("Global") {
-                SettingsShortcutRow("Quick action", keys: ["⌘", "K"])
-                SettingsShortcutRow("Fetch", keys: ["⇧", "⌘", "F"])
-                SettingsShortcutRow("Pull", keys: ["⇧", "⌘", "L"])
-                SettingsShortcutRow("Push", keys: ["⇧", "⌘", "P"])
-                SettingsShortcutRow("Refresh repository", keys: ["⌘", "R"])
+                ForEach(ShortcutAction.globalActions) { action in
+                    shortcutRow(for: action)
+                }
             }
             settingsSection("Repository") {
-                SettingsShortcutRow("Changes", keys: ["⌘", "1"])
-                SettingsShortcutRow("History", keys: ["⌘", "2"])
-                SettingsShortcutRow("New branch", keys: ["⌥", "⌘", "B"])
-                SettingsShortcutRow("Commit", keys: ["⌘", "↩"])
-                SettingsShortcutRow("Copy branch name", keys: ["⌥", "⌘", "C"])
+                ForEach(ShortcutAction.repositoryActions) { action in
+                    shortcutRow(for: action)
+                }
+            }
+            SettingsActionRow(title: "重置快捷键", systemImage: "command") {
+                shortcutStore.reset()
+                shortcutRecorder.stop()
             }
             SettingsActionRow(title: "Reset settings", systemImage: "arrow.counterclockwise") {
                 resetAllSettings()
@@ -250,6 +273,26 @@ struct SettingsView: View {
                 clearLocalDataWithConfirmation()
             }
         }
+    }
+
+    private func shortcutRow(for action: ShortcutAction) -> some View {
+        SettingsShortcutRow(
+            title: LocalizedStringKey(action.title),
+            shortcut: shortcutStore.shortcut(for: action),
+            isRecording: shortcutRecorder.recordingAction == action,
+            onToggleRecording: {
+                shortcutRecorder.onRecord = { recordedAction, shortcut in
+                    shortcutStore.set(shortcut, for: recordedAction)
+                }
+                shortcutRecorder.toggle(action)
+            },
+            onClear: {
+                shortcutStore.set(nil, for: action)
+                if shortcutRecorder.recordingAction == action {
+                    shortcutRecorder.stop()
+                }
+            }
+        )
     }
 
     private var authorPane: some View {
@@ -738,6 +781,8 @@ struct SettingsView: View {
         localLogRetentionDays = KnotLog.defaultRetentionDays
         projectIdentities = []
         ProjectGitIdentityStore.save([])
+        shortcutStore.reset()
+        shortcutRecorder.stop()
         refreshStoredGitHubState()
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
@@ -1670,27 +1715,74 @@ private struct SettingsActionRow: View {
 
 private struct SettingsShortcutRow: View {
     let title: LocalizedStringKey
-    let keys: [String]
-
-    init(_ title: LocalizedStringKey, keys: [String]) {
-        self.title = title
-        self.keys = keys
-    }
+    let shortcut: KeyShortcut?
+    let isRecording: Bool
+    let onToggleRecording: () -> Void
+    let onClear: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 12))
-            Spacer()
-            HStack(spacing: 3) {
-                ForEach(keys, id: \.self) { key in
-                    Text(key)
-                        .font(.system(size: 10, weight: .medium))
-                        .frame(minWidth: 18, minHeight: 18)
-                        .padding(.horizontal, 3)
-                        .background(KnotTheme.Colors.nimbleControlFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
+            Spacer(minLength: 8)
+
+            Button(action: onClear) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(shortcut == nil)
+            .opacity(shortcut == nil ? 0 : 1)
+            .help(L10n.t("清除快捷键"))
+            .accessibilityLabel(Text(L10n.t("清除快捷键")))
+
+            Button(action: onToggleRecording) {
+                Group {
+                    if isRecording {
+                        Text(L10n.t("按下快捷键…"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    } else if let shortcut {
+                        HStack(spacing: 3) {
+                            ForEach(Array(shortcut.displayTokens.enumerated()), id: \.offset) { _, key in
+                                Text(key)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .padding(.horizontal, 3)
+                                    .background(
+                                        KnotTheme.Colors.nimbleControlFill,
+                                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    )
+                            }
+                        }
+                    } else {
+                        Text(L10n.t("未设置"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .frame(minHeight: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isRecording ? KnotTheme.Colors.nimbleModified.opacity(0.10) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isRecording
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                                : KnotTheme.Colors.nimbleCardBorder,
+                            lineWidth: 0.6
+                        )
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isRecording ? L10n.t("按下快捷键…") : L10n.t("点击修改快捷键"))
         }
         .padding(.horizontal, 14)
         .frame(height: 38)

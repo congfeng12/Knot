@@ -197,44 +197,13 @@ struct ProjectDetailSheet: View {
         }
     }
 
-    /// Mirrors GitHub's language bar: languages below 1% are grouped into
-    /// "Other" instead of flooding the list with tiny entries.
-    private struct DisplayLanguage: Identifiable {
-        let name: String
-        let bytes: Int
-        let isOther: Bool
-        var id: String { isOther ? "__other__" : name }
-    }
-
-    private func displayLanguages(
-        _ languages: [RepositoryLanguage],
-        total: Int
-    ) -> [DisplayLanguage] {
-        guard total > 0 else { return [] }
-        let threshold = Double(total) * 0.01
-        var major: [DisplayLanguage] = []
-        var otherBytes = 0
-        for language in languages {
-            if Double(language.bytes) < threshold {
-                otherBytes += language.bytes
-            } else {
-                major.append(DisplayLanguage(name: language.name, bytes: language.bytes, isOther: false))
-            }
-        }
-        if otherBytes > 0 {
-            major.append(DisplayLanguage(name: L10n.t("Other"), bytes: otherBytes, isOther: true))
-        }
-        return major
-    }
-
     @ViewBuilder
     private var languageSection: some View {
         let languages = state.summary?.languages ?? []
         let total = max(state.summary?.totalLanguageBytes ?? 0, 1)
-        let display = displayLanguages(languages, total: total)
 
         detailCard(icon: "chart.pie", title: L10n.t("语言占比")) {
-            if display.isEmpty {
+            if languages.isEmpty {
                 Text(L10n.t("无法识别语言文件"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -243,7 +212,7 @@ struct ProjectDetailSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     GeometryReader { proxy in
                         HStack(spacing: 0) {
-                            ForEach(display) { language in
+                            ForEach(languages) { language in
                                 Rectangle()
                                     .fill(languageColor(language.name))
                                     .frame(width: max(1, proxy.size.width * CGFloat(language.bytes) / CGFloat(total)))
@@ -254,7 +223,7 @@ struct ProjectDetailSheet: View {
                     .clipShape(Capsule())
 
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(display) { language in
+                        ForEach(languages) { language in
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(languageColor(language.name))
@@ -272,7 +241,7 @@ struct ProjectDetailSheet: View {
                         }
                     }
 
-                    Text(L10n.t("按 GitHub 风格统计代码文件大小（排除文档、配置与数据文件）"))
+                    Text(L10n.t("按已识别代码文件大小统计"))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                 }
@@ -424,7 +393,6 @@ struct ProjectDetailSheet: View {
         case "json": return Color(red: 0.64, green: 0.56, blue: 0.28)
         case "yaml": return Color(red: 0.80, green: 0.09, blue: 0.12)
         case "xml", "property list": return Color(red: 0.00, green: 0.38, blue: 0.67)
-        case "other", "其他": return Color(red: 0.55, green: 0.58, blue: 0.63)
         case "dockerfile": return Color(red: 0.22, green: 0.30, blue: 0.33)
         case "makefile": return Color(red: 0.26, green: 0.47, blue: 0.10)
         case "scala": return Color(red: 0.76, green: 0.18, blue: 0.25)

@@ -7,6 +7,7 @@ import SwiftUI
 struct RepoView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
+    @EnvironmentObject private var shortcutStore: ShortcutStore
     @AppStorage("settings.tooltips") private var tooltipsEnabled = true
     @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
@@ -20,6 +21,12 @@ struct RepoView: View {
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
+
+    private func toolbarTitle(_ key: String, action: ShortcutAction) -> String {
+        let base = L10n.t(key)
+        guard let label = shortcutStore.shortcut(for: action)?.displayString else { return base }
+        return "\(base)（\(label)）"
     }
 
     var body: some View {
@@ -189,7 +196,7 @@ struct RepoView: View {
 
                 ToolbarGroupCapsule {
                     ToolbarGlyphButton(
-                        title: L10n.t("获取远端更新（⇧⌘F）"),
+                        title: self.toolbarTitle("获取远端更新", action: .fetch),
                         detail: L10n.t("下载远端的分支和提交，但不会改动本地分支和工作区。"),
                         isSelected: model.activeSyncOperation == .fetch,
                         isEnabled: !model.isBusy
@@ -205,7 +212,7 @@ struct RepoView: View {
                         }
                     }
                     ToolbarGlyphButton(
-                        title: L10n.t("拉取（⇧⌘L）"),
+                        title: self.toolbarTitle("拉取", action: .pull),
                         detail: L10n.t("获取远端更新并合并到当前分支，工作区有未提交改动时会先提示。"),
                         isSelected: model.activeSyncOperation == .pull,
                         isEnabled: !model.isBusy
@@ -221,7 +228,7 @@ struct RepoView: View {
                         }
                     }
                     ToolbarGlyphButton(
-                        title: L10n.t("推送（⇧⌘P）"),
+                        title: self.toolbarTitle("推送", action: .push),
                         detail: L10n.t("把本地已提交的内容推送到远端对应分支。"),
                         isSelected: model.activeSyncOperation == .push,
                         isEnabled: !model.isBusy
@@ -260,9 +267,6 @@ private struct MainAreaView: View {
                 HStack(spacing: 0) {
                     ChangesListView(model: model)
                         .frame(width: KnotTheme.Metrics.changesWidth)
-                    Rectangle()
-                        .fill(KnotTheme.Colors.nimbleDivider)
-                        .frame(width: 1)
                     DiffDetailView(model: model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(KnotTheme.Colors.nimbleBackground)

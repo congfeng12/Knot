@@ -264,13 +264,16 @@ public enum GitReadChecks {
             let conflictFixture = try await GitFixture.make()
             defer { conflictFixture.destroy() }
             try conflictFixture.write("conflict.txt", "base\n")
+            try conflictFixture.write("deleted.txt", "base\n")
             try await conflictFixture.commitAll("base")
             let conflictRepo = try await conflictFixture.repository()
             try await conflictFixture.gitChecked(["checkout", "-b", "side"])
             try conflictFixture.write("conflict.txt", "side\n")
+            try conflictFixture.delete("deleted.txt")
             try await conflictFixture.commitAll("side change")
             try await conflictFixture.gitChecked(["checkout", "main"])
             try conflictFixture.write("conflict.txt", "main\n")
+            try conflictFixture.write("deleted.txt", "main\n")
             try await conflictFixture.commitAll("main change")
             let merge = try await conflictFixture.git(["merge", "side"])
             c.check("合并产生冲突", merge.exitCode != 0)
@@ -279,6 +282,41 @@ public enum GitReadChecks {
             let conflictEntry = conflicted.conflicts.first { $0.path == "conflict.txt" }
             c.check("冲突 kind unmerged", conflictEntry?.kind == .unmerged)
             c.check("冲突 isConflict", conflictEntry?.isConflict == true)
+
+            let conflictDiff = try await conflictRepo.conflictDiff(path: "conflict.txt")
+            c.check("冲突 diff 存在", conflictDiff != nil)
+            c.equal("冲突 diff 路径", conflictDiff?.newPath, "conflict.txt")
+            c.check(
+                "冲突 diff 仅包含差异行",
+                conflictDiff?.hunks.isEmpty == false &&
+                    conflictDiff?.hunks.allSatisfy { hunk in
+                        hunk.lines.allSatisfy { $0.kind != .context }
+                    } == true
+            )
+            let conflictLines = conflictDiff?.hunks.flatMap(\.lines) ?? []
+            c.check(
+                "冲突 diff 左侧为当前分支版本",
+                conflictLines.contains { $0.kind == .deletion && $0.text == "main" }
+            )
+            c.check(
+                "冲突 diff 右侧为传入分支版本",
+                conflictLines.contains { $0.kind == .addition && $0.text == "side" }
+            )
+
+            let deleteConflict = try await conflictRepo.conflictDiff(path: "deleted.txt")
+            c.check(
+                "单侧缺失冲突仍生成差异",
+                deleteConflict?.hunks.isEmpty == false
+                    && deleteConflict?.hunks.allSatisfy { hunk in
+                        hunk.lines.allSatisfy { $0.kind != .context }
+                    } == true
+            )
+            c.check(
+                "单侧缺失冲突显示删除行",
+                (deleteConflict?.hunks.flatMap(\.lines) ?? []).contains {
+                    $0.kind == .deletion && $0.text == "main"
+                }
+            )
         }
     }
 

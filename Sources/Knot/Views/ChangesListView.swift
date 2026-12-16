@@ -12,7 +12,7 @@ import SwiftUI
 private enum NimblePalette {
     /// Window / content background behind the diff.
     static let background = KnotTheme.Colors.nimbleBackground
-    static let listBackground = KnotTheme.Colors.contentBackground
+    static let listBackground = KnotTheme.Colors.nimbleBackground
     static let selection = KnotTheme.Colors.nimbleListHighlight
     static let accent = KnotTheme.Colors.nimbleModified
     static let buttonFill = KnotTheme.Colors.actionPrimary

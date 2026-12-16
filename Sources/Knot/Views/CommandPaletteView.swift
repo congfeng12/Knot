@@ -11,6 +11,7 @@ import SwiftUI
 struct CommandPaletteView: View {
     @ObservedObject var model: RepoViewModel
     @EnvironmentObject private var appModel: AppModel
+    @EnvironmentObject private var shortcutStore: ShortcutStore
     @State private var query = ""
     @State private var scope: PaletteScope = .all
     @State private var selectedID: String?
@@ -55,36 +56,40 @@ struct CommandPaletteView: View {
         }
     }
 
+    private func shortcutLabel(_ action: ShortcutAction) -> String? {
+        shortcutStore.shortcut(for: action)?.displayString
+    }
+
     private var commands: [PaletteItem] {
         var items: [PaletteItem] = [
-            PaletteItem(title: "Refresh repository", detail: "Re-read status, refs and History", shortcut: "⌘R", icon: .command) {
+            PaletteItem(title: "Refresh repository", detail: "Re-read status, refs and History", shortcut: shortcutLabel(.refreshRepository), icon: .command) {
                 Task { await model.refresh() }
             },
-            PaletteItem(title: "Fetch all remotes", detail: "git fetch --all --prune", shortcut: "⇧⌘F", icon: .fetch) {
+            PaletteItem(title: "Fetch all remotes", detail: "git fetch --all --prune", shortcut: shortcutLabel(.fetch), icon: .fetch) {
                 Task { await model.fetch() }
             },
-            PaletteItem(title: "Pull", detail: "git pull", shortcut: "⇧⌘L", icon: .pull) {
+            PaletteItem(title: "Pull", detail: "git pull", shortcut: shortcutLabel(.pull), icon: .pull) {
                 Task { await model.pull() }
             },
-            PaletteItem(title: "Push", detail: "git push", shortcut: "⇧⌘P", icon: .push) {
+            PaletteItem(title: "Push", detail: "git push", shortcut: shortcutLabel(.push), icon: .push) {
                 Task { await model.push() }
             },
-            PaletteItem(title: "Stage all changes", detail: "git add -A", shortcut: nil, icon: .command) {
+            PaletteItem(title: "Stage all changes", detail: "git add -A", shortcut: shortcutLabel(.stageAll), icon: .command) {
                 Task { await model.stageAll() }
             },
-            PaletteItem(title: "Unstage all changes", detail: "git restore --staged", shortcut: nil, icon: .command) {
+            PaletteItem(title: "Unstage all changes", detail: "git restore --staged", shortcut: shortcutLabel(.unstageAll), icon: .command) {
                 Task { await model.unstageAll() }
             },
-            PaletteItem(title: "Stash all changes", detail: "git stash push", shortcut: nil, icon: .folder) {
+            PaletteItem(title: "Stash all changes", detail: "git stash push", shortcut: shortcutLabel(.stash), icon: .folder) {
                 Task { await model.stashChanges() }
             },
-            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: "⌥⌘B", icon: .branch) {
+            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: shortcutLabel(.newBranch), icon: .branch) {
                 appModel.showNewBranchSheet = true
             },
-            PaletteItem(title: "Open repository…", detail: "Choose a local folder", shortcut: "⌘O", icon: .folder) {
+            PaletteItem(title: "Open repository…", detail: "Choose a local folder", shortcut: shortcutLabel(.openRepository), icon: .folder) {
                 appModel.chooseRepository()
             },
-            PaletteItem(title: "Clone repository…", detail: "git clone", shortcut: "⌥⌘O", icon: .folder) {
+            PaletteItem(title: "Clone repository…", detail: "git clone", shortcut: nil, icon: .folder) {
                 appModel.showCloneSheet = true
             },
             PaletteItem(title: "Reveal repository in Finder", detail: nil, shortcut: nil, icon: .folder) {
@@ -93,7 +98,7 @@ struct CommandPaletteView: View {
         ]
 
         if !model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            items.insert(PaletteItem(title: "Commit", detail: "Commit the staged changes", shortcut: "⌘↩", icon: .command) {
+            items.insert(PaletteItem(title: "Commit", detail: "Commit the staged changes", shortcut: shortcutLabel(.commit), icon: .command) {
                 Task { await model.commit() }
             }, at: 0)
         }

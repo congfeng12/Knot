@@ -6,6 +6,7 @@ import SwiftUI
 struct KnotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appModel = AppModel()
+    @StateObject private var shortcutStore = ShortcutStore()
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
 
     private var appLocale: Locale {
@@ -16,16 +17,18 @@ struct KnotApp: App {
         Window("Knot", id: "main") {
             RootView()
                 .environmentObject(appModel)
+                .environmentObject(shortcutStore)
                 .environment(\.locale, appLocale)
         }
         .defaultSize(width: 1200, height: 700)
         .commands {
-            KnotCommands(appModel: appModel)
+            KnotCommands(appModel: appModel, shortcutStore: shortcutStore)
         }
 
         Settings {
             SettingsView()
                 .environmentObject(appModel)
+                .environmentObject(shortcutStore)
                 .environment(\.locale, appLocale)
         }
     }
@@ -35,6 +38,7 @@ struct KnotApp: App {
 /// Knot · File · Edit · View · Changes · Repository · Window · Help.
 struct KnotCommands: Commands {
     @ObservedObject var appModel: AppModel
+    @ObservedObject var shortcutStore: ShortcutStore
     // Menu titles use `L10n.t`, not LocalizedStringKey. Observing the stored
     // language makes SwiftUI rebuild the command tree on a language switch.
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
@@ -56,7 +60,7 @@ struct KnotCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button(L10n.t("Open…")) { appModel.chooseRepository() }
-                .keyboardShortcut("o")
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .openRepository))
             Menu(L10n.t("Open recent")) {
                 if appModel.recentRepositories.isEmpty {
                     Text(L10n.t("No recent repositories"))
@@ -69,11 +73,11 @@ struct KnotCommands: Commands {
                 }
             }
             Button(L10n.t("Switch repository…")) { model?.showCommandPalette = true }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .switchRepository))
                 .disabled(!hasRepo)
             Divider()
             Button(L10n.t("Open in Finder")) { openInFinder() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .openInFinder))
                 .disabled(!hasRepo)
             Button(L10n.t("Open in Visual Studio Code")) { openInEditor() }
                 .disabled(!hasRepo)
@@ -81,7 +85,7 @@ struct KnotCommands: Commands {
                 .disabled(!hasRepo)
             Divider()
             Button(L10n.t("Close")) { appModel.closeRepository() }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .closeRepository))
                 .disabled(!hasRepo)
         }
 
@@ -89,13 +93,13 @@ struct KnotCommands: Commands {
 
         CommandGroup(after: .sidebar) {
             Button(L10n.t("Show Home")) { appModel.showHome() }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .showHome))
 
             Button(L10n.t("New Tab")) { appModel.chooseRepositoryForNewTab() }
-                .keyboardShortcut("t", modifiers: [.command])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .newTab))
 
             Button(L10n.t("Close Tab")) { appModel.closeActiveTab() }
-                .keyboardShortcut("w", modifiers: [.command])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .closeTab))
                 .disabled(!hasRepo)
 
             Button(L10n.t(showTabBar ? "Hide Tab Bar" : "Show Tab Bar")) { appModel.toggleTabBar() }
@@ -108,10 +112,10 @@ struct KnotCommands: Commands {
             Divider()
 
             Button(L10n.t("Staging")) { model?.section = .changes }
-                .keyboardShortcut("1")
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .changes))
                 .disabled(!hasRepo)
             Button(L10n.t("History")) { model?.section = .history }
-                .keyboardShortcut("2")
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .history))
                 .disabled(!hasRepo)
 
             Divider()
@@ -119,22 +123,22 @@ struct KnotCommands: Commands {
             Button(L10n.t("Show whole file")) {
                 Task { await model?.toggleWholeFile() }
             }
-            .keyboardShortcut("f", modifiers: [.command, .option])
+            .knotKeyboardShortcut(shortcutStore.shortcut(for: .showWholeFile))
             .disabled(!hasRepo)
 
             Button(L10n.t("Toggle side by side diff")) {
                 model?.toggleDiffLayout()
             }
-            .keyboardShortcut("d", modifiers: [.command, .option])
+            .knotKeyboardShortcut(shortcutStore.shortcut(for: .toggleSideBySide))
             .disabled(!hasRepo)
 
             Button(L10n.t("Quick action")) { model?.showCommandPalette = true }
-                .keyboardShortcut("k")
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .quickAction))
                 .disabled(!hasRepo)
             Button(L10n.t("Refresh repository")) {
                 Task { await model?.refresh() }
             }
-            .keyboardShortcut("r")
+            .knotKeyboardShortcut(shortcutStore.shortcut(for: .refreshRepository))
             .disabled(!hasRepo)
         }
 
@@ -142,17 +146,17 @@ struct KnotCommands: Commands {
 
         CommandMenu(L10n.t("Changes")) {
             Button(L10n.t("Stage all changes")) { Task { await model?.stageAll() } }
-                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .stageAll))
                 .disabled(!hasRepo)
             Button(L10n.t("Unstage all changes")) { Task { await model?.unstageAll() } }
-                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .unstageAll))
                 .disabled(!hasRepo)
             Divider()
             Button(L10n.t("Commit")) { Task { await model?.commit() } }
-                .keyboardShortcut(.return, modifiers: [.command])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .commit))
                 .disabled(!(model?.canCommit ?? false))
             Button(L10n.t("Commit and push")) { Task { await model?.commitAndPush() } }
-                .keyboardShortcut(.return, modifiers: [.command, .option])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .commitAndPush))
                 .disabled(!(model?.canCommit ?? false))
             Toggle(
                 L10n.t("Amend last commit"),
@@ -164,7 +168,7 @@ struct KnotCommands: Commands {
             .disabled(!(model?.canCommit ?? false))
             Divider()
             Button(L10n.t("Discard all changes")) { discardAllChanges() }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .discardAll))
                 .disabled(!hasRepo)
         }
 
@@ -172,24 +176,24 @@ struct KnotCommands: Commands {
 
         CommandMenu(L10n.t("Repository")) {
             Button(L10n.t("Fetch")) { Task { await model?.fetch() } }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .fetch))
                 .disabled(!hasRepo)
             Button(L10n.t("Pull")) { Task { await model?.pull() } }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .pull))
                 .disabled(!hasRepo)
             Button(L10n.t("Push")) { Task { await model?.push() } }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .push))
                 .disabled(!hasRepo)
 
             Divider()
 
             Button(L10n.t("Branch")) { appModel.showNewBranchSheet = true }
-                .keyboardShortcut("b", modifiers: [.command, .option])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .newBranch))
                 .disabled(!hasRepo)
             Button(L10n.t("Copy Branch Name")) {
                 _ = model?.copyBranchName()
             }
-            .keyboardShortcut("c", modifiers: [.command, .option])
+            .knotKeyboardShortcut(shortcutStore.shortcut(for: .copyBranchName))
             .disabled(!hasRepo || model?.branch.displayName.isEmpty != false)
             Button(L10n.t("Merge…")) { appModel.showMergeSheet = true }
                 .disabled(!hasRepo)
@@ -202,10 +206,10 @@ struct KnotCommands: Commands {
             Divider()
 
             Button(L10n.t("Stash")) { Task { await model?.stashChanges() } }
-                .keyboardShortcut("s", modifiers: [.command, .option])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .stash))
                 .disabled(!hasRepo)
             Button(L10n.t("Pop stash")) { Task { await model?.applyStash(index: 0) } }
-                .keyboardShortcut("s", modifiers: [.command, .option, .shift])
+                .knotKeyboardShortcut(shortcutStore.shortcut(for: .popStash))
                 .disabled(!(model?.snapshot.stashes.isEmpty == false))
 
             Divider()

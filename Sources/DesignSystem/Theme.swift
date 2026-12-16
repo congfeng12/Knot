@@ -131,12 +131,15 @@ public extension KnotTheme.Colors {
     static let nimbleGroupTeal = Color(red: 0x00 / 255.0, green: 0xB3 / 255.0, blue: 0xBA / 255.0)
     static let nimbleDivider = adaptiveAlpha(0.08, 0.12)
     static let nimbleSidebar = adaptive(0xEDEDEB, 0x242426)
+    /// Project strip and branch/tag sidebar use two cool, pale greys so the
+    /// boundary reads from colour alone without a hairline divider.
+    static let nimbleProjectColumn = adaptive(0xF2F5F9, 0x20242B)
+    static let nimbleBranchColumn = adaptive(0xE7EDF5, 0x262B34)
     static let nimbleSelection = adaptive(0xD9D9D8, 0x3A3A3E)
     static let nimbleScrim = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return NSColor.black.withAlphaComponent(isDark ? 0.55 : 0.16)
     })
-    static let nimbleWorkspaceDivider = adaptiveAlpha(0.20, 0.22)
 
     /// Filled action buttons. Sampled from the branch capsule the user picked:
     /// #265BF6 blue for normal actions, #C8524E red for destructive ones.

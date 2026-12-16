@@ -145,7 +145,7 @@ struct WelcomeView: View {
             .buttonStyle(.plain)
             .padding(.bottom, 8)
         }
-        .background(KnotTheme.Colors.nimbleSidebar)
+        .background(KnotTheme.Colors.nimbleBranchColumn)
     }
 
     private func isMissing(_ url: URL) -> Bool {

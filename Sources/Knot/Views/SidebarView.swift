@@ -25,13 +25,17 @@ struct SidebarView: View {
     /// and “Load more” bypass this small window.
     @State private var tagDisplayLimit = 10
 
-    /// Branch tree folders the user collapsed. On open, every folder starts
-    /// collapsed except the path to the checked-out branch.
+    /// Branch tree folders the user collapsed. Persisted per repository so
+    /// switching project tabs restores the folders that were open before.
     @State private var collapsedFolders: Set<String> = []
     @State private var didPrepareFolders = false
     /// Repository whose folder expansion state has been initialized. Switching
-    /// project tabs must seed the new tree instead of reusing the previous one.
+    /// project tabs loads that repository's saved state instead of reusing the
+    /// previous tree's state.
     @State private var preparedRepositoryPath: String?
+    /// Last branch whose folder path was auto-expanded. Prevents a repository
+    /// switch from opening a folder the user had explicitly collapsed.
+    @State private var lastAutoExpandedBranch: String?
 
     private var query: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -101,7 +105,9 @@ struct SidebarView: View {
                             title: "Branches",
                             count: filteredBranches.count,
                             icon: .branches,
-                            isExpanded: branchesExpanded
+                            isExpanded: branchesExpanded,
+                            onCollapseFolders: collapseAllFolders,
+                            onExpandFolders: expandAllFolders
                         ) {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 branchesExpanded.toggle()
@@ -178,18 +184,27 @@ struct SidebarView: View {
                 }
             }
         }
-        .background(KnotTheme.Colors.nimbleSidebar)
+        .background(KnotTheme.Colors.nimbleBranchColumn)
         .environment(\.locale, appLocale)
         .onAppear {
             prepareFoldersIfNeeded()
-            expandCurrentBranchFolder()
+        }
+        .onDisappear {
+            persistFolderStateIfNeeded()
         }
         .onChange(of: model.repositoryURL) { _, _ in
+            persistFolderStateIfNeeded()
             preparedRepositoryPath = nil
             didPrepareFolders = false
+            lastAutoExpandedBranch = nil
             collapsedFolders = []
             prepareFoldersIfNeeded()
-            expandCurrentBranchFolder()
+        }
+        .onChange(of: collapsedFolders) { _, newValue in
+            guard didPrepareFolders,
+                  let repositoryPath = preparedRepositoryPath,
+                  repositoryPath == model.repositoryURL.path else { return }
+            persistFolderState(newValue, for: repositoryPath)
         }
         .onChange(of: localBranches) { _, _ in
             prepareFoldersIfNeeded()
@@ -204,6 +219,7 @@ struct SidebarView: View {
                 BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: $0)
             } ?? []
             collapsedFolders.formUnion(added.subtracting(currentAncestors))
+            persistFolderStateIfNeeded()
         }
         .onChange(of: branchesExpanded) { _, isExpanded in
             guard isExpanded else { return }
@@ -211,8 +227,17 @@ struct SidebarView: View {
                 expandCurrentBranchFolder()
             }
         }
-        .onChange(of: currentBranchName) { _, _ in
-            guard didPrepareFolders, branchesExpanded else { return }
+        .onChange(of: currentBranchName) { _, newValue in
+            guard didPrepareFolders,
+                  preparedRepositoryPath == model.repositoryURL.path,
+                  branchesExpanded else {
+                lastAutoExpandedBranch = newValue
+                return
+            }
+            // A project switch restores the saved folder state; only an actual
+            // branch change inside the current repository auto-reveals HEAD.
+            guard lastAutoExpandedBranch != newValue else { return }
+            lastAutoExpandedBranch = newValue
             withAnimation(.easeInOut(duration: 0.16)) {
                 expandCurrentBranchFolder()
             }
@@ -276,10 +301,11 @@ struct SidebarView: View {
 
     // MARK: - Folders
 
-    /// Seeds folder expansion for the active repository: only the folder path
-    /// leading to the checked-out branch starts expanded, all other folders
-    /// start collapsed. Re-runs when the repository changes or when the first
-    /// branch refs arrive after the view appears.
+    /// Seeds folder expansion for the active repository. A repository that has
+    /// saved folder state restores it; otherwise only the path to the
+    /// checked-out branch starts expanded and every other folder starts
+    /// collapsed. Re-runs when the repository changes or when the first branch
+    /// refs arrive after the view appears.
     private func prepareFoldersIfNeeded() {
         let repositoryPath = model.repositoryURL.path
         if preparedRepositoryPath != repositoryPath {
@@ -289,13 +315,20 @@ struct SidebarView: View {
         }
         guard !didPrepareFolders, !localBranches.isEmpty else { return }
         didPrepareFolders = true
-        var collapsed = BranchTreeBuilder.folderIDs(from: localBranches)
-        if let currentBranchName {
-            collapsed.subtract(
-                BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
-            )
+        let allFolders = BranchTreeBuilder.folderIDs(from: localBranches)
+        if let saved = loadCollapsedFolders(for: repositoryPath) {
+            collapsedFolders = saved.intersection(allFolders)
+        } else {
+            var collapsed = allFolders
+            if let currentBranchName {
+                collapsed.subtract(
+                    BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
+                )
+            }
+            collapsedFolders = collapsed
         }
-        collapsedFolders = collapsed
+        lastAutoExpandedBranch = currentBranchName
+        persistFolderState(collapsedFolders, for: repositoryPath)
     }
 
     /// Previous accepted behavior: once `Branches` is opened, expand the path
@@ -305,6 +338,45 @@ struct SidebarView: View {
         collapsedFolders.subtract(
             BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
         )
+    }
+
+    private func collapseAllFolders() {
+        var collapsed = BranchTreeBuilder.folderIDs(from: localBranches)
+        if let currentBranchName {
+            collapsed.subtract(
+                BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
+            )
+        }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            collapsedFolders = collapsed
+        }
+    }
+
+    private func expandAllFolders() {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            branchesExpanded = true
+            collapsedFolders = []
+        }
+    }
+
+    private func folderStateKey(for repositoryPath: String) -> String {
+        "sidebar.collapsedBranchFolders." + URL(fileURLWithPath: repositoryPath).standardizedFileURL.path
+    }
+
+    private func loadCollapsedFolders(for repositoryPath: String) -> Set<String>? {
+        guard let stored = UserDefaults.standard.stringArray(forKey: folderStateKey(for: repositoryPath)) else {
+            return nil
+        }
+        return Set(stored)
+    }
+
+    private func persistFolderState(_ folders: Set<String>, for repositoryPath: String) {
+        UserDefaults.standard.set(Array(folders).sorted(), forKey: folderStateKey(for: repositoryPath))
+    }
+
+    private func persistFolderStateIfNeeded() {
+        guard didPrepareFolders, let repositoryPath = preparedRepositoryPath else { return }
+        persistFolderState(collapsedFolders, for: repositoryPath)
     }
 
     private func loadMoreTags() {
@@ -343,37 +415,109 @@ private struct SidebarSectionRow: View {
     let count: Int
     let icon: SidebarRootIcon
     let isExpanded: Bool
+    let onCollapseFolders: (() -> Void)?
+    let onExpandFolders: (() -> Void)?
     let action: () -> Void
 
     @State private var hovered = false
+    @State private var hoveredControl: SidebarFolderControl?
+
+    init(
+        title: LocalizedStringKey,
+        count: Int,
+        icon: SidebarRootIcon,
+        isExpanded: Bool,
+        onCollapseFolders: (() -> Void)? = nil,
+        onExpandFolders: (() -> Void)? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.count = count
+        self.icon = icon
+        self.isExpanded = isExpanded
+        self.onCollapseFolders = onCollapseFolders
+        self.onExpandFolders = onExpandFolders
+        self.action = action
+    }
+
+    private enum SidebarFolderControl {
+        case collapse
+        case expand
+    }
 
     var body: some View {
-        HStack(spacing: 6) {
-            iconView
-                .frame(width: 16, height: 16)
+        HStack(spacing: 2) {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    iconView
+                        .frame(width: 16, height: 16)
 
-            Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
 
-            Text("\(count)")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+                    Text("\(count)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
 
-            Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .frame(width: 12, height: 12)
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 12, height: 12)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(title))
+
+            if let onCollapseFolders, let onExpandFolders {
+                folderControlButton(
+                    control: .collapse,
+                    systemImage: "rectangle.compress.vertical",
+                    help: L10n.t("全部关闭"),
+                    action: onCollapseFolders
+                )
+                folderControlButton(
+                    control: .expand,
+                    systemImage: "rectangle.expand.vertical",
+                    help: L10n.t("全部打开"),
+                    action: onExpandFolders
+                )
+            }
         }
         .sidebarRowHighlight(depth: 0, height: 32, isHovered: hovered)
         .onHover { hovered = $0 }
-        .onTapGesture(perform: action)
         .animation(.easeInOut(duration: 0.12), value: hovered)
-        .accessibilityLabel(Text(title))
+    }
+
+    private func folderControlButton(
+        control: SidebarFolderControl,
+        systemImage: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(hoveredControl == control ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+                .frame(width: 20, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(hoveredControl == control ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered in
+            hoveredControl = isHovered ? control : (hoveredControl == control ? nil : hoveredControl)
+        }
+        .help(help)
+        .accessibilityLabel(Text(help))
     }
 
     @ViewBuilder

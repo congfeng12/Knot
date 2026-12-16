@@ -401,10 +401,6 @@ public enum RepoKitChecks {
             try fixture.write("Sources/Main.swift", swiftSource)
             try fixture.write("Sources/App.java", javaSource)
             try fixture.write("README.md", markdown)
-            try fixture.write("docs/guide.swift", swiftSource)
-            try fixture.write("Resources/Localizable.strings", "\"key\" = \"value\";\n")
-            try fixture.write(".github/workflows/ci.yml", "name: CI\n")
-            try fixture.write("Package.resolved", "{\"pins\": []}\n")
             try fixture.write("logo.bin", binary)
             try await fixture.commitAll("initial add")
 
@@ -433,14 +429,11 @@ public enum RepoKitChecks {
                 summary.languages.contains { $0.name == "Swift" } &&
                     summary.languages.contains { $0.name == "Java" }
             )
-            c.check(
-                "语言统计排除 Markdown、配置与数据文件",
-                !summary.languages.contains { ["Markdown", "JSON", "YAML", "Property List"].contains($0.name) }
-            )
             c.equal(
-                "语言字节统计仅含代码文件",
+                "语言字节统计忽略未知二进制",
                 summary.totalLanguageBytes,
                 swiftSource.utf8.count + javaSource.utf8.count
+                    + markdown.utf8.count + "second\n".utf8.count
             )
 
             let session = try await RepoSession(repository: repository)
