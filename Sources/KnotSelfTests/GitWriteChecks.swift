@@ -14,6 +14,7 @@ public enum GitWriteChecks {
         await checkBranches(c)
         await checkBranchDetails(c)
         await checkBranchOriginRegression(c)
+        await checkBranchDirectMergesAndStats(c)
         await checkIdentities(c)
         await checkTags(c)
         await checkStash(c)
@@ -779,6 +780,68 @@ private extension GitWriteChecks {
                 "001-refactor-jumpback-behavior"
             )
             c.equal("perf 场景：master 提交归属 main", masterOrigin, "main")
+        }
+    }
+
+    // MARK: Direct merges & remote statistics
+
+    static func checkBranchDirectMergesAndStats(_ c: Checker) async {
+        await c.run("GitWrite branch direct merges and remote stats") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            // main merges an unrelated branch; that merge happened on main and
+            // must not be attributed to a branch later fast-forwarded to main.
+            try await fixture.gitChecked(["switch", "-c", "side"])
+            try fixture.write("side.txt", "side\n")
+            try await fixture.commitAll("side work")
+            try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main.txt", "main\n")
+            try await fixture.commitAll("main work")
+            try await fixture.gitChecked(["merge", "--no-edit", "side"])
+
+            // bug starts at base, commits work; main merges bug, then bug
+            // fast-forwards to main (reflog: "merge main: Fast-forward").
+            try await fixture.gitChecked(["switch", "-c", "bug", baseOID])
+            try fixture.write("bug.txt", "bug\n")
+            try await fixture.commitAll("bug work")
+            try await fixture.gitChecked(["switch", "main"])
+            try await fixture.gitChecked(["merge", "--no-edit", "bug"])
+            let mainTip = try await output(fixture, ["rev-parse", "HEAD"])
+            try await fixture.gitChecked(["switch", "bug"])
+            try await fixture.gitChecked(["merge", "--ff-only", "main"])
+            let bugHeadAfterFF = try await output(fixture, ["rev-parse", "HEAD"])
+            c.equal("bug 快进到 main", bugHeadAfterFF, mainTip)
+
+            _ = try await fixture.gitChecked(["config", "remote.origin.url", "https://example.com/repo.git"])
+            _ = try await fixture.gitChecked(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/master", mainTip])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/bug", mainTip])
+            _ = try await fixture.gitChecked(["branch", "--set-upstream-to=origin/bug", "bug"])
+
+            let repo = try await fixture.repository()
+            let session = try await RepoSession(repository: repo)
+            let details = try await session.branchDetails(name: "bug")
+
+            c.equal("直接合并来源仅包含 main", details.mergedIn.map(\.name), ["main"])
+            c.check(
+                "不把 main 上历史合并算进本分支",
+                !details.mergedIn.map(\.name).contains("side")
+            )
+            c.equal("快进后的远端切出分支", details.remoteOrigin?.branchName, "origin/master")
+            c.equal("远端切出点为本地创建提交", details.remoteOrigin?.commitOID, baseOID)
+            c.check(
+                "远端统计非零提交",
+                (details.remoteStatistics?.commitCount ?? 0) > 0
+            )
+            c.check(
+                "远端统计有文件改动",
+                (details.remoteStatistics?.totalFiles ?? 0) > 0
+            )
         }
     }
 

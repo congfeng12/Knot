@@ -38,9 +38,9 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          ditto -c -k --sequesterRsrc --keepParent build/Knot.app "build/Knot-${VERSION}-macOS.zip"
+          bash scripts/build-dmg.sh build/Knot.app "build/Knot-${VERSION}.dmg"
           cd build
-          ditto -c -k --sequesterRsrc --keepParent Knot.app "Knot-${VERSION}-macOS.zip"
-          hdiutil create -volname "Knot" -srcfolder Knot.app -ov -format UDZO "Knot-${VERSION}.dmg"
           shasum -a 256 "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" > SHA256SUMS.txt
           ls -lh "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" SHA256SUMS.txt
 

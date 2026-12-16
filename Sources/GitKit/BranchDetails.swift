@@ -225,11 +225,13 @@ extension GitRepository {
         let tipSubject = await commitSubject(for: target.oid)
 
         progress?(BranchDetailProgress(phase: .origin, fraction: 0.12))
+        let branchReflog = await reflogEntries(for: name)
         let origin = await resolveOrigin(
             name: name,
             targetOID: target.oid,
             branches: branches,
-            upstreamName: target.upstream
+            upstreamName: target.upstream,
+            reflog: branchReflog
         )
         let forkOID = origin.commitOID
 
@@ -258,7 +260,8 @@ extension GitRepository {
             target: target,
             branches: branches,
             forkOID: forkOID,
-            mergeBases: mergeBases
+            mergeBases: mergeBases,
+            reflog: branchReflog
         )
 
         progress?(BranchDetailProgress(phase: .mergedInto, fraction: 0.84))
@@ -303,9 +306,16 @@ private extension GitRepository {
         name: String,
         targetOID: String,
         branches: [RefInfo],
-        upstreamName: String? = nil
+        upstreamName: String? = nil,
+        reflog: [ReflogEntry]? = nil
     ) async -> BranchOrigin {
-        if let creation = await creationEntry(for: name) {
+        let entries: [ReflogEntry]
+        if let reflog {
+            entries = reflog
+        } else {
+            entries = await reflogEntries(for: name)
+        }
+        if let creation = entries.last {
             let source = Self.creationSource(from: creation.message)
 
             if let source, !Self.isRevisionExpression(source) {
@@ -367,7 +377,7 @@ private extension GitRepository {
             )
         }
 
-        if let creation = await creationEntry(for: name) {
+        if let creation = entries.last {
             return await origin(
                 branchName: nil,
                 commitOID: creation.oid,
@@ -384,25 +394,24 @@ private extension GitRepository {
         )
     }
 
-    func creationEntry(for branch: String) async -> ReflogEntry? {
+    func reflogEntries(for branch: String) async -> [ReflogEntry] {
         let ref = "refs/heads/\(branch)"
         guard let raw = try? await output([
             "reflog", "show", "--date=iso-strict",
             "--format=%H%x09%gd%x09%gn%x09%ge%x09%gs", ref
         ]) else {
-            return nil
+            return []
         }
-        let lines = raw
+        // `git reflog show` is newest-first.
+        return raw
             .split(separator: "\n", omittingEmptySubsequences: true)
             .map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        // `git reflog show` is newest-first; the branch's creation entry is the
-        // oldest retained record.
-        guard let oldest = lines.last,
-              let entry = parseReflogLine(oldest) else {
-            return nil
-        }
-        return entry
+            .compactMap(parseReflogLine)
+    }
+
+    func creationEntry(for branch: String) async -> ReflogEntry? {
+        await reflogEntries(for: branch).last
     }
 
     func sourceBranchFromHEADReflog(
@@ -566,9 +575,19 @@ private extension GitRepository {
                 return lhs.shortName.localizedStandardCompare(rhs.shortName) == .orderedAscending
             }.first
             if let bestSame {
+                // The remote branch may have been fast-forwarded to the
+                // mainline tip. Keep the branch's actual creation commit as
+                // the fork point so "since fork" statistics remain meaningful.
+                var forkOID = upstream.oid
+                if let localFork = localOrigin.commitOID, localFork != upstream.oid {
+                    let localForkIsAncestor = await isAncestor(localFork, upstream.oid)
+                    if localForkIsAncestor {
+                        forkOID = localFork
+                    }
+                }
                 return await origin(
                     branchName: bestSame.shortName,
-                    commitOID: upstream.oid,
+                    commitOID: forkOID,
                     confidence: .inferred
                 )
             }
@@ -853,8 +872,17 @@ private extension GitRepository {
         target: RefInfo,
         branches: [RefInfo],
         forkOID: String?,
-        mergeBases: [String: String]
+        mergeBases: [String: String],
+        reflog: [ReflogEntry] = []
     ) async -> [BranchRelation] {
+        // Reflogs record the merges actually performed on this branch. Graph
+        // scanning of first-parent history over-reports when a branch was
+        // fast-forwarded to the mainline: it sees every merge that happened on
+        // mainline before the fast-forward as if it had been merged here.
+        if !reflog.isEmpty {
+            return await directMergedIn(from: reflog, target: target, branches: branches)
+        }
+
         var range: String?
         if let forkOID {
             if await isAncestor(forkOID, target.oid) {
@@ -929,6 +957,98 @@ private extension GitRepository {
         return byName.values.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
+    }
+
+    /// Only merges explicitly recorded in the branch's own reflog count as
+    /// "merged into this branch" (`merge <branch>: ...` / `pull ...`).
+    func directMergedIn(
+        from entries: [ReflogEntry],
+        target: RefInfo,
+        branches: [RefInfo]
+    ) async -> [BranchRelation] {
+        var byName: [String: BranchRelation] = [:]
+        // Entries are newest-first, so the first occurrence of a branch keeps
+        // its newest merge/update metadata; later entries only add authors.
+        for entry in entries {
+            guard let raw = reflogMergeSource(from: entry.message, upstreamName: target.upstream),
+                  let name = normalizeRelationName(
+                      raw,
+                      localBranches: branches,
+                      target: target.shortName
+                  ) else { continue }
+            let author: BranchAuthor?
+            if let actor = entry.actor {
+                author = actor
+            } else {
+                author = await commitAuthor(for: entry.oid)
+            }
+            if let existing = byName[name] {
+                if let author {
+                    byName[name] = existing.adding(author: author)
+                }
+            } else {
+                let subject = await commitSubject(for: entry.oid)
+                byName[name] = BranchRelation(
+                    name: name,
+                    oid: entry.oid,
+                    subject: subject,
+                    authors: author.map { [$0] } ?? []
+                )
+            }
+        }
+        return byName.values.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    /// Extracts the merged source branch from Git's reflog message, e.g.
+    /// `merge master: Fast-forward`, `merge origin/master: Merge made...`,
+    /// `pull --progress origin master: Merge made...`, `pull: Fast-forward`.
+    func reflogMergeSource(from message: String, upstreamName: String?) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("merge ") {
+            var rest = String(trimmed.dropFirst("merge ".count))
+            if let colon = rest.firstIndex(of: ":") {
+                rest = String(rest[..<colon])
+            }
+            if let quoted = Self.firstQuotedName(in: rest) {
+                return quoted
+            }
+            let token = rest.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
+            return token?.isEmpty == false ? token : nil
+        }
+        if lower.hasPrefix("pull") {
+            var rest = String(trimmed.dropFirst("pull".count))
+            if let colon = rest.firstIndex(of: ":") {
+                rest = String(rest[..<colon])
+            }
+            let tokens = rest.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                .map(String.init)
+                .filter { !$0.hasPrefix("-") }
+            if tokens.count >= 2 {
+                return tokens.last
+            }
+            if let upstreamName, !upstreamName.isEmpty {
+                if let slash = upstreamName.firstIndex(of: "/") {
+                    return String(upstreamName[upstreamName.index(after: slash)...])
+                }
+                return upstreamName
+            }
+        }
+        return nil
+    }
+
+    static func firstQuotedName(in text: String) -> String? {
+        for quote in ["'", "\""] {
+            if let open = text.firstIndex(of: Character(quote)),
+               let close = text[text.index(after: open)...].firstIndex(of: Character(quote)) {
+                let name = String(text[text.index(after: open)..<close])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
     }
 
     func findMergedInto(

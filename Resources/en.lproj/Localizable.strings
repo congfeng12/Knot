@@ -576,3 +576,7 @@
 "文件为空" = "The file is empty";
 "文件在当前状态不存在，无法预览。" = "This file does not exist in this state, so it cannot be previewed.";
 "未找到提交所属的本地分支" = "No local branch for this commit";
+
+"Other" = "Other";
+"按 GitHub 风格统计代码文件大小（排除文档、配置与数据文件）" = "GitHub-style tracked file size statistics (excluding documentation, configuration and data files)";
+"清除筛选" = "Clear filter";

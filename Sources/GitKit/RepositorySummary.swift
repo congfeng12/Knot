@@ -198,8 +198,10 @@ public extension GitRepository {
         }
     }
 
-    /// Language share by tracked blob size at HEAD. Binary/unknown files are
-    /// excluded so the percentages always add up to 100% of recognized code.
+    /// Language share by tracked blob size at HEAD, following GitHub-style
+    /// Linguist rules: binary, documentation, configuration/data and vendored
+    /// files are excluded so prose like Markdown or `.strings`/`.plist` does
+    /// not dilute the code percentages.
     func languageBreakdown() async throws -> (languages: [RepositoryLanguage], totalBytes: Int) {
         let arguments = ["ls-tree", "-r", "-l", "-z", "HEAD"]
         let result = try await run(arguments)
@@ -216,9 +218,13 @@ public extension GitRepository {
             let line = String(decoding: record, as: UTF8.self)
             guard let tab = line.firstIndex(of: "\t") else { continue }
             let metadata = line[..<tab].split(separator: " ", omittingEmptySubsequences: true)
-            guard metadata.count >= 4, metadata[1] == "blob", let size = Int(metadata[3]) else { continue }
+            guard metadata.count >= 4,
+                  metadata[1] == "blob",
+                  metadata[0] == "100644" || metadata[0] == "100755",
+                  let size = Int(metadata[3]) else { continue }
             let path = String(line[line.index(after: tab)...])
-            guard let language = Self.languageName(forPath: path) else { continue }
+            guard !Self.isExcludedFromLanguageStats(path),
+                  let language = Self.languageName(forPath: path) else { continue }
             bytesByLanguage[language, default: 0] += size
         }
 
@@ -230,6 +236,49 @@ public extension GitRepository {
             }
         let total = languages.reduce(0) { $0 + $1.bytes }
         return (languages, total)
+    }
+
+    /// Mirrors GitHub Linguist's default exclusions closely enough for an
+    /// accurate overview: documentation/CI metadata paths, vendored/generated
+    /// trees and lock files are not part of the language percentage.
+    static func isExcludedFromLanguageStats(_ path: String) -> Bool {
+        let components = path
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map { $0.lowercased() }
+        guard !components.isEmpty else { return true }
+        let ignoredDirectories: Set<String> = [
+            "docs", "doc", "documentation", ".github",
+            ".build", "build", "deriveddata",
+            "node_modules", "pods", "carthage", "vendor", "vendors",
+            "third_party", "third-party", "external", "deps", "dist",
+        ]
+        if components.contains(where: { ignoredDirectories.contains($0) }) {
+            return true
+        }
+        let base = components.last ?? ""
+        if components.count == 1 {
+            let documentationPrefixes = [
+                "readme", "changelog", "changes", "license", "licence",
+                "copying", "contributing", "code_of_conduct", "security",
+                "support", "authors", "notice", "patents",
+            ]
+            if documentationPrefixes.contains(where: { base == $0 || base.hasPrefix($0 + ".") }) {
+                return true
+            }
+        }
+        let lockFiles: Set<String> = [
+            "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+            "podfile.lock", "cartfile.resolved", "package.resolved",
+            "composer.lock", "gemfile.lock",
+        ]
+        if lockFiles.contains(base) { return true }
+        if base.hasSuffix(".min.js") || base.hasSuffix(".min.css") || base.hasSuffix(".map") {
+            return true
+        }
+        if base.contains(".generated.") || base.hasSuffix(".pb.go") {
+            return true
+        }
+        return false
     }
 
     static func languageName(forPath path: String) -> String? {
@@ -270,11 +319,9 @@ public extension GitRepository {
         case "vue": return "Vue"
         case "svelte": return "Svelte"
         case "sql": return "SQL"
-        case "md", "markdown", "rst": return "Markdown"
-        case "json": return "JSON"
-        case "yaml", "yml": return "YAML"
+        // Prose/data formats (Markdown, JSON, YAML, Property List/Strings) are
+        // intentionally excluded to match GitHub's language statistics.
         case "xml", "xib", "storyboard": return "XML"
-        case "plist", "strings": return "Property List"
         case "proto": return "Protocol Buffer"
         case "ex", "exs": return "Elixir"
         case "erl", "hrl": return "Erlang"

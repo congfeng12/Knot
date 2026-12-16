@@ -30,6 +30,7 @@ struct HistoryView: View {
     /// Commit currently under the pointer (subtle hover tint).
     @State private var hoveredOID: String?
     @State private var isLoadMoreHovered = false
+    @State private var isAuthorFilterHovered = false
     @State private var pendingReset: PendingReset?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -202,6 +203,7 @@ struct HistoryView: View {
 
     @ViewBuilder
     private var historyFilterBar: some View {
+        let isFiltered = model.historyAuthorEmail != nil
         HStack(spacing: 8) {
             Menu {
                 Button {
@@ -228,42 +230,96 @@ struct HistoryView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "person")
-                        .font(.system(size: 9.5, weight: .semibold))
+                HStack(spacing: 6) {
+                    Image(systemName: isFiltered ? "person.crop.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(
+                            isFiltered
+                                ? KnotTheme.Colors.nimbleModified
+                                : KnotTheme.Colors.nimbleTextSecondary
+                        )
+                    Text(L10n.t("作者"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     Text(model.historyAuthorName ?? L10n.t("全部作者"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: isFiltered ? .semibold : .medium))
+                        .foregroundStyle(
+                            isFiltered
+                                ? KnotTheme.Colors.nimbleModified
+                                : KnotTheme.Colors.nimbleTextPrimary
+                        )
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 150, alignment: .leading)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(
+                            isFiltered
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.7)
+                                : KnotTheme.Colors.nimbleTextTertiary
+                        )
                 }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
                 .background(
-                    Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
+                    Capsule().fill(
+                        isFiltered
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.12)
+                            : (isAuthorFilterHovered
+                                ? KnotTheme.Colors.nimbleHoverFill
+                                : KnotTheme.Colors.nimbleCardBackground)
+                    )
                 )
                 .overlay(
-                    Capsule().strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+                    Capsule().strokeBorder(
+                        isFiltered
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.38)
+                            : (isAuthorFilterHovered
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.22)
+                                : KnotTheme.Colors.nimbleCardBorder),
+                        lineWidth: isFiltered ? 0.8 : 0.55
+                    )
                 )
+                .contentShape(Capsule())
+                .onHover { hovering in
+                    isAuthorFilterHovered = hovering
+                }
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .help(L10n.t("按提交作者筛选历史"))
             .accessibilityLabel(Text("按提交作者筛选历史"))
+            .accessibilityValue(Text(model.historyAuthorName ?? L10n.t("全部作者")))
 
-            if model.historyAuthorEmail != nil {
+            if isFiltered {
                 Button {
                     Task { await model.setHistoryAuthorFilter(nil) }
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(L10n.t("清除筛选"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        Capsule().fill(KnotTheme.Colors.nimbleModified.opacity(0.08))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            KnotTheme.Colors.nimbleModified.opacity(0.20),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("清除作者筛选"))
+                .accessibilityLabel(Text("清除作者筛选"))
             }
 
             Spacer(minLength: 0)
