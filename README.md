@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.4.0--beta-purple" alt="0.4.0-beta">
+  <img src="https://img.shields.io/badge/version-0.4.1--beta-purple" alt="0.4.1-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.4.0-beta">0.4.0 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.4.1-beta">0.4.1 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.4.0 Beta** — 完成 M3 稳定性与性能第一阶段改造：冲突解决继续/中止、放弃更改与 Hard Reset 撤销栈、并发刷新与取消、提交图索引与缓存、未推送提交标记、项目拖动插入指示，以及支持 Merge / Rebase / Fast-forward only 的拉取策略与分叉拉取修复。
+> 状态：**0.4.1 Beta** — 完成性能优化第二批与稳定性收尾：CommitGraph merge 记录图化与提交归属缓存、status/refs 合并查询、RepositorySummary 磁盘缓存、Presentation 派生缓存、分支文件夹多层展开记忆；历史记录同时标记「未推送」与「未拉取」提交，并在只看当前分支时显示上游未拉取提交；分支搜索按项目隔离。
 
 ---
 
@@ -62,15 +62,15 @@
 - 底部提交条：提交信息、Push changes、Commit；操作快捷键可在设置中自定义（默认不设置）。
 
 ### 历史与提交详情
-- 单行提交列表 + 彩色泳道提交图，内联分支 / 标签胶囊与相对时间；本地尚未推送的提交显示“未推送”标签。
-- 「只看当前分支」交给 `git log HEAD` 过滤；支持分页加载、提交作者筛选与提交说明搜索（默认展示最近 200 条提交），搜索匹配内容高亮显示。
+- 单行提交列表 + 彩色泳道提交图，内联分支 / 标签胶囊与相对时间；本地尚未推送的提交显示“未推送”标签，当前分支上游尚未拉取的提交显示“未拉取”标签（只看当前分支时同样可见）。
+- 「只看当前分支」按当前分支及上游远端筛选，支持显示未拉取提交；支持分页加载、提交作者筛选与提交说明搜索（默认展示最近 200 条提交），搜索匹配内容高亮显示。
 - 提交详情抽屉支持上下 / 左右拖动调整尺寸；展示完整 SHA（可复制）、父提交、作者邮箱、精确提交时间与提交说明。
 - 提交详情摘要展示提交实际所属分支（支持一键复制，自动换行完整显示），新增 / 删除 / 修改数量统计支持点击弹窗查看对应文件列表。
 - 文件列表按类型显示图标与状态标签，点击可查看只读差异。
 
 ### 分支与分支详情
 - 本地 / 远端分支树，按 `/` 折叠分组；默认仅展开当前分支所在文件夹，按项目记忆文件夹展开状态，并在分支标题行提供「全部关闭 / 全部打开」按钮；展开文件夹使用蓝色打开图标与过渡动效；支持搜索本地分支、远端分支与标签，搜索无结果时可直接新建分支。
-- 当前分支高亮并显示与上游的 ahead / behind 角标；支持新建、切换、合并、删除分支。
+- 当前分支高亮并显示与上游的 ahead / behind 角标；支持新建、切换、合并、删除分支；分支文件夹支持多层展开记忆，切换项目后搜索条件与文件夹状态互不串扰。
 - 当前分支右键支持「更新主分支并合并到当前分支」分步弹窗：先更新主分支，再确认合并来源与目标分支。
 - **分支详情**：解析 reflog 与远端历史，展示「从何分支切出」、切出提交、切出时间与操作人（优先使用创建 reflog 操作人），以及被合并过 / 合并到过的分支列表；切出分支与关联分支名支持一键复制。
 - **远端分支统计**：展示自切出点以来的提交与文件变更；新增 / 删除 / 修改文件数量可展开查看对应文件列表。
@@ -106,8 +106,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.4.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.4.0-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.4.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.4.1-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -220,6 +220,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **0.3.5 Beta**：应用内更新弹窗与进度条自动下载重启、History 提交说明搜索（默认 200 条）、标签详情与详情文件列表、仓库可见性与切出人修复、弹窗进度条与侧栏文件夹动效
 - [x] **0.3.6 Beta**：首页欢迎标题改用 Knot 应用图标
 - [x] **0.4.0 Beta**：M3 稳定性与性能优化第一阶段（冲突继续/中止、撤销栈、并发刷新与取消、提交图索引、Presentation 缓存、未推送标记、拖动插入指示、分叉拉取修复与拉取策略）
+- [x] **0.4.1 Beta**：性能优化第二批与稳定性收尾（mergeRecords 图化、CommitOrigin 缓存、status/refs 合并、RepositorySummary 磁盘缓存、Presentation 缓存、未拉取标记、分支搜索隔离与多层文件夹记忆）
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
