@@ -501,10 +501,7 @@ struct HistoryView: View {
                 }
             }
         } else {
-            let references = ReferenceIndex(
-                refs: model.snapshot.refs,
-                remotes: model.snapshot.remotes
-            )
+            let references = model.historyReferences
             let colors = authorColors
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -613,7 +610,7 @@ struct HistoryView: View {
         _ row: CommitGraphRow,
         isFirstRow: Bool,
         isLastRow: Bool,
-        references: ReferenceIndex,
+        references: HistoryReferencePresentation,
         authorColors: [String: Color]
     ) -> some View {
         let commit = row.commit
@@ -771,7 +768,7 @@ struct HistoryView: View {
     /// follows the commit's lane colour (that is what Nimble does: the capsule
     /// of a ref matches the dot of its commit); tags use Nimble's orange.
     @ViewBuilder
-    private func refCapsules(for commit: Commit, tint: Color, references: ReferenceIndex) -> some View {
+    private func refCapsules(for commit: Commit, tint: Color, references: HistoryReferencePresentation) -> some View {
         let refs = references.displayRefs(for: commit)
         if !refs.isEmpty {
             HStack(spacing: Metrics.capsuleSpacing) {
@@ -787,53 +784,6 @@ struct HistoryView: View {
     private static func copyToPasteboard(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
-    }
-}
-
-// MARK: - Reference lookup
-
-/// Turns the `git log --decorate` strings on a commit into display-ready refs.
-private struct ReferenceIndex {
-    let tags: Set<String>
-    let remotePrefixes: [String]
-
-    init(refs: [RefInfo], remotes: [RemoteInfo]) {
-        tags = Set(refs.filter { $0.kind == .tag }.map(\.shortName))
-        remotePrefixes = remotes.map { $0.name + "/" }
-    }
-
-    struct DisplayRef: Hashable {
-        let name: String
-        let isTag: Bool
-    }
-
-    func displayRefs(for commit: Commit) -> [DisplayRef] {
-        var result: [DisplayRef] = []
-        for decoration in commit.decorations {
-            var name = decoration
-            var isTag = false
-
-            if name.hasPrefix("tag: ") {
-                name.removeFirst("tag: ".count)
-                isTag = true
-            }
-            if name.hasPrefix("HEAD -> ") {
-                name.removeFirst("HEAD -> ".count)
-            }
-            if name == "HEAD" || name.hasPrefix("HEAD,") { continue }
-            for prefix in remotePrefixes where name.hasPrefix(prefix) {
-                name.removeFirst(prefix.count)
-            }
-            if name.hasSuffix(")"), let range = name.range(of: " (") {
-                // Decorations such as "origin/main (1 commit behind)".
-                name = String(name[..<range.lowerBound])
-            }
-            guard !name.isEmpty else { continue }
-            let ref = DisplayRef(name: name, isTag: isTag || tags.contains(name))
-            if !result.contains(ref) { result.append(ref) }
-            if result.count == 3 { break }
-        }
-        return result
     }
 }
 
@@ -1223,6 +1173,7 @@ struct RelativeCommitDateFormatter {
     private let time: DateFormatter
     private let monthDay: DateFormatter
     private let monthDayYear: DateFormatter
+    private let cache: NSCache<NSString, NSString>
 
     init(calendar: Calendar = .autoupdatingCurrent) {
         self.calendar = calendar
@@ -1237,19 +1188,30 @@ struct RelativeCommitDateFormatter {
         time = formatter("H:mm")
         monthDay = formatter("MMM d")
         monthDayYear = formatter("MMM d, yyyy")
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 20_000
+        self.cache = cache
     }
 
     func string(for date: Date, relativeTo now: Date = Date()) -> String {
+        let dayKey = calendar.startOfDay(for: now).timeIntervalSince1970
+        let cacheKey = "\(date.timeIntervalSince1970)|\(dayKey)" as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached as String
+        }
         let clock = time.string(from: date)
+        let result: String
         if calendar.isDate(date, inSameDayAs: now) {
-            return L10n.tFormat("Today, %@", clock)
+            result = L10n.tFormat("Today, %@", clock)
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+                  calendar.isDate(date, inSameDayAs: yesterday) {
+            result = L10n.tFormat("Yesterday, %@", clock)
+        } else {
+            let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            let day = sameYear ? monthDay.string(from: date) : monthDayYear.string(from: date)
+            result = L10n.tFormat("%@ at %@", day, clock)
         }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(date, inSameDayAs: yesterday) {
-            return L10n.tFormat("Yesterday, %@", clock)
-        }
-        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        let day = sameYear ? monthDay.string(from: date) : monthDayYear.string(from: date)
-        return L10n.tFormat("%@ at %@", day, clock)
+        cache.setObject(result as NSString, forKey: cacheKey)
+        return result
     }
 }

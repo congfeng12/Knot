@@ -89,6 +89,7 @@ public enum GitReadChecks {
                 "# branch.head main",
                 "# branch.upstream origin/main",
                 "# branch.ab +2 -1",
+                "# stash 2",
                 "1 .M N... 100644 100644 100644 1111111 2222222 path with space.txt",
                 "2 R. N... 100644 100644 100644 1111111 2222222 R100 new name.txt",
                 "old name.txt",
@@ -101,6 +102,7 @@ public enum GitReadChecks {
             c.check("branch upstream", parsedStatus.branch.upstream == "origin/main")
             c.equal("branch ahead", parsedStatus.branch.ahead, 2)
             c.equal("branch behind", parsedStatus.branch.behind, 1)
+            c.equal("status stash header", parsedStatus.stashCount, 2)
             c.equal("status 条目数", parsedStatus.entries.count, 3)
             let spaced = parsedStatus.entries.first { $0.path == "path with space.txt" }
             c.check("带空格路径", spaced != nil)

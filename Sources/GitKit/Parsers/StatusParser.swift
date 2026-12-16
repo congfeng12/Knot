@@ -15,6 +15,7 @@ public enum StatusParser {
         var upstream: String?
         var ahead = 0
         var behind = 0
+        var stashCount = 0
         var entries: [StatusEntry] = []
 
         // Under `-z` *every* record — including the `#` header records — is
@@ -27,7 +28,15 @@ public enum StatusParser {
             guard !record.isEmpty else { continue }
             switch record.first {
             case "#":
-                apply(header: record, headline: &headline, oid: &oid, upstream: &upstream, ahead: &ahead, behind: &behind)
+                apply(
+                    header: record,
+                    headline: &headline,
+                    oid: &oid,
+                    upstream: &upstream,
+                    ahead: &ahead,
+                    behind: &behind,
+                    stashCount: &stashCount
+                )
             case "1":
                 entries.append(try parseOrdinary(record))
             case "2":
@@ -59,9 +68,7 @@ public enum StatusParser {
             ahead: ahead,
             behind: behind
         )
-        // `stashCount` is filled in by `GitRepository.status()` which runs
-        // `git stash list`; the pure parser reports zero.
-        return StatusSnapshot(branch: branch, entries: entries, stashCount: 0)
+        return StatusSnapshot(branch: branch, entries: entries, stashCount: stashCount)
     }
 
     // MARK: - Headers
@@ -72,7 +79,8 @@ public enum StatusParser {
         oid: inout String?,
         upstream: inout String?,
         ahead: inout Int,
-        behind: inout Int
+        behind: inout Int,
+        stashCount: inout Int
     ) {
         let parts = record.components(separatedBy: " ")
         guard parts.count >= 3, parts[0] == "#" else { return }
@@ -93,6 +101,10 @@ public enum StatusParser {
                 // `abs(Int.min)` traps; git never reports that value, but
                 // parser input is untrusted.
                 behind = raw == Int.min ? Int.max : max(0, abs(raw))
+            }
+        case "stash":
+            if parts.count >= 3 {
+                stashCount = max(0, Int(parts[2]) ?? 0)
             }
         default:
             break

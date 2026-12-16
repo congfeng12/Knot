@@ -7,17 +7,33 @@ enum GraphQueryOutcome<Value: Sendable>: Sendable {
     case unavailable
 }
 
+struct CommitGraphMergeRecord: Sendable {
+    let oid: String
+    let parents: [String]
+    let authorName: String
+    let authorEmail: String
+    let subject: String
+}
+
 /// Immutable commit DAG built from an explicit set of ref tips. It deliberately
-/// contains topology only; branch names/ref mappings are never cached here.
+/// contains topology (plus merge-commit metadata) only; branch names/ref
+/// mappings are never cached here.
 struct CommitGraph: Sendable {
     let oids: [String]
     let parents: [[Int]]
     let generations: [Int]
     let topologicalOrder: [Int]
     let index: [String: Int]
+    let mergeMetadata: [Int: MergeMetadata]
 
     static let maxNodes = 200_000
     static let maxCandidates = 8
+
+    struct MergeMetadata: Sendable {
+        let authorName: String
+        let authorEmail: String
+        let subject: String
+    }
 
     struct BestCandidates: Sendable {
         var values: [Int] = []
@@ -124,6 +140,38 @@ struct CommitGraph: Sendable {
         return count
     }
 
+    /// Replicates `git log [base..]tip --first-parent --merges` using the
+    /// in-memory first-parent chain. Merge subjects/authors are retained from
+    /// graph construction; a missing merge node or complex range falls back.
+    func mergeRecords(tip: Int, rangeBase: Int?) -> GraphQueryOutcome<[CommitGraphMergeRecord]> {
+        if let rangeBase, !isAncestor(rangeBase, tip) {
+            return .unavailable
+        }
+        var records: [CommitGraphMergeRecord] = []
+        var node: Int? = tip
+        while let current = node {
+            if let rangeBase, isAncestor(current, rangeBase) {
+                break
+            }
+            if parents[current].count > 1 {
+                guard let meta = mergeMetadata[current] else {
+                    return .unavailable
+                }
+                records.append(
+                    CommitGraphMergeRecord(
+                        oid: oids[current],
+                        parents: parents[current].map { oids[$0] },
+                        authorName: meta.authorName,
+                        authorEmail: meta.authorEmail,
+                        subject: meta.subject
+                    )
+                )
+            }
+            node = parents[current].first
+        }
+        return .value(records)
+    }
+
     static func build(repository: GitRepository, tips: [String]) async -> CommitGraph? {
         let uniqueTips = Array(Set(tips.filter { !$0.isEmpty })).sorted()
         guard !uniqueTips.isEmpty else { return nil }
@@ -142,7 +190,7 @@ struct CommitGraph: Sendable {
             "log",
             "-n\(maxNodes + 1)",
             "--no-color",
-            "--format=%H%x00%P",
+            "--format=%H%x00%P%x00%an%x00%ae%x00%s",
         ]
         var options = GitRunOptions()
         if uniqueTips.count > GitRepository.stdinRootThreshold {
@@ -160,20 +208,29 @@ struct CommitGraph: Sendable {
 
         var oids: [String] = []
         var parentOIDs: [[String]] = []
+        var mergeMetadata: [Int: MergeMetadata] = [:]
         oids.reserveCapacity(lines.count)
         parentOIDs.reserveCapacity(lines.count)
         var index: [String: Int] = [:]
         index.reserveCapacity(lines.count)
         for line in lines {
-            let fields = line.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false)
-            guard let oid = fields.first.map(String.init), !oid.isEmpty,
-                  index[oid] == nil else {
+            let fields = line.split(separator: "\u{0}", maxSplits: 4, omittingEmptySubsequences: false)
+            guard fields.count >= 5,
+                  !fields[0].isEmpty,
+                  index[String(fields[0])] == nil else {
                 return nil
             }
-            let parentField = fields.count > 1 ? String(fields[1]) : ""
-            let parents = parentField
+            let oid = String(fields[0])
+            let parents = String(fields[1])
                 .split(separator: " ", omittingEmptySubsequences: true)
                 .map(String.init)
+            if parents.count > 1 {
+                mergeMetadata[oids.count] = MergeMetadata(
+                    authorName: String(fields[2]),
+                    authorEmail: String(fields[3]),
+                    subject: String(fields[4])
+                )
+            }
             index[oid] = oids.count
             oids.append(oid)
             parentOIDs.append(parents)
@@ -221,7 +278,8 @@ struct CommitGraph: Sendable {
             parents: parents,
             generations: generations,
             topologicalOrder: order,
-            index: index
+            index: index,
+            mergeMetadata: mergeMetadata
         )
     }
 }
@@ -231,6 +289,7 @@ public extension GitRepository {
     /// next BranchDetails call rebuilds lazily when it has enough branches.
     func invalidateGraphCache() async {
         await graphCache.invalidate()
+        await detailCache.invalidateOrigins()
     }
 }
 
@@ -242,12 +301,14 @@ actor CommitGraphCache {
     private var attempted = false
     private var cachedTarget: Int?
     private var cachedBest: [CommitGraph.BestCandidates]?
+    private var mergeRecordCache: [String: [CommitGraphMergeRecord]] = [:]
 
     func invalidate() {
         graph = nil
         attempted = false
         cachedTarget = nil
         cachedBest = nil
+        mergeRecordCache.removeAll()
     }
 
     /// Builds a graph only for callers that have enough branches to amortize it.
@@ -305,6 +366,91 @@ actor CommitGraphCache {
             return .unavailable
         }
         return .value(graph.reachableCount(base: baseIndex, tip: tipIndex))
+    }
+
+    /// Branch names containing `commit` using the current local branch tips
+    /// mapped onto the pure topology graph. The branch-name mapping is fetched
+    /// fresh and never stored inside the topology cache.
+    func branchesContaining(
+        repository: GitRepository,
+        commit: String
+    ) async -> GraphQueryOutcome<[String]> {
+        let branches = await Self.localBranchTips(repository: repository)
+        guard branches.count >= 8 else { return .unavailable }
+        if graph == nil, !attempted {
+            await prepare(repository: repository)
+        }
+        guard let graph,
+              let target = graph.index(of: commit) else {
+            return .unavailable
+        }
+        var tipIndices: [(String, Int)] = []
+        tipIndices.reserveCapacity(branches.count)
+        for branch in branches {
+            guard let tip = graph.index(of: branch.oid) else {
+                // A new/moved branch tip is not in this topology snapshot.
+                return .unavailable
+            }
+            tipIndices.append((branch.name, tip))
+        }
+        let result = tipIndices
+            .filter { graph.isAncestor(target, $0.1) }
+            .map(\.0)
+            .sorted()
+        return .value(result)
+    }
+
+    private static func localBranchTips(
+        repository: GitRepository
+    ) async -> [(name: String, oid: String)] {
+        guard let refs = try? await repository.run([
+            "for-each-ref",
+            "--format=%(refname:short)%00%(objectname)%00%(objecttype)%00%(*objectname)",
+            "refs/heads",
+        ]), refs.exitCode == 0 else {
+            return []
+        }
+        var result: [(String, String)] = []
+        for raw in refs.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
+            let fields = raw.split(separator: "\u{0}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 4, !fields[0].isEmpty else { continue }
+            let oid = !fields[3].isEmpty ? fields[3] : fields[1]
+            guard !oid.isEmpty else { continue }
+            result.append((fields[0], oid))
+        }
+        return result
+    }
+
+    func mergeRecords(
+        repository: GitRepository,
+        tip: String,
+        rangeBase: String?
+    ) async -> GraphQueryOutcome<[CommitGraphMergeRecord]> {
+        guard let graph,
+              let tipIndex = graph.index(of: tip) else {
+            return .unavailable
+        }
+        let baseIndex: Int?
+        if let rangeBase {
+            guard let resolved = graph.index(of: rangeBase) else { return .unavailable }
+            baseIndex = resolved
+        } else {
+            baseIndex = nil
+        }
+        let key = "\(tipIndex)|\(baseIndex.map(String.init) ?? "-")"
+        if let cached = mergeRecordCache[key] {
+            return .value(cached)
+        }
+        switch graph.mergeRecords(tip: tipIndex, rangeBase: baseIndex) {
+        case .value(let records):
+            if mergeRecordCache.count >= 256 {
+                mergeRecordCache.removeAll(keepingCapacity: true)
+            }
+            mergeRecordCache[key] = records
+            return .value(records)
+        case .unavailable:
+            return .unavailable
+        }
     }
 
     private static func branchTips(repository: GitRepository) async -> [String] {

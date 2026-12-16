@@ -27,6 +27,11 @@ struct CommitDetailDrawer: View {
         model.commitDiffSummary.lineStats
     }
 
+    private func lineStatDisplay(prefix: String, value: Int) -> String {
+        guard lineStats.isAvailable else { return "—" }
+        return "\(prefix)\(value)\(lineStats.isTruncated ? "…" : "")"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             summary
@@ -107,13 +112,13 @@ struct CommitDetailDrawer: View {
 
                     if !files.isEmpty {
                         Text("·")
-                        Text("+\(lineStats.addedLines)")
+                        Text(lineStatDisplay(prefix: "+", value: lineStats.addedLines))
                             .foregroundStyle(KnotTheme.Colors.nimblePositive)
                             .help(L10n.t("新增行"))
-                        Text("~\(lineStats.modifiedLines)")
+                        Text(lineStatDisplay(prefix: "~", value: lineStats.modifiedLines))
                             .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
                             .help(L10n.t("修改行"))
-                        Text("−\(lineStats.deletedLines)")
+                        Text(lineStatDisplay(prefix: "−", value: lineStats.deletedLines))
                             .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                             .help(L10n.t("删除行"))
                     }

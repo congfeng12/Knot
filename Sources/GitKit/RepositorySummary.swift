@@ -1,7 +1,7 @@
 import Foundation
 
 /// One contributor aggregated from `git shortlog`.
-public struct RepositoryContributor: Sendable, Hashable, Identifiable {
+public struct RepositoryContributor: Sendable, Hashable, Identifiable, Codable {
     public let name: String
     public let email: String
     public let commitCount: Int
@@ -21,7 +21,7 @@ public struct RepositoryContributor: Sendable, Hashable, Identifiable {
 }
 
 /// One detected language and the number of tracked blob bytes it owns.
-public struct RepositoryLanguage: Sendable, Hashable, Identifiable {
+public struct RepositoryLanguage: Sendable, Hashable, Identifiable, Codable {
     public let name: String
     public let bytes: Int
 
@@ -34,7 +34,7 @@ public struct RepositoryLanguage: Sendable, Hashable, Identifiable {
 }
 
 /// Repository overview shown by the project-details overlay.
-public struct RepositorySummary: Sendable, Hashable {
+public struct RepositorySummary: Sendable, Hashable, Codable {
     public let contributors: [RepositoryContributor]
     public let languages: [RepositoryLanguage]
     public let totalLanguageBytes: Int
@@ -132,14 +132,11 @@ public extension GitRepository {
         if let revision, !revision.isEmpty {
             resolvedRevision = revision
         } else {
-            let head = try await run(["rev-parse", "--verify", "HEAD"])
-            guard head.exitCode == 0 else {
+            guard let head = await resolvedHEADFast() else {
                 // Unborn HEAD: a valid repository with no commits yet.
                 return .empty
             }
-            let value = head.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { return .empty }
-            resolvedRevision = value
+            resolvedRevision = head
         }
         async let contributors = contributorSummary(revision: resolvedRevision)
         async let languages = languageBreakdown(revision: resolvedRevision)

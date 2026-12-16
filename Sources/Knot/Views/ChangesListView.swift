@@ -60,11 +60,11 @@ struct ChangesListView: View {
     }
 
     private var checkedUnstaged: Set<String> {
-        selectedUnstaged.intersection(Set(model.unstagedEntries.map(\.path)))
+        selectedUnstaged
     }
 
     private var checkedStaged: Set<String> {
-        selectedStaged.intersection(Set(model.stagedEntries.map(\.path)))
+        selectedStaged
     }
 
     private var allUnstagedSelected: Bool {
@@ -136,6 +136,10 @@ struct ChangesListView: View {
         .onChange(of: model.branch.displayName) { _, _ in
             selectedUnstaged.removeAll()
             selectedStaged.removeAll()
+        }
+        .onChange(of: model.snapshot.statusRevision) { _, _ in
+            selectedUnstaged.formIntersection(Set(model.unstagedEntries.map(\.path)))
+            selectedStaged.formIntersection(Set(model.stagedEntries.map(\.path)))
         }
         .confirmationDialog(
             Text(L10n.tFormat("放弃对 %d 个文件的更改？", pendingDiscardPaths.count)),
@@ -246,7 +250,8 @@ struct ChangesListView: View {
         isStaged: Bool,
         selection: Binding<Set<String>>
     ) -> some View {
-        ForEach(Array(entries.enumerated()), id: \.element) { index, entry in
+        ForEach(entries.indices, id: \.self) { index in
+            let entry = entries[index]
             ChangeRow(
                 model: model,
                 entry: entry,

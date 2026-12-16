@@ -45,23 +45,20 @@ struct SidebarView: View {
     /// list intentionally widens to remote-tracking refs, so a branch that has
     /// not been checked out locally is still findable.
     private var localBranches: [RefInfo] {
-        model.snapshot.refs.filter { $0.kind == .branch }
+        model.sidebarPresentation.localBranches
     }
 
     private var filteredBranches: [RefInfo] {
         guard !query.isEmpty else { return localBranches }
-        return model.snapshot.refs.filter { ref in
-            let isBranch = ref.kind == .branch
-            let isRemote = ref.kind == .remoteBranch && !ref.shortName.hasSuffix("/HEAD")
-            guard isBranch || isRemote else { return false }
-            return ref.shortName.localizedCaseInsensitiveContains(query)
+        return model.sidebarPresentation.searchableBranches.filter {
+            $0.shortName.localizedCaseInsensitiveContains(query)
         }
     }
 
     /// Tags arrive newest-first from Git; keep that order so the first ten are
     /// the newest ten. Searching filters the same full (loaded) collection.
     private var tags: [RefInfo] {
-        model.snapshot.refs.filter { $0.kind == .tag }
+        model.sidebarPresentation.tags
     }
 
     private var filteredTags: [RefInfo] {

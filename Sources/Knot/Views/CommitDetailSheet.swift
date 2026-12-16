@@ -290,18 +290,21 @@ struct CommitDetailSheet: View {
             HStack(spacing: 8) {
                 lineMetric(
                     title: L10n.t("新增行"),
-                    value: state.statistics?.addedLines,
-                    color: KnotTheme.Colors.nimblePositive
+                    value: state.statistics?.linesAvailable == false ? nil : state.statistics?.addedLines,
+                    color: KnotTheme.Colors.nimblePositive,
+                    isTruncated: state.statistics?.linesTruncated ?? false
                 )
                 lineMetric(
                     title: L10n.t("修改行"),
-                    value: state.statistics?.modifiedLines,
-                    color: KnotTheme.Colors.nimbleGroupOrange
+                    value: state.statistics?.linesAvailable == false ? nil : state.statistics?.modifiedLines,
+                    color: KnotTheme.Colors.nimbleGroupOrange,
+                    isTruncated: state.statistics?.linesTruncated ?? false
                 )
                 lineMetric(
                     title: L10n.t("删除行"),
-                    value: state.statistics?.deletedLines,
-                    color: KnotTheme.Colors.nimbleNegative
+                    value: state.statistics?.linesAvailable == false ? nil : state.statistics?.deletedLines,
+                    color: KnotTheme.Colors.nimbleNegative,
+                    isTruncated: state.statistics?.linesTruncated ?? false
                 )
             }
         }
@@ -398,9 +401,15 @@ struct CommitDetailSheet: View {
         .accessibilityValue(Text(verbatim: value.map(String.init) ?? "—"))
     }
 
-    private func lineMetric(title: String, value: Int?, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: value.map { String($0) } ?? "—")
+    private func lineMetric(
+        title: String,
+        value: Int?,
+        color: Color,
+        isTruncated: Bool = false
+    ) -> some View {
+        let display = value.map { isTruncated ? "\($0)…" : String($0) } ?? "—"
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: display)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(color)
                 .lineLimit(1)

@@ -5,6 +5,12 @@ public extension GitRepository {
     /// more than one branch, so the detail sheet shows every match.
     func branchesContaining(commit oid: String) async throws -> [String] {
         guard Self.isCommitOID(oid) else { return [] }
+        switch await graphCache.branchesContaining(repository: self, commit: oid) {
+        case .value(let branches):
+            return branches
+        case .unavailable:
+            break
+        }
         let raw = try await output([
             "branch", "--contains", oid, "--format=%(refname:short)"
         ])
@@ -25,14 +31,25 @@ public extension GitRepository {
     /// used as a stable fallback.
     func commitOriginBranch(commit oid: String) async throws -> String? {
         guard Self.isCommitOID(oid) else { return nil }
-        let containing = try await branchesContaining(commit: oid)
-        guard !containing.isEmpty else { return nil }
-        if containing.count == 1 { return containing[0] }
-
-        if let recorded = await reflogOriginBranch(commit: oid, containing: containing) {
-            return recorded
+        switch await detailCache.cachedOrigin(oid: oid) {
+        case .hit(let cached):
+            return cached
+        case .miss:
+            break
         }
-        return await closestContainingBranch(commit: oid, branches: containing)
+        let containing = try await branchesContaining(commit: oid)
+        let result: String?
+        if containing.isEmpty {
+            result = nil
+        } else if containing.count == 1 {
+            result = containing[0]
+        } else if let recorded = await reflogOriginBranch(commit: oid, containing: containing) {
+            result = recorded
+        } else {
+            result = await closestContainingBranch(commit: oid, branches: containing)
+        }
+        await detailCache.storeOrigin(branch: result, oid: oid)
+        return result
     }
 
     /// Finds a containing local branch whose reflog shows this exact commit as
@@ -186,7 +203,7 @@ public extension GitRepository {
         case .cancelled:
             throw CancellationError()
         case .failed:
-            lineStats = .zero
+            lineStats = .unavailable
         }
         try Task.checkCancellation()
         let statistics = CommitStatistics(
@@ -198,7 +215,9 @@ public extension GitRepository {
             modifiedFilePaths: details.modified,
             addedLines: lineStats.addedLines,
             modifiedLines: lineStats.modifiedLines,
-            deletedLines: lineStats.deletedLines
+            deletedLines: lineStats.deletedLines,
+            linesAvailable: lineStats.isAvailable,
+            linesTruncated: lineStats.isTruncated
         )
         await detailCache.storeStatistics(statistics, oid: oid)
         return statistics

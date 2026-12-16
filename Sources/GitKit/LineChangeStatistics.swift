@@ -7,14 +7,28 @@ public struct LineChangeStatistics: Sendable, Hashable, Equatable {
     public let addedLines: Int
     public let modifiedLines: Int
     public let deletedLines: Int
+    /// False when the diff could not be read/parsed (for example output limit
+    /// or command failure). UI should show “—” rather than 0.
+    public let isAvailable: Bool
+    /// True when only a truncated prefix of the diff was counted.
+    public let isTruncated: Bool
 
-    public init(addedLines: Int = 0, modifiedLines: Int = 0, deletedLines: Int = 0) {
+    public init(
+        addedLines: Int = 0,
+        modifiedLines: Int = 0,
+        deletedLines: Int = 0,
+        isAvailable: Bool = true,
+        isTruncated: Bool = false
+    ) {
         self.addedLines = max(0, addedLines)
         self.modifiedLines = max(0, modifiedLines)
         self.deletedLines = max(0, deletedLines)
+        self.isAvailable = isAvailable
+        self.isTruncated = isTruncated
     }
 
     public static let zero = LineChangeStatistics()
+    public static let unavailable = LineChangeStatistics(isAvailable: false)
 
     public var totalChangedLines: Int {
         addedLines + modifiedLines + deletedLines
@@ -74,7 +88,10 @@ public enum LineChangeStatisticsParser {
 
     /// Computes line statistics from already-parsed changed files (used by the
     /// commit detail drawer, which already owns the diff).
-    public static func statistics(from files: [FileDiff]) -> LineChangeStatistics {
+    public static func statistics(
+        from files: [FileDiff],
+        isTruncated: Bool = false
+    ) -> LineChangeStatistics {
         var added = 0
         var modified = 0
         var deleted = 0
@@ -91,7 +108,8 @@ public enum LineChangeStatisticsParser {
         return LineChangeStatistics(
             addedLines: added,
             modifiedLines: modified,
-            deletedLines: deleted
+            deletedLines: deleted,
+            isTruncated: isTruncated || files.contains { $0.isTruncated }
         )
     }
 }

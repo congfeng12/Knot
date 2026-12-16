@@ -27,7 +27,10 @@ struct CommitDiffSummary: Sendable, Equatable {
         }
         self.additions = additions
         self.removals = removals
-        self.lineStats = LineChangeStatisticsParser.statistics(from: files)
+        self.lineStats = LineChangeStatisticsParser.statistics(
+            from: files,
+            isTruncated: files.contains { $0.isTruncated }
+        )
     }
 
     init(additions: Int, removals: Int, lineStats: LineChangeStatistics) {
@@ -167,7 +170,7 @@ final class RepoViewModel: ObservableObject {
     }
 
     /// A remote branch that can be deleted from a local branch's context menu.
-    struct RemoteBranchTarget: Identifiable, Hashable {
+    struct RemoteBranchTarget: Identifiable, Hashable, Sendable {
         let remoteName: String
         let branchName: String
 
@@ -222,10 +225,22 @@ final class RepoViewModel: ObservableObject {
 
     @Published private(set) var snapshot: RepoSnapshot = .empty {
         didSet {
-            guard oldValue.historyDataRevision != snapshot.historyDataRevision else { return }
-            self.refreshHistoryDerived()
+            if oldValue.statusRevision != snapshot.statusRevision {
+                changePresentation = ChangePresentation(status: snapshot.status)
+            }
+            if oldValue.refsRevision != snapshot.refsRevision
+                || oldValue.status.branch.headline != snapshot.status.branch.headline {
+                sidebarPresentation = SidebarPresentation(snapshot: snapshot)
+                historyReferences = HistoryReferencePresentation(snapshot: snapshot)
+            }
+            if oldValue.historyDataRevision != snapshot.historyDataRevision {
+                self.refreshHistoryDerived()
+            }
         }
     }
+    @Published private(set) var changePresentation = ChangePresentation.empty
+    @Published private(set) var sidebarPresentation = SidebarPresentation.empty
+    @Published private(set) var historyReferences = HistoryReferencePresentation.empty
     @Published var section: Section = .changes
     @Published var selectedPath: String?
     @Published var selectedDiff: FileDiff?
@@ -327,6 +342,9 @@ final class RepoViewModel: ObservableObject {
         self.knownHistoryAuthors = Self.authors(in: self.snapshot.commits)
         self.historyAuthors = self.knownHistoryAuthors
         self.historyCommitOIDs = Set(self.snapshot.commits.map(\.oid))
+        self.changePresentation = ChangePresentation(status: self.snapshot.status)
+        self.sidebarPresentation = SidebarPresentation(snapshot: self.snapshot)
+        self.historyReferences = HistoryReferencePresentation(snapshot: self.snapshot)
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: "settings.showWholeFile") {
             showWholeFile = true
@@ -350,9 +368,9 @@ final class RepoViewModel: ObservableObject {
     var repositoryName: String { session.repository.displayName }
     var repositoryURL: URL { session.repository.rootURL }
     var branch: BranchInfo { snapshot.status.branch }
-    var stagedEntries: [StatusEntry] { snapshot.status.staged }
-    var unstagedEntries: [StatusEntry] { snapshot.status.unstaged }
-    var conflicts: [StatusEntry] { snapshot.status.conflicts }
+    var stagedEntries: [StatusEntry] { changePresentation.staged }
+    var unstagedEntries: [StatusEntry] { changePresentation.unstaged }
+    var conflicts: [StatusEntry] { changePresentation.conflicts }
     var operation: OperationState { snapshot.operation }
     /// Currently selected change is an unresolved merge conflict. Its diff is
     /// rendered as a side-by-side comparison of both index stages.
@@ -1210,12 +1228,7 @@ final class RepoViewModel: ObservableObject {
     /// names containing slashes still resolve correctly.
     func localBranchName(forRemoteBranch ref: RefInfo) -> String? {
         guard ref.kind == .remoteBranch else { return nil }
-        let remoteNames = snapshot.remotes.map(\.name).sorted { $0.count > $1.count }
-        if let remote = remoteNames.first(where: { ref.shortName.hasPrefix($0 + "/") }) {
-            return String(ref.shortName.dropFirst(remote.count + 1))
-        }
-        guard let slash = ref.shortName.firstIndex(of: "/") else { return nil }
-        return String(ref.shortName[ref.shortName.index(after: slash)...])
+        return sidebarPresentation.remoteLocalNames[ref.shortName]
     }
 
     func localBranchName(for ref: RefInfo) -> String? {
@@ -1224,11 +1237,11 @@ final class RepoViewModel: ObservableObject {
     }
 
     func localBranchExists(named name: String) -> Bool {
-        snapshot.refs.contains { $0.kind == .branch && $0.shortName == name }
+        sidebarPresentation.localBranchNames.contains(name)
     }
 
     var currentLocalBranchName: String? {
-        snapshot.refs.first { $0.kind == .branch && $0.isHead }?.shortName
+        sidebarPresentation.checkedOutBranchName
     }
 
     /// The project's primary branch, preferring local main/master/trunk and
@@ -1454,45 +1467,14 @@ final class RepoViewModel: ObservableObject {
     /// True for the checked-out branch as well as the repository's primary
     /// branches. Deletion is disabled for these.
     func isProtectedBranchName(_ name: String) -> Bool {
-        let checkedOut = snapshot.refs.first {
-            $0.kind == .branch && $0.isHead
-        }?.shortName ?? snapshot.status.branch.headline
-        return checkedOut == name || BranchProtection.isProtectedLocalBranch(name)
+        sidebarPresentation.protectedBranchNames.contains(name)
+            || BranchProtection.isProtectedLocalBranch(name)
     }
 
     /// Remote branches paired with a local branch, used by the context menu.
     /// Only configured remotes are returned, and duplicate names are removed.
     func remoteDeletionTargets(forLocalBranch name: String) -> [RemoteBranchTarget] {
-        guard let local = snapshot.refs.first(where: {
-            $0.kind == .branch && $0.shortName == name
-        }) else { return [] }
-
-        let remotes = snapshot.remotes.map(\.name)
-        var targets: [RemoteBranchTarget] = []
-
-        if let upstream = local.upstream, !upstream.isEmpty {
-            if let remote = remotes
-                .filter({ upstream.hasPrefix($0 + "/") })
-                .max(by: { $0.count < $1.count }) {
-                let branch = String(upstream.dropFirst(remote.count + 1))
-                if !branch.isEmpty {
-                    targets.append(RemoteBranchTarget(remoteName: remote, branchName: branch))
-                }
-            }
-        }
-
-        if targets.isEmpty {
-            for remote in remotes {
-                let fullName = "\(remote)/\(name)"
-                if snapshot.refs.contains(where: {
-                    $0.kind == .remoteBranch && $0.shortName == fullName
-                }) {
-                    targets.append(RemoteBranchTarget(remoteName: remote, branchName: name))
-                }
-            }
-        }
-
-        return Array(Set(targets)).sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        sidebarPresentation.remoteDeletionTargets[name] ?? []
     }
 
     func merge(branch name: String) async {

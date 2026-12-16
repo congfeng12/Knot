@@ -9,20 +9,33 @@ extension GitRepository {
 
     /// Parses `git status --porcelain=v2 -z --branch`.
     ///
-    /// The stash count is not part of the porcelain v2 output, so a second
-    /// `git stash list` invocation is used, as required by the model.
+    /// Recent Git versions expose the stash count directly through
+    /// `--show-stash`, avoiding a second `git stash list` process. Unknown
+    /// option/older Git falls back to the legacy two-command form.
     public func status() async throws -> StatusSnapshot {
-        let result = try await runChecked(
-            ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]
-        )
+        do {
+            let result = try await runChecked([
+                "status", "--porcelain=v2", "-z", "--branch",
+                "--show-stash", "--untracked-files=all",
+            ])
+            return try StatusParser.parse(result.stdout)
+        } catch let error as GitError {
+            guard case .commandFailed(_, _, let message) = error,
+                  message.contains("unknown option")
+                    || message.contains("usage:")
+                    || message.contains("not a valid option") else {
+                throw error
+            }
+        }
+        let result = try await runChecked([
+            "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all",
+        ])
         let parsed = try StatusParser.parse(result.stdout)
-
         let stashListing = try await runChecked(["stash", "list", "--format=%gd"])
         let stashCount = stashListing.stdoutString
             .components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .count
-
         return StatusSnapshot(branch: parsed.branch, entries: parsed.entries, stashCount: stashCount)
     }
 
@@ -133,6 +146,47 @@ extension GitRepository {
 
     private static let refFormat =
         "%(refname)%00%(objectname)%00%(objecttype)%00%(upstream:short)%00%(HEAD)%00%(subject)%00%(upstream:track)%00%(*objectname)"
+
+    /// Combined metadata ref query: full branch/remote rows for the sidebar,
+    /// lightweight rows for every ref (for History scope/roots), and either
+    /// the newest `tagLimit` or all display tags. Avoids separate branch/tag
+    /// and History scope scans during metadata refresh.
+    public func metadataRefs(
+        tagLimit: Int?
+    ) async throws -> (refs: [RefInfo], historyEntries: [HistoryRefEntry], tagCount: Int) {
+        async let branchRun = runChecked([
+            "for-each-ref",
+            "--format=\(Self.refFormat)",
+            "refs/heads",
+            "refs/remotes",
+        ])
+        async let lightRun = runChecked([
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)",
+            "refs/heads",
+            "refs/remotes",
+            "refs/tags",
+        ])
+        async let tagRows = tagRefs(limit: tagLimit)
+        let (branchResult, lightResult, tags) = try await (branchRun, lightRun, tagRows)
+        let branches = try RefParser.parse(branchResult.stdout)
+        var entries: [HistoryRefEntry] = []
+        var tagCount = 0
+        for raw in lightResult.stdoutString.split(separator: "\n", omittingEmptySubsequences: true) {
+            let fields = raw.split(separator: "\u{0}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 4 else { continue }
+            if fields[0].hasPrefix("refs/tags/") { tagCount += 1 }
+            entries.append(
+                HistoryRefEntry(
+                    name: fields[0],
+                    oid: fields[1],
+                    objectType: fields[2],
+                    peeled: fields[3]
+                )
+            )
+        }
+        return (branches + tags, entries, tagCount)
+    }
 
     /// Loads branches and remote branches, plus either the newest `tagLimit`
     /// tags or every tag when `tagLimit` is nil.

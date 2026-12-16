@@ -97,6 +97,8 @@ public struct BranchStatistics: Sendable, Hashable {
     public let addedLines: Int
     public let modifiedLines: Int
     public let deletedLines: Int
+    public let linesAvailable: Bool
+    public let linesTruncated: Bool
 
     public init(
         commitCount: Int,
@@ -108,7 +110,9 @@ public struct BranchStatistics: Sendable, Hashable {
         modifiedFilePaths: [String] = [],
         addedLines: Int = 0,
         modifiedLines: Int = 0,
-        deletedLines: Int = 0
+        deletedLines: Int = 0,
+        linesAvailable: Bool = true,
+        linesTruncated: Bool = false
     ) {
         self.commitCount = max(0, commitCount)
         self.addedFiles = max(0, addedFiles)
@@ -120,6 +124,8 @@ public struct BranchStatistics: Sendable, Hashable {
         self.addedLines = max(0, addedLines)
         self.modifiedLines = max(0, modifiedLines)
         self.deletedLines = max(0, deletedLines)
+        self.linesAvailable = linesAvailable
+        self.linesTruncated = linesTruncated
     }
 
     public var totalFiles: Int {
@@ -1176,6 +1182,38 @@ private extension GitRepository {
     }
 
     func mergeRecords(for revision: String, range: String?) async -> [MergeRecord] {
+        var rangeBase: String?
+        var canUseGraph = true
+        if let range {
+            let parts = range.components(separatedBy: "..")
+            if parts.count == 2, !parts[0].isEmpty {
+                rangeBase = parts[0]
+            } else {
+                canUseGraph = false
+            }
+        }
+        if canUseGraph {
+            switch await graphCache.mergeRecords(
+                repository: self,
+                tip: revision,
+                rangeBase: rangeBase
+            ) {
+            case .value(let records):
+                return records.map { record in
+                    MergeRecord(
+                        oid: record.oid,
+                        parents: record.parents,
+                        subject: record.subject,
+                        author: BranchAuthor(
+                            name: record.authorName,
+                            email: record.authorEmail
+                        )
+                    )
+                }
+            case .unavailable:
+                break
+            }
+        }
         var arguments = ["log"]
         if let range {
             arguments.append(range)
@@ -1426,13 +1464,15 @@ private extension GitRepository {
                 modifiedFilePaths: changed.modified,
                 addedLines: lineStats.addedLines,
                 modifiedLines: lineStats.modifiedLines,
-                deletedLines: lineStats.deletedLines
+                deletedLines: lineStats.deletedLines,
+                linesAvailable: lineStats.isAvailable,
+                linesTruncated: lineStats.isTruncated
             )
         )
     }
 
     func lineChangeStatistics(from base: String, to tip: String) async -> LineChangeStatistics {
-        guard !Task.isCancelled else { return .zero }
+        guard !Task.isCancelled else { return .unavailable }
         let repo = cacheRepoPath
         if let cached = await BranchDetailsCache.shared.lineChangeStatistics(repo: repo, base: base, tip: tip) {
             return cached
@@ -1445,7 +1485,7 @@ private extension GitRepository {
             "--find-renames",
             "\(base)..\(tip)",
         ]) else {
-            return .zero
+            return .unavailable
         }
         let value = LineChangeStatisticsParser.parse(diff: raw)
         if !Task.isCancelled {

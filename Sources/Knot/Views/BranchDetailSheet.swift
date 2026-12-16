@@ -516,17 +516,32 @@ struct BranchDetailSheet: View {
                     statisticsMetric(
                         title: L10n.t("新增行"),
                         value: statistics.addedLines,
-                        color: KnotTheme.Colors.nimblePositive
+                        color: KnotTheme.Colors.nimblePositive,
+                        displayText: lineStatDisplay(
+                            statistics.addedLines,
+                            available: statistics.linesAvailable,
+                            truncated: statistics.linesTruncated
+                        )
                     )
                     statisticsMetric(
                         title: L10n.t("修改行"),
                         value: statistics.modifiedLines,
-                        color: KnotTheme.Colors.nimbleGroupOrange
+                        color: KnotTheme.Colors.nimbleGroupOrange,
+                        displayText: lineStatDisplay(
+                            statistics.modifiedLines,
+                            available: statistics.linesAvailable,
+                            truncated: statistics.linesTruncated
+                        )
                     )
                     statisticsMetric(
                         title: L10n.t("删除行"),
                         value: statistics.deletedLines,
-                        color: KnotTheme.Colors.nimbleNegative
+                        color: KnotTheme.Colors.nimbleNegative,
+                        displayText: lineStatDisplay(
+                            statistics.deletedLines,
+                            available: statistics.linesAvailable,
+                            truncated: statistics.linesTruncated
+                        )
                     )
                 }
 
@@ -570,16 +585,26 @@ struct BranchDetailSheet: View {
         .accessibilityValue(Text(verbatim: "\(value)"))
     }
 
+    private func lineStatDisplay(
+        _ value: Int,
+        available: Bool,
+        truncated: Bool
+    ) -> String {
+        guard available else { return "—" }
+        return truncated ? "\(value)…" : "\(value)"
+    }
+
     private func statisticsMetric(
         title: String,
         value: Int,
         color: Color,
         isSelected: Bool = false,
-        showsDisclosure: Bool = false
+        showsDisclosure: Bool = false,
+        displayText: String? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(verbatim: "\(value)")
+                Text(verbatim: displayText ?? "\(value)")
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(color)
                     .lineLimit(1)

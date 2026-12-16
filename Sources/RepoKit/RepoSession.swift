@@ -148,6 +148,13 @@ public actor RepoSession {
     private var isLoadingMore = false
     private var summaryCache: [String: (summary: RepositorySummary, access: UInt64)] = [:]
     private var summaryAccessCounter: UInt64 = 0
+    private struct BranchDetailsCacheEntry {
+        let details: BranchDetails
+        let access: UInt64
+        let expiresAt: Date
+    }
+    private var branchDetailsCache: [String: BranchDetailsCacheEntry] = [:]
+    private var branchDetailsAccess: UInt64 = 0
     private let undoStore: UndoStore
     private var undoStack: [UndoEntry] = []
     private static let maxUndoEntries = 20
@@ -1051,11 +1058,42 @@ public actor RepoSession {
         name: String,
         progress: (@Sendable (BranchDetailProgress) -> Void)? = nil
     ) async throws -> BranchDetails {
-        return try await self.repository.branchDetails(
+        let target = snapshot.refs.first {
+            $0.kind == .branch && $0.shortName == name
+        }
+        let key = [
+            name,
+            observedRefsFingerprint,
+            target?.oid ?? "",
+            target?.upstream ?? "",
+        ].joined(separator: "\u{0}")
+        if let entry = branchDetailsCache[key], entry.expiresAt > Date() {
+            branchDetailsAccess &+= 1
+            branchDetailsCache[key] = BranchDetailsCacheEntry(
+                details: entry.details,
+                access: branchDetailsAccess,
+                expiresAt: entry.expiresAt
+            )
+            return entry.details
+        }
+        let details = try await self.repository.branchDetails(
             forBranch: name,
             refs: snapshot.refs,
             progress: progress
         )
+        branchDetailsAccess &+= 1
+        branchDetailsCache[key] = BranchDetailsCacheEntry(
+            details: details,
+            access: branchDetailsAccess,
+            expiresAt: Date().addingTimeInterval(60)
+        )
+        if branchDetailsCache.count > 8 {
+            let oldest = branchDetailsCache.min {
+                $0.value.access < $1.value.access
+            }?.key
+            if let oldest { branchDetailsCache.removeValue(forKey: oldest) }
+        }
+        return details
     }
 
     public func fetch(progress: (@Sendable (String) -> Void)? = nil) async throws -> RepoSnapshot {
@@ -1512,7 +1550,7 @@ public actor RepoSession {
     /// a long fetch/pull. A fresh HEAD resolution guarantees the key and the
     /// query result describe the same commit.
     public func repositorySummary() async throws -> RepositorySummary {
-        guard let oid = try await repository.resolvedHEAD() else {
+        guard let oid = await repository.resolvedHEADFast() else {
             return .empty
         }
         let repoPath = repository.rootURL.resolvingSymlinksInPath().path
@@ -1523,8 +1561,17 @@ public actor RepoSession {
             summaryCache[key] = entry
             return entry.summary
         }
+        if let diskCached = RepositorySummaryDiskCache.shared.read(
+            repoPath: repoPath,
+            headOID: oid
+        ) {
+            summaryAccessCounter &+= 1
+            summaryCache[key] = (diskCached, summaryAccessCounter)
+            return diskCached
+        }
         let summary = try await repository.repositorySummary(revision: oid)
         try Task.checkCancellation()
+        RepositorySummaryDiskCache.shared.write(summary, repoPath: repoPath, headOID: oid)
         summaryAccessCounter &+= 1
         summaryCache[key] = (summary, summaryAccessCounter)
         if summaryCache.count > 3 {
@@ -1539,32 +1586,62 @@ public actor RepoSession {
     private static func loadMetadata(
         repository: GitRepository,
         tagLimit: Int?,
-        filter: HistoryFilter
+        filter: HistoryFilter,
+        attempt: Int = 0
     ) async throws -> MetadataLoad {
-        async let status = repository.status()
-        async let refs = repository.refs(tagLimit: tagLimit)
+        async let statusTask = repository.status()
+        async let refsTask = repository.metadataRefs(tagLimit: tagLimit)
         async let remotes = repository.remotes()
         async let stashes = repository.stashes()
         async let operation = repository.operationState()
-        async let scope = repository.historyRevisionScope(currentBranchOnly: filter.currentBranchOnly)
 
-        let (loadedStatus, loadedRefs, loadedRemotes, loadedStashes, loadedOperation, loadedScope) =
-            try await (status, refs, remotes, stashes, operation, scope)
-        let loadedTagCount: Int
-        if let tagLimit,
-           loadedRefs.filter({ $0.kind == .tag }).count >= tagLimit {
-            loadedTagCount = try await repository.tagCount()
-        } else {
-            loadedTagCount = loadedRefs.filter { $0.kind == .tag }.count
+        let (loadedStatus, metadataRefs, loadedRemotes, loadedStashes, loadedOperation) =
+            try await (statusTask, refsTask, remotes, stashes, operation)
+        let loadedRefs = metadataRefs.refs
+
+        // Cross-process snapshot consistency: status and refs are separate git
+        // calls. Reject a mixed HEAD state once and re-read before publishing.
+        if attempt == 0,
+           let headOID = loadedStatus.branch.oid,
+           !loadedStatus.branch.isDetached,
+           let headline = loadedStatus.branch.headline {
+            let branchRef = loadedRefs.first {
+                $0.kind == .branch && $0.shortName == headline
+            }
+            if branchRef?.oid != headOID {
+                return try await loadMetadata(
+                    repository: repository,
+                    tagLimit: tagLimit,
+                    filter: filter,
+                    attempt: 1
+                )
+            }
         }
+
+        let headSymbolic: String?
+        if loadedStatus.branch.isDetached {
+            headSymbolic = nil
+        } else if let headline = loadedStatus.branch.headline, !headline.isEmpty {
+            headSymbolic = "refs/heads/\(headline)"
+        } else {
+            headSymbolic = nil
+        }
+        let scope = HistoryRevisionScope.make(
+            refEntries: metadataRefs.historyEntries.map {
+                (name: $0.name, oid: $0.oid, objectType: $0.objectType, peeled: $0.peeled)
+            },
+            headOID: loadedStatus.branch.oid,
+            headSymbolic: headSymbolic,
+            currentBranchOnly: filter.currentBranchOnly
+        )
         return MetadataLoad(
             status: loadedStatus,
             refs: loadedRefs,
             remotes: loadedRemotes,
             stashes: loadedStashes,
             operation: loadedOperation,
-            tagCount: loadedTagCount,
-            scope: loadedScope
+            tagCount: metadataRefs.tagCount,
+            scope: scope
         )
     }
 

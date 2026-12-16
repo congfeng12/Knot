@@ -747,16 +747,30 @@ final class AppModel: ObservableObject {
                 let normalized = paths.map {
                     Self.normalizedPath(URL(fileURLWithPath: $0))
                 }
+                // Git's own short-lived lock files are noisy and never
+                // represent committed state; ignore lock-only bursts.
+                let relevant = normalized.filter { path in
+                    guard path == gitRoot || path.hasPrefix(gitRoot + "/") else {
+                        return true
+                    }
+                    let relative = path == gitRoot
+                        ? ""
+                        : String(path.dropFirst(gitRoot.count + 1))
+                    return !relative.hasSuffix(".lock")
+                }
+                if !normalized.isEmpty, relevant.isEmpty {
+                    return
+                }
                 let gitChanged: Bool
                 let worktreeChanged: Bool
                 if normalized.isEmpty {
                     gitChanged = true
                     worktreeChanged = true
                 } else {
-                    gitChanged = normalized.contains { path in
+                    gitChanged = relevant.contains { path in
                         path == gitRoot || path.hasPrefix(gitRoot + "/")
                     }
-                    worktreeChanged = normalized.contains { path in
+                    worktreeChanged = relevant.contains { path in
                         !(path == gitRoot || path.hasPrefix(gitRoot + "/"))
                     }
                 }

@@ -490,6 +490,9 @@ public enum RepoKitChecks {
             let first = try await repository.commitStatistics(oid: baseOID)
             let second = try await repository.commitStatistics(oid: baseOID)
             c.equal("提交统计缓存一致", first, second)
+            let originFirst = try await repository.commitOriginBranch(commit: baseOID)
+            let originSecond = try await repository.commitOriginBranch(commit: baseOID)
+            c.equal("提交归属缓存一致", originFirst, originSecond)
         }
     }
 
@@ -627,6 +630,28 @@ public enum RepoKitChecks {
                 summary.totalLanguageBytes,
                 swiftSource.utf8.count + javaSource.utf8.count
                     + markdown.utf8.count + "second\n".utf8.count
+            )
+
+            let headOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fastHEAD = await repository.resolvedHEADFast()
+            c.equal("快速 HEAD 解析", fastHEAD, headOID)
+            _ = try await fixture.gitChecked(["pack-refs", "--all"])
+            let packedHEAD = await repository.resolvedHEADFast()
+            c.equal("快速 HEAD 解析 packed-refs", packedHEAD, headOID)
+            let diskRoot = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-summary-cache-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: diskRoot) }
+            let diskCache = RepositorySummaryDiskCache(rootDirectory: diskRoot)
+            diskCache.write(summary, repoPath: fixture.url.path, headOID: headOID)
+            c.equal(
+                "摘要磁盘缓存读回",
+                diskCache.read(repoPath: fixture.url.path, headOID: headOID),
+                summary
+            )
+            c.check(
+                "摘要磁盘缓存不匹配 OID",
+                diskCache.read(repoPath: fixture.url.path, headOID: String(repeating: "f", count: 40)) == nil
             )
 
             let session = try await RepoSession(repository: repository)
@@ -980,6 +1005,10 @@ extension RepoKitChecks {
             c.equal("行统计新增行", stats.addedLines, 2)
             c.equal("行统计删除行", stats.deletedLines, 2)
             c.equal("行统计总变更行", stats.totalChangedLines, 5)
+            c.check("行统计可用", stats.isAvailable && !stats.isTruncated)
+            c.check("行统计不可用状态", !LineChangeStatistics.unavailable.isAvailable)
+            let truncated = LineChangeStatisticsParser.statistics(from: [], isTruncated: true)
+            c.check("行统计截断状态", truncated.isTruncated)
         }
     }
 

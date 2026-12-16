@@ -15,6 +15,65 @@ public struct HistoryRevisionScope: Sendable, Equatable {
         self.roots = roots
         self.fingerprint = fingerprint
     }
+
+    /// Builds a scope from a single lightweight ref scan plus the current
+    /// HEAD information (preferring status so no extra rev-parse/symbolic-ref
+    /// process is needed).
+    public static func make(
+        refEntries: [(name: String, oid: String, objectType: String, peeled: String)],
+        headOID: String?,
+        headSymbolic: String?,
+        currentBranchOnly: Bool = false
+    ) -> HistoryRevisionScope {
+        let symbolic = headSymbolic ?? ""
+        if currentBranchOnly {
+            if let headOID, !headOID.isEmpty {
+                return HistoryRevisionScope(
+                    roots: [headOID],
+                    fingerprint: "HEAD\u{0}\(headOID)\u{0}\(symbolic)"
+                )
+            }
+            return HistoryRevisionScope(
+                roots: [],
+                fingerprint: "HEAD\u{0}\u{0}\(symbolic)"
+            )
+        }
+        var lines: [String] = []
+        var roots: [String] = []
+        for entry in refEntries {
+            let commitOID = (entry.objectType == "tag" && !entry.peeled.isEmpty)
+                ? entry.peeled
+                : entry.oid
+            guard !commitOID.isEmpty else { continue }
+            lines.append("\(entry.name)\u{0}\(entry.oid)\u{0}\(entry.objectType)\u{0}\(entry.peeled)")
+            roots.append(commitOID)
+        }
+        if let headOID, !headOID.isEmpty {
+            roots.append(headOID)
+            lines.append("HEAD\u{0}\(headOID)\u{0}\(symbolic)")
+        } else {
+            lines.append("HEAD\u{0}\u{0}\(symbolic)")
+        }
+        let uniqueRoots = Array(Set(roots)).sorted()
+        let fingerprint = lines.sorted().joined(separator: "\n")
+        return HistoryRevisionScope(roots: uniqueRoots, fingerprint: fingerprint)
+    }
+}
+
+/// One lightweight ref row used by `metadataRefs` to build History scope
+/// without a second full `for-each-ref` process.
+public struct HistoryRefEntry: Sendable {
+    public let name: String
+    public let oid: String
+    public let objectType: String
+    public let peeled: String
+
+    public init(name: String, oid: String, objectType: String, peeled: String) {
+        self.name = name
+        self.oid = oid
+        self.objectType = objectType
+        self.peeled = peeled
+    }
 }
 
 public extension GitRepository {
