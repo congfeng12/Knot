@@ -616,7 +616,25 @@ struct HistoryView: View {
         let commit = row.commit
         let isSelected = model.selectedCommit?.oid == commit.oid
         let isHovered = hoveredOID == commit.oid
+        let isUnpulled = model.isUnpulled(commit)
+        let isUnpushed = !isUnpulled && model.isUnpushed(commit)
         let nodeColor = KnotTheme.Colors.nimbleGraphColor(row.colorIndex)
+        let statusTint: Color? = isUnpulled
+            ? KnotTheme.Colors.nimbleModified
+            : (isUnpushed ? KnotTheme.Colors.nimbleGroupOrange : nil)
+        let subjectColor = statusTint ?? KnotTheme.Colors.nimbleTextPrimary
+        let rowFill: Color
+        if isSelected {
+            rowFill = KnotTheme.Colors.nimbleListHighlight
+        } else if isHovered {
+            rowFill = KnotTheme.Colors.nimbleListHighlight.opacity(0.45)
+        } else if let statusTint {
+            // Soft row wash makes local-only / remote-only commits stand out
+            // without competing with the selection highlight.
+            rowFill = statusTint.opacity(0.065)
+        } else {
+            rowFill = .clear
+        }
 
         return HStack(spacing: 0) {
             CommitGraphGutter(
@@ -629,57 +647,27 @@ struct HistoryView: View {
 
             refCapsules(for: commit, tint: nodeColor, references: references)
 
-            if model.isUnpushed(commit) {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 8, weight: .bold))
-                    Text(L10n.t("未推送"))
-                        .font(.system(size: 9.5, weight: .semibold))
-                }
-                .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
-                .padding(.horizontal, 5)
-                .frame(height: 18)
-                .background(
-                    Capsule()
-                        .fill(KnotTheme.Colors.nimbleGroupOrange.opacity(0.12))
+            if isUnpushed {
+                historyStatusBadge(
+                    title: L10n.t("未推送"),
+                    systemImage: "arrow.up",
+                    tint: KnotTheme.Colors.nimbleGroupOrange,
+                    help: L10n.t("此提交尚未推送到远端")
                 )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(KnotTheme.Colors.nimbleGroupOrange.opacity(0.28), lineWidth: 0.5)
-                )
-                .padding(.leading, 5)
-                .fixedSize()
-                .help(L10n.t("此提交尚未推送到远端"))
-                .accessibilityLabel(L10n.t("未推送"))
             }
 
-            if model.isUnpulled(commit) {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 8, weight: .bold))
-                    Text(L10n.t("未拉取"))
-                        .font(.system(size: 9.5, weight: .semibold))
-                }
-                .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                .padding(.horizontal, 5)
-                .frame(height: 18)
-                .background(
-                    Capsule()
-                        .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
+            if isUnpulled {
+                historyStatusBadge(
+                    title: L10n.t("未拉取"),
+                    systemImage: "arrow.down",
+                    tint: KnotTheme.Colors.nimbleModified,
+                    help: L10n.t("此提交尚未拉取到本地")
                 )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(KnotTheme.Colors.nimbleModified.opacity(0.28), lineWidth: 0.5)
-                )
-                .padding(.leading, 5)
-                .fixedSize()
-                .help(L10n.t("此提交尚未拉取到本地"))
-                .accessibilityLabel(L10n.t("未拉取"))
             }
 
             Text(highlightedSubject(commit.subject, query: model.historyMessageQuery))
                 .font(KnotTheme.Fonts.nimbleHistoryTitle)
-                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .foregroundStyle(subjectColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
@@ -720,15 +708,9 @@ struct HistoryView: View {
         .frame(height: Metrics.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            if isSelected || isHovered {
-                RoundedRectangle(cornerRadius: Metrics.highlightRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? KnotTheme.Colors.nimbleListHighlight
-                            : KnotTheme.Colors.nimbleListHighlight.opacity(0.45)
-                    )
-                    .padding(.horizontal, Metrics.highlightInset)
-            }
+            RoundedRectangle(cornerRadius: Metrics.highlightRadius, style: .continuous)
+                .fill(rowFill)
+                .padding(.horizontal, Metrics.highlightInset)
         }
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -758,6 +740,36 @@ struct HistoryView: View {
                 }
             }
         }
+    }
+
+    /// Compact colored capsule used for local-only / remote-only History rows.
+    private func historyStatusBadge(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        help: String
+    ) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: systemImage)
+                .font(.system(size: 8, weight: .bold))
+            Text(verbatim: title)
+                .font(.system(size: 9.5, weight: .semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6)
+        .frame(height: 18)
+        .background(
+            Capsule()
+                .fill(tint.opacity(0.16))
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(tint.opacity(0.36), lineWidth: 0.6)
+        )
+        .padding(.leading, 5)
+        .fixedSize()
+        .help(help)
+        .accessibilityLabel(Text(verbatim: title))
     }
 
     /// Highlights literal case-insensitive matches of the active search query
