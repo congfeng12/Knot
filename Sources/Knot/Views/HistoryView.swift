@@ -214,7 +214,7 @@ struct HistoryView: View {
             return L10n.tFormat("HEAD 将移动到 %@，暂存区会重置，工作区改动会保留。", short)
         case .hard:
             return L10n.tFormat(
-                "HEAD 将移动到 %@，暂存区和工作区的所有未提交改动都会被丢弃。此操作不可撤销。",
+                "HEAD 将移动到 %@，暂存区和工作区的所有未提交改动都会被丢弃。可在短时间内撤销。",
                 short
             )
         }

@@ -1,6 +1,14 @@
 import Darwin
 import Foundation
 
+/// Policy applied when a command exceeds its output limit.
+public enum OutputLimitPolicy: Sendable {
+    /// Fail with an explicit output-limit error (default for parsers).
+    case fail
+    /// Keep a prefix and set `truncated` on the result (display-only commands).
+    case truncate
+}
+
 /// Options for a single git invocation.
 public struct GitRunOptions: Sendable {
     /// Data written to the child's stdin (e.g. a commit message via `-F -`).
@@ -11,17 +19,25 @@ public struct GitRunOptions: Sendable {
     public var timeout: TimeInterval?
     /// Optional line callback for stderr (progress/status output).
     public var onStandardErrorLine: (@Sendable (String) -> Void)?
+    /// Optional stdout byte limit; nil uses `PipeReader.maxBytes`.
+    public var maxOutputBytes: Int?
+    /// How to handle stdout exceeding `maxOutputBytes`.
+    public var outputLimitPolicy: OutputLimitPolicy
 
     public init(
         standardInput: Data? = nil,
         environment: [String: String] = [:],
         timeout: TimeInterval? = nil,
-        onStandardErrorLine: (@Sendable (String) -> Void)? = nil
+        onStandardErrorLine: (@Sendable (String) -> Void)? = nil,
+        maxOutputBytes: Int? = nil,
+        outputLimitPolicy: OutputLimitPolicy = .fail
     ) {
         self.standardInput = standardInput
         self.environment = environment
         self.timeout = timeout
         self.onStandardErrorLine = onStandardErrorLine
+        self.maxOutputBytes = maxOutputBytes
+        self.outputLimitPolicy = outputLimitPolicy
     }
 }
 
@@ -31,16 +47,25 @@ public struct GitProcessResult: Sendable {
     public let exitCode: Int32
     public let stdout: Data
     public let stderr: Data
+    /// True when stdout was truncated under `.truncate`.
+    public let truncated: Bool
 
     public var stdoutString: String { String(decoding: stdout, as: UTF8.self) }
     public var stderrString: String { String(decoding: stderr, as: UTF8.self) }
     public var isSuccess: Bool { exitCode == 0 }
 
-    public init(arguments: [String], exitCode: Int32, stdout: Data, stderr: Data) {
+    public init(
+        arguments: [String],
+        exitCode: Int32,
+        stdout: Data,
+        stderr: Data,
+        truncated: Bool = false
+    ) {
         self.arguments = arguments
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
+        self.truncated = truncated
     }
 }
 
@@ -135,7 +160,12 @@ public final class GitExecutor: @unchecked Sendable {
             termination.set(finished.terminationStatus)
             group.leave()
         }
-        let stdoutReader = PipeReader(handle: stdoutPipe.fileHandleForReading, group: group)
+        let stdoutReader = PipeReader(
+            handle: stdoutPipe.fileHandleForReading,
+            group: group,
+            maxBytes: options.maxOutputBytes ?? PipeReader.maxBytes,
+            policy: options.outputLimitPolicy
+        )
         let stderrReader = PipeReader(
             handle: stderrPipe.fileHandleForReading,
             group: group,
@@ -223,14 +253,19 @@ public final class GitExecutor: @unchecked Sendable {
                     if state.isFinished { return }
                     let exitCode = termination.value ?? -1
                     let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
-                    let truncated = stdoutReader.truncated || stderrReader.truncated
+                    let stdoutTruncated = stdoutReader.truncated
+                    let stderrTruncated = stderrReader.truncated
+                    let outputLimitFailure = stderrTruncated
+                        || (stdoutTruncated && options.outputLimitPolicy == .fail)
                     let outcome: String
-                    if truncated {
-                        outcome = "output-truncated"
-                    } else if state.cancelled, exitCode != 0 {
+                    if state.cancelled, exitCode != 0 {
                         outcome = "cancelled"
                     } else if state.timedOut, exitCode != 0 {
                         outcome = "timeout"
+                    } else if outputLimitFailure {
+                        outcome = "output-truncated"
+                    } else if stdoutTruncated {
+                        outcome = "output-truncated(partial)"
                     } else {
                         outcome = "exit=\(exitCode)"
                     }
@@ -241,21 +276,23 @@ public final class GitExecutor: @unchecked Sendable {
                     // A process that already exited successfully must not be
                     // reported as cancelled/timed out just because the signal
                     // arrived in the narrow window before pipes reached EOF.
-                    if truncated {
-                        state.finishWithFailure(GitError.invalidOutput(
-                            command: arguments.first ?? "git",
-                            detail: "输出超过 \(PipeReader.maxBytes / (1024 * 1024)) MB 上限，已中止"
-                        ))
-                    } else if state.cancelled, exitCode != 0 {
+                    if state.cancelled, exitCode != 0 {
                         state.finishWithFailure(GitError.cancelled(arguments: arguments))
                     } else if state.timedOut, exitCode != 0 {
                         state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: effectiveTimeout))
+                    } else if outputLimitFailure {
+                        let limit = options.maxOutputBytes ?? PipeReader.maxBytes
+                        state.finishWithFailure(GitError.invalidOutput(
+                            command: arguments.first ?? "git",
+                            detail: "输出超过 \(limit / (1024 * 1024)) MB（\(limit) 字节）上限，已中止"
+                        ))
                     } else {
                         let result = GitProcessResult(
                             arguments: arguments,
                             exitCode: termination.value ?? -1,
                             stdout: stdout,
-                            stderr: stderr
+                            stderr: stderr,
+                            truncated: stdoutTruncated
                         )
                         state.finish(with: result)
                     }
@@ -435,16 +472,26 @@ private final class PipeReader: @unchecked Sendable {
     private let handle: FileHandle
     private let group: DispatchGroup
     private let onLine: (@Sendable (String) -> Void)?
+    private let maxBytes: Int
+    private let policy: OutputLimitPolicy
     private let lock = NSLock()
     private var buffer = Data()
     private var data = Data()
     private var started = false
     private(set) var truncated = false
 
-    init(handle: FileHandle, group: DispatchGroup, onLine: (@Sendable (String) -> Void)? = nil) {
+    init(
+        handle: FileHandle,
+        group: DispatchGroup,
+        onLine: (@Sendable (String) -> Void)? = nil,
+        maxBytes: Int = PipeReader.maxBytes,
+        policy: OutputLimitPolicy = .fail
+    ) {
         self.handle = handle
         self.group = group
         self.onLine = onLine
+        self.maxBytes = max(1, maxBytes)
+        self.policy = policy
     }
 
     var collectedData: Data {
@@ -469,9 +516,15 @@ private final class PipeReader: @unchecked Sendable {
                 }
                 guard let chunk, !chunk.isEmpty else { break }
                 lock.lock()
-                if data.count + chunk.count > Self.maxBytes {
+                let remaining = maxBytes - data.count
+                if remaining <= 0 {
                     truncated = true
-                    data.append(chunk.prefix(max(0, Self.maxBytes - data.count)))
+                    lock.unlock()
+                    continue
+                }
+                if chunk.count > remaining {
+                    truncated = true
+                    data.append(chunk.prefix(remaining))
                     lock.unlock()
                     continue
                 }
@@ -492,6 +545,13 @@ private final class PipeReader: @unchecked Sendable {
                 lock.unlock()
             }
             lock.lock()
+            if truncated, policy == .truncate {
+                if let newline = data.lastIndex(of: 0x0A) {
+                    data = Data(data.prefix(through: newline))
+                } else {
+                    data = Data()
+                }
+            }
             if let onLine, !buffer.isEmpty {
                 let line = String(decoding: buffer, as: UTF8.self)
                 if !line.isEmpty { onLine(line) }

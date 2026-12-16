@@ -142,6 +142,9 @@ public actor RepoSession {
     private var isLoadingMore = false
     private var summaryCache: [String: (summary: RepositorySummary, access: UInt64)] = [:]
     private var summaryAccessCounter: UInt64 = 0
+    private let undoStore: UndoStore
+    private var undoStack: [UndoEntry] = []
+    private static let maxUndoEntries = 20
 
     private var activeHistoryFilter: HistoryFilter {
         HistoryFilter(
@@ -180,9 +183,11 @@ public actor RepoSession {
         commitLimit: Int = HistoryPagination.defaultPageSize,
         historyCurrentBranchOnly: Bool = false,
         historyAuthorEmail: String? = nil,
-        historyMessageQuery: String? = nil
+        historyMessageQuery: String? = nil,
+        undoStore: UndoStore? = nil
     ) async throws {
         self.repository = repository
+        self.undoStore = undoStore ?? UndoStore()
         self.snapshot = .empty
         self.pageSize = HistoryPagination.normalized(commitLimit)
         self.historyCurrentBranchOnly = historyCurrentBranchOnly
@@ -664,7 +669,48 @@ public actor RepoSession {
 
     public func discard(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
-            try await self.repository.discard(paths: paths)
+            let plan = try await self.repository.prepareDiscard(paths: paths)
+            guard !plan.requestedPaths.isEmpty else { return snapshot }
+            let entryDirectory = try await self.undoStore.beginEntry(repoPath: self.repository.rootURL.path)
+            let backupPaths = plan.trackedFiles + plan.untrackedPaths
+            let backups: [UndoPathBackup]
+            do {
+                backups = try await self.undoStore.backupPaths(
+                    entryDirectory: entryDirectory,
+                    repoRoot: self.repository.rootURL,
+                    paths: backupPaths
+                )
+                try await self.repository.executeDiscard(plan: plan)
+            } catch {
+                await self.undoStore.removeEntry(entryDirectory)
+                throw error
+            }
+            guard !backups.isEmpty else {
+                await self.undoStore.removeEntry(entryDirectory)
+                return try await refreshStatusLocked().snapshot
+            }
+            do {
+                let finalized = try await self.undoStore.finalizeBackups(
+                    backups,
+                    entryDirectory: entryDirectory,
+                    repoRoot: self.repository.rootURL
+                )
+                let head = try await currentHeadInfo()
+                let entry = UndoEntry(
+                    repoPath: self.repository.rootURL.path,
+                    entryDirectory: entryDirectory,
+                    kind: .discardFiles(
+                        finalized,
+                        headOID: head.oid,
+                        branch: head.branch,
+                        detached: head.detached
+                    )
+                )
+                await pushUndo(entry)
+            } catch {
+                await self.undoStore.removeEntry(entryDirectory)
+                throw error
+            }
             return try await refreshStatusLocked().snapshot
         }
     }
@@ -685,7 +731,46 @@ public actor RepoSession {
 
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
-            try await self.repository.discard(hunk: hunk, in: file)
+            let targetPath = file.newPath == "/dev/null" ? file.oldPath : file.newPath
+            let entryDirectory = try await self.undoStore.beginEntry(repoPath: self.repository.rootURL.path)
+            let backups: [UndoPathBackup]
+            do {
+                backups = try await self.undoStore.backupPaths(
+                    entryDirectory: entryDirectory,
+                    repoRoot: self.repository.rootURL,
+                    paths: [targetPath]
+                )
+                try await self.repository.discard(hunk: hunk, in: file)
+            } catch {
+                await self.undoStore.removeEntry(entryDirectory)
+                throw error
+            }
+            do {
+                let finalized = try await self.undoStore.finalizeBackups(
+                    backups,
+                    entryDirectory: entryDirectory,
+                    repoRoot: self.repository.rootURL
+                )
+                let head = try await currentHeadInfo()
+                if let backup = finalized.first {
+                    let entry = UndoEntry(
+                        repoPath: self.repository.rootURL.path,
+                        entryDirectory: entryDirectory,
+                        kind: .discardHunk(
+                            backup,
+                            headOID: head.oid,
+                            branch: head.branch,
+                            detached: head.detached
+                        )
+                    )
+                    await pushUndo(entry)
+                } else {
+                    await self.undoStore.removeEntry(entryDirectory)
+                }
+            } catch {
+                await self.undoStore.removeEntry(entryDirectory)
+                throw error
+            }
             return try await refreshStatusLocked().snapshot
         }
     }
@@ -991,10 +1076,291 @@ public actor RepoSession {
     }
 
     public func reset(to oid: String, mode: ResetMode) async throws -> RepoSnapshot {
-        try await withSyncMutation(
-            { try await self.repository.reset(to: oid, mode: mode) },
-            successRefresh: .full
+        do {
+            return try await withMutation {
+                guard mode == .hard else {
+                    try await self.repository.reset(to: oid, mode: mode)
+                    return try await refreshLocked()
+                }
+                let entryDirectory = try await self.undoStore.beginEntry(
+                    repoPath: self.repository.rootURL.path
+                )
+                var tempRef: String?
+                do {
+                    let head = try await currentHeadInfo()
+                    guard let originalHead = head.oid else {
+                        throw GitError.invalidOutput(
+                            command: "reset",
+                            detail: "当前仓库尚无提交，无法创建 Hard Reset 撤销备份"
+                        )
+                    }
+                    let conflicts = try await self.repository.status().conflicts
+                    let stashResult = try await self.repository.run(["stash", "create"])
+                    var backupOID: String?
+                    var bundlePath: String?
+                    if stashResult.exitCode == 0 {
+                        let created = stashResult.stdoutString
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !created.isEmpty {
+                            let ref = "refs/knot-tmp/undo-\(UUID().uuidString)"
+                            tempRef = ref
+                            _ = try await self.repository.runChecked(["update-ref", ref, created])
+                            let bundleURL = entryDirectory.appendingPathComponent("reset.bundle")
+                            _ = try await self.repository.runChecked([
+                                "bundle", "create", bundleURL.path, ref,
+                            ])
+                            let attrs = try? FileManager.default.attributesOfItem(atPath: bundleURL.path)
+                            let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+                            guard size > 0 else {
+                                throw GitError.io("Hard Reset 撤销备份为空或创建失败")
+                            }
+                            bundlePath = bundleURL.path
+                            backupOID = created
+                            _ = try? await self.repository.run(["update-ref", "-d", ref])
+                            tempRef = nil
+                        }
+                    } else if !conflicts.isEmpty {
+                        throw GitError.invalidOutput(
+                            command: "reset",
+                            detail: "存在未解决冲突，无法创建 Hard Reset 撤销备份；请先解决冲突或使用终端"
+                        )
+                    } else {
+                        throw GitError.commandFailed(
+                            arguments: ["stash", "create"],
+                            exitCode: stashResult.exitCode,
+                            message: stashResult.stderrString
+                        )
+                    }
+
+                    let treePaths = try await treeFilePaths(oid)
+                    let otherPaths = try await worktreeOtherPaths()
+                    let collisionPaths = otherPaths.filter { treePaths.contains($0) }.sorted()
+                    let collisions: [UndoPathBackup]
+                    if collisionPaths.isEmpty {
+                        collisions = []
+                    } else {
+                        collisions = try await self.undoStore.backupPaths(
+                            entryDirectory: entryDirectory,
+                            repoRoot: self.repository.rootURL,
+                            paths: collisionPaths
+                        )
+                    }
+
+                    try await self.repository.reset(to: oid, mode: .hard)
+                    let postHead = try await currentHeadInfo()
+                    let postStatus = try await statusFingerprint()
+                    let entry = UndoEntry(
+                        repoPath: self.repository.rootURL.path,
+                        entryDirectory: entryDirectory,
+                        kind: .hardReset(
+                            originalHead: originalHead,
+                            originalBranch: head.branch,
+                            detached: head.detached,
+                            postOperationHead: postHead.oid ?? oid,
+                            backupOID: backupOID,
+                            bundlePath: bundlePath,
+                            untrackedCollisions: collisions,
+                            postOperationStatus: postStatus
+                        )
+                    )
+                    await pushUndo(entry)
+                    return try await refreshLocked()
+                } catch {
+                    if let tempRef {
+                        _ = try? await self.repository.run(["update-ref", "-d", tempRef])
+                    }
+                    await self.undoStore.removeEntry(entryDirectory)
+                    if !RepoSession.isCancellation(error) {
+                        _ = try? await refreshMetadataLocked()
+                    }
+                    throw error
+                }
+            }
+        } catch {
+            if RepoSession.isCancellation(error) {
+                await refreshAfterCancellation()
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Undo stack
+
+    public func undoInfo() -> UndoStatus {
+        UndoStatus(canUndo: !undoStack.isEmpty, title: undoStack.last?.title)
+    }
+
+    /// Reverts the most recent discard/discard-hunk/hard-reset. Verification
+    /// failures leave the entry in place so the user can decide manually.
+    public func undoLastDestructiveAction() async throws -> RepoSnapshot {
+        try await withMutation {
+            guard let entry = undoStack.last else { return snapshot }
+            guard entry.repoPath == self.repository.rootURL.path else {
+                throw GitError.invalidOutput(command: "undo", detail: "撤销记录不属于当前仓库")
+            }
+            do {
+                switch entry.kind {
+                case .discardFiles(let backups, let headOID, let branch, let detached):
+                    let head = try await currentHeadInfo()
+                    try verifyHead(head, expectedOID: headOID, expectedBranch: branch, detached: detached)
+                    try await self.undoStore.restore(
+                        backups: backups,
+                        entryDirectory: entry.entryDirectory,
+                        repoRoot: self.repository.rootURL,
+                        verifyDigests: true
+                    )
+                    undoStack.removeLast()
+                    await self.undoStore.removeEntry(entry.entryDirectory)
+                    return try await refreshStatusLocked().snapshot
+
+                case .discardHunk(let backup, let headOID, let branch, let detached):
+                    let head = try await currentHeadInfo()
+                    try verifyHead(head, expectedOID: headOID, expectedBranch: branch, detached: detached)
+                    try await self.undoStore.restore(
+                        backups: [backup],
+                        entryDirectory: entry.entryDirectory,
+                        repoRoot: self.repository.rootURL,
+                        verifyDigests: true
+                    )
+                    undoStack.removeLast()
+                    await self.undoStore.removeEntry(entry.entryDirectory)
+                    return try await refreshStatusLocked().snapshot
+
+                case .hardReset(
+                    let originalHead,
+                    let originalBranch,
+                    let detached,
+                    let postOperationHead,
+                    let backupOID,
+                    let bundlePath,
+                    let collisions,
+                    let postOperationStatus
+                ):
+                    let head = try await currentHeadInfo()
+                    guard head.oid == postOperationHead,
+                          head.branch == originalBranch,
+                          head.detached == detached else {
+                        throw GitError.invalidOutput(
+                            command: "undo",
+                            detail: "当前分支或 HEAD 已改变，无法自动撤销 Hard Reset"
+                        )
+                    }
+                    let operation = await self.repository.operationState()
+                    guard operation.isIdle else {
+                        throw GitError.invalidOutput(
+                            command: "undo",
+                            detail: "当前存在进行中的操作，无法撤销 Hard Reset"
+                        )
+                    }
+                    let currentStatus = try await statusFingerprint()
+                    guard currentStatus == postOperationStatus else {
+                        throw GitError.invalidOutput(
+                            command: "undo",
+                            detail: "Hard Reset 后工作区已有新改动，无法自动撤销"
+                        )
+                    }
+                    try await self.repository.reset(to: originalHead, mode: .hard)
+                    if let backupOID, let bundlePath {
+                        _ = try await self.repository.runChecked(["bundle", "unbundle", bundlePath])
+                        _ = try await self.repository.runChecked(["stash", "apply", "--index", backupOID])
+                    }
+                    if !collisions.isEmpty {
+                        try await self.undoStore.restore(
+                            backups: collisions,
+                            entryDirectory: entry.entryDirectory,
+                            repoRoot: self.repository.rootURL,
+                            verifyDigests: false
+                        )
+                    }
+                    undoStack.removeLast()
+                    await self.undoStore.removeEntry(entry.entryDirectory)
+                    return try await refreshLocked()
+                }
+            } catch {
+                if !RepoSession.isCancellation(error) {
+                    _ = try? await refreshMetadataLocked()
+                }
+                throw error
+            }
+        }
+    }
+
+    private struct RepoHeadInfo {
+        let oid: String?
+        let branch: String?
+        let detached: Bool
+    }
+
+    private func currentHeadInfo() async throws -> RepoHeadInfo {
+        let headResult = try await self.repository.run(["rev-parse", "--verify", "HEAD"])
+        let oid = headResult.exitCode == 0
+            ? headResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        let branchResult = try await self.repository.run(["symbolic-ref", "--short", "-q", "HEAD"])
+        let branch = branchResult.exitCode == 0
+            ? branchResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        let normalizedBranch = (branch?.isEmpty == false) ? branch : nil
+        return RepoHeadInfo(oid: oid, branch: normalizedBranch, detached: normalizedBranch == nil)
+    }
+
+    private func verifyHead(
+        _ current: RepoHeadInfo,
+        expectedOID: String?,
+        expectedBranch: String?,
+        detached: Bool
+    ) throws {
+        guard current.oid == expectedOID,
+              current.branch == expectedBranch,
+              current.detached == detached else {
+            throw GitError.invalidOutput(
+                command: "undo",
+                detail: "当前分支或 HEAD 已改变，无法自动撤销"
+            )
+        }
+    }
+
+    private func pushUndo(_ entry: UndoEntry) async {
+        undoStack.append(entry)
+        while undoStack.count > RepoSession.maxUndoEntries {
+            let removed = undoStack.removeFirst()
+            await undoStore.removeEntry(removed.entryDirectory)
+        }
+    }
+
+    private func statusFingerprint() async throws -> String {
+        let status = try await self.repository.status()
+        return status.entries
+            .map { "\($0.path)\u{0}\($0.kind.rawValue)\u{0}\($0.indexStatus)\u{0}\($0.workTreeStatus)" }
+            .sorted()
+            .joined(separator: "\n")
+    }
+
+    private func treeFilePaths(_ oid: String) async throws -> Set<String> {
+        let result = try await self.repository.runChecked([
+            "ls-tree", "-r", "--name-only", "-z", oid,
+        ])
+        return Set(
+            result.stdoutString
+                .split(separator: "\0", omittingEmptySubsequences: true)
+                .map(String.init)
         )
+    }
+
+    private func worktreeOtherPaths() async throws -> Set<String> {
+        var result = Set<String>()
+        let untracked = try await self.repository.runChecked([
+            "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z",
+        ])
+        let ignoredResult = try await self.repository.run([
+            "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+        ])
+        for text in [untracked.stdoutString, ignoredResult.stdoutString] {
+            for path in text.split(separator: "\0", omittingEmptySubsequences: true) {
+                result.insert(String(path))
+            }
+        }
+        return result
     }
 
     // MARK: - Repository summary cache

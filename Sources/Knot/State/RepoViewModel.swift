@@ -149,6 +149,11 @@ final class RepoViewModel: ObservableObject {
         let branchName: String
     }
 
+    struct UndoNotice: Identifiable, Equatable {
+        let id = UUID()
+        let title: String
+    }
+
     struct HistoryAuthor: Identifiable, Hashable {
         let name: String
         let email: String
@@ -209,6 +214,8 @@ final class RepoViewModel: ObservableObject {
     /// Small confirmation shown after a branch name is copied. Dismisses
     /// itself after two seconds, like the sync popup's success state.
     @Published var copyNotice: CopyNotice?
+    @Published var undoNotice: UndoNotice?
+    private var undoNoticeTask: Task<Void, Never>?
     /// True while the sidebar is fetching every tag for “Load more” or a
     /// tag search that needs tags outside the newest-ten window.
     @Published var isLoadingAllTags = false
@@ -821,6 +828,7 @@ final class RepoViewModel: ObservableObject {
         guard ok else { return }
         selectedDiff = nil
         selectedPath = nil
+        await refreshUndoNotice()
     }
 
     func toggleAllStaged() async {
@@ -841,6 +849,7 @@ final class RepoViewModel: ObservableObject {
                 selectedDiff = nil
                 selectedPath = nil
             }
+            await refreshUndoNotice()
         } catch {
             errorMessage = describe(error)
         }
@@ -858,6 +867,7 @@ final class RepoViewModel: ObservableObject {
             selectedDiff = nil
             selectedPath = nil
         }
+        await refreshUndoNotice()
         return true
     }
 
@@ -912,6 +922,7 @@ final class RepoViewModel: ObservableObject {
         guard ok else { return }
         selectedDiff = nil
         selectedPath = nil
+        await refreshUndoNotice()
     }
 
     func stageAll() async {
@@ -974,6 +985,7 @@ final class RepoViewModel: ObservableObject {
             if let path = selectedPath {
                 await loadDiff(path: path, isStaged: false)
             }
+            await refreshUndoNotice()
         } catch {
             errorMessage = describe(error)
         }
@@ -1717,7 +1729,48 @@ final class RepoViewModel: ObservableObject {
     }
 
     func reset(to commit: Commit, mode: ResetMode) async {
-        await perform { try await session.reset(to: commit.oid, mode: mode) }
+        let ok = await perform { try await session.reset(to: commit.oid, mode: mode) }
+        if ok, mode == .hard { await refreshUndoNotice() }
+    }
+
+    private func refreshUndoNotice() async {
+        let status = await session.undoInfo()
+        undoNoticeTask?.cancel()
+        guard status.canUndo, let title = status.title else {
+            undoNotice = nil
+            return
+        }
+        undoNotice = UndoNotice(title: title)
+        undoNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.undoNotice = nil
+        }
+    }
+
+    func undoLastDestructiveAction() async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            snapshot = try await session.undoLastDestructiveAction()
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            selectedDiff = nil
+            selectedPath = nil
+            errorMessage = nil
+            await refreshUndoNotice()
+        } catch {
+            await adoptSnapshot()
+            errorMessage = describe(error)
+            await refreshUndoNotice()
+        }
+    }
+
+    func dismissUndoNotice() {
+        undoNoticeTask?.cancel()
+        undoNoticeTask = nil
+        undoNotice = nil
     }
 
     // MARK: - Helpers

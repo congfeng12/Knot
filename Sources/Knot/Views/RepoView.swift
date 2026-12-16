@@ -48,6 +48,10 @@ struct RepoView: View {
                             SyncProgressPopup(model: model, panel: panel)
                                 .transition(.move(edge: .top).combined(with: .opacity))
                         }
+                        if let notice = model.undoNotice {
+                            UndoNoticePopup(model: model, notice: notice)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                         if let notice = model.copyNotice {
                             CopyNoticePopup(model: model, notice: notice)
                                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -401,6 +405,49 @@ private struct SyncProgressPopup: View {
         .animation(.easeInOut(duration: 0.18), value: panel.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(panel.heading): \(panel.message)"))
+    }
+}
+
+/// Transient confirmation after a discard/reset with a one-click undo action.
+private struct UndoNoticePopup: View {
+    @ObservedObject var model: RepoViewModel
+    let notice: RepoViewModel.UndoNotice
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.uturn.backward.circle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+            Text(verbatim: notice.title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Button(L10n.t("撤销")) {
+                Task { await model.undoLastDestructiveAction() }
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+            .disabled(model.isBusy)
+            Button {
+                model.dismissUndoNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(KnotCircleButtonStyle(diameter: 20))
+            .accessibilityLabel(Text(L10n.t("Close")))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            .regularMaterial,
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
     }
 }
 

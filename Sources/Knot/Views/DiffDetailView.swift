@@ -113,6 +113,19 @@ struct FileDiffView: View {
             if canPreviewMarkdown {
                 markdownToolbar
             }
+            if file.isTruncated {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                    Text(L10n.t("Diff 过大，仅显示前一部分内容"))
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(KnotTheme.Colors.nimbleGroupOrange.opacity(0.10))
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }

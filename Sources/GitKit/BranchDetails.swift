@@ -241,11 +241,14 @@ extension GitRepository {
             )
         }
 
+        try Task.checkCancellation()
         progress?(BranchDetailProgress(phase: .readingTip, fraction: 0.04))
         let tipSubject = await commitSubject(for: target.oid)
+        try Task.checkCancellation()
 
         progress?(BranchDetailProgress(phase: .origin, fraction: 0.12))
         let branchReflog = await reflogEntries(for: name)
+        try Task.checkCancellation()
         let origin = await resolveOrigin(
             name: name,
             targetOID: target.oid,
@@ -253,6 +256,7 @@ extension GitRepository {
             upstreamName: target.upstream,
             reflog: branchReflog
         )
+        try Task.checkCancellation()
         let forkOID = origin.commitOID
 
         progress?(BranchDetailProgress(phase: .remoteOrigin, fraction: 0.38))
@@ -261,6 +265,7 @@ extension GitRepository {
             refs: refs,
             localOrigin: origin
         )
+        try Task.checkCancellation()
 
         progress?(BranchDetailProgress(phase: .statistics, fraction: 0.50))
         let remote = await remoteBranchStatistics(
@@ -268,6 +273,7 @@ extension GitRepository {
             refs: refs,
             forkOID: remoteOrigin?.commitOID ?? forkOID
         )
+        try Task.checkCancellation()
 
         // Every merge check below needs `merge-base target branch`. Compute it
         // once per branch instead of once per merge record; a long-lived branch
@@ -275,6 +281,7 @@ extension GitRepository {
         // times and turned a two-second answer into half a minute.
         progress?(BranchDetailProgress(phase: .mergedIn, fraction: 0.62))
         let mergeBases = await branchMergeBases(target: target, branches: branches)
+        try Task.checkCancellation()
 
         let mergedIn = await findMergedIn(
             target: target,
@@ -283,6 +290,7 @@ extension GitRepository {
             mergeBases: mergeBases,
             reflog: branchReflog
         )
+        try Task.checkCancellation()
 
         progress?(BranchDetailProgress(phase: .mergedInto, fraction: 0.84))
         let mergedInto = await findMergedInto(
@@ -291,6 +299,7 @@ extension GitRepository {
             forkOID: forkOID,
             mergeBases: mergeBases
         )
+        try Task.checkCancellation()
 
         progress?(BranchDetailProgress(phase: .finished, fraction: 1))
 
@@ -1286,6 +1295,7 @@ private extension GitRepository {
         results.reserveCapacity(elements.count)
         var start = 0
         while start < elements.count {
+            if Task.isCancelled { break }
             let end = min(start + batchSize, elements.count)
             let batch = Array(elements[start..<end])
             let partial = await withTaskGroup(of: Result.self) { group -> [Result] in
@@ -1297,6 +1307,7 @@ private extension GitRepository {
                 return values
             }
             results.append(contentsOf: partial)
+            if Task.isCancelled { break }
             start = end
         }
         return results
@@ -1314,18 +1325,32 @@ private extension GitRepository {
         return result
     }
 
+    var cacheRepoPath: String {
+        rootURL.resolvingSymlinksInPath().path
+    }
+
     func commitSubject(for oid: String) async -> String? {
-        guard !oid.isEmpty,
-              let subject = try? await output(["log", "-1", "--format=%s", oid]) else {
+        guard !oid.isEmpty, !Task.isCancelled else { return nil }
+        if let cached = await BranchDetailsCache.shared.commitSubject(oid: oid) {
+            return cached
+        }
+        guard let subject = try? await output(["log", "-1", "--format=%s", oid]) else {
             return nil
         }
         let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let value = trimmed.isEmpty ? nil : trimmed
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeCommitSubject(oid: oid, value: value)
+        }
+        return value
     }
 
     func commitAuthor(for oid: String) async -> BranchAuthor? {
-        guard !oid.isEmpty,
-              let raw = try? await output(["log", "-1", "--format=%an%x09%ae", oid]) else {
+        guard !oid.isEmpty, !Task.isCancelled else { return nil }
+        if let cached = await BranchDetailsCache.shared.commitAuthor(oid: oid) {
+            return cached
+        }
+        guard let raw = try? await output(["log", "-1", "--format=%an%x09%ae", oid]) else {
             return nil
         }
         let fields = raw.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
@@ -1334,7 +1359,11 @@ private extension GitRepository {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty || !trimmedEmail.isEmpty else { return nil }
-        return BranchAuthor(name: trimmedName, email: trimmedEmail)
+        let author = BranchAuthor(name: trimmedName, email: trimmedEmail)
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeCommitAuthor(oid: oid, value: author)
+        }
+        return author
     }
 
     func commitDate(for oid: String) async -> Date? {
@@ -1398,6 +1427,11 @@ private extension GitRepository {
     }
 
     func lineChangeStatistics(from base: String, to tip: String) async -> LineChangeStatistics {
+        guard !Task.isCancelled else { return .zero }
+        let repo = cacheRepoPath
+        if let cached = await BranchDetailsCache.shared.lineChangeStatistics(repo: repo, base: base, tip: tip) {
+            return cached
+        }
         guard let raw = try? await output([
             "diff",
             "--no-color",
@@ -1408,41 +1442,91 @@ private extension GitRepository {
         ]) else {
             return .zero
         }
-        return LineChangeStatisticsParser.parse(diff: raw)
+        let value = LineChangeStatisticsParser.parse(diff: raw)
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeLineChangeStatistics(
+                repo: repo, base: base, tip: tip, value: value
+            )
+        }
+        return value
     }
 
     func nameStatusDetails(
         from base: String,
         to tip: String
     ) async -> NameStatusDetails? {
+        guard !Task.isCancelled else { return nil }
+        let repo = cacheRepoPath
+        if let cached = await BranchDetailsCache.shared.nameStatusDetails(repo: repo, base: base, tip: tip) {
+            return cached
+        }
         guard let raw = try? await output([
             "diff", "--name-status", "-z", "--find-renames", "\(base)..\(tip)"
         ]) else {
             return nil
         }
-        return NameStatusDetails.parse(raw)
+        let value = NameStatusDetails.parse(raw)
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeNameStatusDetails(
+                repo: repo, base: base, tip: tip, value: value
+            )
+        }
+        return value
     }
 
     func mergeBase(_ lhs: String, _ rhs: String) async -> String? {
+        guard !Task.isCancelled else { return nil }
+        let repo = cacheRepoPath
+        if let cached = await BranchDetailsCache.shared.mergeBase(repo: repo, a: lhs, b: rhs) {
+            return cached
+        }
         guard let result = try? await run(["merge-base", lhs, rhs]),
               result.exitCode == 0 else {
             return nil
         }
         let oid = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return oid.isEmpty ? nil : oid
+        guard !oid.isEmpty else { return nil }
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeMergeBase(repo: repo, a: lhs, b: rhs, value: oid)
+        }
+        return oid
     }
 
     func isAncestor(_ ancestor: String, _ descendant: String) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let repo = cacheRepoPath
+        if let cached = await BranchDetailsCache.shared.isAncestor(
+            repo: repo, ancestor: ancestor, descendant: descendant
+        ) {
+            return cached
+        }
         guard let result = try? await run(["merge-base", "--is-ancestor", ancestor, descendant]) else {
             return false
         }
-        return result.exitCode == 0
+        let value = result.exitCode == 0
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeIsAncestor(
+                repo: repo, ancestor: ancestor, descendant: descendant, value: value
+            )
+        }
+        return value
     }
 
     func revListCount(from base: String, to tip: String) async -> Int? {
-        guard let raw = try? await output(["rev-list", "--count", "\(base)..\(tip)"]) else {
+        guard !Task.isCancelled else { return nil }
+        let repo = cacheRepoPath
+        if let cached = await BranchDetailsCache.shared.revListCount(repo: repo, from: base, to: tip) {
+            return cached
+        }
+        guard let raw = try? await output(["rev-list", "--count", "\(base)..\(tip)"]),
+              let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return nil
         }
-        return Int(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !Task.isCancelled {
+            await BranchDetailsCache.shared.storeRevListCount(
+                repo: repo, from: base, to: tip, value: value
+            )
+        }
+        return value
     }
 }

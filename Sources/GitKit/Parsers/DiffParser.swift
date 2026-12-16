@@ -9,6 +9,13 @@ import Foundation
 /// dropped; callers that read merge commits treat that as "no diff".
 public enum DiffParser {
     public static func parse(_ data: Data) throws -> [FileDiff] {
+        try parse(data, allowTruncatedTail: false)
+    }
+
+    /// Parses unified diff output. With `allowTruncatedTail`, an incomplete
+    /// trailing hunk is dropped and the last file is marked truncated instead
+    /// of showing a half-rendered hunk.
+    public static func parse(_ data: Data, allowTruncatedTail: Bool) throws -> [FileDiff] {
         let output = String(decoding: data, as: UTF8.self)
         guard !output.isEmpty else { return [] }
 
@@ -20,14 +27,38 @@ public enum DiffParser {
         var hunk: HunkBuilder?
         var inHunk = false
         var skippingBinaryPatch = false
+        var tailTruncated = false
 
-        func finishFile() {
-            guard let finished = builder else { return }
-            if let pending = hunk { finished.hunks.append(pending.build()) }
+        func finishPendingHunk(appendTo current: FileBuilder?) {
+            guard let pending = hunk else { return }
+            if allowTruncatedTail && !pending.isComplete {
+                tailTruncated = true
+            } else if let current {
+                current.hunks.append(pending.build())
+            }
             hunk = nil
             inHunk = false
+        }
+
+        func finishFile() {
+            finishPendingHunk(appendTo: builder)
+            guard let finished = builder else {
+                tailTruncated = false
+                return
+            }
             builder = nil
-            if let fileDiff = finished.makeFileDiff() { results.append(fileDiff) }
+            if allowTruncatedTail && tailTruncated && finished.hunks.isEmpty
+                && !finished.isBinary && !finished.isNewFile && !finished.isDeletedFile
+                && finished.oldMode == nil && finished.newMode == nil {
+                tailTruncated = false
+                return
+            }
+            if let fileDiff = finished.makeFileDiff(
+                truncated: allowTruncatedTail && tailTruncated
+            ) {
+                results.append(fileDiff)
+            }
+            tailTruncated = false
         }
 
         for line in lines {
@@ -48,7 +79,7 @@ public enum DiffParser {
             }
             if line.hasPrefix("@@ ") {
                 guard let current = builder else { continue }
-                if let pending = hunk { current.hunks.append(pending.build()) }
+                finishPendingHunk(appendTo: current)
                 guard let parsed = DiffParser.parseHunkHeader(line) else {
                     throw GitError.invalidOutput(command: "diff", detail: "无法解析 hunk 头：\(line)")
                 }
@@ -60,7 +91,7 @@ public enum DiffParser {
                 // Combined diff (merge commit): mark the file unsupported so it
                 // is dropped instead of producing a half-parsed result.
                 if let current = builder {
-                    if let pending = hunk { current.hunks.append(pending.build()) }
+                    finishPendingHunk(appendTo: current)
                     current.hunks.removeAll()
                     current.combined = true
                 }
@@ -79,11 +110,7 @@ public enum DiffParser {
                     continue
                 }
                 // Anything else terminates the hunk; fall through to metadata.
-                if let current = builder {
-                    current.hunks.append(currentHunk.build())
-                }
-                hunk = nil
-                inHunk = false
+                finishPendingHunk(appendTo: builder)
             }
             guard let current = builder else { continue }
 
@@ -390,7 +417,7 @@ private extension DiffParser {
             combined = true
         }
 
-        func makeFileDiff() -> FileDiff? {
+        func makeFileDiff(truncated: Bool = false) -> FileDiff? {
             guard !combined else { return nil }
             var old = oldPath
             var new = newPath
@@ -409,7 +436,8 @@ private extension DiffParser {
                 isNewFile: isNewFile,
                 isDeletedFile: isDeletedFile,
                 oldMode: oldMode,
-                newMode: newMode
+                newMode: newMode,
+                isTruncated: truncated
             )
         }
     }
@@ -424,6 +452,8 @@ private extension DiffParser {
         var lines: [DiffLine] = []
         private var oldLine: Int
         private var newLine: Int
+        private var oldConsumed = 0
+        private var newConsumed = 0
 
         init(parsed: DiffParser.ParsedHunkHeader) {
             header = parsed.header
@@ -436,6 +466,10 @@ private extension DiffParser {
             newLine = parsed.newStart
         }
 
+        var isComplete: Bool {
+            oldConsumed == oldCount && newConsumed == newCount
+        }
+
         func consume(_ rawLine: String) {
             guard let prefix = rawLine.first else { return }
             let text = String(rawLine.dropFirst())
@@ -444,12 +478,16 @@ private extension DiffParser {
                 lines.append(DiffLine(kind: .context, text: text, oldLineNumber: oldLine, newLineNumber: newLine))
                 oldLine += 1
                 newLine += 1
+                oldConsumed += 1
+                newConsumed += 1
             case "+":
                 lines.append(DiffLine(kind: .addition, text: text, oldLineNumber: nil, newLineNumber: newLine))
                 newLine += 1
+                newConsumed += 1
             case "-":
                 lines.append(DiffLine(kind: .deletion, text: text, oldLineNumber: oldLine, newLineNumber: nil))
                 oldLine += 1
+                oldConsumed += 1
             default:
                 break
             }

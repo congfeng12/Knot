@@ -246,6 +246,48 @@ extension GitRepository {
 
     // MARK: - Diffs
 
+    private func displayDiffOptions() -> GitRunOptions {
+        GitRunOptions(
+            maxOutputBytes: 8 * 1024 * 1024,
+            outputLimitPolicy: .truncate
+        )
+    }
+
+    private func parseDisplayDiffResult(
+        _ result: GitProcessResult,
+        arguments: [String]
+    ) throws -> [FileDiff] {
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        let files = try DiffParser.parse(result.stdout, allowTruncatedTail: result.truncated)
+        guard result.truncated else { return files }
+        if files.isEmpty {
+            return [
+                FileDiff(
+                    oldPath: "",
+                    newPath: "",
+                    kind: .text,
+                    hunks: [],
+                    notice: "Diff 过大，仅显示前一部分内容",
+                    isTruncated: true
+                ),
+            ]
+        }
+        return files.enumerated().map { index, file in
+            index == files.count - 1 ? file.markingTruncated() : file
+        }
+    }
+
+    private func parseDisplayDiff(_ arguments: [String]) async throws -> [FileDiff] {
+        let result = try await run(arguments, options: displayDiffOptions())
+        return try parseDisplayDiffResult(result, arguments: arguments)
+    }
+
     /// Diff of the work tree against the index (untracked files are not included;
     /// use `diffUntracked(file:)` for those).
     public func diffWorkingTree(path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
@@ -260,8 +302,7 @@ extension GitRepository {
             arguments.append("--")
             arguments.append(path)
         }
-        let result = try await runChecked(arguments)
-        return try DiffParser.parse(result.stdout)
+        return try await parseDisplayDiff(arguments)
     }
 
     /// Diff of the index against HEAD (staged changes).
@@ -278,8 +319,7 @@ extension GitRepository {
             arguments.append("--")
             arguments.append(path)
         }
-        let result = try await runChecked(arguments)
-        return try DiffParser.parse(result.stdout)
+        return try await parseDisplayDiff(arguments)
     }
 
     /// Synthetic diff for an untracked file (git does not emit one itself).
@@ -392,12 +432,12 @@ extension GitRepository {
             diffArguments.append(path)
         }
 
-        let primary = try await run(diffArguments)
+        let primary = try await run(diffArguments, options: displayDiffOptions())
         if primary.isSuccess {
             // This compares against the first parent (not a combined `--cc`
             // diff); genuine parse failures must surface instead of looking
             // like an empty diff.
-            return try DiffParser.parse(primary.stdout)
+            return try parseDisplayDiffResult(primary, arguments: diffArguments)
         }
 
         // Root commits have no parent, so `diff <oid>^ <oid>` fails; `show`
@@ -416,8 +456,7 @@ extension GitRepository {
             showArguments.append("--")
             showArguments.append(path)
         }
-        let result = try await runChecked(showArguments)
-        return try DiffParser.parse(result.stdout)
+        return try await parseDisplayDiff(showArguments)
     }
 
     // MARK: - Commit detail

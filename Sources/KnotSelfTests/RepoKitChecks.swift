@@ -19,6 +19,8 @@ public enum RepoKitChecks {
         await historyScopeChecks(c)
         await incrementalGraphChecks(c)
         await lineChangeStatisticsChecks(c)
+        await undoChecks(c)
+        await truncationChecks(c)
     }
 
     // MARK: - Log parser (NUL-safe)
@@ -813,6 +815,145 @@ extension RepoKitChecks {
             c.equal("行统计新增行", stats.addedLines, 2)
             c.equal("行统计删除行", stats.deletedLines, 2)
             c.equal("行统计总变更行", stats.totalChangedLines, 5)
+        }
+    }
+
+    private static func undoChecks(_ c: Checker) async {
+        await c.run("RepoKit.Undo") {
+            let fixture = try await GitFixture.make()
+            let undoDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-undo-test-\(UUID().uuidString)", isDirectory: true)
+            defer {
+                fixture.destroy()
+                try? FileManager.default.removeItem(at: undoDir)
+            }
+            try fixture.write("tracked.txt", "one\n")
+            try fixture.write("second.txt", "second\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let session = try await RepoSession(
+                repository: try await fixture.repository(),
+                undoStore: UndoStore(baseDirectory: undoDir)
+            )
+            try fixture.write("tracked.txt", "modified\n")
+            _ = try await session.discard(paths: ["tracked.txt"])
+            c.equal("丢弃后恢复索引内容", try fixture.read("tracked.txt"), "one\n")
+            let info = await session.undoInfo()
+            c.check("丢弃后可以撤销", info.canUndo)
+            _ = try await session.undoLastDestructiveAction()
+            c.equal("撤销丢弃恢复修改", try fixture.read("tracked.txt"), "modified\n")
+
+            // Mixed directory: only tracked files are affected; undo restores tracked content.
+            try fixture.write("mixed/keep.txt", "keep\n")
+            try await fixture.commitAll("add mixed")
+            try fixture.write("mixed/keep.txt", "changed\n")
+            try fixture.write("mixed/untracked.txt", "untracked\n")
+            _ = try await session.discard(paths: ["mixed"])
+            c.equal("混合目录丢弃恢复 tracked", try fixture.read("mixed/keep.txt"), "keep\n")
+            c.check("混合目录丢弃保留 untracked", FileManager.default.fileExists(
+                atPath: fixture.url.appendingPathComponent("mixed/untracked.txt").path
+            ))
+            _ = try await session.undoLastDestructiveAction()
+            c.equal("撤销混合目录丢弃恢复修改", try fixture.read("mixed/keep.txt"), "changed\n")
+            c.equal(
+                "撤销混合目录不改动 untracked",
+                try fixture.read("mixed/untracked.txt"),
+                "untracked\n"
+            )
+
+            // Untracked directory + symlink round trip.
+            let symlinkURL = fixture.url.appendingPathComponent("mixed/link")
+            try FileManager.default.createSymbolicLink(
+                atPath: symlinkURL.path,
+                withDestinationPath: "keep.txt"
+            )
+            try fixture.write("scratch/nested/hidden.txt", "hidden\n")
+            _ = try await session.discard(paths: ["scratch", "mixed/link"])
+            c.check("丢弃未跟踪目录", !FileManager.default.fileExists(
+                atPath: fixture.url.appendingPathComponent("scratch").path
+            ))
+            _ = try await session.undoLastDestructiveAction()
+            c.check("撤销恢复未跟踪目录", FileManager.default.fileExists(
+                atPath: fixture.url.appendingPathComponent("scratch/nested/hidden.txt").path
+            ))
+            c.equal(
+                "撤销恢复符号链接",
+                try FileManager.default.destinationOfSymbolicLink(atPath: symlinkURL.path),
+                "keep.txt"
+            )
+
+            // Hard reset undo (staged + unstaged) and no persistent custom refs.
+            try fixture.write("tracked.txt", "staged\n")
+            _ = try await fixture.gitChecked(["add", "tracked.txt"])
+            try fixture.write("tracked.txt", "worktree\n")
+            _ = try await session.reset(to: baseOID, mode: .hard)
+            let resetHead = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            c.equal("hard reset 移动 HEAD", resetHead, baseOID)
+            let resetInfo = await session.undoInfo()
+            c.check("hard reset 可撤销", resetInfo.canUndo)
+            _ = try await session.undoLastDestructiveAction()
+            let restoredStatus = try await fixture.gitChecked(["status", "--porcelain"])
+                .stdoutString
+            c.check("撤销 hard reset 恢复 staged 与 worktree",
+                     restoredStatus.contains("MM tracked.txt") || restoredStatus.contains("M  tracked.txt"))
+            let refsOutput = try await fixture.gitChecked(["for-each-ref", "--format=%(refname)"])
+                .stdoutString
+            c.check("撤销备份不留下自定义 refs", !refsOutput.contains("refs/knot"))
+            let logOutput = try await fixture.gitChecked(["log", "--all", "--oneline"])
+                .stdoutString
+            c.check("撤销备份不污染 git log --all", !logOutput.contains("WIP on"))
+        }
+    }
+
+    private static func truncationChecks(_ c: Checker) async {
+        await c.run("GitKit.Truncation") {
+            // DiffParser drops an incomplete trailing hunk and marks the file.
+            let truncatedDiff = """
+            diff --git a/a.txt b/a.txt
+            --- a/a.txt
+            +++ b/a.txt
+            @@ -1 +1 @@
+            -old
+            +new
+            @@ -10,3 +10,3 @@
+            -x
+            +y
+            """
+            let files = try DiffParser.parse(
+                Data(truncatedDiff.utf8),
+                allowTruncatedTail: true
+            )
+            c.equal("截断解析保留完整文件", files.count, 1)
+            c.equal("截断解析保留完整 hunk", files.first?.hunks.count, 1)
+            c.check("截断解析标记文件", files.first?.isTruncated == true)
+
+            // Executor policies: fail vs truncate on stdout.
+            let executor = try await GitRepository.locateExecutor()
+            let shell = GitExecutor(executableURL: URL(fileURLWithPath: "/bin/sh"))
+            let script = ["-c", "i=0; while [ $i -lt 200 ]; do echo line-$i; i=$((i+1)); done"]
+            let truncated = try await shell.run(
+                script,
+                in: FileManager.default.temporaryDirectory,
+                options: GitRunOptions(maxOutputBytes: 80, outputLimitPolicy: .truncate)
+            )
+            c.check("truncate 策略返回截断结果", truncated.truncated)
+            c.check("truncate 结果不超过限制且以换行结束", truncated.stdout.count <= 80
+                && truncated.stdout.last == 0x0A)
+            var failed = false
+            do {
+                _ = try await shell.run(
+                    script,
+                    in: FileManager.default.temporaryDirectory,
+                    options: GitRunOptions(maxOutputBytes: 80, outputLimitPolicy: .fail)
+                )
+            } catch {
+                failed = true
+            }
+            c.check("fail 策略超限抛错", failed)
+            _ = executor
         }
     }
 }

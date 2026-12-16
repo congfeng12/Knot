@@ -88,6 +88,8 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
     public let newMode: String?
     /// Human-readable explanation for binary/skipped files or a symlink target.
     public let notice: String?
+    /// True when the diff output was cut off at the display output limit.
+    public let isTruncated: Bool
 
     public init(
         oldPath: String,
@@ -98,7 +100,8 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
         isDeletedFile: Bool = false,
         oldMode: String? = nil,
         newMode: String? = nil,
-        notice: String? = nil
+        notice: String? = nil,
+        isTruncated: Bool = false
     ) {
         self.oldPath = oldPath
         self.newPath = newPath
@@ -109,6 +112,22 @@ public struct FileDiff: Sendable, Hashable, Identifiable {
         self.oldMode = oldMode
         self.newMode = newMode
         self.notice = notice
+        self.isTruncated = isTruncated
+    }
+
+    public func markingTruncated() -> FileDiff {
+        FileDiff(
+            oldPath: oldPath,
+            newPath: newPath,
+            kind: kind,
+            hunks: hunks,
+            isNewFile: isNewFile,
+            isDeletedFile: isDeletedFile,
+            oldMode: oldMode,
+            newMode: newMode,
+            notice: notice,
+            isTruncated: true
+        )
     }
 
     public var id: String { "\(oldPath)→\(newPath)" }

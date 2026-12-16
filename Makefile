@@ -15,7 +15,9 @@ PLUGIN_FLAGS := $(if $(wildcard $(SWIFTUI_PLUGIN_DIR)),-Xswiftc -plugin-path -Xs
 
 APP_DIR := build/Knot.app
 
-.PHONY: all build test app run clean
+.PHONY: all build test bench app run clean
+
+SCALE ?= small
 
 all: build
 
@@ -25,6 +27,10 @@ build:
 test:
 	$(SWIFT) build $(BUILD_FLAGS) $(PLUGIN_FLAGS) -c $(CONFIG) --product KnotSelfTests
 	.build/$(CONFIG)/KnotSelfTests
+
+bench:
+	$(SWIFT) build $(BUILD_FLAGS) $(PLUGIN_FLAGS) -c $(CONFIG) --product KnotBenchmarks
+	.build/$(CONFIG)/KnotBenchmarks --scale $(SCALE)
 
 app:
 	./scripts/build-app.sh $(CONFIG)

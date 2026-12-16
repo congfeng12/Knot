@@ -686,3 +686,10 @@
 "新增行" = "Added lines";
 "修改行" = "Modified lines";
 "删除行" = "Deleted lines";
+"撤销" = "Undo";
+"撤销丢弃 %d 个文件" = "Undo discarding %d files";
+"撤销丢弃更改：%@" = "Undo discarding changes: %@";
+"撤销 Hard Reset" = "Undo Hard Reset";
+"所选文件的未暂存更改将被丢弃，可在短时间内撤销。" = "The unstaged changes in the selected files will be discarded; they can be undone shortly afterwards.";
+"HEAD 将移动到 %@，暂存区和工作区的所有未提交改动都会被丢弃。可在短时间内撤销。" = "HEAD will move to %@; every uncommitted staged and working tree change will be discarded. This can be undone shortly afterwards.";
+"Diff 过大，仅显示前一部分内容" = "Diff is too large; showing only the first part.";

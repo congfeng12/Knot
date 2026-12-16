@@ -154,7 +154,7 @@ struct ChangesListView: View {
                 pendingDiscardPaths = []
             }
         } message: {
-            Text("所选文件的未暂存更改将被丢弃，且无法撤销。")
+            Text("所选文件的未暂存更改将被丢弃，可在短时间内撤销。")
         }
         .confirmationDialog(
             Text(L10n.t("文件仍包含冲突标记")),

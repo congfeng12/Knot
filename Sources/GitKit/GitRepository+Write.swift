@@ -56,30 +56,34 @@ extension GitRepository {
         }
     }
 
-    /// Discards work-tree changes for whole files.
-    ///
-    /// Tracked paths are restored from the index (`git restore --worktree`); paths that
-    /// are not in the index are untracked and are removed from disk with `FileManager`.
-    /// Directories are removed with `FileManager.removeItem`.
-    public func discard(paths: [String]) async throws {
-        guard !paths.isEmpty else { return }
+    /// Paths affected by a discard request, shared by backup and execution so
+    /// mixed directories are split exactly like Git sees them.
+    public struct DiscardPlan: Sendable {
+        public let requestedPaths: [String]
+        /// Original paths classified as tracked (passed to `restore --worktree`).
+        public let trackedRequestPaths: [String]
+        /// Expanded tracked file list under those paths, including missing files.
+        public let trackedFiles: [String]
+        /// Original untracked file/directory paths removed from disk.
+        public let untrackedPaths: [String]
+    }
 
-        // One `ls-files` query for the whole batch instead of one process per
-        // path. `-z` keeps paths containing spaces/newlines unambiguous.
-        //
-        // This query is safety-critical: if it fails we must abort before
-        // restoring or deleting anything. A failed query used to leave
-        // `trackedSet` empty, which classified every path as untracked and
-        // recursively deleted tracked work-tree files.
+    /// Builds a discard plan without modifying the work tree.
+    public func prepareDiscard(paths: [String]) async throws -> DiscardPlan {
+        guard !paths.isEmpty else {
+            return DiscardPlan(
+                requestedPaths: [],
+                trackedRequestPaths: [],
+                trackedFiles: [],
+                untrackedPaths: []
+            )
+        }
         let listed = try await runChecked(["--literal-pathspecs", "ls-files", "-z", "--"] + paths)
         let trackedSet = Set(
             listed.stdoutString
                 .split(separator: "\0", omittingEmptySubsequences: true)
                 .map(String.init)
         )
-
-        // Sorted paths allow a binary-search containment check for directory
-        // selections instead of scanning the whole tracked set per path.
         let sortedTracked = trackedSet.sorted()
         func hasTrackedDescendant(_ path: String) -> Bool {
             let prefix = path.hasSuffix("/") ? path : path + "/"
@@ -95,35 +99,74 @@ extension GitRepository {
             }
             return low < sortedTracked.count && sortedTracked[low].hasPrefix(prefix)
         }
-        func isTracked(_ path: String) -> Bool {
-            trackedSet.contains(path) || hasTrackedDescendant(path)
-        }
-
-        var tracked: [String] = []
+        var trackedRequests: [String] = []
         var untracked: [String] = []
-        tracked.reserveCapacity(paths.count)
-        untracked.reserveCapacity(paths.count)
         for path in paths {
-            if isTracked(path) {
-                tracked.append(path)
+            if trackedSet.contains(path) || hasTrackedDescendant(path) {
+                trackedRequests.append(path)
             } else {
                 untracked.append(path)
             }
         }
+        return DiscardPlan(
+            requestedPaths: paths,
+            trackedRequestPaths: trackedRequests,
+            trackedFiles: sortedTracked,
+            untrackedPaths: untracked
+        )
+    }
 
-        if !tracked.isEmpty {
-            try await runChecked(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked)
+    /// Executes a prepared discard plan.
+    public func executeDiscard(plan: DiscardPlan) async throws {
+        if !plan.trackedRequestPaths.isEmpty {
+            try await runChecked(
+                ["--literal-pathspecs", "restore", "--worktree", "--"] + plan.trackedRequestPaths
+            )
         }
-
-        for path in untracked {
-            let url = try fileURL(forRelativePath: path)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+        for path in plan.untrackedPaths {
+            let url = try safeEntryURL(forRelativePath: path)
+            guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else {
+                continue
+            }
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
                 throw GitError.io("无法删除未跟踪路径 \(path)：\(error.localizedDescription)")
             }
         }
+    }
+
+    /// Discards work-tree changes for whole files.
+    ///
+    /// Tracked paths are restored from the index (`git restore --worktree`); paths that
+    /// are not in the index are untracked and are removed from disk with `FileManager`.
+    public func discard(paths: [String]) async throws {
+        let plan = try await prepareDiscard(paths: paths)
+        try await executeDiscard(plan: plan)
+    }
+
+    /// Validates a repo-relative entry path without resolving a symlink in the
+    /// final component. This lets callers delete/backup a symlink itself instead
+    /// of rejecting or following a link that points outside the repository.
+    public func safeEntryURL(forRelativePath path: String) throws -> URL {
+        guard !path.isEmpty,
+              !path.hasPrefix("/"),
+              path != ".",
+              path != "..",
+              !path.split(separator: "/").contains("..") else {
+            throw GitError.invalidOutput(command: "path", detail: "非法仓库路径：\(path)")
+        }
+        let url = rootURL.appendingPathComponent(path)
+        let root = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let parent = url.deletingLastPathComponent()
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        let contained = root == "/"
+            ? parent.hasPrefix("/")
+            : (parent == root || parent.hasPrefix(root + "/"))
+        guard contained else {
+            throw GitError.invalidOutput(command: "path", detail: "路径越出仓库根目录：\(path)")
+        }
+        return url
     }
 
     // MARK: Hunk-level staging

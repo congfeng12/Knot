@@ -35,6 +35,10 @@ let package = Package(
             name: "KnotSelfTests",
             dependencies: ["GitKit", "RepoKit", "PlatformKit"]
         ),
+        .executableTarget(
+            name: "KnotBenchmarks",
+            dependencies: ["GitKit", "RepoKit"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )
