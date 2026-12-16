@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.3.2--beta-purple" alt="0.3.2-beta">
+  <img src="https://img.shields.io/badge/version-0.3.3--beta-purple" alt="0.3.3-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.2-beta">0.3.2 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.3.3-beta">0.3.3 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.3.2 Beta** — 优化大提交详情加载性能并修复 Beta 版更新检查；冲突处理、撤销栈与性能基准仍在开发中。
+> 状态：**0.3.3 Beta** — 新增带 Applications 快捷方式与拖拽引导的 DMG 安装包，优化项目列表交互与分支/语言分析；冲突处理、撤销栈与性能基准仍在开发中。
 
 ---
 
@@ -75,7 +75,7 @@
 ### 项目详情
 - 点击工具栏左上角项目名称打开项目详情浮层：
   - **贡献者**：基于 `git shortlog` 统计，展示头像、名称与提交数；
-  - **语言占比**：基于 HEAD 跟踪文件大小统计，展示彩色占比条、语言列表与百分比；
+  - **语言占比**：按 GitHub Linguist 风格统计代码文件大小（排除文档、配置与数据文件，低于 1% 合并为 Other），展示彩色占比条、语言列表与百分比；
   - **远端仓库**：展示远端名称、地址与公共 / 私有类型（GitHub 使用 REST API，其他主机使用受限网页探测）。
 
 ### 多项目、最近项目与同步
@@ -98,8 +98,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.3.2-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.3.2-beta.dmg`：打开磁盘映像并拖入「应用程序」；
+- `Knot-0.3.3-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.3.3-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -207,6 +207,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **0.3.0 Beta**：项目详情（贡献者 / 语言 / 可见性）、提交详情增强、多选放弃更改、多标签恢复、弹窗与刷新性能优化
 - [x] **0.3.1 Beta**：Markdown 预览切换、分支切出推断与复制、提交所属分支修正、本地分支删除确认简化
 - [x] **0.3.2 Beta**：优化大提交解析性能、修复预发布版本更新检查与语义化版本比较
+- [x] **0.3.3 Beta**：DMG 拖拽安装界面与 Applications 快捷方式、分支详情与语言统计修正、项目拖拽排序与首页多选删除
 - [ ] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
