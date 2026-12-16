@@ -173,8 +173,11 @@ final class AppModel: ObservableObject {
         defer { isCheckingForUpdates = false }
 
         do {
-            let release = try await UpdateChecker.latestRelease(token: GitHubCredentialStore.token())
             let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+            let release = try await UpdateChecker.latestRelease(
+                token: GitHubCredentialStore.token(),
+                currentVersion: current
+            )
             if let release, UpdateChecker.isNewer(release.version, than: current) {
                 availableUpdate = release
                 updateStatus = L10n.tFormat("发现新版本 %@", release.version)

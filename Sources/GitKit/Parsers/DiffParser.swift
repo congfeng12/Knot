@@ -22,7 +22,7 @@ public enum DiffParser {
         var skippingBinaryPatch = false
 
         func finishFile() {
-            guard var finished = builder else { return }
+            guard let finished = builder else { return }
             if let pending = hunk { finished.hunks.append(pending.build()) }
             hunk = nil
             inHunk = false
@@ -47,50 +47,45 @@ public enum DiffParser {
                 continue
             }
             if line.hasPrefix("@@ ") {
-                guard var current = builder else { continue }
+                guard let current = builder else { continue }
                 if let pending = hunk { current.hunks.append(pending.build()) }
                 guard let parsed = DiffParser.parseHunkHeader(line) else {
                     throw GitError.invalidOutput(command: "diff", detail: "无法解析 hunk 头：\(line)")
                 }
                 hunk = HunkBuilder(parsed: parsed)
-                builder = current
                 inHunk = true
                 continue
             }
             if line.hasPrefix("@@@") {
                 // Combined diff (merge commit): mark the file unsupported so it
                 // is dropped instead of producing a half-parsed result.
-                if var current = builder {
+                if let current = builder {
                     if let pending = hunk { current.hunks.append(pending.build()) }
                     current.hunks.removeAll()
                     current.combined = true
-                    builder = current
                 }
                 hunk = nil
                 inHunk = false
                 continue
             }
-            if inHunk, var currentHunk = hunk {
+            if inHunk, let currentHunk = hunk {
                 if line.hasPrefix("\\") {
                     // The marker applies to the hunk line immediately above it.
                     currentHunk.markNoNewline()
-                    hunk = currentHunk
                     continue
                 }
                 if let first = line.first, first == " " || first == "+" || first == "-" {
                     currentHunk.consume(line)
-                    hunk = currentHunk
                     continue
                 }
                 // Anything else terminates the hunk; fall through to metadata.
-                if var current = builder {
+                if let current = builder {
                     current.hunks.append(currentHunk.build())
-                    builder = current
                 }
                 hunk = nil
                 inHunk = false
             }
-            guard var current = builder else { continue }
+            guard let current = builder else { continue }
 
             if line.hasPrefix("new file mode") {
                 current.isNewFile = true
@@ -130,7 +125,6 @@ public enum DiffParser {
             }
             // Everything else (`index`, mode lines, similarity index, …) is
             // metadata that does not affect the model.
-            builder = current
         }
 
         finishFile()
@@ -366,7 +360,10 @@ public enum DiffParser {
 // MARK: - Builders
 
 private extension DiffParser {
-    struct FileBuilder {
+    // Reference types so the parse loop mutates builders in place. Copying a
+    // struct builder per diff line used to trigger copy-on-write of the whole
+    // `lines` array for large commits (quadratic time on 50k-line diffs).
+    final class FileBuilder {
         var oldPath = ""
         var newPath = ""
         var hunks: [DiffHunk] = []
@@ -417,7 +414,7 @@ private extension DiffParser {
         }
     }
 
-    struct HunkBuilder {
+    final class HunkBuilder {
         let header: String
         let oldStart: Int
         let oldCount: Int
@@ -439,7 +436,7 @@ private extension DiffParser {
             newLine = parsed.newStart
         }
 
-        mutating func consume(_ rawLine: String) {
+        func consume(_ rawLine: String) {
             guard let prefix = rawLine.first else { return }
             let text = String(rawLine.dropFirst())
             switch prefix {
@@ -458,7 +455,7 @@ private extension DiffParser {
             }
         }
 
-        mutating func markNoNewline() {
+        func markNoNewline() {
             guard let lastIndex = lines.indices.last else { return }
             let line = lines[lastIndex]
             lines[lastIndex] = DiffLine(

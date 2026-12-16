@@ -26,6 +26,27 @@ public enum GitReadChecks {
             c.check("空 status 返回空快照", try StatusParser.parse(Data()).isClean)
             c.equal("空 log", try LogParser.parse(Data()).count, 0)
             c.equal("空 diff", try DiffParser.parse(Data()).count, 0)
+
+            // Large deletion diffs used to copy the hunk's line array on every
+            // line (copy-on-write struct builders), turning 30k lines into
+            // quadratic parsing time. Keep this as a regression guard.
+            var largeDiffLines = [
+                "diff --git a/large.json b/large.json",
+                "deleted file mode 100644",
+                "--- a/large.json",
+                "+++ /dev/null",
+                "@@ -1,30000 +0,0 @@",
+            ]
+            largeDiffLines.append(contentsOf: (1...30000).map { "-\($0)" })
+            let largeStart = Date()
+            let largeDiffs = try DiffParser.parse(
+                Data((largeDiffLines.joined(separator: "\n") + "\n").utf8)
+            )
+            let largeElapsed = Date().timeIntervalSince(largeStart)
+            c.check(
+                "大 Diff 线性解析",
+                largeDiffs.first?.removals == 30000 && largeElapsed < 2.0
+            )
             c.equal("空 refs", try RefParser.parse(Data()).count, 0)
 
             // `%(upstream:track)` supplies per-branch ahead/behind counts.
