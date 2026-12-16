@@ -13,6 +13,8 @@ struct WelcomeView: View {
     @State private var hoveredURL: URL?
     @State private var isList = false
     @State private var appeared = false
+    @State private var isSelecting = false
+    @State private var selectedURLs: Set<URL> = []
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -36,17 +38,59 @@ struct WelcomeView: View {
         .onAppear {
             withAnimation(.easeOut(duration: 0.22)) { appeared = true }
         }
+        .onChange(of: appModel.recentRepositories) { _, newValue in
+            selectedURLs.formIntersection(Set(newValue))
+            if newValue.isEmpty {
+                isSelecting = false
+            }
+        }
     }
 
     // MARK: - Sidebar
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 4) {
                 Text("Repositories")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if !appModel.recentRepositories.isEmpty {
+                    if isSelecting, !selectedURLs.isEmpty {
+                        Button {
+                            deleteSelected()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(KnotTheme.Colors.actionDestructive)
+                                .frame(width: 20, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("从列表中移除所选"))
+                    }
+                    Button {
+                        toggleSelectionMode()
+                    } label: {
+                        Text(L10n.t(isSelecting ? "Done" : "多选"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(
+                                isSelecting ? KnotTheme.Colors.nimbleModified : .secondary
+                            )
+                            .padding(.horizontal, 6)
+                            .frame(height: 20)
+                            .background(
+                                Capsule().fill(
+                                    isSelecting
+                                        ? KnotTheme.Colors.nimbleModified.opacity(0.12)
+                                        : Color.clear
+                                )
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("多选项目"))
+                }
                 Button {
                     appModel.chooseRepository()
                 } label: {
@@ -116,10 +160,15 @@ struct WelcomeView: View {
     }
 
     private func sidebarRow(_ url: URL) -> some View {
-        Button {
-            Task { await appModel.openRepository(at: url) }
+        let isSelected = selectedURLs.contains(url)
+        let isHovered = hoveredURL == url
+        return Button {
+            handleRowClick(url)
         } label: {
             HStack(spacing: 7) {
+                if isSelecting {
+                    SelectionCheckbox(isOn: isSelected, size: 15)
+                }
                 FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
                     .frame(width: 16, height: 16)
                 VStack(alignment: .leading, spacing: 0) {
@@ -139,7 +188,11 @@ struct WelcomeView: View {
             .frame(height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hoveredURL == url ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                    .fill(
+                        isSelected
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.12)
+                            : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                    )
             )
             .contentShape(Rectangle())
         }
@@ -163,7 +216,76 @@ struct WelcomeView: View {
                 Text("Recent")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
+                if isSelecting {
+                    Text(L10n.tFormat("已选择 %d 个", selectedURLs.count))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                }
                 Spacer()
+                if !appModel.recentRepositories.isEmpty {
+                    if isSelecting {
+                        Button {
+                            deleteSelected()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(L10n.tFormat("移除所选 %d", selectedURLs.count))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(
+                                selectedURLs.isEmpty
+                                    ? KnotTheme.Colors.nimbleTextTertiary
+                                    : KnotTheme.Colors.actionDestructive
+                            )
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(
+                                Capsule().fill(
+                                    selectedURLs.isEmpty
+                                        ? KnotTheme.Colors.nimbleControlFill
+                                        : KnotTheme.Colors.actionDestructive.opacity(0.10)
+                                )
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(selectedURLs.isEmpty)
+                        .help(L10n.t("从列表中移除所选"))
+                        Button {
+                            toggleSelectionMode()
+                        } label: {
+                            Text(L10n.t("Done"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            toggleSelectionMode()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(L10n.t("多选"))
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(Capsule().fill(KnotTheme.Colors.nimbleCardBackground))
+                            .overlay(
+                                Capsule().strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("多选项目"))
+                    }
+                }
                 listToggle
             }
             .padding(.horizontal, 36)
@@ -272,8 +394,10 @@ struct WelcomeView: View {
     }
 
     private func tile(_ url: URL) -> some View {
-        Button {
-            Task { await appModel.openRepository(at: url) }
+        let isSelected = selectedURLs.contains(url)
+        let isHovered = hoveredURL == url
+        return Button {
+            handleRowClick(url)
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 repoIcon(url)
@@ -290,14 +414,29 @@ struct WelcomeView: View {
                     Spacer(minLength: 0)
                 }
                 Spacer(minLength: 0)
+                if isSelecting {
+                    SelectionCheckbox(isOn: isSelected, size: 15)
+                }
             }
             .padding(14)
             .frame(height: 94)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(
+                isSelected
+                    ? KnotTheme.Colors.nimbleModified.opacity(0.08)
+                    : KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(hoveredURL == url ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5) : KnotTheme.Colors.nimbleCardBorder)
+                    .strokeBorder(
+                        isSelected
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                            : (isHovered
+                                ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
+                                : KnotTheme.Colors.nimbleCardBorder),
+                        lineWidth: isSelected ? 1.2 : 0.6
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -314,11 +453,15 @@ struct WelcomeView: View {
 
     private func listRow(_ url: URL) -> some View {
         let isHovered = hoveredURL == url
+        let isSelected = selectedURLs.contains(url)
 
         return Button {
-            Task { await appModel.openRepository(at: url) }
+            handleRowClick(url)
         } label: {
             HStack(spacing: 10) {
+                if isSelecting {
+                    SelectionCheckbox(isOn: isSelected, size: 15)
+                }
                 repoIcon(url)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(url.lastPathComponent)
@@ -330,22 +473,28 @@ struct WelcomeView: View {
                         .truncationMode(.middle)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
+                if !isSelecting {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
+                }
             }
             .padding(.horizontal, 12)
             .frame(height: 52)
             .background(
-                isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground,
+                isSelected
+                    ? KnotTheme.Colors.nimbleModified.opacity(0.08)
+                    : (isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground),
                 in: RoundedRectangle(cornerRadius: 9, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
-                        isHovered
-                            ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
-                            : KnotTheme.Colors.nimbleCardBorder
+                        isSelected
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                            : (isHovered
+                                ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
+                                : KnotTheme.Colors.nimbleCardBorder)
                     )
             )
             .shadow(color: .black.opacity(isHovered ? 0.05 : 0), radius: 5, y: 2)
@@ -361,6 +510,40 @@ struct WelcomeView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             Button("Remove from list") { appModel.removeRecent(url) }
+        }
+    }
+
+    // MARK: - Multi-selection
+
+    private func handleRowClick(_ url: URL) {
+        if isSelecting {
+            toggleSelection(url)
+        } else {
+            Task { await appModel.openRepository(at: url) }
+        }
+    }
+
+    private func toggleSelection(_ url: URL) {
+        if selectedURLs.contains(url) {
+            selectedURLs.remove(url)
+        } else {
+            selectedURLs.insert(url)
+        }
+    }
+
+    private func toggleSelectionMode() {
+        isSelecting.toggle()
+        if !isSelecting {
+            selectedURLs.removeAll()
+        }
+    }
+
+    private func deleteSelected() {
+        guard !selectedURLs.isEmpty else { return }
+        appModel.removeRecents(Array(selectedURLs))
+        selectedURLs.removeAll()
+        if appModel.recentRepositories.isEmpty {
+            isSelecting = false
         }
     }
 

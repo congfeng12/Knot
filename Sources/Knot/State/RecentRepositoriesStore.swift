@@ -39,11 +39,16 @@ struct RecentRepositoriesStore {
     }
 
     func remove(_ url: URL) -> [URL] {
-        let path = normalizedPath(url)
+        remove([url])
+    }
+
+    /// Batch removal for multi-selection on the home screen. Compares paths in
+    /// resolved form so `/var` vs `/private/var` aliases are removed too.
+    func remove(_ urls: [URL]) -> [URL] {
+        guard !urls.isEmpty else { return load() }
+        let paths = Set(urls.map(normalizedPath))
         var entries = sortedEntries()
-        // Older builds stored unnormalized paths. Compare both sides in the
-        // resolved form so a `/var` vs `/private/var` alias is also removed.
-        entries.removeAll { $0.path == path }
+        entries.removeAll { paths.contains($0.path) }
         return persist(entries)
     }
 

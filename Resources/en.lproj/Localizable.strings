@@ -580,3 +580,10 @@
 "Other" = "Other";
 "按 GitHub 风格统计代码文件大小（排除文档、配置与数据文件）" = "GitHub-style tracked file size statistics (excluding documentation, configuration and data files)";
 "清除筛选" = "Clear filter";
+
+"多选" = "Select";
+"多选项目" = "Select multiple projects";
+"已选择 %d 个" = "%d selected";
+"移除所选 %d" = "Remove %d selected";
+"从列表中移除所选" = "Remove selected from list";
+"拖动可调整项目顺序" = "Drag to reorder projects";

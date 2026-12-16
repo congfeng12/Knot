@@ -65,17 +65,38 @@ extension GitRepository {
                 .map(String.init)
         )
 
-        func isTracked(_ path: String) -> Bool {
-            if trackedSet.contains(path) { return true }
-            // `git ls-files -- dir` returns `dir/file`, never `dir` itself.
-            // Treat a directory as tracked when any descendant is tracked so
-            // the mixed directory is restored, not recursively removed.
+        // Sorted paths allow a binary-search containment check for directory
+        // selections instead of scanning the whole tracked set per path.
+        let sortedTracked = trackedSet.sorted()
+        func hasTrackedDescendant(_ path: String) -> Bool {
             let prefix = path.hasSuffix("/") ? path : path + "/"
-            return trackedSet.contains { $0.hasPrefix(prefix) }
+            var low = 0
+            var high = sortedTracked.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if sortedTracked[mid] < prefix {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            return low < sortedTracked.count && sortedTracked[low].hasPrefix(prefix)
+        }
+        func isTracked(_ path: String) -> Bool {
+            trackedSet.contains(path) || hasTrackedDescendant(path)
         }
 
-        let tracked = paths.filter(isTracked)
-        let untracked = paths.filter { !isTracked($0) }
+        var tracked: [String] = []
+        var untracked: [String] = []
+        tracked.reserveCapacity(paths.count)
+        untracked.reserveCapacity(paths.count)
+        for path in paths {
+            if isTracked(path) {
+                tracked.append(path)
+            } else {
+                untracked.append(path)
+            }
+        }
 
         if !tracked.isEmpty {
             try await runChecked(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked)

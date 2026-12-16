@@ -117,7 +117,7 @@
 # 构建调试产物
 make build
 
-# 运行 596 项自检（无 XCTest 依赖）
+# 运行 598 项自检（无 XCTest 依赖）
 make test
 
 # 组装 build/Knot.app
@@ -190,8 +190,8 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 596 项自测：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 摘要与刷新
-python3 scripts/check-localization.py  # 检查 426 个用户文案键的中英文覆盖
+make test                              # 598 项自测：解析器 / 读写命令 / 会话 / 提交图 / 分支详情 / 摘要与刷新
+python3 scripts/check-localization.py  # 检查 435 个用户文案键的中英文覆盖
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
 ```
 

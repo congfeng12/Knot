@@ -204,6 +204,21 @@ public enum RepoKitChecks {
                 c.equal("commit 后提交数 +1", committed.commits.count, snapshot.commits.count + 1)
                 c.equal("commit 后最新 subject", committed.commits.first?.subject, "add stage-me")
                 c.check("commit 后暂存区为空", committed.status.staged.isEmpty)
+
+                // Work-tree/index-only mutations use the lightweight status
+                // refresh and must preserve the already loaded history window.
+                try fixture.write("stage-me.txt", "changed\n")
+                let beforeDiscard = await session.snapshot
+                let discarded = try await session.discard(paths: ["stage-me.txt"])
+                c.check(
+                    "discard 后目标文件不再出现在变更中",
+                    !discarded.status.entries.contains { $0.path == "stage-me.txt" }
+                )
+                c.equal(
+                    "discard 保留已加载历史窗口",
+                    discarded.commits.count,
+                    beforeDiscard.commits.count
+                )
             } catch {
                 if isNotImplemented(error) {
                     print("  ⚠️ 跳过 mutation 检查：GitKit 写层尚未实现（\(error)）")

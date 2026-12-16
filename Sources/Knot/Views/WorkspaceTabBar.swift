@@ -15,6 +15,7 @@ struct WorkspaceTabBar: View {
     // discard toolbar identity and accessibility labels.)
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredTabID: UUID?
+    @State private var dragHoverTabID: UUID?
     @State private var isAddHovered = false
     @State private var languageRevision = 0
 
@@ -117,28 +118,30 @@ struct WorkspaceTabBar: View {
     private func tabRow(_ tab: AppModel.RepoTab) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
+        let isDropTarget = dragHoverTabID == tab.id
 
-        return Button {
-            appModel.selectTab(tab.id)
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "folder")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: 16)
-                Text(tab.title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
-            .padding(.leading, 8)
-            .padding(.trailing, 24)
-            .frame(height: 30)
-            .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
-            .contentShape(Rectangle())
+        return HStack(spacing: 7) {
+            Image(systemName: "folder")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 16)
+            Text(tab.title)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+        .padding(.leading, 8)
+        .padding(.trailing, 24)
+        .frame(height: 30)
+        .background(rowBackground(isSelected: isSelected, isHovered: isHovered || isDropTarget))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            appModel.selectTab(tab.id)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(tab.title))
         .overlay(alignment: .trailing) {
             if isHovered || isSelected {
                 Button {
@@ -155,6 +158,13 @@ struct WorkspaceTabBar: View {
                 .padding(.trailing, 4)
             }
         }
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(KnotTheme.Colors.nimbleModified.opacity(0.65), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .onHover { hovering in
             hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
         }
@@ -166,7 +176,35 @@ struct WorkspaceTabBar: View {
                 appModel.closeTab(tab.id)
             }
         }
-        .help(tab.url.path)
+        .help(L10n.t("拖动可调整项目顺序") + " · " + tab.url.path)
+        .draggable(tab.id.uuidString) {
+            HStack(spacing: 6) {
+                Image(systemName: "folder")
+                    .font(.system(size: 11, weight: .medium))
+                Text(tab.title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .dropDestination(for: String.self) { items, location in
+            guard let raw = items.first,
+                  let draggedID = UUID(uuidString: raw),
+                  draggedID != tab.id else { return false }
+            let targetIndex = appModel.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0
+            let insertIndex = location.y > 15 ? targetIndex + 1 : targetIndex
+            appModel.moveTab(draggedID, to: insertIndex)
+            dragHoverTabID = nil
+            return true
+        } isTargeted: { targeted in
+            if targeted {
+                dragHoverTabID = tab.id
+            } else if dragHoverTabID == tab.id {
+                dragHoverTabID = nil
+            }
+        }
     }
 
     private func rowBackground(isSelected: Bool, isHovered: Bool) -> some View {

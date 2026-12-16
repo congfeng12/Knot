@@ -105,24 +105,31 @@ public actor RepoSession {
     /// refresh so history and decorations stay in sync.
     public func refreshStatus() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
         try await withMutation {
-            try Task.checkCancellation()
-            let status = try await repository.status()
-            try Task.checkCancellation()
-            let previous = snapshot.status.branch
-            let current = status.branch
-            let headChanged = current.oid != previous.oid
-                || current.headline != previous.headline
-                || current.upstream != previous.upstream
-            if headChanged {
-                let refreshed = try await refresh()
-                return (refreshed, true)
-            }
-            var updated = snapshot
-            updated.status = status
-            updated.loadedAt = Date()
-            snapshot = updated
-            return (updated, false)
+            try await refreshStatusLocked()
         }
+    }
+
+    /// Status-only refresh that must be called while already holding
+    /// `mutationGate` (e.g. from a file/index mutation). Avoids reloading
+    /// history, refs and the commit graph on every stage/discard.
+    private func refreshStatusLocked() async throws -> (snapshot: RepoSnapshot, refreshedFully: Bool) {
+        try Task.checkCancellation()
+        let status = try await repository.status()
+        try Task.checkCancellation()
+        let previous = snapshot.status.branch
+        let current = status.branch
+        let headChanged = current.oid != previous.oid
+            || current.headline != previous.headline
+            || current.upstream != previous.upstream
+        if headChanged {
+            let refreshed = try await refresh()
+            return (refreshed, true)
+        }
+        var updated = snapshot
+        updated.status = status
+        updated.loadedAt = Date()
+        snapshot = updated
+        return (updated, false)
     }
 
     /// Reloads status, history, refs, remotes, stashes, operation state and the
@@ -244,42 +251,42 @@ public actor RepoSession {
     public func stage(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.stage(paths: paths)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 
     public func unstage(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.unstage(paths: paths)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 
     public func discard(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.discard(paths: paths)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 
     public func stage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.stage(hunk: hunk, in: file)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 
     public func unstage(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.unstage(hunk: hunk, in: file)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
             try await repository.discard(hunk: hunk, in: file)
-            return try await refresh()
+            return try await refreshStatusLocked().snapshot
         }
     }
 

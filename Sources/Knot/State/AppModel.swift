@@ -536,10 +536,34 @@ final class AppModel: ObservableObject {
         recentRepositories = store.remove(url)
     }
 
+    /// Removes multiple recent projects at once (home multi-selection).
+    func removeRecents(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        recentRepositories = store.remove(urls)
+    }
+
     /// Clears the recent-project list without touching repositories on disk.
     func clearRecentRepositories() {
         store.removeAll()
         recentRepositories = []
+    }
+
+    /// Reorders the in-app project list and persists the new tab order so the
+    /// next launch restores projects in the same sequence.
+    func moveTab(_ id: UUID, to index: Int) {
+        guard let from = tabs.firstIndex(where: { $0.id == id }),
+              index >= 0, index <= tabs.count else { return }
+        var target = index
+        let tab = tabs.remove(at: from)
+        if from < target { target -= 1 }
+        target = min(max(target, 0), tabs.count)
+        guard target != from else {
+            tabs.insert(tab, at: from)
+            return
+        }
+        tabs.insert(tab, at: target)
+        KnotLog.info(.app, "repository tab moved: \(tab.url.path) index=\(target)")
+        persistTabState()
     }
 
     private func activate(repository: GitRepository, selectAfterOpen: Bool = true) async throws {
