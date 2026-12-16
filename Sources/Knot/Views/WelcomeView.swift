@@ -331,17 +331,12 @@ struct WelcomeView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [KnotTheme.Colors.actionPrimary, Color(red: 0.35, green: 0.65, blue: 1.0)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ))
-                    FolderGlyph(color: .white)
-                        .frame(width: 19, height: 19)
-                }
-                .frame(width: 40, height: 40)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Welcome to Knot")
