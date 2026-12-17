@@ -6,7 +6,11 @@ cd "$(dirname "$0")/.."
 CONFIG="${1:-debug}"
 SWIFT="${SWIFT:-swift}"
 BUILD_FLAGS="${BUILD_FLAGS:---build-system native}"
-XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
+SELECTED_DEV="$(xcode-select -p 2>/dev/null || true)"
+XCODE_APP="${SELECTED_DEV%/Contents/Developer}"
+if [[ -z "${XCODE_APP}" || ! -d "${XCODE_APP}" ]]; then
+  XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
+fi
 PLUGIN_FLAGS=()
 if [[ -n "$XCODE_APP" ]]; then
   PLUGIN_DIR="$XCODE_APP/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
