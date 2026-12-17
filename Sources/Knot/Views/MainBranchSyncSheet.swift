@@ -2,9 +2,9 @@ import DesignSystem
 import GitKit
 import SwiftUI
 
-/// Two-step flow triggered from the current branch's context menu:
+/// Two-step flow triggered from the branch context menu:
 /// 1. update the project's primary branch to its latest upstream;
-/// 2. after an explicit confirmation, merge that branch into the current branch.
+/// 2. after explicit confirmation, merge that branch into the selected branch(es).
 struct MainBranchSyncSheet: View {
     @ObservedObject var model: RepoViewModel
     let request: RepoViewModel.MainBranchSyncRequest
@@ -18,16 +18,39 @@ struct MainBranchSyncSheet: View {
     }
 
     @State private var updateState: StepState = .pending
-    @State private var mergeState: StepState = .pending
+    @State private var mergeStates: [String: StepState] = [:]
+    @State private var mergeStarted = false
     @State private var started = false
-    @State private var updateTask: Task<Void, Never>?
+    @State private var workTask: Task<Void, Never>?
 
     private var mainName: String { request.mainBranchName }
-    private var currentName: String { request.currentBranchName }
+    private var targets: [String] { request.targetBranches }
+    private var isBatch: Bool { request.isBatch }
+    private var singleName: String { request.currentBranchName }
 
     private var isUpdating: Bool { updateState == .running }
-    private var isMerging: Bool { mergeState == .running }
     private var updateSucceeded: Bool { updateState == .succeeded }
+    private var isMerging: Bool {
+        targets.contains { target in
+            if case .running = state(for: target) { return true }
+            return false
+        }
+    }
+    private var completedCount: Int {
+        targets.filter { target in
+            if case .succeeded = state(for: target) { return true }
+            return false
+        }.count
+    }
+    private var failedTargets: [String] {
+        targets.filter { target in
+            if case .failed = state(for: target) { return true }
+            return false
+        }
+    }
+    private var allSucceeded: Bool {
+        !targets.isEmpty && completedCount == targets.count
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -43,20 +66,24 @@ struct MainBranchSyncSheet: View {
                 isDimmed: false
             )
 
-            stepCard(
-                number: 2,
-                title: L10n.t("确认合并"),
-                state: mergeState,
-                description: mergeDescription,
-                errorText: mergeErrorText,
-                isDimmed: stepTwoDimmed
-            )
+            if isBatch {
+                batchMergeCard
+            } else {
+                stepCard(
+                    number: 2,
+                    title: L10n.t("确认合并"),
+                    state: state(for: singleName),
+                    description: singleMergeDescription,
+                    errorText: singleMergeErrorText,
+                    isDimmed: stepTwoDimmed
+                )
+            }
 
             Divider()
             footer
         }
         .padding(20)
-        .frame(width: 500)
+        .frame(width: isBatch ? 540 : 500)
         .onAppear {
             guard !started else { return }
             started = true
@@ -64,8 +91,8 @@ struct MainBranchSyncSheet: View {
         }
         .onDisappear {
             if isUpdating {
-                updateTask?.cancel()
-                updateTask = nil
+                workTask?.cancel()
+                workTask = nil
             }
         }
         .interactiveDismissDisabled(isUpdating || isMerging)
@@ -79,10 +106,12 @@ struct MainBranchSyncSheet: View {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                Text(L10n.t("更新主分支并合并"))
+                Text(L10n.t(isBatch ? "更新主分支并合并到所选分支" : "更新主分支并合并"))
                     .font(.system(size: 16, weight: .semibold))
             }
-            Text(L10n.t("先拉取主分支到最新，再将主分支合并到当前分支。"))
+            Text(L10n.t(isBatch
+                ? "先拉取主分支到最新，再依次合并到所选分支。"
+                : "先拉取主分支到最新，再将主分支合并到当前分支。"))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -96,11 +125,16 @@ struct MainBranchSyncSheet: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
-                branchColumn(title: L10n.t("合并目标"), name: currentName)
+                branchColumn(
+                    title: L10n.t("合并目标"),
+                    name: isBatch ? L10n.tFormat("%d 个分支", targets.count) : singleName
+                )
             }
-            Text(L10n.tFormat("将 %@ 合并到 %@", mainName, currentName))
+            Text(L10n.tFormat("将 %@ 合并到 %@", mainName, targets.joined(separator: "、")))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .lineLimit(isBatch ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,17 +178,17 @@ struct MainBranchSyncSheet: View {
         }
     }
 
-    private var mergeDescription: String {
-        switch mergeState {
+    private var singleMergeDescription: String {
+        switch state(for: singleName) {
         case .running:
-            return L10n.tFormat("正在将 %@ 合并到 %@…", mainName, currentName)
+            return L10n.tFormat("正在将 %@ 合并到 %@…", mainName, singleName)
         case .succeeded:
             return L10n.t("合并完成")
         case .failed:
             return L10n.t("合并失败")
         case .pending:
             if updateSucceeded {
-                return L10n.tFormat("确认后将把 %@ 合并到 %@。", mainName, currentName)
+                return L10n.tFormat("确认后将把 %@ 合并到 %@。", mainName, singleName)
             }
             return L10n.t("等待主分支更新完成")
         }
@@ -165,16 +199,141 @@ struct MainBranchSyncSheet: View {
         return nil
     }
 
-    private var mergeErrorText: String? {
-        if case .failed(let message) = mergeState { return message }
+    private var singleMergeErrorText: String? {
+        if case .failed(let message) = state(for: singleName) { return message }
         return nil
     }
 
     private var stepTwoDimmed: Bool {
-        if case .pending = mergeState {
+        if case .pending = state(for: singleName) {
             return !updateSucceeded
         }
         return false
+    }
+
+    private var batchMergeCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.merge")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(L10n.t("合并到所选分支"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                Spacer(minLength: 8)
+                if mergeStarted {
+                    Text(L10n.tFormat("已完成 %d / %d 个分支", completedCount, targets.count))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(
+                            allSucceeded
+                                ? KnotTheme.Colors.nimblePositive
+                                : KnotTheme.Colors.nimbleTextSecondary
+                        )
+                        .monospacedDigit()
+                }
+            }
+            if updateSucceeded && !mergeStarted {
+                Text(L10n.tFormat("确认后将把 %@ 依次合并到以下分支。", mainName))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            VStack(spacing: 6) {
+                ForEach(targets, id: \.self) { target in
+                    branchMergeStateRow(target)
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+        )
+        .opacity(updateSucceeded ? 1 : 0.62)
+    }
+
+    private func branchMergeStateRow(_ target: String) -> some View {
+        let current = state(for: target)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                branchIndicator(current)
+                Text(verbatim: target)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(verbatim: branchStateText(current, target: target))
+                    .font(.system(size: 10))
+                    .foregroundStyle(branchStateColor(current))
+                    .lineLimit(1)
+            }
+            if case .failed(let message) = current {
+                Text(verbatim: message)
+                    .font(.system(size: 10))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.leading, 23)
+            }
+        }
+    }
+
+    private func branchStateText(_ state: StepState, target: String) -> String {
+        switch state {
+        case .pending:
+            return updateSucceeded ? L10n.t("等待确认合并") : L10n.t("等待主分支更新完成")
+        case .running:
+            return L10n.tFormat("正在合并到 %@…", target)
+        case .succeeded:
+            return L10n.t("合并完成")
+        case .failed:
+            return L10n.t("合并失败")
+        }
+    }
+
+    private func branchStateColor(_ state: StepState) -> Color {
+        switch state {
+        case .pending:
+            return .secondary
+        case .running:
+            return KnotTheme.Colors.nimbleModified
+        case .succeeded:
+            return KnotTheme.Colors.nimblePositive
+        case .failed:
+            return KnotTheme.Colors.nimbleNegative
+        }
+    }
+
+    private func branchIndicator(_ state: StepState) -> some View {
+        Group {
+            switch state {
+            case .pending:
+                Circle()
+                    .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 1.5)
+                    .frame(width: 12, height: 12)
+            case .running:
+                ProgressView()
+                    .controlSize(.mini)
+            case .succeeded:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(KnotTheme.Colors.nimblePositive)
+            case .failed:
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+
+    private func state(for branch: String) -> StepState {
+        mergeStates[branch] ?? .pending
     }
 
     private func stepCard(
@@ -251,15 +410,15 @@ struct MainBranchSyncSheet: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if isMerging {
+            if isUpdating || isMerging {
                 ProgressView()
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
 
             Button(L10n.t("取消")) {
-                updateTask?.cancel()
-                updateTask = nil
+                workTask?.cancel()
+                workTask = nil
                 dismiss()
             }
             .buttonStyle(KnotCapsuleButtonStyle(.secondary))
@@ -275,20 +434,45 @@ struct MainBranchSyncSheet: View {
             }
 
             if updateSucceeded {
-                Button {
-                    startMerge()
-                } label: {
-                    HStack(spacing: 6) {
-                        if isMerging {
-                            ProgressView()
-                                .controlSize(.small)
+                if mergeStarted {
+                    if isMerging {
+                        Button {
+                        } label: {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(L10n.tFormat(
+                                    "合并中 (%d/%d)…",
+                                    completedCount,
+                                    targets.count
+                                ))
+                            }
                         }
-                        Text(L10n.t(isMerging ? "合并中…" : "确认合并"))
+                        .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                        .disabled(true)
+                    } else if !failedTargets.isEmpty {
+                        Button(L10n.t("重试失败分支")) {
+                            startMerge(failedTargets)
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                        .keyboardShortcut(.defaultAction)
+                    } else if isBatch {
+                        Button(L10n.t("完成")) {
+                            dismiss()
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                        .keyboardShortcut(.defaultAction)
                     }
+                } else {
+                    Button {
+                        startMerge(targets)
+                    } label: {
+                        Text(L10n.t("确认合并"))
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isMerging)
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.primary))
-                .keyboardShortcut(.defaultAction)
-                .disabled(isMerging)
             } else if isUpdating {
                 Button {
                 } label: {
@@ -307,10 +491,11 @@ struct MainBranchSyncSheet: View {
     // MARK: - Actions
 
     private func startUpdate() {
-        updateTask?.cancel()
-        mergeState = .pending
+        workTask?.cancel()
+        mergeStates = [:]
+        mergeStarted = false
         updateState = .running
-        updateTask = Task { @MainActor in
+        workTask = Task { @MainActor in
             do {
                 _ = try await model.updateMainBranchForSync(name: mainName)
                 guard !Task.isCancelled else { return }
@@ -326,25 +511,41 @@ struct MainBranchSyncSheet: View {
         }
     }
 
-    private func startMerge() {
-        guard updateSucceeded, !isMerging else { return }
-        mergeState = .running
-        Task { @MainActor in
-            do {
-                _ = try await model.mergeMainBranchIntoCurrentForSync(
-                    source: mainName,
-                    expectedCurrentBranch: currentName
-                )
-                guard !Task.isCancelled else { return }
-                mergeState = .succeeded
-                dismiss()
-            } catch {
-                guard !Task.isCancelled else { return }
-                if isCancellation(error) {
-                    mergeState = .pending
-                    return
+    private func startMerge(_ subset: [String]) {
+        guard updateSucceeded, !isMerging, !subset.isEmpty else { return }
+        mergeStarted = true
+        for target in subset {
+            mergeStates[target] = .pending
+        }
+        workTask = Task { @MainActor in
+            for target in subset {
+                if Task.isCancelled { break }
+                mergeStates[target] = .running
+                do {
+                    _ = try await model.mergeMainBranchForSync(
+                        source: mainName,
+                        target: target
+                    )
+                    guard !Task.isCancelled else {
+                        mergeStates[target] = .pending
+                        break
+                    }
+                    mergeStates[target] = .succeeded
+                } catch {
+                    guard !Task.isCancelled else {
+                        mergeStates[target] = .pending
+                        break
+                    }
+                    if isCancellation(error) {
+                        mergeStates[target] = .pending
+                        break
+                    }
+                    mergeStates[target] = .failed(model.describe(error))
                 }
-                mergeState = .failed(model.describe(error))
+            }
+            guard !Task.isCancelled else { return }
+            if !isBatch, failedTargets.isEmpty, allSucceeded {
+                dismiss()
             }
         }
     }

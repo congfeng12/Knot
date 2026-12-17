@@ -162,11 +162,33 @@ final class RepoViewModel: ObservableObject {
     /// remote branches additionally require typing the exact remote/branch name.
     struct BranchDeletionRequest: Identifiable {
         let id = UUID()
-        /// Remote branches require typing this full name; local branches only show it.
-        let targetName: String
-        let localBranchName: String
+        /// Local branch names when deleting local branch(es), or empty for remote.
+        let localBranchNames: [String]
         let remoteName: String?
         let remoteBranchName: String?
+
+        init(
+            localBranchNames: [String],
+            remoteName: String? = nil,
+            remoteBranchName: String? = nil
+        ) {
+            self.localBranchNames = localBranchNames
+            self.remoteName = remoteName
+            self.remoteBranchName = remoteBranchName
+        }
+
+        /// Remote branches require typing this full name; local branches only show it.
+        var targetName: String {
+            if let remoteName, let remoteBranchName {
+                return "\(remoteName)/\(remoteBranchName)"
+            }
+            if localBranchNames.count == 1 { return localBranchNames[0] }
+            return localBranchNames.joined(separator: "、")
+        }
+
+        var localBranchName: String { localBranchNames.first ?? "" }
+        var isRemote: Bool { remoteName != nil }
+        var isBatchLocal: Bool { remoteName == nil && localBranchNames.count > 1 }
     }
 
     /// A remote branch that can be deleted from a local branch's context menu.
@@ -192,7 +214,19 @@ final class RepoViewModel: ObservableObject {
     struct MainBranchSyncRequest: Identifiable {
         let id = UUID()
         let mainBranchName: String
-        let currentBranchName: String
+        let targetBranches: [String]
+
+        init(mainBranchName: String, targetBranches: [String]) {
+            self.mainBranchName = mainBranchName
+            self.targetBranches = targetBranches
+        }
+
+        init(mainBranchName: String, currentBranchName: String) {
+            self.init(mainBranchName: mainBranchName, targetBranches: [currentBranchName])
+        }
+
+        var currentBranchName: String { targetBranches.first ?? "" }
+        var isBatch: Bool { targetBranches.count > 1 }
     }
 
     struct HistoryAuthor: Identifiable, Hashable {
@@ -256,6 +290,10 @@ final class RepoViewModel: ObservableObject {
     private var diffRequestID = 0
     private var commitRequestID = 0
     @Published var commitMessage = ""
+    /// Last draft written by the local commit-message suggester. It lets a
+    /// later staging refresh update its own draft while preserving any text the
+    /// user edited manually.
+    private var suggestedCommitMessage: String?
     @Published var amendLastCommit = false
     @Published var isBusy = false
     /// Read-only diff loading. Kept separate from `isBusy` so inspecting a
@@ -817,6 +855,30 @@ final class RepoViewModel: ObservableObject {
 
     // MARK: - Staging from checkboxes
 
+    /// Rebuilds a draft commit message from the currently staged files when
+    /// the composer is empty or still contains the previous suggestion.
+    private func refreshSuggestedCommitMessage() async {
+        let staged = stagedEntries
+        if staged.isEmpty {
+            if commitMessage == suggestedCommitMessage {
+                commitMessage = ""
+            }
+            suggestedCommitMessage = nil
+            return
+        }
+        let diffs = (try? await session.repository.diffStaged(contextLines: 0)) ?? []
+        let suggestion = CommitMessageSuggester.suggest(staged: staged, diffs: diffs)
+        let current = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current.isEmpty || current == suggestedCommitMessage else { return }
+        if suggestion.isEmpty {
+            if current == suggestedCommitMessage { commitMessage = "" }
+            suggestedCommitMessage = nil
+        } else {
+            commitMessage = suggestion
+            suggestedCommitMessage = suggestion
+        }
+    }
+
     var allChangesStaged: Bool {
         !stagedEntries.isEmpty && unstagedEntries.isEmpty
     }
@@ -868,6 +930,7 @@ final class RepoViewModel: ObservableObject {
                 selectedDiffIsStaged = !entry.isStaged
                 await loadDiff(path: entry.path, isStaged: !entry.isStaged)
             }
+            await refreshSuggestedCommitMessage()
         } catch {
             await adoptConflictFailure()
             errorMessage = describe(error)
@@ -1028,12 +1091,14 @@ final class RepoViewModel: ObservableObject {
         guard let path = selectedPath else { return }
         await perform { try await session.stage(paths: [path]) }
         await select(path: path, isStaged: true)
+        await refreshSuggestedCommitMessage()
     }
 
     func unstageSelected() async {
         guard let path = selectedPath else { return }
         await perform { try await session.unstage(paths: [path]) }
         await select(path: path, isStaged: false)
+        await refreshSuggestedCommitMessage()
     }
 
     func discardSelected() async {
@@ -1049,12 +1114,14 @@ final class RepoViewModel: ObservableObject {
         let paths = unstagedEntries.map(\.path)
         guard !paths.isEmpty else { return }
         await perform { try await session.stage(paths: paths) }
+        await refreshSuggestedCommitMessage()
     }
 
     func unstageAll() async {
         let paths = stagedEntries.map(\.path)
         guard !paths.isEmpty else { return }
         await perform { try await session.unstage(paths: paths) }
+        await refreshSuggestedCommitMessage()
     }
 
     /// Stage or unstage a multi-file selection made with the Changes list
@@ -1069,6 +1136,7 @@ final class RepoViewModel: ObservableObject {
             selectedDiffIsStaged = true
             await loadDiff(path: reloadPath, isStaged: true)
         }
+        if ok { await refreshSuggestedCommitMessage() }
         return ok
     }
 
@@ -1081,6 +1149,7 @@ final class RepoViewModel: ObservableObject {
             selectedDiffIsStaged = false
             await loadDiff(path: reloadPath, isStaged: false)
         }
+        if ok { await refreshSuggestedCommitMessage() }
         return ok
     }
 
@@ -1088,12 +1157,14 @@ final class RepoViewModel: ObservableObject {
         guard !selectedDiffIsStaged else { return }
         await perform { try await session.stage(hunk: hunk, in: file) }
         if let path = selectedPath { await loadDiff(path: path, isStaged: false) }
+        await refreshSuggestedCommitMessage()
     }
 
     func unstage(hunk: DiffHunk, in file: FileDiff) async {
         guard selectedDiffIsStaged else { return }
         await perform { try await session.unstage(hunk: hunk, in: file) }
         if let path = selectedPath { await loadDiff(path: path, isStaged: true) }
+        await refreshSuggestedCommitMessage()
     }
 
     func discard(hunk: DiffHunk, in file: FileDiff) async {
@@ -1139,6 +1210,7 @@ final class RepoViewModel: ObservableObject {
                 UserDefaults.standard.removeObject(forKey: "settings.lastCommitMessage")
             }
             commitMessage = ""
+            suggestedCommitMessage = nil
             amendLastCommit = false
             selectedDiff = nil
             selectedPath = nil
@@ -1306,6 +1378,35 @@ final class RepoViewModel: ObservableObject {
         mainBranchSyncRequest = nil
     }
 
+    /// Multi-select branch action: update the primary branch and merge it
+    /// into every selected local branch (excluding the primary itself).
+    func requestMainBranchSyncMerge(branches names: [String]) {
+        guard !isBusy else { return }
+        guard operation.isIdle else {
+            errorMessage = L10n.t("当前有进行中的操作，请先完成或中止后再执行。")
+            return
+        }
+        guard let main = primaryMainBranchName else {
+            errorMessage = L10n.t("未找到主分支（main、master 或 trunk）。")
+            return
+        }
+        let localNames = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
+        let targets = names.filter {
+            localNames.contains($0)
+                && $0.caseInsensitiveCompare(main) != .orderedSame
+        }
+        guard !targets.isEmpty else {
+            errorMessage = L10n.t("所选分支均为主分支或不可合并分支。")
+            return
+        }
+        errorMessage = nil
+        mainBranchSyncRequest = MainBranchSyncRequest(
+            mainBranchName: main,
+            targetBranches: targets
+        )
+    }
+
+
     /// Step 1 of the sheet: fast-forward/update the primary branch without
     /// checking it out, preserving the current branch and working tree.
     @discardableResult
@@ -1374,6 +1475,46 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    /// Merges the updated main branch into one selected local branch. The
+    /// current branch is merged in place; other branches use a temporary
+    /// worktree so the user's checked-out branch and worktree stay untouched.
+    @discardableResult
+    func mergeMainBranchForSync(source: String, target: String) async throws -> RepoSnapshot {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "merge",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        if currentLocalBranchName == target {
+            return try await mergeMainBranchIntoCurrentForSync(
+                source: source,
+                expectedCurrentBranch: target
+            )
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let refreshed = try await session.mergeIntoBranch(
+                source: source,
+                target: target
+            )
+            snapshot = refreshed
+            reconcileBranchSelection()
+            reconcileHistorySelection()
+            errorMessage = nil
+            return refreshed
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                reconcileBranchSelection()
+                reconcileHistorySelection()
+            }
+            throw error
+        }
+    }
+
     /// Switches to the matching local branch when it already exists; otherwise
     /// creates a local tracking branch from the selected remote ref.
     func checkout(remoteBranch ref: RefInfo) async {
@@ -1420,12 +1561,22 @@ final class RepoViewModel: ObservableObject {
             return
         }
         errorMessage = nil
-        branchDeletionRequest = BranchDeletionRequest(
-            targetName: name,
-            localBranchName: name,
-            remoteName: nil,
-            remoteBranchName: nil
-        )
+        branchDeletionRequest = BranchDeletionRequest(localBranchNames: [name])
+    }
+
+    /// Opens a batch local-branch deletion confirmation. Protected branches
+    /// (checked-out/main) are filtered out before presenting the dialog.
+    func requestDeleteBranches(names: [String]) {
+        let localSet = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
+        let existing = names.filter { localSet.contains($0) }
+        let deletable = existing.filter { !isProtectedBranchName($0) }
+        guard !deletable.isEmpty else {
+            errorMessage = L10n.t("所选分支均为受保护分支，无法删除。")
+            return
+        }
+        guard !isBusy else { return }
+        errorMessage = nil
+        branchDeletionRequest = BranchDeletionRequest(localBranchNames: deletable)
     }
 
     /// Opens the remote-delete confirmation for a remote branch associated with
@@ -1442,8 +1593,7 @@ final class RepoViewModel: ObservableObject {
         guard !isBusy else { return }
         errorMessage = nil
         branchDeletionRequest = BranchDeletionRequest(
-            targetName: target.displayName,
-            localBranchName: localName,
+            localBranchNames: [localName],
             remoteName: target.remoteName,
             remoteBranchName: target.branchName
         )
@@ -1451,19 +1601,38 @@ final class RepoViewModel: ObservableObject {
 
     func confirmBranchDeletion(_ request: BranchDeletionRequest) async {
         guard branchDeletionRequest?.id == request.id else { return }
-        let success: Bool
         if let remote = request.remoteName, let remoteBranch = request.remoteBranchName {
-            success = await perform {
+            let success = await perform {
                 try await session.deleteRemoteBranch(remote: remote, branch: remoteBranch)
             }
-        } else {
-            success = await perform {
-                try await session.deleteBranch(name: request.localBranchName)
+            if success { branchDeletionRequest = nil }
+            return
+        }
+        if request.isBatchLocal {
+            isBusy = true
+            defer { isBusy = false }
+            var failures: [String] = []
+            for name in request.localBranchNames {
+                do {
+                    let refreshed = try await session.deleteBranch(name: name)
+                    snapshot = refreshed
+                    reconcileBranchSelection()
+                    reconcileHistorySelection()
+                } catch {
+                    if isCancellation(error) { break }
+                    failures.append("\(name)：\(describe(error))")
+                }
             }
-        }
-        if success {
             branchDeletionRequest = nil
+            errorMessage = failures.isEmpty
+                ? nil
+                : L10n.tFormat("部分分支删除失败：%@", failures.joined(separator: "；"))
+            return
         }
+        let success = await perform {
+            try await session.deleteBranch(name: request.localBranchName)
+        }
+        if success { branchDeletionRequest = nil }
     }
 
     func dismissBranchDeletion() {

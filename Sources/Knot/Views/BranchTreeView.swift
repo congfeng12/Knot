@@ -511,10 +511,16 @@ struct SidebarBranchRow: View {
             Divider()
         }
 
-        if isCurrent,
-           let mainName = model.primaryMainBranchName,
-           mainName.caseInsensitiveCompare(branch.shortName) != .orderedSame,
-           model.operation.isIdle {
+        if contextBranchNames.count > 1 {
+            Button(L10n.tFormat("更新主分支并合并到 %d 个分支", contextBranchNames.count)) {
+                model.requestMainBranchSyncMerge(branches: contextBranchNames)
+            }
+            .disabled(model.isBusy || !model.operation.isIdle)
+            Divider()
+        } else if isCurrent,
+                  let mainName = model.primaryMainBranchName,
+                  mainName.caseInsensitiveCompare(branch.shortName) != .orderedSame,
+                  model.operation.isIdle {
             Button(L10n.t("更新主分支并合并到当前分支")) {
                 model.requestMainBranchSyncMerge()
             }
@@ -535,7 +541,7 @@ struct SidebarBranchRow: View {
             model.notifyCopied(branch.shortName)
         }
 
-        if !remoteDeletionTargets.isEmpty {
+        if contextBranchNames.count == 1, !remoteDeletionTargets.isEmpty {
             Divider()
             ForEach(remoteDeletionTargets) { target in
                 Button(
@@ -551,10 +557,23 @@ struct SidebarBranchRow: View {
         }
 
         Divider()
-        Button("删除分支", role: .destructive) {
-            model.requestDeleteBranch(name: branch.shortName)
+        if contextBranchNames.count > 1 {
+            Button(
+                L10n.tFormat("删除 %d 个分支", contextBranchNames.count),
+                role: .destructive
+            ) {
+                model.requestDeleteBranches(names: contextBranchNames)
+            }
+            .disabled(
+                model.isBusy
+                    || contextBranchNames.allSatisfy { model.isProtectedBranchName($0) }
+            )
+        } else {
+            Button("删除分支", role: .destructive) {
+                model.requestDeleteBranch(name: branch.shortName)
+            }
+            .disabled(isProtectedForDeletion)
         }
-        .disabled(isProtectedForDeletion)
     }
 
     private static func copyToPasteboard(_ string: String) {

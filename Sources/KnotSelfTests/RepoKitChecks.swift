@@ -1067,6 +1067,54 @@ extension RepoKitChecks {
             c.check("行统计不可用状态", !LineChangeStatistics.unavailable.isAvailable)
             let truncated = LineChangeStatisticsParser.statistics(from: [], isTruncated: true)
             c.check("行统计截断状态", truncated.isTruncated)
+
+            let modified = StatusEntry(
+                path: "Sources/Feature.swift",
+                kind: .ordinary,
+                indexStatus: "M",
+                workTreeStatus: "."
+            )
+            let hunk = DiffHunk(
+                header: "@@ -1,1 +1,1 @@ func refresh()",
+                oldStart: 1,
+                oldCount: 1,
+                newStart: 1,
+                newCount: 1,
+                section: "func refresh()",
+                lines: [
+                    DiffLine(kind: .deletion, text: "old", oldLineNumber: 1),
+                    DiffLine(kind: .addition, text: "new", newLineNumber: 1),
+                ]
+            )
+            let fileDiff = FileDiff(
+                oldPath: "Sources/Feature.swift",
+                newPath: "Sources/Feature.swift",
+                kind: .text,
+                hunks: [hunk]
+            )
+            c.equal(
+                "提交信息推断单文件含变更位置",
+                CommitMessageSuggester.suggest(staged: [modified], diffs: [fileDiff]),
+                "修改 Sources/Feature.swift：func refresh()"
+            )
+            let added = StatusEntry(
+                path: "Sources/New.swift",
+                kind: .ordinary,
+                indexStatus: "A",
+                workTreeStatus: "."
+            )
+            let multi = CommitMessageSuggester.suggest(
+                staged: [modified, added],
+                diffs: [fileDiff]
+            )
+            c.check("提交信息推断多文件含摘要", multi.hasPrefix("更新 2 个文件"))
+            c.check("提交信息推断多文件含明细", multi.contains("- 修改 Sources/Feature.swift"))
+            c.check("提交信息推断多文件含新增", multi.contains("- 新增 Sources/New.swift"))
+            c.equal(
+                "提交信息推断空暂存",
+                CommitMessageSuggester.suggest(staged: [], diffs: []),
+                ""
+            )
         }
     }
 

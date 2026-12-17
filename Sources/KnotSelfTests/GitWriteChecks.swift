@@ -12,6 +12,7 @@ public enum GitWriteChecks {
         await checkFileStaging(c)
         await checkCommit(c)
         await checkBranches(c)
+        await checkMergeIntoBranch(c)
         await checkBranchDetails(c)
         await checkBranchOriginRegression(c)
         await checkBranchDirectMergesAndStats(c)
@@ -446,6 +447,49 @@ private extension GitWriteChecks {
     }
 
     // MARK: Branches
+
+    static func checkMergeIntoBranch(_ c: Checker) async {
+        await c.run("GitWrite mergeIntoBranch") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            _ = try await fixture.gitChecked(["switch", "-c", "feature", baseOID])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature work")
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main.txt", "main\n")
+            try await fixture.commitAll("main work")
+            let mainOID = try await output(fixture, ["rev-parse", "main"])
+
+            let repo = try await fixture.repository()
+            try await repo.mergeIntoBranch(source: "main", target: "feature")
+            let featureLine = try await output(
+                fixture,
+                ["rev-list", "--parents", "-n", "1", "feature"]
+            )
+            let featureFields = featureLine.split(separator: " ").map(String.init)
+            c.check("非当前分支合并产生 merge commit", featureFields.count >= 3)
+            c.check("非当前分支合并包含主分支父提交", featureFields.contains(mainOID))
+            let checkedOutAfterMerge = try await output(
+                fixture,
+                ["symbolic-ref", "--short", "HEAD"]
+            )
+            c.equal("非当前分支合并保持当前分支", checkedOutAfterMerge, "main")
+            let mainAfterMerge = try await output(fixture, ["rev-parse", "main"])
+            c.equal("非当前分支合并保持主分支提交", mainAfterMerge, mainOID)
+            let status = try await output(fixture, ["status", "--porcelain"])
+            c.check("非当前分支合并后当前工作区干净", status.isEmpty)
+
+            // Fast-forward target branch from main in a temporary worktree.
+            _ = try await fixture.gitChecked(["branch", "fast", baseOID])
+            try await repo.mergeIntoBranch(source: "main", target: "fast")
+            let fastOID = try await output(fixture, ["rev-parse", "fast"])
+            c.equal("非当前分支快进到主分支", fastOID, mainOID)
+        }
+    }
 
     static func checkBranches(_ c: Checker) async {
         await c.run("GitWrite branches") {

@@ -1008,6 +1008,17 @@ public actor RepoSession {
         )
     }
 
+    /// Merges `source` into a specific local branch, including branches that
+    /// are not checked out, using a temporary worktree for non-current targets.
+    public func mergeIntoBranch(source: String, target: String) async throws -> RepoSnapshot {
+        try await withSyncMutation(
+            {
+                try await self.repository.mergeIntoBranch(source: source, target: target)
+            },
+            successRefresh: .full
+        )
+    }
+
     private func runMergeCommand(branch: String) async throws {
         let arguments = ["merge", "--no-edit", branch]
         let result = try await self.repository.run(arguments)

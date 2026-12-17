@@ -302,6 +302,54 @@ extension GitRepository {
         try await runChecked(["switch", name])
     }
 
+    /// Merges `source` into any local branch without changing the user's
+    /// checked-out branch. The current branch is merged in place; every other
+    /// branch is merged in a temporary worktree and cleaned up afterwards.
+    public func mergeIntoBranch(source: String, target: String) async throws {
+        try BranchName.validate(source)
+        try BranchName.validate(target)
+        guard source != target else { return }
+        if let current = try? await output(["symbolic-ref", "--short", "HEAD"]),
+           current == target {
+            try await runChecked(["merge", "--no-edit", source])
+            return
+        }
+        if let path = try await worktreeBranchCheckout(branch: target), !path.isEmpty {
+            throw GitError.invalidOutput(
+                command: "merge",
+                detail: "分支 \(target) 已在工作区（\(path)）中检出，无法自动合并；请切换到该分支后重试。"
+            )
+        }
+        let tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("knot-merge-\(UUID().uuidString)", isDirectory: true)
+        var addedWorktree = false
+        do {
+            try await runChecked(["worktree", "add", "--quiet", tempDirectory.path, target])
+            addedWorktree = true
+            let result = try await executor.run(
+                ["merge", "--no-edit", source],
+                in: tempDirectory
+            )
+            if result.exitCode != 0 {
+                _ = try? await executor.run(["merge", "--abort"], in: tempDirectory)
+                throw GitError.commandFailed(
+                    arguments: ["merge", "--no-edit", source],
+                    exitCode: result.exitCode,
+                    message: result.stderrString
+                )
+            }
+            _ = try? await run(["worktree", "remove", "--force", tempDirectory.path])
+            addedWorktree = false
+            try? FileManager.default.removeItem(at: tempDirectory)
+        } catch {
+            if addedWorktree {
+                _ = try? await run(["worktree", "remove", "--force", tempDirectory.path])
+            }
+            try? FileManager.default.removeItem(at: tempDirectory)
+            throw error
+        }
+    }
+
     /// Reads the global author identity, if configured.
     public func globalIdentity() async -> (name: String, email: String)? {
         await Self.globalIdentity(using: executor)
