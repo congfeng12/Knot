@@ -13,16 +13,16 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.4.1--beta-purple" alt="0.4.1-beta">
+  <img src="https://img.shields.io/badge/version-0.4.2--beta-purple" alt="0.4.2-beta">
 </p>
 
 <p align="center">
   <a href="https://github.com/congfeng12/Knot/releases"><strong>下载最新版本</strong></a> ·
-  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.4.1-beta">0.4.1 Beta 发布页</a> ·
+  <a href="https://github.com/congfeng12/Knot/releases/tag/v0.4.2-beta">0.4.2 Beta 发布页</a> ·
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> 状态：**0.4.1 Beta** — 完成性能优化第二批与稳定性收尾：CommitGraph merge 记录图化与提交归属缓存、status/refs 合并查询、RepositorySummary 磁盘缓存、Presentation 派生缓存、分支文件夹多层展开记忆；历史记录同时标记「未推送」与「未拉取」提交，并以主题色/行底色强化视觉区分；只看当前分支时显示上游未拉取提交；分支搜索按项目隔离。
+> 状态：**0.4.2 Beta** — 多选分支支持“更新主分支并依次合并到所选分支”与批量删除，弹窗逐分支展示合并进度；暂存文件/代码块后自动根据变更内容推断提交说明；历史记录以橙色/蓝色文字与行底色标出未推送/未拉取提交，分支搜索按项目隔离并支持多层文件夹记忆。
 
 ---
 
@@ -106,8 +106,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.4.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.4.1-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.4.2-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.4.2-beta.dmg`：打开磁盘映像，将 Knot 直接拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -221,6 +221,7 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测�
 - [x] **0.3.6 Beta**：首页欢迎标题改用 Knot 应用图标
 - [x] **0.4.0 Beta**：M3 稳定性与性能优化第一阶段（冲突继续/中止、撤销栈、并发刷新与取消、提交图索引、Presentation 缓存、未推送标记、拖动插入指示、分叉拉取修复与拉取策略）
 - [x] **0.4.1 Beta**：性能优化第二批与稳定性收尾（mergeRecords 图化、CommitOrigin 缓存、status/refs 合并、RepositorySummary 磁盘缓存、Presentation 缓存、未拉取标记、分支搜索隔离与多层文件夹记忆）
+- [x] **0.4.2 Beta**：多选分支更新主分支并逐分支合并（进度展示）、批量删除本地分支、暂存后自动推断提交说明、历史未推送/未拉取视觉强化
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
