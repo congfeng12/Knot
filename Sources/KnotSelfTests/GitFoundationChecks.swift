@@ -64,6 +64,43 @@ public enum GitFoundationChecks {
             c.equal("子目录解析到根目录", reopened.rootURL.resolvingSymlinksInPath().path, repo.rootURL.resolvingSymlinksInPath().path)
         }
 
+        await c.run("RemoteRepositoryName") {
+            c.equal(
+                "HTTPS remote extracts service name",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "https://git-inc.dingteam.com/perf/dingteam-apps-perf.git"),
+                "dingteam-apps-perf"
+            )
+            c.equal(
+                "SSH scp remote extracts repository name",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "git@github.com:congfeng12/Knot.git"),
+                "Knot"
+            )
+            c.equal(
+                "SSH scheme remote extracts repository name",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "ssh://git@example.com/team/service.git"),
+                "service"
+            )
+            c.equal(
+                "Remote URL without .git suffix is supported",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "https://example.com/group/app/"),
+                "app"
+            )
+            c.equal(
+                "Empty remote URL returns nil",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "   "),
+                nil
+            )
+            let remotes = [
+                RemoteInfo(name: "upstream", fetchURL: "https://example.com/team/other.git", pushURL: ""),
+                RemoteInfo(name: "origin", fetchURL: "https://git-inc.dingteam.com/perf/dingteam-apps-perf.git", pushURL: ""),
+            ]
+            c.equal(
+                "origin remote is preferred for service name",
+                RemoteRepositoryName.serviceName(in: remotes),
+                "dingteam-apps-perf"
+            )
+        }
+
         await c.run("GitError") {
             let fixture = try await GitFixture.make()
             defer { fixture.destroy() }

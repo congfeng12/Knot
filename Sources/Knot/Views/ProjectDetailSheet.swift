@@ -54,10 +54,26 @@ struct ProjectDetailSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: model.repositoryName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(verbatim: model.repositoryName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                        .lineLimit(1)
+                    if let service = model.repositoryServiceName,
+                       service.caseInsensitiveCompare(model.repositoryName) != .orderedSame {
+                        Text(verbatim: service)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .frame(height: 18)
+                            .background(
+                                KnotTheme.Colors.nimbleModified.opacity(0.10),
+                                in: Capsule()
+                            )
+                            .help(L10n.t("原服务名称"))
+                    }
+                }
                 Text(verbatim: model.repositoryURL.path)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)

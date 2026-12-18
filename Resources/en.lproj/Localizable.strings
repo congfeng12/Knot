@@ -840,3 +840,5 @@
 "正在按关联整理差异…" = "Organizing diff by relevance…";
 "正在准备代码差异…" = "Preparing diff…";
 "开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序" = "When on, each new method is followed by its related edits; when off, files sort by change type and name";
+"原服务名称" = "Original service name";
+"更新检查被 GitHub 限流（HTTP %d），请稍后重试或在设置中配置 GitHub 令牌。" = "Update check was rate-limited by GitHub (HTTP %d). Retry later or configure a GitHub token in Settings.";

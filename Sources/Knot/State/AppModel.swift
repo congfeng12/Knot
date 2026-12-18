@@ -38,8 +38,14 @@ final class AppModel: ObservableObject {
         let id: UUID
         let url: URL
         let model: RepoViewModel
+        /// Repository/service name derived from the Git remote at open time.
+        let serviceName: String?
 
         var title: String { url.lastPathComponent }
+        var showsServiceName: Bool {
+            guard let serviceName, !serviceName.isEmpty else { return false }
+            return serviceName.caseInsensitiveCompare(title) != .orderedSame
+        }
     }
 
     @Published private(set) var recentRepositories: [URL] = []
@@ -820,7 +826,7 @@ final class AppModel: ObservableObject {
             if selectAfterOpen { selectTab(existing.id) }
             return
         }
-        let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model)
+        let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model, serviceName: model.repositoryServiceName)
         tabs.append(tab)
         if selectAfterOpen {
             selectTab(tab.id)

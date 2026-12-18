@@ -33,7 +33,7 @@ struct RepoView: View {
         let _ = appLanguage
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: KnotTheme.Metrics.sidebarWidth, max: 280)
+                .navigationSplitViewColumnWidth(min: 220, ideal: KnotTheme.Metrics.sidebarWidth, max: 360)
         } detail: {
             MainAreaView(model: model)
                 .navigationTitle("")
@@ -99,6 +99,7 @@ struct RepoView: View {
                     }
                 }
         }
+        .overlay(BranchSidebarResizeHandleOverlay())
         .background(ToolbarSystemChromeRemover())
         .environment(\.locale, appLocale)
         .onAppear {

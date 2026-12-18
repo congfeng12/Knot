@@ -125,21 +125,31 @@ struct WorkspaceTabBar: View {
     private func tabRow(_ tab: AppModel.RepoTab) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
+        let showsService = tab.showsServiceName
 
         return HStack(spacing: 7) {
             Image(systemName: "folder")
                 .font(.system(size: 11, weight: .medium))
                 .frame(width: 16)
-            Text(tab.title)
-                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.title)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if showsService, let service = tab.serviceName {
+                    Text(verbatim: service)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
             Spacer(minLength: 0)
         }
         .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
         .padding(.leading, 8)
         .padding(.trailing, 24)
-        .frame(height: 30)
+        .frame(height: showsService ? 42 : 30)
         .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
         .contentShape(Rectangle())
         .onTapGesture {
@@ -178,7 +188,7 @@ struct WorkspaceTabBar: View {
             hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
         }
         .knotContextMenu(tabMenuGroups(for: tab))
-        .help(L10n.t("拖动可调整项目顺序") + " · " + tab.url.path)
+        .help(L10n.t("拖动可调整项目顺序") + (tab.showsServiceName ? " · " + (tab.serviceName ?? "") : "") + " · " + tab.url.path)
         .onDrag {
             draggingTabID = tab.id
             return NSItemProvider(object: tab.id.uuidString as NSString)

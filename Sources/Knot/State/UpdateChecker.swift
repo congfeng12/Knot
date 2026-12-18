@@ -47,6 +47,9 @@ enum UpdateChecker {
     private static let releasesEndpoint: URL? = URLComponents(
         string: "https://api.github.com/repos/congfeng12/Knot/releases?per_page=50"
     )?.url
+    private static let fallbackFeedEndpoint: URL? = URL(
+        string: "https://github.com/congfeng12/Knot/releases.atom"
+    )
 
     static func currentAppVersion() -> String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
@@ -60,6 +63,31 @@ enum UpdateChecker {
     static func latestRelease(
         token: String? = nil,
         currentVersion: String = currentAppVersion()
+    ) async throws -> AppUpdateInfo? {
+        if DebugFlags.isOn("KNOT_FORCE_UPDATE_FEED") {
+            return try await latestReleaseFromFeed(currentVersion: currentVersion)
+        }
+        do {
+            return try await latestReleaseFromAPI(
+                token: token,
+                currentVersion: currentVersion
+            )
+        } catch let apiError {
+            // GitHub's anonymous REST API is limited to 60 requests/hour per
+            // IP and answers 403 when exhausted. The public releases Atom feed
+            // lives on github.com, so fall back to it and synthesize the
+            // standard release asset URLs instead of failing the update check.
+            do {
+                return try await latestReleaseFromFeed(currentVersion: currentVersion)
+            } catch {
+                throw apiError
+            }
+        }
+    }
+
+    private static func latestReleaseFromAPI(
+        token: String?,
+        currentVersion: String
     ) async throws -> AppUpdateInfo? {
         guard let endpoint = releasesEndpoint else { return nil }
         var request = URLRequest(url: endpoint)
@@ -78,6 +106,54 @@ enum UpdateChecker {
             throw UpdateCheckError.httpStatus(http.statusCode)
         }
         return latestRelease(fromJSON: data, currentVersion: currentVersion)
+    }
+
+    private static func latestReleaseFromFeed(currentVersion: String) async throws -> AppUpdateInfo? {
+        guard let endpoint = fallbackFeedEndpoint else { return nil }
+        var request = URLRequest(url: endpoint)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Knot/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 2 * 1024 * 1024)
+        guard (200..<300).contains(http.statusCode) else {
+            throw UpdateCheckError.httpStatus(http.statusCode)
+        }
+        let entries = GitHubReleaseFeed.parse(data)
+        let includePrereleases = isPrereleaseVersion(currentVersion)
+        let candidates: [AppUpdateInfo] = entries.compactMap { entry in
+            let version = normalizedVersion(entry.tag)
+            if !includePrereleases && isPrereleaseVersion(version) {
+                return nil
+            }
+            let zipName = "Knot-\(version)-macOS.zip"
+            let dmgName = "Knot-\(version).dmg"
+            var assets: [AppUpdateAsset] = []
+            for assetName in [zipName, dmgName, "SHA256SUMS.txt"] {
+                guard let url = assetURL(tag: entry.tag, name: assetName) else { continue }
+                assets.append(AppUpdateAsset(name: assetName, downloadURL: url, size: nil))
+            }
+            return AppUpdateInfo(
+                version: version,
+                name: entry.title,
+                htmlURL: entry.htmlURL,
+                notes: entry.notes,
+                assets: assets
+            )
+        }
+        return candidates.max { lhs, rhs in
+            compare(lhs.version, rhs.version) == .orderedAscending
+        }
+    }
+
+    private static func assetURL(tag: String, name: String) -> URL? {
+        guard let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return nil
+        }
+        return URL(
+            string: "https://github.com/congfeng12/Knot/releases/download/\(encodedTag)/\(encodedName)"
+        )
     }
 
     /// Parses the GitHub releases list and picks the highest semantic version
@@ -195,6 +271,12 @@ enum UpdateCheckError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .httpStatus(let code):
+            if code == 403 || code == 429 {
+                return L10n.tFormat(
+                    "更新检查被 GitHub 限流（HTTP %d），请稍后重试或在设置中配置 GitHub 令牌。",
+                    code
+                )
+            }
             return L10n.tFormat("更新服务返回 HTTP %d", code)
         }
     }

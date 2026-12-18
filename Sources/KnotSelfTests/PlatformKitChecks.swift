@@ -22,6 +22,37 @@ public enum PlatformKitChecks {
     // MARK: - SecretRedactor
 
     private static func redactorChecks(_ c: Checker) async {
+        await c.run("PlatformKit.GitHubReleaseFeed") {
+            let feed = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <title>Release notes from Knot</title>
+              <entry>
+                <id>tag:github.com,2008:Repository/1477557348/v0.5.2-beta</id>
+                <updated>2026-12-18T07:31:20Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/congfeng12/Knot/releases/tag/v0.5.2-beta"/>
+                <title>Knot 0.5.2-beta</title>
+                <content type="html">&lt;h1&gt;Knot 0.5.2 Beta&lt;/h1&gt;&lt;p&gt;修复合并代码评审&lt;/p&gt;</content>
+              </entry>
+            </feed>
+            """
+            let entries = GitHubReleaseFeed.parse(Data(feed.utf8))
+            c.equal("Atom feed entry count", entries.count, 1)
+            c.equal("Atom feed tag parsed", entries.first?.tag, "v0.5.2-beta")
+            c.equal("Atom feed title parsed", entries.first?.title, "Knot 0.5.2-beta")
+            c.equal(
+                "Atom feed link parsed",
+                entries.first?.htmlURL.absoluteString,
+                "https://github.com/congfeng12/Knot/releases/tag/v0.5.2-beta"
+            )
+            c.check(
+                "Atom feed HTML converted to plain text",
+                entries.first?.notes.contains("Knot 0.5.2 Beta") == true
+                    && entries.first?.notes.contains("修复合并代码评审") == true
+                    && entries.first?.notes.contains("<h1>") == false
+            )
+        }
+
         await c.run("PlatformKit.Redactor") {
             let secretText = """
             # 示例 .env

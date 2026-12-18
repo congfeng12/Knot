@@ -422,6 +422,12 @@ final class RepoViewModel: ObservableObject {
     }
 
     var repositoryName: String { session.repository.displayName }
+    /// Original repository/service name taken from the configured Git remote
+    /// URL. Worktree folders such as `cf_2026_q4_056` use this to show which
+    /// service the project belongs to.
+    var repositoryServiceName: String? {
+        RemoteRepositoryName.serviceName(in: snapshot.remotes)
+    }
     var repositoryURL: URL { session.repository.rootURL }
     var branch: BranchInfo { snapshot.status.branch }
     var stagedEntries: [StatusEntry] { changePresentation.staged }
