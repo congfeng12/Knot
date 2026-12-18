@@ -26,6 +26,7 @@ public enum GitWriteChecks {
         await checkConflictResolution(c)
         await checkPullTargets(c)
         await checkMainBranchMergeGuard(c)
+        await checkBatchMergeContinuesAfterFailure(c)
         let failed = c.failures.filter { $0.group.hasPrefix("GitWrite") }.count
         print("  GitWriteChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
     }
@@ -1238,6 +1239,72 @@ private extension GitWriteChecks {
                     return false
                 }
             )
+        }
+    }
+
+    static func checkBatchMergeContinuesAfterFailure(_ c: Checker) async {
+        await c.run("GitWrite batch merge continues after failure") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("conflict.txt", "base\n")
+            try fixture.write("clean.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "HEAD"])
+
+            // Conflict branch edits conflict.txt.
+            try await fixture.gitChecked(["checkout", "-b", "conflict"])
+            try fixture.write("conflict.txt", "branch\n")
+            try await fixture.commitAll("conflict branch change")
+            let conflictOID = try await output(fixture, ["rev-parse", "conflict"])
+
+            // Clean branches only touch unrelated files.
+            try await fixture.gitChecked(["checkout", "main"])
+            try await fixture.gitChecked(["branch", "clean-one", baseOID])
+            try await fixture.gitChecked(["branch", "clean-two", baseOID])
+
+            // Main changes conflict.txt so merging into conflict fails, while
+            // both clean branches merge cleanly.
+            try fixture.write("conflict.txt", "main\n")
+            try fixture.write("main-only.txt", "main\n")
+            try await fixture.commitAll("main change")
+
+            let session = try await RepoSession(repository: try await fixture.repository())
+
+            // 1) Non-current branch conflict: temporary worktree merge aborts,
+            // reports a readable conflict error, and the next target still runs.
+            do {
+                _ = try await session.mergeIntoBranch(source: "main", target: "conflict")
+                c.check("冲突分支合并应失败", false)
+            } catch {
+                let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                c.check("冲突失败提示包含原因", text.contains("合并失败") && text.contains("存在合并冲突"))
+                c.check("冲突失败提示包含文件", text.contains("conflict.txt"))
+                c.check("临时合并冲突提示已自动中止", text.contains("已自动中止"))
+            }
+            let conflictAfterFailure = try await output(fixture, ["rev-parse", "conflict"])
+            c.equal("失败分支保持原提交", conflictAfterFailure, conflictOID)
+
+            _ = try await session.mergeIntoBranch(source: "main", target: "clean-one")
+            let cleanAfter = try await output(fixture, ["rev-parse", "clean-one"])
+            let mainOID = try await output(fixture, ["rev-parse", "main"])
+            c.equal("前一个失败后后续分支仍继续合并", cleanAfter, mainOID)
+            let cleanMainFile = try await output(fixture, ["show", "clean-one:main-only.txt"])
+            c.equal("后续分支包含主分支文件", cleanMainFile, "main")
+
+            // 2) Current-branch conflict leaves a merge in progress; a later
+            // non-current batch target still merges normally.
+            try await fixture.gitChecked(["checkout", "conflict"])
+            do {
+                _ = try await session.merge(branch: "main", expectedCurrentBranch: "conflict")
+                c.check("当前分支冲突合并应失败", false)
+            } catch {
+                let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                c.check("当前分支冲突提示可读", text.contains("合并失败") && text.contains("存在合并冲突"))
+            }
+            _ = try await session.mergeIntoBranch(source: "main", target: "clean-two")
+            let cleanTwoOID = try await output(fixture, ["rev-parse", "clean-two"])
+            c.equal("当前分支冲突后其他分支仍继续合并", cleanTwoOID, mainOID)
+            _ = try? await session.abortOperation()
         }
     }
 

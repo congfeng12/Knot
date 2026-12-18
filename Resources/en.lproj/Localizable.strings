@@ -831,3 +831,12 @@
 "%d 文件" = "%d files";
 "基准 %@ · %d 提交" = "Base %@ · %d commits";
 "无共同祖先 · %d 提交" = "No common ancestor · %d commits";
+"二进制文件" = "Binary file";
+"没有差异" = "No differences";
+"该文件没有可显示的文本差异。" = "No text diff is available for this file.";
+"文件与仓库版本一致。" = "The file matches the repository version.";
+"正在按关联整理…" = "Organizing by relevance…";
+"正在刷新差异…" = "Refreshing diff…";
+"正在按关联整理差异…" = "Organizing diff by relevance…";
+"正在准备代码差异…" = "Preparing diff…";
+"开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序" = "When on, each new method is followed by its related edits; when off, files sort by change type and name";

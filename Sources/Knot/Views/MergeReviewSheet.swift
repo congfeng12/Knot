@@ -42,8 +42,17 @@ struct MergeReviewSheet: View {
     @State private var rawFiles: [FileDiff] = []
     @State private var organizedFiles: [FileDiff] = []
     @State private var selectedFileID: String?
-    @State private var layout: PreviewLayout = .sideBySide
+    /// The merge review opens in the unified block-diff layout by default.
+    @State private var layout: PreviewLayout = .unified
     @State private var organizeHunks = true
+    @State private var presentations: [String: DiffPresentation] = [:]
+    @State private var flatRows: [MergeReviewFlatRow] = []
+    @State private var renderGeneration = 0
+    @State private var renderTask: Task<Void, Never>?
+    @State private var isRenderingDiff = false
+    @State private var isOrganizing = false
+    @State private var scrollRequestID = UUID()
+    @State private var scrollRequestFileID: String?
     @State private var loadToken = 0
     @State private var loadTask: Task<Void, Never>?
     @State private var organizeTask: Task<Void, Never>?
@@ -158,10 +167,32 @@ struct MergeReviewSheet: View {
         )
         .background(KnotTheme.Colors.nimbleBackground)
         .animation(.spring(response: 0.46, dampingFraction: 0.86), value: phase)
+        .onAppear {
+            reconcileSelections()
+        }
         .onChange(of: organizeHunks) { _, enabled in
+            organizeTask?.cancel()
+            organizeTask = nil
             if enabled {
                 startOrganizing(token: loadToken)
+            } else {
+                isOrganizing = false
             }
+            refreshFlatContent()
+        }
+        .onChange(of: layout) { _, _ in
+            guard !presentations.isEmpty else { return }
+            flatRows = buildFlatRows(
+                files: displayedFiles,
+                presentations: presentations,
+                layout: layout
+            )
+            requestScrollToSelectedFile()
+        }
+        .onChange(of: model.repositoryURL) { _, _ in
+            // A sheet left open while another project tab becomes active must
+            // never carry over that project's refs or cached diff state.
+            closeForRepositoryChange()
         }
         #if DEBUG
         .task {
@@ -176,6 +207,8 @@ struct MergeReviewSheet: View {
             loadTask = nil
             organizeTask?.cancel()
             organizeTask = nil
+            renderTask?.cancel()
+            renderTask = nil
             assistant.reset()
         }
     }
@@ -268,13 +301,10 @@ struct MergeReviewSheet: View {
     // MARK: - Preview step
 
     private var displayedFiles: [FileDiff] {
-        organizeHunks ? (organizedFiles.isEmpty ? rawFiles : organizedFiles) : rawFiles
-    }
-
-    private var selectedFile: FileDiff? {
-        let files = displayedFiles
-        guard let selectedFileID else { return files.first }
-        return files.first(where: { $0.id == selectedFileID }) ?? files.first
+        if organizeHunks, !organizedFiles.isEmpty {
+            return organizedFiles
+        }
+        return MergeReviewOrganizer.sortByNameAndType(rawFiles)
     }
 
     private var previewContent: some View {
@@ -366,6 +396,12 @@ struct MergeReviewSheet: View {
 
             Spacer(minLength: 8)
 
+            if isOrganizing || isRenderingDiff {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help(L10n.t(isOrganizing ? "正在按关联整理…" : "正在刷新差异…"))
+            }
+
             Picker("", selection: $layout) {
                 Text(L10n.t("左右对比")).tag(PreviewLayout.sideBySide)
                 Text(L10n.t("代码块对比")).tag(PreviewLayout.unified)
@@ -381,7 +417,7 @@ struct MergeReviewSheet: View {
                     .font(.system(size: 11))
             }
             .toggleStyle(.checkbox)
-            .help(L10n.t("新增方法/类型排在前面，相关修改紧随其后"))
+            .help(L10n.t("开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序"))
         }
     }
 
@@ -447,24 +483,76 @@ struct MergeReviewSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: - Flat all-files diff
+
     private var previewBody: some View {
         let files = displayedFiles
-        let selected = selectedFile
-        return HStack(spacing: 0) {
-            fileSidebar(files, currentSelectionID: selected?.id)
+        return ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                fileSidebar(files, currentSelectionID: selectedFileID) { file in
+                    selectedFileID = file.id
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        proxy.scrollTo("file:\(file.id)", anchor: .topLeading)
+                    }
+                }
                 .frame(width: 278)
 
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(width: 1)
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(width: 1)
 
-            diffPane(selected)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if files.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 24))
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.t("两个分支没有差异"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if flatRows.isEmpty {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(L10n.t(isOrganizing ? "正在按关联整理差异…" : "正在准备代码差异…"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GeometryReader { geometry in
+                        let contentWidth = diffContentWidth(files: files, viewportWidth: geometry.size.width)
+                        let columnWidth = sideColumnWidth(files: files, viewportWidth: geometry.size.width)
+                        ScrollView([.vertical, .horizontal]) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(flatRows) { row in
+                                    flatRowView(row, contentWidth: contentWidth, columnWidth: columnWidth)
+                                        .id(row.id)
+                                }
+                            }
+                            .frame(width: contentWidth, alignment: .leading)
+                            .frame(minHeight: geometry.size.height, alignment: .topLeading)
+                        }
+                        .background(KnotTheme.Colors.nimbleBackground)
+                    }
+                }
+            }
+            .onChange(of: scrollRequestID) { _, _ in
+                guard let fileID = scrollRequestFileID else { return }
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    proxy.scrollTo("file:\(fileID)", anchor: .topLeading)
+                }
+            }
         }
         .transition(.opacity)
     }
 
-    private func fileSidebar(_ files: [FileDiff], currentSelectionID: String?) -> some View {
+    private func fileSidebar(
+        _ files: [FileDiff],
+        currentSelectionID: String?,
+        onSelect: @escaping (FileDiff) -> Void
+    ) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text(L10n.t("变更文件"))
@@ -477,7 +565,11 @@ struct MergeReviewSheet: View {
                     .frame(height: 15)
                     .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
                 Spacer(minLength: 0)
-                if organizeHunks {
+                if isOrganizing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help(L10n.t("正在按关联整理…"))
+                } else if organizeHunks {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
@@ -507,7 +599,7 @@ struct MergeReviewSheet: View {
                                 isSelected: file.id == currentSelectionID
                             )
                             .onTapGesture {
-                                selectedFileID = file.id
+                                onSelect(file)
                             }
                         }
                     }
@@ -519,57 +611,267 @@ struct MergeReviewSheet: View {
         .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
     }
 
-    @ViewBuilder
-    private func diffPane(_ selected: FileDiff?) -> some View {
-        if let file = selected {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    FileTypeIcon(path: displayPath(file), size: 14)
-                    Text(verbatim: file.displayPath)
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(file.displayPath)
-                    changeBadge(file)
-                    Spacer(minLength: 8)
-                    Text(verbatim: "+\(file.additions)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(KnotTheme.Colors.nimblePositive)
-                    Text(verbatim: "-\(file.removals)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(KnotTheme.Colors.nimbleCardBackground)
+    private func diffContentWidth(files: [FileDiff], viewportWidth: CGFloat) -> CGFloat {
+        let viewport = max(viewportWidth, 1)
+        switch layout {
+        case .unified:
+            let maximum = files.compactMap { presentations[$0.id]?.unifiedWidth }.max() ?? 0
+            return max(viewport, maximum.rounded(.up))
+        case .sideBySide:
+            let columnWidth = sideColumnWidth(files: files, viewportWidth: viewport)
+            return max(viewport, columnWidth * 2 + 1)
+        }
+    }
 
+    private func sideColumnWidth(files: [FileDiff], viewportWidth: CGFloat) -> CGFloat {
+        let minimumColumn = max((max(viewportWidth, 1) - 1) / 2, 150)
+        let maximum = files.compactMap { file -> CGFloat? in
+            guard let presentation = presentations[file.id] else { return nil }
+            return max(presentation.sideWidths.old, presentation.sideWidths.new)
+        }.max() ?? 0
+        return max(minimumColumn, maximum.rounded(.up))
+    }
+
+    private func buildFlatRows(
+        files: [FileDiff],
+        presentations: [String: DiffPresentation],
+        layout: PreviewLayout
+    ) -> [MergeReviewFlatRow] {
+        var rows: [MergeReviewFlatRow] = []
+        rows.reserveCapacity(
+            files.reduce(0) { total, file in
+                total + file.hunks.reduce(0) { $0 + $1.lines.count + 2 } + 3
+            }
+        )
+        for (fileIndex, file) in files.enumerated() {
+            let language = SyntaxLanguage(
+                pathExtension: (displayPath(file) as NSString).pathExtension
+            )
+            rows.append(
+                MergeReviewFlatRow(
+                    id: "file:\(file.id)",
+                    fileID: file.id,
+                    language: language,
+                    kind: .fileHeader(file, fileIndex)
+                )
+            )
+            if file.isTruncated {
+                rows.append(
+                    MergeReviewFlatRow(
+                        id: "truncated:\(file.id)",
+                        fileID: file.id,
+                        language: language,
+                        kind: .truncated
+                    )
+                )
+            }
+            if file.kind == .binary {
+                rows.append(
+                    MergeReviewFlatRow(
+                        id: "binary:\(file.id)",
+                        fileID: file.id,
+                        language: language,
+                        kind: .notice(
+                            title: L10n.t("二进制文件"),
+                            systemImage: "doc.zipper",
+                            description: file.notice ?? L10n.t("该文件没有可显示的文本差异。")
+                        )
+                    )
+                )
+                continue
+            }
+            if file.hunks.isEmpty {
+                rows.append(
+                    MergeReviewFlatRow(
+                        id: "empty:\(file.id)",
+                        fileID: file.id,
+                        language: language,
+                        kind: .notice(
+                            title: L10n.t("没有差异"),
+                            systemImage: "equal.circle",
+                            description: file.notice ?? L10n.t("文件与仓库版本一致。")
+                        )
+                    )
+                )
+                continue
+            }
+            guard let presentation = presentations[file.id] else { continue }
+            switch layout {
+            case .unified:
+                for item in presentation.unifiedItems {
+                    switch item {
+                    case .header(let hunk, let index):
+                        rows.append(
+                            MergeReviewFlatRow(
+                                id: "hunk:\(file.id):\(index)",
+                                fileID: file.id,
+                                language: language,
+                                kind: .hunkHeader(
+                                    title: hunkTitle(hunk, index: index),
+                                    topPadding: index == 0 ? 12 : 16
+                                )
+                            )
+                        )
+                    case .line(let lineRow):
+                        rows.append(
+                            MergeReviewFlatRow(
+                                id: "line:\(file.id):\(lineRow.id)",
+                                fileID: file.id,
+                                language: language,
+                                kind: .unified(lineRow.line)
+                            )
+                        )
+                    }
+                }
+            case .sideBySide:
+                for item in presentation.sideBySideItems {
+                    switch item {
+                    case .header(let hunk, let index):
+                        rows.append(
+                            MergeReviewFlatRow(
+                                id: "hunk:\(file.id):\(index)",
+                                fileID: file.id,
+                                language: language,
+                                kind: .hunkHeader(
+                                    title: hunkTitle(hunk, index: index),
+                                    topPadding: index == 0 ? 12 : 16
+                                )
+                            )
+                        )
+                    case .row(let row):
+                        rows.append(
+                            MergeReviewFlatRow(
+                                id: "srow:\(file.id):\(row.id)",
+                                fileID: file.id,
+                                language: language,
+                                kind: .side(row)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return rows
+    }
+
+    private func hunkTitle(_ hunk: DiffHunk, index: Int) -> String {
+        let start = hunk.newCount == 0 ? hunk.oldStart : hunk.newStart
+        let count = hunk.newCount == 0 ? hunk.oldCount : hunk.newCount
+        let offset = min(max(count - 1, 0), 1_000_000_000)
+        let (rawEnd, overflow) = start.addingReportingOverflow(offset)
+        let endText = overflow ? "\(start)" : "\(rawEnd)"
+        return "Chunk \(index + 1): Lines \(start) - \(endText)"
+    }
+
+    @ViewBuilder
+    private func flatRowView(
+        _ row: MergeReviewFlatRow,
+        contentWidth: CGFloat,
+        columnWidth: CGFloat
+    ) -> some View {
+        switch row.kind {
+        case .fileHeader(let file, let index):
+            fileHeaderRow(file, index: index)
+                .frame(width: contentWidth)
+        case .truncated:
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                Text(L10n.t("Diff 过大，仅显示前一部分内容"))
+                    .font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(width: contentWidth, alignment: .leading)
+            .background(KnotTheme.Colors.nimbleGroupOrange.opacity(0.10))
+        case .notice(let title, let systemImage, let description):
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18))
+                    .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(verbatim: description)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 18)
+            .frame(width: contentWidth, alignment: .leading)
+        case .hunkHeader(let title, let topPadding):
+            Text(verbatim: title)
+                .font(.system(size: 11))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                .padding(.leading, 16)
+                .padding(.top, topPadding)
+                .padding(.bottom, 6)
+                .frame(width: contentWidth, alignment: .leading)
+        case .unified(let line):
+            UnifiedDiffLineRow(line: line, language: row.language)
+                .frame(width: contentWidth, alignment: .leading)
+        case .side(let aligned):
+            HStack(spacing: 0) {
+                SideBySideCell(
+                    line: aligned.left,
+                    side: .old,
+                    width: columnWidth,
+                    language: row.language
+                )
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(width: 1)
+                SideBySideCell(
+                    line: aligned.right,
+                    side: .new,
+                    width: columnWidth,
+                    language: row.language
+                )
+            }
+            .frame(width: contentWidth, alignment: .leading)
+        }
+    }
+
+    private func fileHeaderRow(_ file: FileDiff, index: Int) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: "\(index + 1)")
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .frame(width: 22, alignment: .trailing)
+            FileTypeIcon(path: displayPath(file), size: 14)
+            Text(verbatim: file.displayPath)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(file.displayPath)
+            changeBadge(file)
+            if !file.hunks.isEmpty {
+                Text(verbatim: L10n.tFormat("%d 块", file.hunks.count))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 8)
+            Text(verbatim: "+\(file.additions)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimblePositive)
+            Text(verbatim: "-\(file.removals)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(KnotTheme.Colors.nimbleCardBackground)
+        .overlay(alignment: .top) {
+            if index > 0 {
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 1)
-
-                let diff = reviewDiff
-                let revision = "\(diff?.sourceOID ?? "")-\(diff?.targetOID ?? "")-\(diff?.mergeBase ?? "")"
-                let ordering = organizeHunks
-                    ? (organizedFiles.isEmpty ? "organizing" : "organized")
-                    : "raw"
-                FileDiffView(
-                    model: model,
-                    file: file,
-                    showsHunkActions: false,
-                    layoutOverride: layout == .sideBySide ? .sideBySide : .unified,
-                    presentationKey: "merge-review-\(request.id.uuidString)-\(revision)-\(file.id)-\(ordering)"
-                )
             }
-        } else {
-            VStack(spacing: 8) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 24))
-                    .foregroundStyle(.tertiary)
-                Text(L10n.t("选择左侧文件查看合并差异"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -645,6 +947,8 @@ struct MergeReviewSheet: View {
         loadTask = nil
         organizeTask?.cancel()
         organizeTask = nil
+        isOrganizing = false
+        cancelRendering()
         assistant.reset()
         isLoading = false
         loadError = nil
@@ -659,6 +963,21 @@ struct MergeReviewSheet: View {
         loadTask = nil
         organizeTask?.cancel()
         organizeTask = nil
+        isOrganizing = false
+        cancelRendering()
+        assistant.reset()
+        model.dismissMergeReview()
+        dismiss()
+    }
+
+    private func closeForRepositoryChange() {
+        loadToken &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        organizeTask?.cancel()
+        organizeTask = nil
+        isOrganizing = false
+        cancelRendering()
         assistant.reset()
         model.dismissMergeReview()
         dismiss()
@@ -670,6 +989,8 @@ struct MergeReviewSheet: View {
         loadTask?.cancel()
         organizeTask?.cancel()
         organizeTask = nil
+        isOrganizing = false
+        cancelRendering()
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -692,10 +1013,11 @@ struct MergeReviewSheet: View {
                 reviewDiff = diff
                 rawFiles = diff.files
                 organizedFiles = []
-                selectedFileID = diff.files.first?.id
+                selectedFileID = MergeReviewOrganizer.sortByNameAndType(diff.files).first?.id
                 isLoading = false
-                // Show the raw diff immediately; organize hunks in the
-                // background when the relevance ordering toggle is on.
+                // Show the default-sorted raw diff immediately, then organize
+                // hunks/files in the background when the toggle is on.
+                refreshFlatContent()
                 startOrganizing(token: token)
             } catch is CancellationError {
                 return
@@ -708,22 +1030,123 @@ struct MergeReviewSheet: View {
         }
     }
 
+    private func cancelRendering() {
+        renderGeneration &+= 1
+        renderTask?.cancel()
+        renderTask = nil
+        presentations = [:]
+        flatRows = []
+        isRenderingDiff = false
+    }
+
+    /// Rebuilds presentation rows for the current files, layout and ordering.
+    /// Small diffs are built synchronously so toggling the layout/organize
+    /// switch refreshes the file anchor list and diff pane in the same frame;
+    /// large diffs build off the main actor.
+    private func refreshFlatContent() {
+        renderGeneration &+= 1
+        let generation = renderGeneration
+        renderTask?.cancel()
+        renderTask = nil
+        let files = displayedFiles
+        guard !files.isEmpty else {
+            presentations = [:]
+            flatRows = []
+            isRenderingDiff = false
+            selectedFileID = nil
+            return
+        }
+        let totalLines = files.reduce(0) { $0 + DiffPresentation.lineCount(of: $1) }
+        if totalLines <= 2_500 {
+            var built: [String: DiffPresentation] = [:]
+            built.reserveCapacity(files.count)
+            for file in files {
+                built[file.id] = DiffPresentation(file: file)
+            }
+            presentations = built
+            flatRows = buildFlatRows(files: files, presentations: built, layout: layout)
+            isRenderingDiff = false
+            requestScrollToSelectedFile()
+        } else {
+            isRenderingDiff = true
+            renderTask = Task {
+                let built = await Task.detached(priority: .userInitiated) { () -> [String: DiffPresentation] in
+                    var result: [String: DiffPresentation] = [:]
+                    result.reserveCapacity(files.count)
+                    for file in files {
+                        result[file.id] = DiffPresentation(file: file)
+                    }
+                    return result
+                }.value
+                guard !Task.isCancelled, generation == renderGeneration else { return }
+                presentations = built
+                flatRows = buildFlatRows(files: files, presentations: built, layout: layout)
+                isRenderingDiff = false
+                requestScrollToSelectedFile()
+            }
+        }
+        if let current = selectedFileID, files.contains(where: { $0.id == current }) == false {
+            selectedFileID = files.first?.id
+        } else if selectedFileID == nil {
+            selectedFileID = files.first?.id
+        }
+    }
+
+    private func requestScrollToSelectedFile() {
+        guard let selectedFileID else { return }
+        scrollRequestFileID = selectedFileID
+        scrollRequestID = UUID()
+    }
+
     private func startOrganizing(token: Int) {
         guard organizeHunks, organizedFiles.isEmpty, !rawFiles.isEmpty else { return }
         organizeTask?.cancel()
+        isOrganizing = true
         let files = rawFiles
+        let requestToken = token
         organizeTask = Task {
             let organized = await Task.detached(priority: .userInitiated) {
                 MergeReviewOrganizer.organize(files)
             }.value
-            guard token == loadToken, !Task.isCancelled else { return }
+            guard requestToken == loadToken, !Task.isCancelled else { return }
             organizedFiles = organized
+            isOrganizing = false
+            organizeTask = nil
+            refreshFlatContent()
             if let current = selectedFileID, organized.contains(where: { $0.id == current }) == false {
                 selectedFileID = organized.first?.id
             } else if selectedFileID == nil {
                 selectedFileID = organized.first?.id
             }
         }
+    }
+
+    private func reconcileSelections() {
+        guard let current = currentBranch else { return }
+        if branch(for: sourceID) == nil {
+            sourceID = current.id
+        }
+        if branch(for: targetID) == nil {
+            targetID = defaultTarget(for: current).id
+        }
+    }
+
+    private func defaultTarget(for current: RefInfo) -> RefInfo {
+        ensureCache()
+        let refs = cache.searchableRefs
+        let remoteMain = refs.first(where: { $0.kind == .remoteBranch && $0.shortName == "origin/main" })
+            ?? refs.first(where: { $0.kind == .remoteBranch && $0.shortName == "origin/master" })
+            ?? refs.first(where: {
+                guard $0.kind == .remoteBranch else { return false }
+                let leaf = $0.shortName.split(separator: "/").last.map(String.init)?.lowercased()
+                return leaf == "main" || leaf == "master"
+            })
+        if let remoteMain { return remoteMain }
+        let localMain = cache.localBranches.first {
+            !$0.isHead && ($0.shortName.caseInsensitiveCompare("main") == .orderedSame
+                || $0.shortName.caseInsensitiveCompare("master") == .orderedSame)
+        }
+        return localMain ?? current
     }
 
     private func runAIAssist() {
@@ -740,7 +1163,7 @@ struct MergeReviewSheet: View {
         )
         let sourceName = source.shortName
         let targetName = target.shortName
-        let organized = organizeHunks
+        let organized = organizeHunks && !organizedFiles.isEmpty
         assistant.run {
             AIPromptBuilder.mergePreviewPrompt(
                 sourceName: sourceName,
@@ -750,6 +1173,26 @@ struct MergeReviewSheet: View {
             )
         }
     }
+}
+
+// MARK: - Flat diff rows
+
+/// One flattened row rendered by the all-files merge-review diff pane. File
+/// headers carry a `file:<id>` row id used by the left anchor list.
+private struct MergeReviewFlatRow: Identifiable {
+    enum Kind {
+        case fileHeader(FileDiff, Int)
+        case truncated
+        case notice(title: String, systemImage: String, description: String)
+        case hunkHeader(title: String, topPadding: CGFloat)
+        case unified(DiffLine)
+        case side(AlignedDiffRow)
+    }
+
+    let id: String
+    let fileID: String
+    let language: SyntaxLanguage
+    let kind: Kind
 }
 
 // MARK: - File row

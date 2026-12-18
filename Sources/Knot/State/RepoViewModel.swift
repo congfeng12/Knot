@@ -1970,6 +1970,15 @@ final class RepoViewModel: ObservableObject {
         mergeReviewRequest = nil
     }
 
+    /// Clears sheet requests tied to this repository before a project tab is
+    /// hidden, closed or replaced. Prevents one project's branch selection or
+    /// cached branch list from leaking into the next active project.
+    func dismissTransientSheets() {
+        mergeReviewRequest = nil
+        mainBranchSyncRequest = nil
+        branchDeletionRequest = nil
+    }
+
     // MARK: - Branch details
 
     /// Opens the detail sheet for a branch. This is read-only and uses the

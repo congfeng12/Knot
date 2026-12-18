@@ -532,11 +532,11 @@ struct MainBranchSyncSheet: View {
                     }
                     mergeStates[target] = .succeeded
                 } catch {
+                    // Only an explicit task cancellation stops the batch. A
+                    // merge failure for one branch (for example a conflict)
+                    // must leave that branch marked failed and continue with
+                    // the remaining branches.
                     guard !Task.isCancelled else {
-                        mergeStates[target] = .pending
-                        break
-                    }
-                    if isCancellation(error) {
                         mergeStates[target] = .pending
                         break
                     }

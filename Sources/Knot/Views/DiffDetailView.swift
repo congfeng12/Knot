@@ -458,7 +458,7 @@ private enum DiffMetrics {
 
 // MARK: - Unified rows
 
-private struct UnifiedDiffLineRow: View {
+struct UnifiedDiffLineRow: View {
     let line: DiffLine
     let language: SyntaxLanguage
     @Environment(\.colorScheme) private var colorScheme
@@ -510,7 +510,7 @@ private struct UnifiedDiffLineRow: View {
 
 // MARK: - Side-by-side rows
 
-private struct SideBySideCell: View {
+struct SideBySideCell: View {
     enum Side {
         case old
         case new

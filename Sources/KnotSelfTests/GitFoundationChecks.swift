@@ -73,6 +73,30 @@ public enum GitFoundationChecks {
             } catch {
                 c.check("抛出的错误可读", (error as? LocalizedError)?.errorDescription != nil)
             }
+
+            // Merge exit code 1 is explained as a conflict (or one of the
+            // common merge refusals) instead of only showing the command line.
+            let conflict = GitError.commandFailed(
+                arguments: ["merge", "--no-edit", "master"],
+                exitCode: 1,
+                message: "Auto-merging Sources/App.swift\nCONFLICT (content): Merge conflict in Sources/App.swift\nAutomatic merge failed; fix conflicts and then commit the result."
+            )
+            let conflictText = conflict.errorDescription ?? ""
+            c.check("merge 退出码 1 冲突说明可读", conflictText.contains("合并失败") && conflictText.contains("存在合并冲突"))
+            c.check("merge 冲突说明包含冲突文件", conflictText.contains("Sources/App.swift"))
+            c.check("merge 冲突说明保留原命令", conflictText.contains("git merge --no-edit master"))
+
+            let unknown = GitError.commandFailed(
+                arguments: ["merge", "--no-edit", "master"],
+                exitCode: 1,
+                message: ""
+            )
+            let unknownText = unknown.errorDescription ?? ""
+            c.check("merge 退出码 1 无输出时给出常见原因", unknownText.contains("常见原因") && unknownText.contains("退出码 1"))
+            c.check("非 merge 命令保持原错误格式", {
+                let other = GitError.commandFailed(arguments: ["status"], exitCode: 1, message: "bad")
+                return other.errorDescription?.hasPrefix("git 命令失败（退出码 1）") == true
+            }())
         }
     }
 }

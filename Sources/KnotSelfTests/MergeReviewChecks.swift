@@ -101,6 +101,96 @@ public enum MergeReviewChecks {
             c.equal("class declaration is detected", names("public final class MergeReviewSheet: View {"), ["MergeReviewSheet"])
             c.equal("control flow is not a declaration", names("    if (ready) {"), [])
             c.equal("function call alone is not a declaration", names("    newHelper(value: count)"), [])
+
+            // Each new method must be immediately followed by its own related
+            // edits before the next new method — not all declarations hoisted
+            // together at the top.
+            let firstDecl = hunk(
+                header: "@@ -1,0 +1,4 @@",
+                section: "",
+                added: ["func firstNew() -> Int {", "    return 1", "}"]
+            )
+            let secondDecl = hunk(
+                header: "@@ -20,0 +24,4 @@",
+                section: "",
+                added: ["func secondNew() -> Int {", "    return 2", "}"]
+            )
+            let thirdDecl = hunk(
+                header: "@@ -40,0 +44,4 @@",
+                section: "",
+                added: ["func thirdNew() -> Int {", "    return 3", "}"]
+            )
+            let firstUse = hunk(
+                header: "@@ -70,2 +74,3 @@",
+                section: "func firstCaller()",
+                added: ["    let value = firstNew()"]
+            )
+            let firstContextUse = hunk(
+                header: "@@ -78,1 +82,2 @@",
+                section: "func secondCaller()",
+                added: ["    print(existing)"],
+                context: ["    let existing = firstNew()"]
+            )
+            let secondUse = hunk(
+                header: "@@ -90,2 +94,3 @@",
+                section: "func secondCaller()",
+                added: ["    _ = secondNew()"]
+            )
+            let thirdUse = hunk(
+                header: "@@ -99,2 +103,3 @@",
+                section: "func thirdCaller()",
+                added: ["    _ = thirdNew()"]
+            )
+            let interleaved = FileDiff(
+                oldPath: "Interleaved.swift",
+                newPath: "Interleaved.swift",
+                kind: .text,
+                hunks: [firstUse, firstDecl, secondUse, secondDecl, firstContextUse, thirdUse, thirdDecl]
+            )
+            let interleavedOrder = MergeReviewOrganizer.organize([interleaved])
+                .first?.hunks.map(\.header) ?? []
+            c.equal(
+                "each new method keeps its related hunks before the next declaration",
+                interleavedOrder,
+                [
+                    firstDecl.header,
+                    firstUse.header,
+                    firstContextUse.header,
+                    secondDecl.header,
+                    secondUse.header,
+                    thirdDecl.header,
+                    thirdUse.header,
+                ]
+            )
+
+            // Default (organize off) sort: change type first, then file name.
+            let addedZ = FileDiff(oldPath: "Z.swift", newPath: "Z.swift", kind: .text, hunks: [], isNewFile: true)
+            let modifiedA = FileDiff(oldPath: "A.swift", newPath: "A.swift", kind: .text, hunks: [])
+            let modifiedB = FileDiff(oldPath: "B.swift", newPath: "B.swift", kind: .text, hunks: [])
+            let renamed = FileDiff(oldPath: "Old.swift", newPath: "New.swift", kind: .text, hunks: [])
+            let deleted = FileDiff(oldPath: "D.swift", newPath: "D.swift", kind: .text, hunks: [], isDeletedFile: true)
+            let defaultOrder = MergeReviewOrganizer.sortByNameAndType([deleted, modifiedB, renamed, addedZ, modifiedA])
+            c.equal(
+                "default sort groups by change type then file name",
+                defaultOrder.map(\.displayPath),
+                ["Z.swift", "A.swift", "B.swift", "Old.swift → New.swift", "D.swift"]
+            )
+
+            // Organize-on file order puts files that add declarations first while
+            // preserving default ordering inside each group.
+            let declarationFile = FileDiff(
+                oldPath: "Feature.swift",
+                newPath: "Feature.swift",
+                kind: .text,
+                hunks: [firstDecl]
+            )
+            let plainFile = FileDiff(oldPath: "Plain.swift", newPath: "Plain.swift", kind: .text, hunks: [firstUse])
+            let relevanceOrder = MergeReviewOrganizer.organize([plainFile, declarationFile])
+            c.equal(
+                "organize places new-declaration files before edit-only files",
+                relevanceOrder.map(\.displayPath),
+                ["Feature.swift", "Plain.swift"]
+            )
         }
     }
 

@@ -38,10 +38,11 @@ public struct MergeReviewDiff: Sendable, Hashable {
 /// syntax patterns, so it works for Swift, Java/Kotlin, JavaScript/TypeScript,
 /// Go, Python, Ruby, Rust and C# without a parser dependency.
 public enum MergeReviewOrganizer {
-    /// Returns the same files in their original order with each file's hunks
-    /// reorganized. Files without hunks are returned untouched.
+    /// Organizes every file's hunks by relevance, then places files that add
+    /// new declarations before files with only edits. Files without hunks are
+    /// returned untouched (their metadata is preserved).
     public static func organize(_ files: [FileDiff]) -> [FileDiff] {
-        files.map { file in
+        let reorganized = files.map { file in
             let hunks = organizeHunks(file.hunks)
             guard hunks != file.hunks else { return file }
             return FileDiff(
@@ -57,6 +58,44 @@ public enum MergeReviewOrganizer {
                 isTruncated: file.isTruncated
             )
         }
+        return reorganized.sorted { lhs, rhs in
+            let lhsHasDeclaration = containsAddedDeclaration(lhs)
+            let rhsHasDeclaration = containsAddedDeclaration(rhs)
+            if lhsHasDeclaration != rhsHasDeclaration { return lhsHasDeclaration }
+            return fileOrderedBefore(lhs, rhs)
+        }
+    }
+
+    /// Default file order used when relevance organization is off: group by
+    /// change type (added, modified, renamed, deleted), then sort by display
+    /// path. Deterministic so toggling the organize switch always settles on
+    /// the same file order.
+    public static func sortByNameAndType(_ files: [FileDiff]) -> [FileDiff] {
+        files.sorted(by: fileOrderedBefore)
+    }
+
+    /// Whether any hunk in the file adds a new method/type declaration.
+    public static func containsAddedDeclaration(_ file: FileDiff) -> Bool {
+        file.hunks.contains(where: isDeclarationHunk)
+    }
+
+    private static func fileOrderedBefore(_ lhs: FileDiff, _ rhs: FileDiff) -> Bool {
+        let lhsRank = changeTypeRank(lhs)
+        let rhsRank = changeTypeRank(rhs)
+        if lhsRank != rhsRank { return lhsRank < rhsRank }
+        let comparison = lhs.displayPath.localizedStandardCompare(rhs.displayPath)
+        if comparison != .orderedSame { return comparison == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    /// Added files first, then modified, renamed and deleted files. Binary
+    /// and text files share the same status rank so status grouping stays
+    /// predictable across repositories.
+    private static func changeTypeRank(_ file: FileDiff) -> Int {
+        if file.isNewFile { return 0 }
+        if file.isDeletedFile { return 3 }
+        if file.oldPath != file.newPath { return 2 }
+        return 1
     }
 
     /// Names declared by added lines in a hunk (functions, methods, types).
@@ -172,7 +211,12 @@ public enum MergeReviewOrganizer {
         var result: [String: [Int]] = [:]
         for (hunkIndex, hunk) in hunks.enumerated() {
             var matchedInHunk = Set<String>()
-            for line in hunk.lines where line.kind != .context {
+            for line in hunk.lines {
+                let trimmed = line.text.trimmingCharacters(in: .whitespaces)
+                // Comment-only lines are poor evidence of a real usage site.
+                guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("*"), !trimmed.hasPrefix("/*") else {
+                    continue
+                }
                 for token in line.text.split(whereSeparator: { character in
                     !(character.isLetter || character.isNumber || character == "_" || character == "$")
                 }) {

@@ -158,7 +158,7 @@ struct MergeSheet: View {
                 Text(mergeError)
                     .font(.system(size: 11))
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .lineLimit(3)
+                    .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

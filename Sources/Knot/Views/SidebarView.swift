@@ -264,18 +264,21 @@ struct SidebarView: View {
             onDismiss: { model.dismissBranchDeletion() }
         ) { request in
             DeleteBranchSheet(model: model, request: request)
+                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
         .sheet(
             item: $model.mainBranchSyncRequest,
             onDismiss: { model.dismissMainBranchSyncRequest() }
         ) { request in
             MainBranchSyncSheet(model: model, request: request)
+                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
         .sheet(
             item: $model.mergeReviewRequest,
             onDismiss: { model.dismissMergeReview() }
         ) { request in
             MergeReviewSheet(model: model, request: request)
+                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
     }
 

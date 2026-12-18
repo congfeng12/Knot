@@ -332,10 +332,15 @@ extension GitRepository {
             )
             if result.exitCode != 0 {
                 _ = try? await executor.run(["merge", "--abort"], in: tempDirectory)
+                var detail = result.diagnosticText
+                if result.exitCode == 1 {
+                    let note = "已自动中止对分支 \(target) 的临时合并，该分支保持不变；请检出该分支后手动合并并解决冲突。"
+                    detail = detail.isEmpty ? note : detail + "\n" + note
+                }
                 throw GitError.commandFailed(
                     arguments: ["merge", "--no-edit", source],
                     exitCode: result.exitCode,
-                    message: result.stderrString
+                    message: detail
                 )
             }
             _ = try? await run(["worktree", "remove", "--force", tempDirectory.path])

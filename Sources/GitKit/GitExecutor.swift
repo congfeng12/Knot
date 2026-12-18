@@ -54,6 +54,20 @@ public struct GitProcessResult: Sendable {
     public var stderrString: String { String(decoding: stderr, as: UTF8.self) }
     public var isSuccess: Bool { exitCode == 0 }
 
+    /// Both streams combined for user-facing failure messages. Some Git
+    /// commands (notably `git merge`) write their conflict summary to stdout
+    /// and leave stderr empty, so stderr alone loses the actual reason.
+    public var diagnosticText: String {
+        let err = stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let out = stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (err.isEmpty, out.isEmpty) {
+        case (true, true): return ""
+        case (true, false): return out
+        case (false, true): return err
+        case (false, false): return err + "\n" + out
+        }
+    }
+
     public init(
         arguments: [String],
         exitCode: Int32,

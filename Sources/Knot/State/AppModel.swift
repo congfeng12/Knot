@@ -525,6 +525,7 @@ final class AppModel: ObservableObject {
 
     /// Returns to the welcome screen without discarding any open project tabs.
     func showHome() {
+        viewModel?.dismissTransientSheets()
         stopActiveMonitoring()
         viewModel = nil
         isShowingHome = true
@@ -556,6 +557,7 @@ final class AppModel: ObservableObject {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let closedURL = tabs[index].url
         let wasActive = activeTabID == id
+        tabs[index].model.dismissTransientSheets()
         tabs.remove(at: index)
         KnotLog.info(.app, "repository tab closed: \(closedURL.path)")
         if wasActive {
@@ -582,6 +584,9 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
             WorkspaceSnapshotStore.save()
             return
+        }
+        if let current = viewModel, current !== tab.model {
+            current.dismissTransientSheets()
         }
         if activeTabID != id || viewModel !== tab.model || isShowingHome {
             stopActiveMonitoring()

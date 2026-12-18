@@ -102,6 +102,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $appModel.showMergeSheet) {
             MergeSheet()
+                .id(appModel.viewModel?.repositoryURL.path ?? "")
         }
         .sheet(item: $appModel.updatePrompt, onDismiss: {
             appModel.dismissUpdatePrompt()

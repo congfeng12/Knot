@@ -1024,10 +1024,23 @@ public actor RepoSession {
         let arguments = ["merge", "--no-edit", branch]
         let result = try await self.repository.run(arguments)
         guard result.exitCode == 0 else {
+            // `git merge` reports conflicts on stdout, so include both streams.
+            var message = result.diagnosticText
+            // Some conflict messages omit the file list (or are localized);
+            // read the unmerged paths from status so the UI can name them.
+            if result.exitCode == 1,
+               !message.localizedCaseInsensitiveContains("merge conflict in"),
+               let status = try? await self.repository.status(),
+               !status.conflicts.isEmpty {
+                let conflictLines = status.conflicts
+                    .map { "CONFLICT (content): Merge conflict in \($0.path)" }
+                    .joined(separator: "\n")
+                message = message.isEmpty ? conflictLines : message + "\n" + conflictLines
+            }
             throw GitError.commandFailed(
                 arguments: arguments,
                 exitCode: result.exitCode,
-                message: result.stderrString
+                message: message
             )
         }
     }
