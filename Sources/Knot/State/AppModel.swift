@@ -97,6 +97,10 @@ final class AppModel: ObservableObject {
     private static let tabsShowingHomeKey = "settings.openTabsShowingHome"
 
     private var store = RecentRepositoriesStore()
+
+    /// Preview/debug launches (any `KNOT_*` environment flag) are isolated
+    /// from the real project column, recent list and workspace backup.
+    private var isEphemeralWorkspace: Bool { WorkspaceEnvironment.isEphemeral }
     private var executor: GitExecutor?
     private var bootstrapTask: Task<Bool, Never>?
     private var watcher: RepoWatcher?
@@ -113,7 +117,9 @@ final class AppModel: ObservableObject {
     #endif
 
     init() {
-        WorkspaceSnapshotStore.restoreIfNeeded()
+        if !isEphemeralWorkspace {
+            WorkspaceSnapshotStore.restoreIfNeeded()
+        }
         recentRepositories = store.load()
     }
 
@@ -566,7 +572,9 @@ final class AppModel: ObservableObject {
                 activeTabID = nil
                 viewModel = nil
                 isShowingHome = true
-                UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
+                if !isEphemeralWorkspace {
+                    UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
+                }
             } else {
                 let next = tabs[min(index, tabs.count - 1)]
                 selectTab(next.id)
@@ -580,9 +588,9 @@ final class AppModel: ObservableObject {
         // Re-selecting the already active tab must not rebuild the watcher,
         // restart periodic refresh, or trigger another fetchOnOpen request.
         if activeTabID == id, viewModel === tab.model, !isShowingHome, watcher != nil {
-            recentRepositories = store.add(tab.url)
-            UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
-            WorkspaceSnapshotStore.save()
+            recentRepositories = addRecent(tab.url)
+            recordLastRepository(tab.url)
+            saveWorkspaceSnapshot()
             return
         }
         if let current = viewModel, current !== tab.model {
@@ -594,8 +602,8 @@ final class AppModel: ObservableObject {
         activeTabID = id
         viewModel = tab.model
         isShowingHome = false
-        recentRepositories = store.add(tab.url)
-        UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
+        recentRepositories = addRecent(tab.url)
+        recordLastRepository(tab.url)
         startMonitoring(for: tab)
         persistTabState()
     }
@@ -604,7 +612,7 @@ final class AppModel: ObservableObject {
     /// was showing. Called after every tab mutation so quitting without a
     /// separate termination callback still restores the session.
     private func persistTabState() {
-        guard !isRestoringTabs else { return }
+        guard !isEphemeralWorkspace, !isRestoringTabs else { return }
         let defaults = UserDefaults.standard
         var seen = Set<String>()
         var paths: [String] = []
@@ -623,14 +631,14 @@ final class AppModel: ObservableObject {
             defaults.removeObject(forKey: Self.activeTabPathKey)
             defaults.set(isShowingHome, forKey: Self.tabsShowingHomeKey)
         }
-        WorkspaceSnapshotStore.save()
+        saveWorkspaceSnapshot()
     }
 
     /// Flush workspace metadata right before an update relaunch replaces the
     /// app bundle, so the project column keeps its open/recent records.
     func persistWorkspaceForRelaunch() {
         persistTabState()
-        WorkspaceSnapshotStore.save()
+        saveWorkspaceSnapshot()
     }
 
     nonisolated private static func normalizedPath(_ url: URL) -> String {
@@ -640,12 +648,13 @@ final class AppModel: ObservableObject {
     /// Removes persisted tab/session state so the next launch starts clean.
     /// Used by the Settings “clear local data” action.
     func clearPersistedSession() {
+        guard !isEphemeralWorkspace else { return }
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: Self.openTabPathsKey)
         defaults.removeObject(forKey: Self.activeTabPathKey)
         defaults.removeObject(forKey: Self.tabsShowingHomeKey)
         defaults.removeObject(forKey: "settings.lastRepositoryPath")
-        WorkspaceSnapshotStore.save()
+        saveWorkspaceSnapshot()
     }
 
     func toggleTabBar() {
@@ -662,6 +671,7 @@ final class AppModel: ObservableObject {
     /// `lastRepositoryPath` fallback stays for older data and for users who
     /// disabled the tab bar.
     func restoreLastRepositoryIfNeeded() async {
+        guard !isEphemeralWorkspace else { return }
         let defaults = UserDefaults.standard
         let behaviour = defaults.string(forKey: "settings.startupBehavior")
             ?? StartupBehavior.restoreLast.rawValue
@@ -710,21 +720,49 @@ final class AppModel: ObservableObject {
     }
 
     func removeRecent(_ url: URL) {
-        recentRepositories = store.remove(url)
-        WorkspaceSnapshotStore.save()
+        recentRepositories = removeRecentEntries([url])
+        saveWorkspaceSnapshot()
     }
 
     /// Removes multiple recent projects at once (home multi-selection).
     func removeRecents(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        recentRepositories = store.remove(urls)
-        WorkspaceSnapshotStore.save()
+        recentRepositories = removeRecentEntries(urls)
+        saveWorkspaceSnapshot()
     }
 
     /// Clears the recent-project list without touching repositories on disk.
     func clearRecentRepositories() {
-        store.removeAll()
+        if !isEphemeralWorkspace {
+            store.removeAll()
+        }
         recentRepositories = []
+        saveWorkspaceSnapshot()
+    }
+
+    // MARK: - Workspace persistence helpers
+
+    private func addRecent(_ url: URL) -> [URL] {
+        guard isEphemeralWorkspace else { return store.add(url) }
+        var urls = recentRepositories.filter { !Self.sameLocation($0, url) }
+        urls.insert(url, at: 0)
+        return Array(urls.prefix(RecentRepositoriesStore.maximumCount))
+    }
+
+    private func removeRecentEntries(_ urls: [URL]) -> [URL] {
+        guard isEphemeralWorkspace else { return store.remove(urls) }
+        return recentRepositories.filter { candidate in
+            !urls.contains { Self.sameLocation($0, candidate) }
+        }
+    }
+
+    private func recordLastRepository(_ url: URL) {
+        guard !isEphemeralWorkspace else { return }
+        UserDefaults.standard.set(url.path, forKey: "settings.lastRepositoryPath")
+    }
+
+    private func saveWorkspaceSnapshot() {
+        guard !isEphemeralWorkspace else { return }
         WorkspaceSnapshotStore.save()
     }
 

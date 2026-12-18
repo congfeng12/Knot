@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Preview/verification launches use ephemeral workspace state and
+        // may run beside the installed app without stealing its lock.
+        if WorkspaceEnvironment.isEphemeral { return }
         guard singleInstanceLock.acquire() else {
             // A second copy was launched (often by `open -n` or from a
             // different build directory). Bring the existing app forward and

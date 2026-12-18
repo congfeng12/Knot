@@ -1,5 +1,14 @@
 import Foundation
 
+/// Development/UI-verification launches pass `KNOT_*` debug flags. They must
+/// never overwrite or restore the user's real workspace state, otherwise a
+/// locally built preview app can wipe the project column after verification.
+enum WorkspaceEnvironment {
+    static let isEphemeral: Bool = {
+        ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("KNOT_") }
+    }()
+}
+
 /// Mirrors the persisted workspace session (open project tabs, active project,
 /// recent repositories) into a stable Application Support file. App updates
 /// replace the `.app` bundle and may relaunch before UserDefaults finishes
@@ -26,6 +35,7 @@ enum WorkspaceSnapshotStore {
     }
 
     static func save(defaults: UserDefaults = .standard) {
+        guard !WorkspaceEnvironment.isEphemeral else { return }
         var values: [String: Any] = [:]
         for key in backupKeys {
             if let value = defaults.object(forKey: key) {
@@ -50,6 +60,7 @@ enum WorkspaceSnapshotStore {
     }
 
     static func restoreIfNeeded(defaults: UserDefaults = .standard) {
+        guard !WorkspaceEnvironment.isEphemeral else { return }
         guard let data = try? Data(contentsOf: fileURL),
               let plist = try? PropertyListSerialization.propertyList(
                   from: data,
