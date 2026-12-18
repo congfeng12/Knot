@@ -44,7 +44,7 @@ struct BatchOpenOverlay: View {
                         Text(verbatim: L10n.t("正在加载项目"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                        Text(verbatim: progress.parentName)
+                        Text(verbatim: progress.sourceName)
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

@@ -79,7 +79,7 @@ struct RootView: View {
                 return
             }
             if let path = DebugFlags.string("KNOT_OPEN_REPO"), !path.isEmpty {
-                await appModel.openRepositorySelection(at: URL(fileURLWithPath: path))
+                await appModel.openRepositorySelection(at: [URL(fileURLWithPath: path)])
                 return
             }
             await appModel.restoreLastRepositoryIfNeeded()

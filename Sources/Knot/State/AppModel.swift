@@ -48,12 +48,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Progress for loading every repository directly inside a selected parent
-    /// folder. The modal card animates between updates and clears once every
-    /// child repository has been opened (or skipped when already open).
+    /// Progress for opening repositories from a repository-picker selection.
+    /// The modal card animates between updates and clears once every new
+    /// repository has been opened (or skipped when already open).
     struct BatchOpenProgress: Identifiable, Equatable {
         let id = UUID()
-        let parentName: String
+        let sourceName: String
         var total: Int
         var completed: Int
         var currentName: String?
@@ -392,59 +392,107 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.prompt = L10n.t("Open")
         panel.message = L10n.t("Choose a Git repository folder or a parent folder")
-        if panel.runModal() == .OK, let url = panel.url {
-            Task { await openRepositorySelection(at: url) }
+        if panel.runModal() == .OK {
+            let urls = panel.urls
+            guard !urls.isEmpty else { return }
+            Task { await openRepositorySelection(at: urls) }
         }
     }
 
-    /// Opens the folder selected in the repository picker. A repository (or a
-    /// subdirectory inside one) opens normally; a plain parent folder loads
-    /// every visible immediate child repository into project tabs, skipping
-    /// repositories that are already open.
-    func openRepositorySelection(at url: URL) async {
-        if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
-            selectTab(existing.id)
-            return
-        }
+    /// Opens the folders selected in the repository picker. Each selection can
+    /// be a repository (or a subdirectory inside one) or a plain parent folder
+    /// whose visible immediate child repositories are loaded. Repositories are
+    /// deduplicated against already-open tabs and within the selection itself
+    /// before batch opening.
+    func openRepositorySelection(at urls: [URL]) async {
+        guard !urls.isEmpty else { return }
         guard let executor = await resolvedExecutor() else { return }
-        do {
-            _ = try await GitRepository.open(at: url, executor: executor)
-            await openRepository(at: url)
-            return
-        } catch let error as GitError {
-            guard case .notARepository = error else {
-                errorMessage = describe(error)
-                return
+
+        var discovered: [URL] = []
+        var seen = Set<String>()
+        var failures: [String] = []
+
+        func appendDiscovered(_ url: URL) {
+            let key = Self.locationKey(url)
+            guard seen.insert(key).inserted else { return }
+            discovered.append(url)
+        }
+
+        for url in urls {
+            do {
+                let repository = try await GitRepository.open(at: url, executor: executor)
+                appendDiscovered(repository.rootURL)
+                continue
+            } catch let error as GitError {
+                guard case .notARepository = error else {
+                    failures.append("\(url.lastPathComponent)：\(describe(error))")
+                    continue
+                }
+            } catch {
+                failures.append("\(url.lastPathComponent)：\(describe(error))")
+                continue
             }
-        } catch {
-            errorMessage = describe(error)
+
+            do {
+                let children = try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
+                if children.isEmpty {
+                    failures.append(L10n.tFormat(
+                        "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。",
+                        url.path
+                    ))
+                } else {
+                    for child in children {
+                        appendDiscovered(child)
+                    }
+                }
+            } catch {
+                failures.append("\(url.lastPathComponent)：\(describe(error))")
+            }
+        }
+
+        var existingTabIDs: [String: UUID] = [:]
+        for tab in tabs {
+            let key = Self.locationKey(tab.url)
+            if existingTabIDs[key] == nil {
+                existingTabIDs[key] = tab.id
+            }
+        }
+        let pending = discovered.filter { existingTabIDs[Self.locationKey($0)] == nil }
+        if pending.isEmpty {
+            if let match = discovered.first(where: { existingTabIDs[Self.locationKey($0)] != nil }),
+               let tabID = existingTabIDs[Self.locationKey(match)] {
+                selectTab(tabID)
+            }
+            if !failures.isEmpty {
+                errorMessage = self.selectionFailureMessage(failures)
+            }
             return
         }
 
-        let children: [URL]
-        do {
-            children = try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
-        } catch {
-            errorMessage = describe(error)
-            return
+        let sourceName: String
+        if urls.count == 1 {
+            sourceName = urls[0].lastPathComponent
+        } else {
+            sourceName = L10n.tFormat("已选择 %d 个项目", urls.count)
         }
-        guard !children.isEmpty else {
-            errorMessage = L10n.tFormat(
-                "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。",
-                url.path
-            )
-            return
-        }
-        await openChildRepositories(at: children, parentName: url.lastPathComponent)
+        await openChildRepositories(
+            at: pending,
+            sourceName: sourceName,
+            initialFailures: failures
+        )
     }
 
-    /// Opens each discovered child repository in one batch, skipping ones that
-    /// are already open. Progress is driven through `batchOpenProgress` so the
+    /// Opens each discovered repository in one batch, skipping ones that are
+    /// already open. Progress is driven through `batchOpenProgress` so the
     /// modal overlay can animate in, update for every project, and fade out.
-    private func openChildRepositories(at children: [URL], parentName: String) async {
+    private func openChildRepositories(
+        at children: [URL],
+        sourceName: String,
+        initialFailures: [String] = []
+    ) async {
         var existingKeys = Set(tabs.map { Self.locationKey($0.url) })
         var pending: [URL] = []
         for child in children {
@@ -453,13 +501,13 @@ final class AppModel: ObservableObject {
         }
 
         guard !pending.isEmpty else {
-            // Every child project is already in the project column. Keep the
-            // existing tabs untouched, but make the selection useful when a
-            // matching tab exists.
             if let first = children.first(where: { child in
                 tabs.contains { Self.sameLocation($0.url, child) }
             }), let tab = tabs.first(where: { Self.sameLocation($0.url, first) }) {
                 selectTab(tab.id)
+            }
+            if !initialFailures.isEmpty {
+                errorMessage = self.selectionFailureMessage(initialFailures)
             }
             return
         }
@@ -468,16 +516,16 @@ final class AppModel: ObservableObject {
         let startedAt = Date()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             batchOpenProgress = BatchOpenProgress(
-                parentName: parentName,
+                sourceName: sourceName,
                 total: pending.count,
                 completed: 0,
                 currentName: pending.first?.lastPathComponent,
-                failures: 0
+                failures: initialFailures.count
             )
         }
 
         var openedTabIDs: [UUID] = []
-        var failures: [String] = []
+        var failures = initialFailures
         for (index, child) in pending.enumerated() {
             batchOpenProgress?.currentName = child.lastPathComponent
             let beforeIDs = Set(tabs.map(\.id))
@@ -517,10 +565,7 @@ final class AppModel: ObservableObject {
         }
         if !failures.isEmpty {
             if openedTabIDs.isEmpty {
-                errorMessage = L10n.tFormat(
-                    "未能打开子目录中的项目：\n%@",
-                    failures.joined(separator: "\n")
-                )
+                errorMessage = self.selectionFailureMessage(failures)
             } else {
                 errorMessage = L10n.tFormat(
                     "已加载 %d 个项目，%d 个打开失败：\n%@",
@@ -530,6 +575,16 @@ final class AppModel: ObservableObject {
                 )
             }
         }
+    }
+
+    private func selectionFailureMessage(_ failures: [String]) -> String {
+        if failures.count == 1 {
+            return failures[0]
+        }
+        return L10n.tFormat(
+            "未能打开所选项目：\n%@",
+            failures.joined(separator: "\n")
+        )
     }
 
     func openRepository(at url: URL, selectAfterOpen: Bool = true) async {
