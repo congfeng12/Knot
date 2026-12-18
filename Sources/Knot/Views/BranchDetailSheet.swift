@@ -28,7 +28,12 @@ struct BranchDetailSheet: View {
     @State private var copiedBranchName: String?
     @State private var expandedStatistic: RemoteStatisticKind?
     @AppStorage("settings.ai.branchDetailAssist") private var aiEnabled = false
+
+    private var aiAssistActive: Bool {
+        aiEnabled && aiAvailability.hasUsableKey
+    }
     @StateObject private var assistant = AIAssistController()
+    @ObservedObject private var aiAvailability = AIAssistAvailability.shared
 
     private enum RemoteStatisticKind: String, Identifiable {
         case added
@@ -143,7 +148,7 @@ struct BranchDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-            AIStatusBadge(isEnabled: aiEnabled)
+            AIStatusBadge(isEnabled: aiAssistActive)
         }
     }
 
@@ -268,7 +273,7 @@ struct BranchDetailSheet: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 AIAssistSection(
-                    isEnabled: aiEnabled,
+                    isEnabled: aiAssistActive,
                     controller: assistant,
                     isReady: model.branchDetailState?.details != nil,
                     actionTitle: L10n.t("生成 AI 解读"),

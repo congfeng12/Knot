@@ -135,11 +135,13 @@ struct AISettingsPane: View {
         }
         .onAppear {
             loadStoredKeyState()
+            AIAssistAvailability.shared.refresh()
         }
         .onChange(of: providerRaw) { _, _ in
             keyDraft = ""
             keyMessage = ""
             loadStoredKeyState()
+            AIAssistAvailability.shared.refresh()
             quotaRefreshToken &+= 1
         }
         .task(id: quotaTaskKey) {
@@ -196,6 +198,7 @@ struct AISettingsPane: View {
             hasStoredKey = true
             keyMessage = L10n.t("已保存 API Key 到钥匙串。")
             keyMessageIsError = false
+            AIAssistAvailability.shared.refresh()
             quotaRefreshToken &+= 1
         } catch {
             keyMessage = SecretRedactor.redact(error.localizedDescription)
@@ -209,6 +212,7 @@ struct AISettingsPane: View {
         hasStoredKey = false
         keyMessage = L10n.t("已移除 API Key。")
         keyMessageIsError = false
+        AIAssistAvailability.shared.refresh()
         quotaPhase = .needsKey
         quotaRefreshToken &+= 1
     }

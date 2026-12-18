@@ -891,6 +891,7 @@ struct SettingsView: View {
         shortcutStore.reset()
         shortcutRecorder.stop()
         refreshStoredGitHubState()
+        WorkspaceSnapshotStore.save()
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
 
@@ -906,6 +907,7 @@ struct SettingsView: View {
         alert.addButton(withTitle: L10n.t("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         AIKeyStore.shared.removeAll()
+        AIAssistAvailability.shared.refresh()
         GitHubCredentialStore.remove()
         projectIdentities = []
         ProjectGitIdentityStore.save([])

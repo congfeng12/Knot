@@ -14,6 +14,10 @@ struct MergeReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("settings.ai.mergePreviewAssist") private var aiEnabled = false
 
+    private var aiAssistActive: Bool {
+        aiEnabled && aiAvailability.hasUsableKey
+    }
+
     private enum Phase {
         case confirm
         case preview
@@ -44,6 +48,7 @@ struct MergeReviewSheet: View {
     @State private var loadTask: Task<Void, Never>?
     @State private var organizeTask: Task<Void, Never>?
     @StateObject private var assistant = AIAssistController()
+    @ObservedObject private var aiAvailability = AIAssistAvailability.shared
     @StateObject private var cache = BranchLookupCache()
 
     init(model: RepoViewModel, request: RepoViewModel.MergeReviewRequest) {
@@ -158,6 +163,13 @@ struct MergeReviewSheet: View {
                 startOrganizing(token: loadToken)
             }
         }
+        #if DEBUG
+        .task {
+            guard DebugFlags.isOn("KNOT_PREVIEW_MERGE_REVIEW_PREVIEW") else { return }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            confirm()
+        }
+        #endif
         .onDisappear {
             loadToken &+= 1
             loadTask?.cancel()
@@ -184,7 +196,7 @@ struct MergeReviewSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                AIStatusBadge(isEnabled: aiEnabled)
+                AIStatusBadge(isEnabled: aiAssistActive)
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -287,9 +299,9 @@ struct MergeReviewSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            if aiEnabled {
+            if aiAssistActive {
                 AIAssistSection(
-                    isEnabled: aiEnabled,
+                    isEnabled: aiAssistActive,
                     controller: assistant,
                     isReady: reviewDiff != nil && !isLoading,
                     actionTitle: L10n.t("生成 AI 评审"),
@@ -325,7 +337,7 @@ struct MergeReviewSheet: View {
                 HStack(spacing: 7) {
                     Text(L10n.t("合并代码评审"))
                         .font(.system(size: 15, weight: .semibold))
-                    AIStatusBadge(isEnabled: aiEnabled, compact: true)
+                    AIStatusBadge(isEnabled: aiAssistActive, compact: true)
                 }
 
                 HStack(spacing: 6) {
@@ -537,12 +549,15 @@ struct MergeReviewSheet: View {
 
                 let diff = reviewDiff
                 let revision = "\(diff?.sourceOID ?? "")-\(diff?.targetOID ?? "")-\(diff?.mergeBase ?? "")"
+                let ordering = organizeHunks
+                    ? (organizedFiles.isEmpty ? "organizing" : "organized")
+                    : "raw"
                 FileDiffView(
                     model: model,
                     file: file,
                     showsHunkActions: false,
                     layoutOverride: layout == .sideBySide ? .sideBySide : .unified,
-                    presentationKey: "merge-review-\(request.id.uuidString)-\(revision)-\(file.id)-\(organizeHunks ? "organized" : "raw")"
+                    presentationKey: "merge-review-\(request.id.uuidString)-\(revision)-\(file.id)-\(ordering)"
                 )
             }
         } else {

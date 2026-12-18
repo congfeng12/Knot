@@ -50,6 +50,24 @@ struct AIPrompt: Sendable {
 /// Runs one AI assistance request at a time on the main actor. Cancelling or
 /// dismissing the surface calls `reset()` so stale responses never overwrite a
 /// newer request.
+/// Observable key availability shared by every AI-affordance badge. A dialog
+/// is only "AI enabled" when the matching toggle is on AND the selected
+/// provider has a bound API key in the Keychain.
+@MainActor
+final class AIAssistAvailability: ObservableObject {
+    static let shared = AIAssistAvailability()
+
+    @Published private(set) var hasUsableKey: Bool = false
+
+    private init() {
+        refresh()
+    }
+
+    func refresh() {
+        hasUsableKey = AISettings.apiKey(for: AISettings.selectedProvider) != nil
+    }
+}
+
 @MainActor
 final class AIAssistController: ObservableObject {
     enum Phase: Equatable {

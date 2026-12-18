@@ -18,7 +18,12 @@ struct MergeSheet: View {
     @State private var isMerging = false
     @State private var mergeError: String?
     @AppStorage("settings.ai.mergeBranchAssist") private var aiEnabled = false
+
+    private var aiAssistActive: Bool {
+        aiEnabled && aiAvailability.hasUsableKey
+    }
     @StateObject private var assistant = AIAssistController()
+    @ObservedObject private var aiAvailability = AIAssistAvailability.shared
     @StateObject private var cache = BranchLookupCache()
 
     private var model: RepoViewModel? { appModel.viewModel }
@@ -109,7 +114,7 @@ struct MergeSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                AIStatusBadge(isEnabled: aiEnabled)
+                AIStatusBadge(isEnabled: aiAssistActive)
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -157,9 +162,9 @@ struct MergeSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if aiEnabled {
+            if aiAssistActive {
                 AIAssistSection(
-                    isEnabled: aiEnabled,
+                    isEnabled: aiAssistActive,
                     controller: assistant,
                     isReady: canMerge,
                     actionTitle: L10n.t("生成 AI 检查"),

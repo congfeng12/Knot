@@ -113,6 +113,7 @@ final class AppModel: ObservableObject {
     #endif
 
     init() {
+        WorkspaceSnapshotStore.restoreIfNeeded()
         recentRepositories = store.load()
     }
 
@@ -303,6 +304,9 @@ final class AppModel: ObservableObject {
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .restarting
                 self.updatePrompt = nil
+                // Persist the project column before the bundle is replaced so
+                // the relaunched app restores every open tab.
+                self.persistWorkspaceForRelaunch()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     NSApplication.shared.terminate(nil)
                 }
@@ -576,6 +580,7 @@ final class AppModel: ObservableObject {
         if activeTabID == id, viewModel === tab.model, !isShowingHome, watcher != nil {
             recentRepositories = store.add(tab.url)
             UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
+            WorkspaceSnapshotStore.save()
             return
         }
         if activeTabID != id || viewModel !== tab.model || isShowingHome {
@@ -596,7 +601,13 @@ final class AppModel: ObservableObject {
     private func persistTabState() {
         guard !isRestoringTabs else { return }
         let defaults = UserDefaults.standard
-        let paths = tabs.map { Self.normalizedPath($0.url) }
+        var seen = Set<String>()
+        var paths: [String] = []
+        for tab in tabs {
+            let path = Self.normalizedPath(tab.url)
+            guard seen.insert(Self.locationKey(tab.url)).inserted else { continue }
+            paths.append(path)
+        }
         defaults.set(paths, forKey: Self.openTabPathsKey)
         if !isShowingHome,
            let activeTabID,
@@ -607,6 +618,14 @@ final class AppModel: ObservableObject {
             defaults.removeObject(forKey: Self.activeTabPathKey)
             defaults.set(isShowingHome, forKey: Self.tabsShowingHomeKey)
         }
+        WorkspaceSnapshotStore.save()
+    }
+
+    /// Flush workspace metadata right before an update relaunch replaces the
+    /// app bundle, so the project column keeps its open/recent records.
+    func persistWorkspaceForRelaunch() {
+        persistTabState()
+        WorkspaceSnapshotStore.save()
     }
 
     nonisolated private static func normalizedPath(_ url: URL) -> String {
@@ -621,6 +640,7 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: Self.activeTabPathKey)
         defaults.removeObject(forKey: Self.tabsShowingHomeKey)
         defaults.removeObject(forKey: "settings.lastRepositoryPath")
+        WorkspaceSnapshotStore.save()
     }
 
     func toggleTabBar() {
@@ -649,8 +669,7 @@ final class AppModel: ObservableObject {
             var seen = Set<String>()
             let existingPaths = storedPaths.filter { path in
                 guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
-                let normalized = Self.normalizedPath(URL(fileURLWithPath: path))
-                return seen.insert(normalized).inserted
+                return seen.insert(Self.locationKey(URL(fileURLWithPath: path))).inserted
             }
             // No tabs to restore (or the stored volumes are temporarily
             // missing): stay on Home without erasing the saved paths.
@@ -687,18 +706,21 @@ final class AppModel: ObservableObject {
 
     func removeRecent(_ url: URL) {
         recentRepositories = store.remove(url)
+        WorkspaceSnapshotStore.save()
     }
 
     /// Removes multiple recent projects at once (home multi-selection).
     func removeRecents(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         recentRepositories = store.remove(urls)
+        WorkspaceSnapshotStore.save()
     }
 
     /// Clears the recent-project list without touching repositories on disk.
     func clearRecentRepositories() {
         store.removeAll()
         recentRepositories = []
+        WorkspaceSnapshotStore.save()
     }
 
     /// Reorders the in-app project list and persists the new tab order so the
@@ -726,6 +748,10 @@ final class AppModel: ObservableObject {
                 detail: L10n.t("暂不支持裸仓库（bare repository），请打开带工作区的仓库。")
             )
         }
+        if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
+            if selectAfterOpen { selectTab(existing.id) }
+            return
+        }
 
         // Build the complete tab before touching the currently active session.
         // If opening fails, the old repository keeps its watcher and refresh
@@ -745,6 +771,12 @@ final class AppModel: ObservableObject {
             snapshot: initialSnapshot,
             historyPageSize: storedPageSize
         )
+        // A concurrent open may have added the same repository while the
+        // session/snapshot were being constructed; keep a single tab.
+        if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
+            if selectAfterOpen { selectTab(existing.id) }
+            return
+        }
         let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model)
         tabs.append(tab)
         if selectAfterOpen {
@@ -826,9 +858,16 @@ final class AppModel: ObservableObject {
         watcher = nil
     }
 
+    private static func locationKey(_ url: URL) -> String {
+        url.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+    }
+
     private static func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.standardizedFileURL.resolvingSymlinksInPath().path
-            == rhs.standardizedFileURL.resolvingSymlinksInPath().path
+        locationKey(lhs) == locationKey(rhs)
     }
 
     /// Quiet remote polling. The timer itself is cheap; the network fetch is
@@ -874,6 +913,14 @@ final class AppModel: ObservableObject {
             }
         case "project":
             model.loadProjectDetail()
+        case "branch-detail":
+            if let branch = model.snapshot.refs.first(where: { $0.kind == .branch && $0.isHead }) {
+                model.loadBranchDetail(branch: branch.shortName)
+            }
+        case "main-sync":
+            model.requestMainBranchSyncMerge()
+        case "merge-review":
+            model.requestMergeReview()
         case "diff":
             model.section = .changes
             if let entry = model.unstagedEntries.first ?? model.stagedEntries.first {

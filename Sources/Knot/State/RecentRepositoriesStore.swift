@@ -23,8 +23,9 @@ struct RecentRepositoriesStore {
     @discardableResult
     func add(_ url: URL) -> [URL] {
         let path = normalizedPath(url)
+        let targetKey = normalizedKey(url)
         var entries = sortedEntries()
-        entries.removeAll { $0.path == path }
+        entries.removeAll { normalizedKey(URL(fileURLWithPath: $0.path)) == targetKey }
         // Keep the newly opened entry strictly newest even when the system
         // clock is coarse or moves backwards.
         let latest = entries.map(\.openedAt).max() ?? 0
@@ -46,9 +47,9 @@ struct RecentRepositoriesStore {
     /// resolved form so `/var` vs `/private/var` aliases are removed too.
     func remove(_ urls: [URL]) -> [URL] {
         guard !urls.isEmpty else { return load() }
-        let paths = Set(urls.map(normalizedPath))
+        let keys = Set(urls.map(normalizedKey))
         var entries = sortedEntries()
-        entries.removeAll { paths.contains($0.path) }
+        entries.removeAll { keys.contains(normalizedKey(URL(fileURLWithPath: $0.path))) }
         return persist(entries)
     }
 
@@ -67,8 +68,9 @@ struct RecentRepositoriesStore {
         var entries: [Entry] = []
 
         for (index, rawPath) in rawPaths.enumerated() {
-            let path = normalizedPath(URL(fileURLWithPath: rawPath))
-            guard seen.insert(path).inserted else { continue }
+            let url = URL(fileURLWithPath: rawPath)
+            let path = normalizedPath(url)
+            guard seen.insert(normalizedKey(url)).inserted else { continue }
             let fallback = -Double(index)
             entries.append(
                 Entry(path: path, openedAt: timestamps[path] ?? timestamps[rawPath] ?? fallback)
@@ -100,5 +102,12 @@ struct RecentRepositoriesStore {
     /// repository; resolve both so Recents never shows duplicates.
     private func normalizedPath(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Case/Unicode-insensitive key for duplicate detection on macOS volumes.
+    private func normalizedKey(_ url: URL) -> String {
+        normalizedPath(url)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
     }
 }

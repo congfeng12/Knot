@@ -42,7 +42,12 @@ struct CommitDetailSheet: View {
 
     @State private var selectedCategory: CommitStatisticCategory?
     @AppStorage("settings.ai.commitDetailAssist") private var aiEnabled = false
+
+    private var aiAssistActive: Bool {
+        aiEnabled && aiAvailability.hasUsableKey
+    }
     @StateObject private var assistant = AIAssistController()
+    @ObservedObject private var aiAvailability = AIAssistAvailability.shared
 
     private var commit: Commit { state.commit }
 
@@ -140,7 +145,7 @@ struct CommitDetailSheet: View {
             }
 
             Spacer(minLength: 8)
-            AIStatusBadge(isEnabled: aiEnabled)
+            AIStatusBadge(isEnabled: aiAssistActive)
         }
     }
 
@@ -161,7 +166,7 @@ struct CommitDetailSheet: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 AIAssistSection(
-                    isEnabled: aiEnabled,
+                    isEnabled: aiAssistActive,
                     controller: assistant,
                     isReady: true,
                     actionTitle: L10n.t("生成 AI 总结"),
