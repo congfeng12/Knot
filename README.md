@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.5.0--beta-purple" alt="0.5.0-beta">
+  <img src="https://img.shields.io/badge/version-0.5.1--beta-purple" alt="0.5.1-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.5.0 Beta 已发布**。本次版本带来合并代码评审、AI 智能协助与额度面板、项目列持久化与去重，以及一轮性能与稳定性修复。
+> **状态：0.5.1 Beta 已发布**。本次版本重点优化合并代码评审、批量合并与右键菜单体验，并修复开发验证期间工作区状态被覆盖的问题。
 
 ---
 
@@ -65,7 +65,7 @@
 
 <p align="center">
   <img src="docs/screenshots/merge-review.png" width="1160" alt="合并代码评审与 AI 智能协助"><br>
-  <sub><b>合并代码评审</b> · 确认来源/目标分支后动画展开大窗口；支持左右/代码块对比、按关联整理 hunk，并可调用 AI 生成评审结论</sub>
+  <sub><b>合并代码评审</b> · 默认代码块对比并平铺全部文件，左侧文件列表锚点跳转；按关联整理方法与修改，并可调用 AI 生成评审结论</sub>
 </p>
 
 <p align="center">
@@ -80,7 +80,8 @@
 - **100% 原生体验**：Swift 6 + SwiftUI / AppKit，无 Electron、无内嵌浏览器，启动快、内存占用低。
 - **完整 Git 能力**：所有读写统一走系统 `git` 子进程，天然支持 hooks、LFS、submodule、签名与 credential helper。
 - **多项目工作流**：左侧项目列保留多个仓库会话；重启、更新或替换应用后仍恢复之前的项目列与最近项目记录。
-- **代码评审加强**：合并前预览分支差异，自动把新增方法/类型置顶并把相关修改紧随其后；侧栏右键即可发起。
+- **代码评审加强**：合并前预览分支差异，默认代码块对比平铺全部文件，左侧文件列表锚点跳转；按关联整理时每个新增方法紧跟其相关修改，侧栏右键即可发起。
+- **精致右键菜单**：所有右键弹窗统一为圆角分组样式，带语义图标、组间分割线与蓝色/红色悬浮反馈。
 - **AI 智能协助**：OpenCode GO 与 DeepSeek 官方双服务商，覆盖合并分支、合并评审、分支详情、提交详情四类场景，并实时展示额度。
 - **本地优先与安全**：无账号、无遥测、无云端代理；AI Key 与 GitHub 令牌保存在 macOS 钥匙串，发送给 AI 的 diff 会先做凭据脱敏。
 - **中文友好**：内置简体中文与 English，界面即时切换。
@@ -113,9 +114,11 @@
 - 多选分支支持 **更新主分支并依次合并到所选分支**（逐分支进度）与 **批量删除本地分支**。
 - **分支详情**：解析 reflog 与远端历史，展示从何分支/提交/时间切出、远端统计与合并关系，支持一键复制。
 - **标签详情**：展示打标签人、时间、说明与推断所属分支。
-- **合并代码评审**：当前分支右键进入，确认弹窗左侧默认当前分支、右侧默认远端主分支（`origin/main` / `origin/master`）；确认后动画切换为大窗口预览。
-  - 支持「左右对比」与「代码块对比」；
-  - 「按关联整理」将新增方法/类型置顶，紧随其相关修改与调用；
+- **合并代码评审**：当前分支右键进入，确认弹窗左侧默认当前分支、右侧默认远端主分支（`origin/main` / `origin/master`）；不同项目之间的评审状态相互隔离；确认后动画切换为大窗口预览。
+  - 默认「代码块对比」模式，右侧平铺展示全部文件差异，左侧文件列表作为锚点点击跳转；
+  - 支持「左右对比」与「代码块对比」实时切换；
+  - 「按关联整理」按“新增方法 → 该方法的调用/修改 → 下一个新增方法”排序，关闭后按变更类型与文件名排序，开关切换实时刷新文件列和差异列；
+  - 批量更新主分支并合并时，单个分支失败后继续处理后续分支；合并冲突提示包含冲突文件与处理建议；
   - 预览只读，不执行合并、不修改分支；
   - 可调用 AI 生成合并评审结论（需开启合并预览智能协助并绑定有效 Key）。
 
@@ -139,7 +142,7 @@
 
 ### 多项目、标签页与同步
 - 左侧项目列展示所有已打开项目；支持拖动排序并显示插入指示线；直观展示当前活动项目。
-- 项目列与最近项目记录持久化到稳定的 Application Support 快照：应用更新、重启或替换软件后仍保留已开启项目记录与最近项目，并防止重复项目进入项目列。
+- 项目列与最近项目记录持久化到稳定的 Application Support 快照：应用更新、重启或替换软件后仍保留已开启项目记录与最近项目，并防止重复项目进入项目列；开发与验证启动使用隔离的临时工作区，不会覆盖真实项目记录。
 - 首页最近项目支持卡片 / 列表展示、多选删除与最近打开时间排序。
 - Fetch / Pull / Push 工具栏按钮带进度浮窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）。
 - 拉取支持 Merge / Rebase / Fast-forward only 策略选择；非当前分支拉取先更新远端跟踪引用，避免 non-fast-forward 失败。
@@ -147,6 +150,7 @@
 
 ### 外观、设置与安全
 - 浅色 / 深色 / 跟随系统外观；项目列与分支列、Changes、Diff 统一浅蓝灰视觉与柔和分割线。
+- 所有右键菜单统一为圆角分组弹窗：语义图标、组间分割线、普通项蓝色悬浮、删除等危险项红色文字与红色悬浮，支持点击外部或 Esc 关闭。
 - 界面语言即时切换；可录制与清除操作快捷键；工具提示延迟可配置；弹窗统一加载进度条与文字关闭按钮。
 - 支持全局与项目级 Git 身份覆盖、GitHub 令牌验证、本地诊断日志。
 - 无账号体系、无遥测；凭据保存在系统 Keychain / credential helper / ssh-agent。
@@ -157,8 +161,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.5.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.5.0-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.5.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.5.1-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -173,7 +177,7 @@
 # 构建调试产物
 make build
 
-# 运行 826 项自检（无 XCTest 依赖）
+# 运行 842 项自检（无 XCTest 依赖）
 make test
 
 # 组装 build/Knot.app
@@ -246,12 +250,12 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 826 项自测：Git / 会话 / 解析器 / 合并评审 / AI 协议与溢出安全
+make test                              # 842 项自测：Git / 会话 / 解析器 / 合并评审 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
-python3 scripts/check-localization.py  # 638 个用户文案键的中英文覆盖检查
+python3 scripts/check-localization.py  # 641 个用户文案键的中英文覆盖检查
 ```
 
-- 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查（836 项）。
+- 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查。
 - CI（`.github/workflows/ci.yml`）在每次 push / PR 时执行构建、自测、样式与本地化检查；推送 `v*` 标签会触发 `release.yml` 自动构建 `.zip` / `.dmg` 并创建 GitHub Release。
 
 ---
@@ -266,6 +270,7 @@ python3 scripts/check-localization.py  # 638 个用户文案键的中英文覆�
 - [x] **0.4.1 Beta**：性能优化第二批（mergeRecords 图化、CommitOrigin 缓存、summary 磁盘缓存、未拉取/未推送标记、分支搜索隔离等）
 - [x] **0.4.2 Beta**：多选分支更新主分支并逐分支合并、批量删除本地分支、提交说明推断、历史状态视觉强化
 - [x] **0.5.0 Beta**：合并代码评审与 AI 智能协助、AI 设置/额度面板、项目列持久化与去重、性能与闪退风险修复
+- [x] **0.5.1 Beta**：合并代码评审全文件平铺预览与关联整理优化、批量合并失败续跑与冲突提示、统一分组右键弹窗、开发验证工作区隔离
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
