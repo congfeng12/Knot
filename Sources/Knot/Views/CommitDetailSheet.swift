@@ -41,6 +41,8 @@ struct CommitDetailSheet: View {
     static let errorHeight: CGFloat = 286
 
     @State private var selectedCategory: CommitStatisticCategory?
+    @AppStorage("settings.ai.commitDetailAssist") private var aiEnabled = false
+    @StateObject private var assistant = AIAssistController()
 
     private var commit: Commit { state.commit }
 
@@ -77,6 +79,24 @@ struct CommitDetailSheet: View {
         .background(KnotTheme.Colors.nimbleBackground)
         .onChange(of: state.id) { _, _ in
             selectedCategory = nil
+            assistant.reset()
+        }
+        .onDisappear { assistant.reset() }
+    }
+
+    private func runAIAssist() {
+        let commit = state.commit
+        let originBranch = state.originBranch
+        let statistics = state.statistics
+        let repository = model.session.repository
+        assistant.run {
+            let files = (try? await repository.diff(commit: commit.oid)) ?? []
+            return AIPromptBuilder.commitDetailPrompt(
+                commit: commit,
+                originBranch: originBranch,
+                statistics: statistics,
+                files: files
+            )
         }
     }
 
@@ -120,6 +140,7 @@ struct CommitDetailSheet: View {
             }
 
             Spacer(minLength: 8)
+            AIStatusBadge(isEnabled: aiEnabled)
         }
     }
 
@@ -139,6 +160,14 @@ struct CommitDetailSheet: View {
     private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
+                AIAssistSection(
+                    isEnabled: aiEnabled,
+                    controller: assistant,
+                    isReady: true,
+                    actionTitle: L10n.t("生成 AI 总结"),
+                    idleHint: L10n.t("由 AI 总结这次提交的目的、主要改动与潜在风险。"),
+                    onRun: runAIAssist
+                )
                 summaryCard
                 if let notice = state.notice, !notice.isEmpty {
                     noticeCard(notice)

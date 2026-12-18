@@ -266,6 +266,12 @@ struct SidebarView: View {
         ) { request in
             MainBranchSyncSheet(model: model, request: request)
         }
+        .sheet(
+            item: $model.mergeReviewRequest,
+            onDismiss: { model.dismissMergeReview() }
+        ) { request in
+            MergeReviewSheet(model: model, request: request)
+        }
     }
 
     // MARK: - Header

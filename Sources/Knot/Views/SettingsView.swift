@@ -139,6 +139,7 @@ struct SettingsView: View {
         case .shortcuts: shortcutsPane
         case .author: authorPane
         case .github: githubPane
+        case .ai: AISettingsPane()
         case .diagnostics: diagnosticsPane
         case .about: aboutPane
         }
@@ -851,7 +852,6 @@ struct SettingsView: View {
     @AppStorage("settings.localLogRetentionDays") private var localLogRetentionDays = KnotLog.defaultRetentionDays
     @AppStorage("settings.authorName") private var authorName = ""
     @AppStorage("settings.authorEmail") private var authorEmail = ""
-    private static let aiKeychain = KeychainStore(service: "com.knot.gitclient.ai")
 
     private func pullStrategyTitle(_ strategy: PullStrategy) -> String {
         switch strategy {
@@ -905,7 +905,7 @@ struct SettingsView: View {
         alert.addButton(withTitle: L10n.t("清除"))
         alert.addButton(withTitle: L10n.t("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Self.aiKeychain.remove(account: "apiKey")
+        AIKeyStore.shared.removeAll()
         GitHubCredentialStore.remove()
         projectIdentities = []
         ProjectGitIdentityStore.save([])
@@ -1163,12 +1163,12 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         return .appearance
     }
 
-    case appearance, behaviour, shortcuts, author, github, diagnostics, about
+    case appearance, behaviour, shortcuts, author, github, ai, diagnostics, about
 
     /// Ship only panes whose settings have a real consumer. Panes without a
     /// backend were removed rather than left as no-op switches.
     static let visibleCases: [SettingsPane] = [
-        .appearance, .behaviour, .shortcuts, .author, .github, .diagnostics, .about,
+        .appearance, .behaviour, .shortcuts, .author, .github, .ai, .diagnostics, .about,
     ]
 
     var id: String { rawValue }
@@ -1180,6 +1180,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "Shortcuts"
         case .author: return "Git identity"
         case .github: return "GitHub"
+        case .ai: return "AI 协助"
         case .diagnostics: return "Diagnostics"
         case .about: return "About"
         }
@@ -1192,6 +1193,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .author: return "person.crop.circle"
         case .github: return "chevron.left.forwardslash.chevron.right"
+        case .ai: return "sparkles"
         case .diagnostics: return "gauge"
         case .about: return "info.circle"
         }
@@ -1200,7 +1202,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
 // MARK: - Cards
 
-private struct SettingsCard: View {
+struct SettingsCard: View {
     let title: LocalizedStringKey
     let description: LocalizedStringKey
     var isOn: Binding<Bool>?
@@ -1418,7 +1420,7 @@ private struct SettingsLanguageRow: View {
     }
 }
 
-private struct SettingsInfoCard: View {
+struct SettingsInfoCard: View {
     let title: LocalizedStringKey
     let description: LocalizedStringKey
 
@@ -1437,7 +1439,7 @@ private struct SettingsInfoCard: View {
     }
 }
 
-private struct SettingsInfoRow: View {
+struct SettingsInfoRow: View {
     let title: LocalizedStringKey
     let value: String
 
@@ -1456,7 +1458,7 @@ private struct SettingsInfoRow: View {
     }
 }
 
-private struct SettingsFieldRow: View {
+struct SettingsFieldRow: View {
     let title: LocalizedStringKey
     /// Plain string on purpose: `Text(verbatim:)` avoids Markdown autolinking
     /// of e-mail placeholders.
@@ -1644,7 +1646,7 @@ private struct SettingsHistoryPageSizeRow: View {
     }
 }
 
-private struct SettingsPickerRow: View {
+struct SettingsPickerRow: View {
     let title: LocalizedStringKey
     @Binding var value: String
     let options: [String]
@@ -1897,7 +1899,7 @@ private struct SettingsShortcutRow: View {
     }
 }
 
-private struct SettingsStatusRow: View {
+struct SettingsStatusRow: View {
     let systemImage: String
     let title: LocalizedStringKey
     let detail: LocalizedStringKey

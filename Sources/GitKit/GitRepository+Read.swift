@@ -579,6 +579,57 @@ extension GitRepository {
         return try await parseDisplayDiff(showArguments)
     }
 
+    /// Diff that a merge from `source` into `target` would introduce: the
+    /// merge-base..source range. When the histories have no merge base, the
+    /// direct target..source tree diff is returned and `hasMergeBase` is false.
+    public func mergeReviewDiff(
+        source: String,
+        target: String,
+        contextLines: Int = 3
+    ) async throws -> MergeReviewDiff {
+        let sourceOID = try await resolveCommitOID(source)
+        let targetOID = try await resolveCommitOID(target)
+
+        let baseResult = try await run(["merge-base", targetOID, sourceOID])
+        let baseOID: String? = baseResult.exitCode == 0
+            ? baseResult.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map(String.init)
+            : nil
+        let fromOID = baseOID ?? targetOID
+
+        let diffArguments = [
+            "-c", "core.quotePath=false",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "-U\(contextLines)",
+            fromOID,
+            sourceOID,
+        ]
+        let files = try await parseDisplayDiff(diffArguments)
+
+        var commitCount = 0
+        let countArguments = baseOID.map { _ in ["rev-list", "--count", "\(fromOID)..\(sourceOID)"] }
+            ?? ["rev-list", "--count", sourceOID, "^\(targetOID)"]
+        let counted = try? await run(countArguments)
+        if let counted, counted.exitCode == 0 {
+            commitCount = Int(counted.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        }
+
+        return MergeReviewDiff(
+            mergeBase: baseOID,
+            sourceOID: sourceOID,
+            targetOID: targetOID,
+            files: files,
+            commitCount: commitCount,
+            hasMergeBase: baseOID != nil
+        )
+    }
+
+    private func resolveCommitOID(_ reference: String) async throws -> String {
+        let result = try await runChecked(["rev-parse", "--verify", "\(reference)^{commit}"])
+        return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Commit detail
 
     /// Full commit metadata (subject + body) for one commit.

@@ -25,7 +25,7 @@ public struct KeychainError: Error, LocalizedError, Sendable {
 /// and are unreadable while the device is locked. Updates use `SecItemUpdate`
 /// first, falling back to `SecItemAdd`, so a failed write cannot erase the
 /// previous credential.
-public struct KeychainStore {
+public struct KeychainStore: Sendable {
     /// Service namespace that isolates this app's entries from other apps.
     public let service: String
 

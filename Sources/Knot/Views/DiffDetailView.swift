@@ -75,6 +75,9 @@ struct FileDiffView: View {
     /// Unresolved conflicts always compare the two index stages left/right
     /// with only differing lines, regardless of the global diff layout.
     var forceSideBySide: Bool = false
+    /// Overrides the global diff layout for read-only previews that carry
+    /// their own layout picker (for example the merge code-review sheet).
+    var layoutOverride: RepoViewModel.DiffLayout? = nil
     /// Show explicit left/right captions above a conflict comparison.
     var showsConflictLabels: Bool = false
     /// Snapshot to read for the Markdown preview. Nil disables the preview
@@ -237,7 +240,7 @@ struct FileDiffView: View {
                 description: file.notice ?? "The file matches the repository version."
             )
         } else if let presentation {
-            if forceSideBySide || model.diffLayout == .sideBySide {
+            if forceSideBySide || (layoutOverride ?? model.diffLayout) == .sideBySide {
                 sideBySideContent(presentation)
             } else {
                 unifiedContent(presentation)

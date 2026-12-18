@@ -17,6 +17,8 @@ struct MergeSheet: View {
     @State private var stayOnCurrentBranch = false
     @State private var isMerging = false
     @State private var mergeError: String?
+    @AppStorage("settings.ai.mergeBranchAssist") private var aiEnabled = false
+    @StateObject private var assistant = AIAssistController()
 
     private var model: RepoViewModel? { appModel.viewModel }
 
@@ -98,14 +100,18 @@ struct MergeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.t("Merge branch"))
-                    .font(.system(size: 16, weight: .semibold))
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.t("Merge branch"))
+                        .font(.system(size: 16, weight: .semibold))
 
-                Text(L10n.t("把左侧分支合并到右侧分支。搜索时支持远端分支；冲突需要手动处理。"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text(L10n.t("把左侧分支合并到右侧分支。搜索时支持远端分支；冲突需要手动处理。"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                AIStatusBadge(isEnabled: aiEnabled)
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -153,6 +159,17 @@ struct MergeSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if aiEnabled {
+                AIAssistSection(
+                    isEnabled: aiEnabled,
+                    controller: assistant,
+                    isReady: canMerge,
+                    actionTitle: L10n.t("生成 AI 检查"),
+                    idleHint: L10n.t("由 AI 分析本次合并的风险、变更摘要与测试建议，不会执行合并。"),
+                    onRun: runAIAssist
+                )
+            }
+
             Divider()
 
             HStack(spacing: 12) {
@@ -190,8 +207,32 @@ struct MergeSheet: View {
         .padding(20)
         .frame(width: 700)
         .onAppear(perform: prepareDefaults)
-        .onChange(of: sourceID) { _, _ in mergeError = nil }
-        .onChange(of: targetID) { _, _ in mergeError = nil }
+        .onChange(of: sourceID) { _, _ in
+            mergeError = nil
+            assistant.reset()
+        }
+        .onChange(of: targetID) { _, _ in
+            mergeError = nil
+            assistant.reset()
+        }
+        .onDisappear { assistant.reset() }
+    }
+
+    private func runAIAssist() {
+        guard let model, let source, let target, canMerge else { return }
+        let repository = model.session.repository
+        let sourceRef = source.fullName
+        let targetRef = target.fullName
+        let sourceName = source.shortName
+        let targetName = target.shortName
+        assistant.run {
+            let diff = try await repository.mergeReviewDiff(source: sourceRef, target: targetRef)
+            return AIPromptBuilder.mergeBranchPrompt(
+                sourceName: sourceName,
+                targetName: targetName,
+                diff: diff
+            )
+        }
     }
 
     /// Both panes start on HEAD, matching Nimble's MergeView. Existing choices
@@ -259,7 +300,7 @@ struct MergeSheet: View {
 
 // MARK: - Pane
 
-private struct MergeBranchPane: View {
+struct MergeBranchPane: View {
     let title: String
     let placeholder: String
     let branches: [RefInfo]
@@ -373,7 +414,7 @@ private struct MergeBranchPane: View {
 
 // MARK: - Row
 
-private struct MergeBranchRow: View {
+struct MergeBranchRow: View {
     let branch: RefInfo
     let isSelected: Bool
     let isHovered: Bool

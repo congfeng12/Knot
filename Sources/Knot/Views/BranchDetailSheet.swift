@@ -27,6 +27,8 @@ struct BranchDetailSheet: View {
 
     @State private var copiedBranchName: String?
     @State private var expandedStatistic: RemoteStatisticKind?
+    @AppStorage("settings.ai.branchDetailAssist") private var aiEnabled = false
+    @StateObject private var assistant = AIAssistController()
 
     private enum RemoteStatisticKind: String, Identifiable {
         case added
@@ -88,7 +90,9 @@ struct BranchDetailSheet: View {
         }
         .onChange(of: model.branchDetailState?.id) { _, _ in
             expandedStatistic = nil
+            assistant.reset()
         }
+        .onDisappear { assistant.reset() }
     }
 
     private func reportPreferredHeight() {
@@ -139,6 +143,7 @@ struct BranchDetailSheet: View {
             }
 
             Spacer(minLength: 8)
+            AIStatusBadge(isEnabled: aiEnabled)
         }
     }
 
@@ -262,6 +267,14 @@ struct BranchDetailSheet: View {
     private func detailContent(_ details: BranchDetails) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
+                AIAssistSection(
+                    isEnabled: aiEnabled,
+                    controller: assistant,
+                    isReady: model.branchDetailState?.details != nil,
+                    actionTitle: L10n.t("生成 AI 解读"),
+                    idleHint: L10n.t("由 AI 解读这个分支的来源、合并关系和下一步建议。"),
+                    onRun: { runAIAssist(details) }
+                )
                 originSection(details)
                 if let statistics = details.remoteStatistics {
                     statisticsSection(details, statistics: statistics)
@@ -295,6 +308,18 @@ struct BranchDetailSheet: View {
             }
             .buttonStyle(KnotCapsuleButtonStyle(.secondary))
             .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func runAIAssist(_ details: BranchDetails) {
+        let name = model.branchDetailState?.branchName ?? details.branchName
+        let isCurrent = model.branchDetailState?.isCurrent ?? false
+        assistant.run {
+            AIPromptBuilder.branchDetailPrompt(
+                branchName: name,
+                isCurrent: isCurrent,
+                details: details
+            )
         }
     }
 

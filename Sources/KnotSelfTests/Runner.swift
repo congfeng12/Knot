@@ -12,6 +12,8 @@ struct SelfTestRunner {
         await GitWriteChecks.run(checker)
         await RepoKitChecks.run(checker)
         await PlatformKitChecks.run(checker)
+        await MergeReviewChecks.run(checker)
+        await AIChecks.run(checker)
 
         let exitCode = checker.report()
         SelfTestRunner.cleanupTemporaryFixtures()

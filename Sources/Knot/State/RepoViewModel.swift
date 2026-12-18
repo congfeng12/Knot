@@ -229,6 +229,19 @@ final class RepoViewModel: ObservableObject {
         var isBatch: Bool { targetBranches.count > 1 }
     }
 
+    /// Pending merge code-review dialog. The sheet first lets the person
+    /// confirm the source/target branches, then expands into the diff preview.
+    struct MergeReviewRequest: Identifiable {
+        let id = UUID()
+        let source: RefInfo
+        let target: RefInfo
+
+        init(source: RefInfo, target: RefInfo) {
+            self.source = source
+            self.target = target
+        }
+    }
+
     struct HistoryAuthor: Identifiable, Hashable {
         let name: String
         let email: String
@@ -316,6 +329,8 @@ final class RepoViewModel: ObservableObject {
     @Published var copyNotice: CopyNotice?
     @Published var undoNotice: UndoNotice?
     @Published var mainBranchSyncRequest: MainBranchSyncRequest?
+    /// Merge code-review dialog state opened from the current branch's menu.
+    @Published var mergeReviewRequest: MergeReviewRequest?
     private var undoNoticeTask: Task<Void, Never>?
     /// True while the sidebar is fetching every tag for “Load more” or a
     /// tag search that needs tags outside the newest-ten window.
@@ -1849,6 +1864,24 @@ final class RepoViewModel: ObservableObject {
         } else {
             failSyncPanel(failures.joined(separator: "\n\n"))
         }
+    }
+
+    // MARK: - Merge code review
+
+    /// Opens the merge code-review dialog for the current branch. The target
+    /// defaults to the current branch; the source defaults to the first other
+    /// local branch so the person can confirm or change either side.
+    func requestMergeReview() {
+        let localBranches = snapshot.refs
+            .filter { $0.kind == .branch }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+        guard let current = localBranches.first(where: \.isHead) else { return }
+        let initialSource = localBranches.first(where: { !$0.isHead }) ?? current
+        mergeReviewRequest = MergeReviewRequest(source: initialSource, target: current)
+    }
+
+    func dismissMergeReview() {
+        mergeReviewRequest = nil
     }
 
     // MARK: - Branch details

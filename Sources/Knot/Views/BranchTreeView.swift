@@ -511,6 +511,13 @@ struct SidebarBranchRow: View {
             Divider()
         }
 
+        if isCurrent {
+            Button(L10n.t("合并代码评审")) {
+                model.requestMergeReview()
+            }
+            Divider()
+        }
+
         if contextBranchNames.count > 1 {
             Button(L10n.tFormat("更新主分支并合并到 %d 个分支", contextBranchNames.count)) {
                 model.requestMainBranchSyncMerge(branches: contextBranchNames)
