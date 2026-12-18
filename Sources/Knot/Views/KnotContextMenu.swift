@@ -1,0 +1,446 @@
+import AppKit
+import DesignSystem
+import SwiftUI
+
+/// One action in a custom Knot context menu.
+struct KnotContextMenuItem: Identifiable {
+    enum Role {
+        case normal
+        case destructive
+    }
+
+    let id = UUID()
+    let title: String
+    let systemImage: String
+    let role: Role
+    let isEnabled: Bool
+    let action: () -> Void
+
+    init(
+        _ title: String,
+        systemImage: String,
+        role: Role = .normal,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.role = role
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+
+    @ViewBuilder
+    var menuRow: some View {
+        Button {
+            guard isEnabled else { return }
+            action()
+        } label: {
+            Label(title, systemImage: systemImage)
+        }
+        .disabled(!isEnabled)
+    }
+}
+
+/// Similar actions belong to the same group; a divider is drawn only between
+/// adjacent groups.
+struct KnotContextMenuGroup: Identifiable {
+    let id = UUID()
+    let items: [KnotContextMenuItem]
+
+    init(_ items: [KnotContextMenuItem]) {
+        self.items = items
+    }
+}
+
+enum KnotContextMenuMetrics {
+    static let shadowMargin: CGFloat = 18
+    static let panelPadding: CGFloat = 8
+    static let rowHeight: CGFloat = 36
+    static let rowCornerRadius: CGFloat = 9
+    static let panelCornerRadius: CGFloat = 14
+    static let iconColumnWidth: CGFloat = 18
+    static let iconSpacing: CGFloat = 12
+    static let rowHorizontalPadding: CGFloat = 12
+    static let minimumWidth: CGFloat = 228
+    static let maximumWidth: CGFloat = 340
+}
+
+/// Installs a right-click/control-click handler over a SwiftUI view without
+/// interfering with normal left-click gestures. The custom popup replaces the
+/// system NSMenu so every context menu shares the same rounded, grouped look.
+struct RightClickCatcher: NSViewRepresentable {
+    let onTrigger: (NSPoint) -> Void
+
+    func makeNSView(context: Context) -> RightClickCatcherView {
+        let view = RightClickCatcherView()
+        view.onTrigger = onTrigger
+        return view
+    }
+
+    func updateNSView(_ nsView: RightClickCatcherView, context: Context) {
+        nsView.onTrigger = onTrigger
+    }
+}
+
+final class RightClickCatcherView: NSView {
+    var onTrigger: ((NSPoint) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent else { return nil }
+        switch event.type {
+        case .rightMouseDown, .rightMouseUp:
+            return self
+        case .leftMouseDown where event.modifierFlags.contains(.control):
+            return self
+        default:
+            return nil
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        trigger(event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control) else {
+            super.mouseDown(with: event)
+            return
+        }
+        trigger(event)
+    }
+
+    private func trigger(_ event: NSEvent) {
+        let screenPoint = window?.convertPoint(toScreen: event.locationInWindow)
+            ?? NSEvent.mouseLocation
+        onTrigger?(screenPoint)
+    }
+}
+
+extension View {
+    /// Replaces the native right-click menu with Knot's styled grouped popup.
+    func knotContextMenu(_ groups: [KnotContextMenuGroup]) -> some View {
+        overlay(
+            RightClickCatcher { point in
+                KnotContextMenuPresenter.shared.show(groups: groups, at: point)
+            }
+        )
+    }
+}
+
+@MainActor
+final class KnotContextMenuPresenter {
+    static let shared = KnotContextMenuPresenter()
+
+    private final class MenuPanel: NSPanel {
+        var onCancel: (() -> Void)?
+
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { false }
+
+        override func cancelOperation(_ sender: Any?) {
+            onCancel?()
+        }
+    }
+
+    private var panel: MenuPanel?
+    private var localMonitor: Any?
+    private var globalMonitor: Any?
+    private var previousKeyWindow: NSWindow?
+    private var resignObserver: NSObjectProtocol?
+
+    private init() {}
+
+    func show(groups: [KnotContextMenuGroup], at screenPoint: NSPoint) {
+        let visibleGroups = groups.filter { !$0.items.isEmpty }
+        guard !visibleGroups.isEmpty else { return }
+        close()
+
+        previousKeyWindow = NSApp.keyWindow
+        let cardWidth = Self.menuWidth(for: visibleGroups)
+        let root = KnotContextMenuView(
+            groups: visibleGroups,
+            width: cardWidth
+        ) { [weak self] item in
+            self?.activate(item)
+        }
+        let hosting = NSHostingView(rootView: root)
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        let fitting = hosting.fittingSize
+        let margin = KnotContextMenuMetrics.shadowMargin
+        let panelSize = NSSize(
+            width: cardWidth + margin * 2,
+            height: max(fitting.height, KnotContextMenuMetrics.rowHeight + margin * 2)
+        )
+        hosting.frame = NSRect(origin: .zero, size: panelSize)
+
+        let panel = MenuPanel(
+            contentRect: NSRect(origin: .zero, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.acceptsMouseMovedEvents = true
+        if let appearance = AppearanceMode.stored().appearance {
+            panel.appearance = appearance
+        }
+        panel.contentView = hosting
+        panel.onCancel = { [weak self] in self?.close() }
+        panel.setFrame(Self.panelFrame(size: panelSize, near: screenPoint), display: true)
+        panel.alphaValue = 0
+        self.panel = panel
+
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.11
+            panel.animator().alphaValue = 1
+        }
+        installMonitors(for: panel)
+    }
+
+    func close() {
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+            self.localMonitor = nil
+        }
+        if let globalMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+            self.globalMonitor = nil
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
+        }
+        panel?.orderOut(nil)
+        panel = nil
+        if let previousKeyWindow, previousKeyWindow.isVisible {
+            previousKeyWindow.makeKey()
+        }
+        previousKeyWindow = nil
+    }
+
+    private func activate(_ item: KnotContextMenuItem) {
+        close()
+        // Let the popup disappear before actions present sheets or alerts.
+        DispatchQueue.main.async {
+            item.action()
+        }
+    }
+
+    private func installMonitors(for panel: MenuPanel) {
+        localMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        ) { [weak self, weak panel] event in
+            guard let self, let panel else { return event }
+            if event.window === panel {
+                if event.type == .keyDown, event.keyCode == 53 {
+                    self.close()
+                    return nil
+                }
+                return event
+            }
+            if event.type == .keyDown {
+                if event.keyCode == 53 {
+                    self.close()
+                    return nil
+                }
+                return event
+            }
+            self.close()
+            return event
+        }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.close()
+            }
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.close()
+            }
+        }
+    }
+
+    private static func menuWidth(for groups: [KnotContextMenuGroup]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 13.5)
+        let maxTextWidth = groups
+            .flatMap(\.items)
+            .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
+            .max() ?? 0
+        let chrome = KnotContextMenuMetrics.panelPadding * 2
+            + KnotContextMenuMetrics.rowHorizontalPadding * 2
+            + KnotContextMenuMetrics.iconColumnWidth
+            + KnotContextMenuMetrics.iconSpacing
+            + 8
+        return min(
+            KnotContextMenuMetrics.maximumWidth,
+            max(KnotContextMenuMetrics.minimumWidth, ceil(maxTextWidth) + chrome)
+        )
+    }
+
+    private static func panelFrame(size: NSSize, near point: NSPoint) -> NSRect {
+        let margin = KnotContextMenuMetrics.shadowMargin
+        let cardWidth = size.width - margin * 2
+        let cardHeight = size.height - margin * 2
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let padding: CGFloat = 8
+
+        // Default: the card's top-left corner appears at the pointer.
+        var cardX = point.x
+        var cardTop = point.y
+        if cardX + cardWidth > visible.maxX - padding {
+            cardX = point.x - cardWidth
+        }
+        if cardX < visible.minX + padding {
+            cardX = visible.minX + padding
+        }
+        if cardTop - cardHeight < visible.minY + padding {
+            // Not enough room below the pointer: open upward instead.
+            cardTop = point.y + cardHeight
+        }
+        if cardTop > visible.maxY - padding {
+            cardTop = visible.maxY - padding
+        }
+        if cardTop - cardHeight < visible.minY + padding {
+            cardTop = visible.minY + padding + cardHeight
+        }
+
+        return NSRect(
+            x: cardX - margin,
+            y: cardTop - cardHeight - margin,
+            width: size.width,
+            height: size.height
+        )
+    }
+}
+
+private struct KnotContextMenuView: View {
+    let groups: [KnotContextMenuGroup]
+    let width: CGFloat
+    let onSelect: (KnotContextMenuItem) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                if index > 0 {
+                    Rectangle()
+                        .fill(KnotTheme.Colors.nimbleDivider)
+                        .frame(height: 1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(group.items) { item in
+                        KnotContextMenuItemView(item: item) {
+                            onSelect(item)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(KnotContextMenuMetrics.panelPadding)
+        .frame(width: width, alignment: .leading)
+        .background(
+            RoundedRectangle(
+                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
+                style: .continuous
+            )
+            .fill(KnotTheme.Colors.nimbleCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 13, x: 0, y: 6)
+        .padding(KnotContextMenuMetrics.shadowMargin)
+    }
+}
+
+private struct KnotContextMenuItemView: View {
+    let item: KnotContextMenuItem
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            guard item.isEnabled else { return }
+            onSelect()
+        } label: {
+            HStack(spacing: KnotContextMenuMetrics.iconSpacing) {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .frame(
+                        width: KnotContextMenuMetrics.iconColumnWidth,
+                        height: KnotContextMenuMetrics.iconColumnWidth,
+                        alignment: .center
+                    )
+                    .foregroundStyle(foregroundStyle)
+                Text(verbatim: item.title)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(foregroundStyle)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, KnotContextMenuMetrics.rowHorizontalPadding)
+            .frame(height: KnotContextMenuMetrics.rowHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: KnotContextMenuMetrics.rowCornerRadius,
+                    style: .continuous
+                )
+                .fill(backgroundColor)
+            )
+            .contentShape(
+                RoundedRectangle(
+                    cornerRadius: KnotContextMenuMetrics.rowCornerRadius,
+                    style: .continuous
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!item.isEnabled)
+        .onHover { hovering in
+            guard item.isEnabled else { return }
+            isHovered = hovering
+        }
+        .animation(.easeInOut(duration: 0.08), value: isHovered)
+    }
+
+    private var foregroundStyle: Color {
+        if !item.isEnabled {
+            return KnotTheme.Colors.nimbleTextTertiary.opacity(0.65)
+        }
+        if item.role == .destructive {
+            return KnotTheme.Colors.nimbleNegative
+        }
+        return KnotTheme.Colors.nimbleTextPrimary
+    }
+
+    private var backgroundColor: Color {
+        guard item.isEnabled else { return .clear }
+        return isHovered ? KnotTheme.Colors.nimbleSelection : .clear
+    }
+}

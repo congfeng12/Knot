@@ -720,25 +720,43 @@ struct HistoryView: View {
             searchFieldFocused = false
             Task { await model.selectCommit(commit) }
         }
-        .contextMenu {
-            Button(L10n.t("Commit details")) {
-                model.loadCommitDetail(commit)
-            }
-            Divider()
-            Button("复制 SHA") {
+        .knotContextMenu(commitMenuGroups(for: commit))
+    }
+
+    private func commitMenuGroups(for commit: Commit) -> [KnotContextMenuGroup] {
+        let copyItems = [
+            KnotContextMenuItem(L10n.t("复制 SHA"), systemImage: "doc.on.doc") {
                 Self.copyToPasteboard(commit.oid)
-            }
-            Button("复制短 SHA") {
+            },
+            KnotContextMenuItem(L10n.t("复制短 SHA"), systemImage: "number") {
                 Self.copyToPasteboard(commit.shortOID)
+            },
+        ]
+        let resetItems = ResetMode.allCases.map { mode in
+            KnotContextMenuItem(
+                mode.displayName,
+                systemImage: resetMenuIcon(mode),
+                role: mode == .hard ? .destructive : .normal
+            ) {
+                pendingReset = PendingReset(commit: commit, mode: mode)
             }
-            Divider()
-            Menu("重置到此提交") {
-                ForEach(ResetMode.allCases, id: \.self) { mode in
-                    Button(mode.displayName) {
-                        pendingReset = PendingReset(commit: commit, mode: mode)
-                    }
+        }
+        return [
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("Commit details"), systemImage: "info.circle") {
+                    model.loadCommitDetail(commit)
                 }
-            }
+            ]),
+            KnotContextMenuGroup(copyItems),
+            KnotContextMenuGroup(resetItems),
+        ]
+    }
+
+    private func resetMenuIcon(_ mode: ResetMode) -> String {
+        switch mode {
+        case .soft: return "arrow.counterclockwise.circle"
+        case .mixed: return "arrow.counterclockwise"
+        case .hard: return "exclamationmark.triangle"
         }
     }
 

@@ -271,6 +271,23 @@ private struct SidebarFolderButtonStyle: ButtonStyle {
     }
 }
 
+/// Renders the same grouped actions inside the row's trailing ellipsis menu,
+/// keeping its order, icons and group dividers consistent with right-click.
+private struct BranchMenuContent: View {
+    let groups: [KnotContextMenuGroup]
+
+    var body: some View {
+        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+            if index > 0 {
+                Divider()
+            }
+            ForEach(group.items) { item in
+                item.menuRow
+            }
+        }
+    }
+}
+
 // MARK: - Branch row
 
 /// A branch leaf: local branches participate in selection/checkout, while
@@ -464,7 +481,7 @@ struct SidebarBranchRow: View {
                 model.selectBranch(branch.shortName)
             }
         }
-        .contextMenu { branchActions }
+        .knotContextMenu(branchMenuGroups)
         .help(rowHelp)
     }
 
@@ -472,7 +489,7 @@ struct SidebarBranchRow: View {
 
     private var branchMenuButton: some View {
         Menu {
-            branchActions
+            BranchMenuContent(groups: branchMenuGroups)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .semibold))
@@ -486,109 +503,135 @@ struct SidebarBranchRow: View {
         .help("分支操作")
     }
 
-    @ViewBuilder
-    private var branchActions: some View {
+    private var branchMenuGroups: [KnotContextMenuGroup] {
         if isRemote {
-            Button(remoteLocalExists ? L10n.t("切换到本地分支") : L10n.t("检出为本地分支")) {
-                showCheckoutConfirmation = true
-            }
-            Divider()
-            Button(L10n.t("复制远端分支名")) {
-                Self.copyToPasteboard(branch.shortName)
-                model.notifyCopied(branch.shortName)
-            }
-        } else {
-            localBranchActions
+            let checkoutTitle = remoteLocalExists ? L10n.t("切换到本地分支") : L10n.t("检出为本地分支")
+            return [
+                KnotContextMenuGroup([
+                    KnotContextMenuItem(checkoutTitle, systemImage: "arrow.triangle.branch") {
+                        showCheckoutConfirmation = true
+                    }
+                ]),
+                KnotContextMenuGroup([
+                    KnotContextMenuItem(L10n.t("复制远端分支名"), systemImage: "doc.on.doc") {
+                        Self.copyToPasteboard(branch.shortName)
+                        model.notifyCopied(branch.shortName)
+                    }
+                ]),
+            ]
         }
+        return localBranchMenuGroups
     }
 
-    @ViewBuilder
-    private var localBranchActions: some View {
-        Button {
-            Task { model.loadBranchDetail(branch: branch.shortName) }
-        } label: {
-            Text(L10n.t("分支详情"))
-        }
-
-        Divider()
-
+    private var localBranchMenuGroups: [KnotContextMenuGroup] {
+        var viewItems = [
+            KnotContextMenuItem(L10n.t("分支详情"), systemImage: "info.circle") {
+                Task { model.loadBranchDetail(branch: branch.shortName) }
+            }
+        ]
         if !isCurrent {
-            Button("切换到此分支") {
-                Task { await model.checkout(branch: branch.shortName) }
-            }
-            Divider()
+            viewItems.append(
+                KnotContextMenuItem(L10n.t("切换到此分支"), systemImage: "arrow.left.arrow.right") {
+                    Task { await model.checkout(branch: branch.shortName) }
+                }
+            )
         }
 
+        var syncItems: [KnotContextMenuItem] = []
         if isCurrent {
-            Button(L10n.t("合并代码评审")) {
-                model.requestMergeReview()
-            }
-            Divider()
+            syncItems.append(
+                KnotContextMenuItem(L10n.t("合并代码评审"), systemImage: "arrow.triangle.merge") {
+                    model.requestMergeReview()
+                }
+            )
         }
-
         if contextBranchNames.count > 1 {
-            Button(L10n.tFormat("更新主分支并合并到 %d 个分支", contextBranchNames.count)) {
-                model.requestMainBranchSyncMerge(branches: contextBranchNames)
-            }
-            .disabled(model.isBusy || !model.operation.isIdle)
-            Divider()
+            syncItems.append(
+                KnotContextMenuItem(
+                    L10n.tFormat("更新主分支并合并到 %d 个分支", contextBranchNames.count),
+                    systemImage: "arrow.triangle.branch",
+                    isEnabled: !(model.isBusy || !model.operation.isIdle)
+                ) {
+                    model.requestMainBranchSyncMerge(branches: contextBranchNames)
+                }
+            )
         } else if isCurrent,
                   let mainName = model.primaryMainBranchName,
                   mainName.caseInsensitiveCompare(branch.shortName) != .orderedSame,
                   model.operation.isIdle {
-            Button(L10n.t("更新主分支并合并到当前分支")) {
-                model.requestMainBranchSyncMerge()
-            }
-            .disabled(model.isBusy)
-            Divider()
-        }
-
-        Button(L10n.t("Pull")) {
-            model.startPull(branch: branch.shortName)
-        }
-        Button(pushActionTitle) {
-            model.startPush(branches: contextBranchNames)
-        }
-        Divider()
-
-        Button("复制分支名") {
-            Self.copyToPasteboard(branch.shortName)
-            model.notifyCopied(branch.shortName)
-        }
-
-        if contextBranchNames.count == 1, !remoteDeletionTargets.isEmpty {
-            Divider()
-            ForEach(remoteDeletionTargets) { target in
-                Button(
-                    L10n.tFormat("删除远端分支 %@", target.displayName),
-                    role: .destructive
+            syncItems.append(
+                KnotContextMenuItem(
+                    L10n.t("更新主分支并合并到当前分支"),
+                    systemImage: "arrow.triangle.branch",
+                    isEnabled: !model.isBusy
                 ) {
-                    model.requestDeleteRemoteBranch(
-                        forLocalBranch: branch.shortName,
-                        target: target
-                    )
+                    model.requestMainBranchSyncMerge()
                 }
+            )
+        }
+        syncItems.append(
+            KnotContextMenuItem(L10n.t("Pull"), systemImage: "arrow.down.to.line") {
+                model.startPull(branch: branch.shortName)
+            }
+        )
+        syncItems.append(
+            KnotContextMenuItem(pushActionTitle, systemImage: "arrow.up.to.line") {
+                model.startPush(branches: contextBranchNames)
+            }
+        )
+
+        var deleteItems: [KnotContextMenuItem] = []
+        if contextBranchNames.count == 1 {
+            for target in remoteDeletionTargets {
+                deleteItems.append(
+                    KnotContextMenuItem(
+                        L10n.tFormat("删除远端分支 %@", target.displayName),
+                        systemImage: "trash",
+                        role: .destructive
+                    ) {
+                        model.requestDeleteRemoteBranch(
+                            forLocalBranch: branch.shortName,
+                            target: target
+                        )
+                    }
+                )
             }
         }
-
-        Divider()
         if contextBranchNames.count > 1 {
-            Button(
-                L10n.tFormat("删除 %d 个分支", contextBranchNames.count),
-                role: .destructive
-            ) {
-                model.requestDeleteBranches(names: contextBranchNames)
-            }
-            .disabled(
-                model.isBusy
-                    || contextBranchNames.allSatisfy { model.isProtectedBranchName($0) }
+            deleteItems.append(
+                KnotContextMenuItem(
+                    L10n.tFormat("删除 %d 个分支", contextBranchNames.count),
+                    systemImage: "trash",
+                    role: .destructive,
+                    isEnabled: !(model.isBusy || contextBranchNames.allSatisfy { model.isProtectedBranchName($0) })
+                ) {
+                    model.requestDeleteBranches(names: contextBranchNames)
+                }
             )
         } else {
-            Button("删除分支", role: .destructive) {
-                model.requestDeleteBranch(name: branch.shortName)
-            }
-            .disabled(isProtectedForDeletion)
+            deleteItems.append(
+                KnotContextMenuItem(
+                    L10n.t("删除分支"),
+                    systemImage: "trash",
+                    role: .destructive,
+                    isEnabled: !isProtectedForDeletion
+                ) {
+                    model.requestDeleteBranch(name: branch.shortName)
+                }
+            )
         }
+
+        return [
+            KnotContextMenuGroup(viewItems),
+            KnotContextMenuGroup(syncItems),
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("复制分支名"), systemImage: "doc.on.doc") {
+                    Self.copyToPasteboard(branch.shortName)
+                    model.notifyCopied(branch.shortName)
+                }
+            ]),
+            KnotContextMenuGroup(deleteItems),
+        ]
     }
 
     private static func copyToPasteboard(_ string: String) {

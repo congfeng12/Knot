@@ -177,14 +177,7 @@ struct WorkspaceTabBar: View {
         .onHover { hovering in
             hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
         }
-        .contextMenu {
-            Button(L10n.t("在访达中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([tab.url])
-            }
-            Button(L10n.t("关闭标签页"), role: .destructive) {
-                appModel.closeTab(tab.id)
-            }
-        }
+        .knotContextMenu(tabMenuGroups(for: tab))
         .help(L10n.t("拖动可调整项目顺序") + " · " + tab.url.path)
         .onDrag {
             draggingTabID = tab.id
@@ -216,6 +209,25 @@ struct WorkspaceTabBar: View {
                 }
             )
         )
+    }
+
+    private func tabMenuGroups(for tab: AppModel.RepoTab) -> [KnotContextMenuGroup] {
+        [
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("在访达中显示"), systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([tab.url])
+                }
+            ]),
+            KnotContextMenuGroup([
+                KnotContextMenuItem(
+                    L10n.t("关闭标签页"),
+                    systemImage: "xmark.circle",
+                    role: .destructive
+                ) {
+                    appModel.closeTab(tab.id)
+                }
+            ])
+        ]
     }
 
     private func tabDragPreview(_ tab: AppModel.RepoTab) -> some View {

@@ -159,6 +159,25 @@ struct WelcomeView: View {
         return url.deletingLastPathComponent().path
     }
 
+    private func recentContextMenu(for url: URL) -> [KnotContextMenuGroup] {
+        [
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("Open in Finder"), systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            ]),
+            KnotContextMenuGroup([
+                KnotContextMenuItem(
+                    L10n.t("Remove from list"),
+                    systemImage: "trash",
+                    role: .destructive
+                ) {
+                    appModel.removeRecent(url)
+                }
+            ])
+        ]
+    }
+
     private func sidebarRow(_ url: URL) -> some View {
         let isSelected = selectedURLs.contains(url)
         let isHovered = hoveredURL == url
@@ -198,12 +217,7 @@ struct WelcomeView: View {
         }
         .buttonStyle(.plain)
         .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
-        .contextMenu {
-            Button("Open in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-            Button("Remove from list") { appModel.removeRecent(url) }
-        }
+        .knotContextMenu(recentContextMenu(for: url))
     }
 
     // MARK: - Detail
@@ -437,12 +451,7 @@ struct WelcomeView: View {
         .buttonStyle(.plain)
         .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
         .animation(.easeInOut(duration: 0.12), value: hoveredURL)
-        .contextMenu {
-            Button("Open in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-            Button("Remove from list") { appModel.removeRecent(url) }
-        }
+        .knotContextMenu(recentContextMenu(for: url))
     }
 
     private func listRow(_ url: URL) -> some View {
@@ -499,12 +508,7 @@ struct WelcomeView: View {
             hoveredURL = hovering ? url : (hoveredURL == url ? nil : hoveredURL)
         }
         .animation(.easeInOut(duration: 0.12), value: hoveredURL)
-        .contextMenu {
-            Button("Open in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-            Button("Remove from list") { appModel.removeRecent(url) }
-        }
+        .knotContextMenu(recentContextMenu(for: url))
     }
 
     // MARK: - Multi-selection

@@ -630,17 +630,24 @@ private struct SidebarTagRow: View {
         }
         .sidebarRowHighlight(depth: 1, height: 30, isHovered: hovered)
         .onHover { hovered = $0 }
-        .contextMenu {
-            Button(L10n.t("标签详情")) {
-                model.loadTagDetail(tag: tag.shortName)
-            }
-            Divider()
-            Button("复制标签名") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(tag.shortName, forType: .string)
-            }
-        }
+        .knotContextMenu(tagMenuGroups)
         .help(tag.fullName)
+    }
+
+    private var tagMenuGroups: [KnotContextMenuGroup] {
+        [
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("标签详情"), systemImage: "info.circle") {
+                    model.loadTagDetail(tag: tag.shortName)
+                }
+            ]),
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("复制标签名"), systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(tag.shortName, forType: .string)
+                }
+            ])
+        ]
     }
 }
 
