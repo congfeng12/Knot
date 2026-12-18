@@ -55,15 +55,17 @@ struct KnotContextMenuGroup: Identifiable {
 
 enum KnotContextMenuMetrics {
     static let shadowMargin: CGFloat = 18
-    static let panelPadding: CGFloat = 8
-    static let rowHeight: CGFloat = 36
-    static let rowCornerRadius: CGFloat = 9
-    static let panelCornerRadius: CGFloat = 14
-    static let iconColumnWidth: CGFloat = 18
-    static let iconSpacing: CGFloat = 12
-    static let rowHorizontalPadding: CGFloat = 12
-    static let minimumWidth: CGFloat = 228
-    static let maximumWidth: CGFloat = 340
+    static let panelPadding: CGFloat = 7
+    static let rowHeight: CGFloat = 32
+    static let rowCornerRadius: CGFloat = 8
+    static let panelCornerRadius: CGFloat = 12
+    static let iconColumnWidth: CGFloat = 16
+    static let iconSpacing: CGFloat = 10
+    static let rowHorizontalPadding: CGFloat = 10
+    static let minimumWidth: CGFloat = 208
+    static let maximumWidth: CGFloat = 320
+    static let fontSize: CGFloat = 12.5
+    static let iconSize: CGFloat = 12.5
 }
 
 /// Installs a right-click/control-click handler over a SwiftUI view without
@@ -280,7 +282,7 @@ final class KnotContextMenuPresenter {
     }
 
     private static func menuWidth(for groups: [KnotContextMenuGroup]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 13.5)
+        let font = NSFont.systemFont(ofSize: KnotContextMenuMetrics.fontSize)
         let maxTextWidth = groups
             .flatMap(\.items)
             .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
@@ -345,10 +347,10 @@ private struct KnotContextMenuView: View {
                     Rectangle()
                         .fill(KnotTheme.Colors.nimbleDivider)
                         .frame(height: 1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(group.items) { item in
                         KnotContextMenuItemView(item: item) {
                             onSelect(item)
@@ -373,7 +375,7 @@ private struct KnotContextMenuView: View {
             )
             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
         )
-        .shadow(color: .black.opacity(0.18), radius: 13, x: 0, y: 6)
+        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 5)
         .padding(KnotContextMenuMetrics.shadowMargin)
     }
 }
@@ -390,7 +392,7 @@ private struct KnotContextMenuItemView: View {
         } label: {
             HStack(spacing: KnotContextMenuMetrics.iconSpacing) {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: KnotContextMenuMetrics.iconSize, weight: .medium))
                     .frame(
                         width: KnotContextMenuMetrics.iconColumnWidth,
                         height: KnotContextMenuMetrics.iconColumnWidth,
@@ -398,7 +400,7 @@ private struct KnotContextMenuItemView: View {
                     )
                     .foregroundStyle(foregroundStyle)
                 Text(verbatim: item.title)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: KnotContextMenuMetrics.fontSize))
                     .foregroundStyle(foregroundStyle)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -430,17 +432,23 @@ private struct KnotContextMenuItemView: View {
     }
 
     private var foregroundStyle: Color {
+        if item.role == .destructive {
+            if !item.isEnabled {
+                return KnotTheme.Colors.nimbleNegative.opacity(0.55)
+            }
+            return isHovered ? .white : KnotTheme.Colors.nimbleNegative
+        }
         if !item.isEnabled {
             return KnotTheme.Colors.nimbleTextTertiary.opacity(0.65)
         }
-        if item.role == .destructive {
-            return KnotTheme.Colors.nimbleNegative
-        }
-        return KnotTheme.Colors.nimbleTextPrimary
+        return isHovered ? .white : KnotTheme.Colors.nimbleTextPrimary
     }
 
     private var backgroundColor: Color {
-        guard item.isEnabled else { return .clear }
-        return isHovered ? KnotTheme.Colors.nimbleSelection : .clear
+        guard item.isEnabled, isHovered else { return .clear }
+        if item.role == .destructive {
+            return KnotTheme.Colors.actionDestructive
+        }
+        return KnotTheme.Colors.nimbleModified
     }
 }
