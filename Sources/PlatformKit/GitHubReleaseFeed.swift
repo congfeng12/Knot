@@ -18,145 +18,156 @@ public struct GitHubReleaseFeedEntry: Equatable, Sendable {
     }
 }
 
-/// Parser for GitHub's release Atom feed. The feed is served from github.com
-/// rather than api.github.com, so it remains available when the anonymous
-/// REST API rate limit returns HTTP 403.
+/// Lightweight parser for GitHub's release Atom feed. The feed is served from
+/// github.com rather than api.github.com, so it remains available when the
+/// anonymous REST API rate limit returns HTTP 403.
 public enum GitHubReleaseFeed {
     public static func parse(_ data: Data) -> [GitHubReleaseFeedEntry] {
-        let delegate = Delegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse() else { return [] }
-        return delegate.entries
+        let xml = String(decoding: data, as: UTF8.self)
+        let bodies = matches(
+            "<entry\\b[^>]*>(.*?)</entry>",
+            in: xml,
+            options: [.dotMatchesLineSeparators, .caseInsensitive]
+        )
+        return bodies.compactMap { parseEntry($0) }
     }
 
-    private struct Builder {
-        var title = ""
-        var updated = ""
-        var content = ""
-        var id = ""
-        var link: URL?
-    }
-
-    private final class Delegate: NSObject, XMLParserDelegate {
-        var entries: [GitHubReleaseFeedEntry] = []
-        private var builder: Builder?
-        private var currentElement = ""
-        private var buffer = ""
-
-        func parser(
-            _ parser: XMLParser,
-            didStartElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?,
-            attributes attributeDict: [String: String] = [:]
-        ) {
-            if elementName == "entry" {
-                builder = Builder()
-                currentElement = ""
-                buffer = ""
-                return
-            }
-            guard builder != nil else { return }
-            currentElement = elementName
-            buffer = ""
-            if elementName == "link",
-               let href = attributeDict["href"],
-               let url = URL(string: href) {
-                let rel = attributeDict["rel"] ?? "alternate"
-                if rel == "alternate" || href.contains("/releases/tag/") {
-                    builder?.link = url
-                }
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            guard builder != nil else { return }
-            buffer += string
-        }
-
-        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-            guard builder != nil, let text = String(data: CDATABlock, encoding: .utf8) else {
-                return
-            }
-            buffer += text
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didEndElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?
-        ) {
-            if elementName == "entry" {
-                finalizeEntry()
-                return
-            }
-            guard builder != nil, elementName == currentElement else { return }
-            let text = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-            switch elementName {
-            case "title": builder?.title = text
-            case "updated": builder?.updated = text
-            case "content", "summary": builder?.content = text
-            case "id": builder?.id = text
-            default: break
-            }
-            currentElement = ""
-            buffer = ""
-        }
-
-        private func finalizeEntry() {
-            defer { builder = nil }
-            guard let builder else { return }
-            let tag = Self.tag(from: builder) ?? ""
-            guard !tag.isEmpty, let link = builder.link else { return }
-            entries.append(
-                GitHubReleaseFeedEntry(
-                    tag: tag,
-                    title: builder.title.isEmpty ? tag : builder.title,
-                    htmlURL: link,
-                    notes: Self.plainText(fromHTML: builder.content),
-                    updated: builder.updated
-                )
-            )
-        }
-
-        private static func tag(from builder: Builder) -> String? {
-            if let link = builder.link,
-               let index = link.pathComponents.firstIndex(of: "tag"),
-               link.pathComponents.indices.contains(index + 1) {
-                return link.pathComponents[index + 1]
-            }
-            if let slash = builder.id.lastIndex(of: "/") {
-                let value = String(builder.id[builder.id.index(after: slash)...])
-                if !value.isEmpty { return value }
-            }
+    private static func parseEntry(_ body: String) -> GitHubReleaseFeedEntry? {
+        let linkTag = firstMatch(
+            "<link\\b[^>]*rel\\s*=\\s*\"alternate\"[^>]*>",
+            in: body,
+            options: [.caseInsensitive]
+        ) ?? firstMatch(
+            "<link\\b[^>]*/releases/tag/[^>]*>",
+            in: body,
+            options: [.caseInsensitive]
+        )
+        guard let linkTag,
+              let href = firstGroup("href\\s*=\\s*\"([^\"]+)\"", in: linkTag, options: [.caseInsensitive]),
+              let url = URL(string: decodeEntities(href)) else {
             return nil
         }
+        let id = firstGroup("<id[^>]*>(.*?)</id>", in: body, options: [.dotMatchesLineSeparators, .caseInsensitive])
+        guard let tag = tag(from: url, id: id) else { return nil }
+        let rawTitle = firstGroup("<title[^>]*>(.*?)</title>", in: body, options: [.dotMatchesLineSeparators, .caseInsensitive])
+        let title = rawTitle.map { decodeEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? tag
+        let updated = firstGroup("<updated[^>]*>(.*?)</updated>", in: body, options: [.dotMatchesLineSeparators, .caseInsensitive]) ?? ""
+        let content = firstGroup("<content[^>]*>(.*?)</content>", in: body, options: [.dotMatchesLineSeparators, .caseInsensitive]) ?? ""
+        let html = decodeEntities(content)
+        return GitHubReleaseFeedEntry(
+            tag: tag,
+            title: title.isEmpty ? tag : title,
+            htmlURL: url,
+            notes: plainText(fromHTML: html),
+            updated: updated
+        )
+    }
 
-        private static func plainText(fromHTML html: String) -> String {
-            guard !html.isEmpty else { return "" }
-            var text = html
-            let breaks = [
-                "</p>", "</li>", "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>",
-                "<br>", "<br/>", "<br />",
-            ]
-            for token in breaks {
-                text = text.replacingOccurrences(of: token, with: "\n", options: .caseInsensitive)
-            }
-            text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            let entities: [(String, String)] = [
-                ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"),
-                ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&"),
-            ]
-            for (entity, replacement) in entities {
-                text = text.replacingOccurrences(of: entity, with: replacement)
-            }
-            text = text.replacingOccurrences(of: "&#x([0-9A-Fa-f]+);", with: "", options: .regularExpression)
-            let lines = text
-                .split(separator: "\n", omittingEmptySubsequences: false)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-            return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func tag(from url: URL, id: String?) -> String? {
+        let components = url.pathComponents
+        if let index = components.firstIndex(of: "tag"), components.indices.contains(index + 1) {
+            return components[index + 1]
         }
+        if let id, let slash = id.lastIndex(of: "/") {
+            let value = String(id[id.index(after: slash)...])
+            if !value.isEmpty { return value }
+        }
+        return nil
+    }
+
+    private static func plainText(fromHTML html: String) -> String {
+        guard !html.isEmpty else { return "" }
+        var text = html
+        let breaks = [
+            "</p>", "</li>", "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>",
+            "<br>", "<br/>", "<br />",
+        ]
+        for token in breaks {
+            text = text.replacingOccurrences(of: token, with: "\n", options: .caseInsensitive)
+        }
+        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        text = decodeEntities(text)
+        let lines = text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func decodeEntities(_ value: String) -> String {
+        guard value.contains("&") else { return value }
+        var text = value
+        let named: [(String, String)] = [
+            ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"),
+            ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&"),
+        ]
+        for (entity, replacement) in named {
+            text = text.replacingOccurrences(of: entity, with: replacement, options: .caseInsensitive)
+        }
+        guard text.contains("&#") else { return text }
+        let regex = try? NSRegularExpression(pattern: "&#(?:x([0-9A-Fa-f]+)|([0-9]+));")
+        guard let regex else { return text }
+        let source = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: source.length))
+        guard !matches.isEmpty else { return text }
+        var mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let hexRange = match.range(at: 1)
+            let decRange = match.range(at: 2)
+            let scalarValue: UInt32?
+            if hexRange.location != NSNotFound {
+                scalarValue = UInt32(source.substring(with: hexRange), radix: 16)
+            } else if decRange.location != NSNotFound {
+                scalarValue = UInt32(source.substring(with: decRange), radix: 10)
+            } else {
+                scalarValue = nil
+            }
+            guard let scalarValue, let scalar = UnicodeScalar(scalarValue) else { continue }
+            mutable.replaceCharacters(in: match.range, with: String(Character(scalar)))
+        }
+        return mutable as String
+    }
+
+    private static func matches(
+        _ pattern: String,
+        in string: String,
+        options: NSRegularExpression.Options
+    ) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
+        let source = string as NSString
+        return regex.matches(in: string, range: NSRange(location: 0, length: source.length)).compactMap { match in
+            guard match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: string) else {
+                return nil
+            }
+            return String(string[range])
+        }
+    }
+
+    private static func firstMatch(
+        _ pattern: String,
+        in string: String,
+        options: NSRegularExpression.Options = []
+    ) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        let source = string as NSString
+        guard let match = regex.firstMatch(in: string, range: NSRange(location: 0, length: source.length)),
+              let range = Range(match.range, in: string) else {
+            return nil
+        }
+        return String(string[range])
+    }
+
+    private static func firstGroup(
+        _ pattern: String,
+        in string: String,
+        options: NSRegularExpression.Options = []
+    ) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        let source = string as NSString
+        guard let match = regex.firstMatch(in: string, range: NSRange(location: 0, length: source.length)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: string) else {
+            return nil
+        }
+        return String(string[range])
     }
 }
