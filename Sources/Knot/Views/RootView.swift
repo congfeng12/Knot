@@ -58,6 +58,14 @@ struct RootView: View {
                 }
             }
         }
+        .overlay {
+            if let progress = appModel.batchOpenProgress {
+                BatchOpenOverlay(progress: progress)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .center)))
+                    .zIndex(20)
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: appModel.batchOpenProgress != nil)
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.colorScheme, effectiveColorScheme)
@@ -71,7 +79,7 @@ struct RootView: View {
                 return
             }
             if let path = DebugFlags.string("KNOT_OPEN_REPO"), !path.isEmpty {
-                await appModel.openRepository(at: URL(fileURLWithPath: path))
+                await appModel.openRepositorySelection(at: URL(fileURLWithPath: path))
                 return
             }
             await appModel.restoreLastRepositoryIfNeeded()

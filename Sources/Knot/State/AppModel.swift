@@ -48,6 +48,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Progress for loading every repository directly inside a selected parent
+    /// folder. The modal card animates between updates and clears once every
+    /// child repository has been opened (or skipped when already open).
+    struct BatchOpenProgress: Identifiable, Equatable {
+        let id = UUID()
+        let parentName: String
+        var total: Int
+        var completed: Int
+        var currentName: String?
+        var failures: Int
+
+        var fraction: Double {
+            guard total > 0 else { return 0 }
+            return Double(completed) / Double(total)
+        }
+    }
+
     @Published private(set) var recentRepositories: [URL] = []
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
@@ -69,6 +86,9 @@ final class AppModel: ObservableObject {
     @Published var showCloneSheet = false
     @Published var showNewBranchSheet = false
     @Published var showMergeSheet = false
+    /// Modal progress card shown while a selected parent folder's child
+    /// repositories are being opened into project tabs.
+    @Published private(set) var batchOpenProgress: BatchOpenProgress?
     /// The new-tab chooser lists already open and recent projects before
     /// offering a folder picker. It is a sheet so both the tab strip and the
     /// ⌘T menu command share the same flow.
@@ -101,6 +121,7 @@ final class AppModel: ObservableObject {
     private static let openTabPathsKey = "settings.openTabPaths"
     private static let activeTabPathKey = "settings.activeTabPath"
     private static let tabsShowingHomeKey = "settings.openTabsShowingHome"
+    private static let batchOpenMinimumDisplayDuration: TimeInterval = 0.45
 
     private var store = RecentRepositoriesStore()
 
@@ -373,9 +394,141 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = L10n.t("Open")
-        panel.message = L10n.t("Choose a Git repository folder")
+        panel.message = L10n.t("Choose a Git repository folder or a parent folder")
         if panel.runModal() == .OK, let url = panel.url {
-            Task { await openRepository(at: url) }
+            Task { await openRepositorySelection(at: url) }
+        }
+    }
+
+    /// Opens the folder selected in the repository picker. A repository (or a
+    /// subdirectory inside one) opens normally; a plain parent folder loads
+    /// every visible immediate child repository into project tabs, skipping
+    /// repositories that are already open.
+    func openRepositorySelection(at url: URL) async {
+        if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
+            selectTab(existing.id)
+            return
+        }
+        guard let executor = await resolvedExecutor() else { return }
+        do {
+            _ = try await GitRepository.open(at: url, executor: executor)
+            await openRepository(at: url)
+            return
+        } catch let error as GitError {
+            guard case .notARepository = error else {
+                errorMessage = describe(error)
+                return
+            }
+        } catch {
+            errorMessage = describe(error)
+            return
+        }
+
+        let children: [URL]
+        do {
+            children = try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
+        } catch {
+            errorMessage = describe(error)
+            return
+        }
+        guard !children.isEmpty else {
+            errorMessage = L10n.tFormat(
+                "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。",
+                url.path
+            )
+            return
+        }
+        await openChildRepositories(at: children, parentName: url.lastPathComponent)
+    }
+
+    /// Opens each discovered child repository in one batch, skipping ones that
+    /// are already open. Progress is driven through `batchOpenProgress` so the
+    /// modal overlay can animate in, update for every project, and fade out.
+    private func openChildRepositories(at children: [URL], parentName: String) async {
+        var existingKeys = Set(tabs.map { Self.locationKey($0.url) })
+        var pending: [URL] = []
+        for child in children {
+            guard existingKeys.insert(Self.locationKey(child)).inserted else { continue }
+            pending.append(child)
+        }
+
+        guard !pending.isEmpty else {
+            // Every child project is already in the project column. Keep the
+            // existing tabs untouched, but make the selection useful when a
+            // matching tab exists.
+            if let first = children.first(where: { child in
+                tabs.contains { Self.sameLocation($0.url, child) }
+            }), let tab = tabs.first(where: { Self.sameLocation($0.url, first) }) {
+                selectTab(tab.id)
+            }
+            return
+        }
+
+        errorMessage = nil
+        let startedAt = Date()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            batchOpenProgress = BatchOpenProgress(
+                parentName: parentName,
+                total: pending.count,
+                completed: 0,
+                currentName: pending.first?.lastPathComponent,
+                failures: 0
+            )
+        }
+
+        var openedTabIDs: [UUID] = []
+        var failures: [String] = []
+        for (index, child) in pending.enumerated() {
+            batchOpenProgress?.currentName = child.lastPathComponent
+            let beforeIDs = Set(tabs.map(\.id))
+            errorMessage = nil
+            await openRepository(at: child, selectAfterOpen: false)
+            let failure = errorMessage
+            errorMessage = nil
+            if let added = tabs.first(where: { !beforeIDs.contains($0.id) }) {
+                openedTabIDs.append(added.id)
+            } else if let failure {
+                failures.append("\(child.lastPathComponent)：\(failure)")
+            }
+            withAnimation(.easeOut(duration: 0.22)) {
+                batchOpenProgress?.completed = index + 1
+                batchOpenProgress?.currentName = index + 1 < pending.count
+                    ? pending[index + 1].lastPathComponent
+                    : nil
+                batchOpenProgress?.failures = failures.count
+            }
+        }
+
+        // Keep the animated card visible long enough to read even when
+        // repositories open very quickly.
+        let elapsed = Date().timeIntervalSince(startedAt)
+        if elapsed < Self.batchOpenMinimumDisplayDuration {
+            let remaining = Self.batchOpenMinimumDisplayDuration - elapsed
+            try? await Task.sleep(
+                nanoseconds: UInt64(remaining * 1_000_000_000)
+            )
+        }
+        withAnimation(.easeInOut(duration: 0.22)) {
+            batchOpenProgress = nil
+        }
+
+        if let firstID = openedTabIDs.first {
+            selectTab(firstID)
+        }
+        if !failures.isEmpty {
+            if openedTabIDs.isEmpty {
+                errorMessage = L10n.tFormat(
+                    "未能打开子目录中的项目：\n%@",
+                    failures.joined(separator: "\n")
+                )
+            } else {
+                errorMessage = L10n.tFormat(
+                    "已加载 %d 个项目，%d 个打开失败：\n%@",
+                    openedTabIDs.count,
+                    failures.count,
+                    failures.joined(separator: "\n")
+                )
+            }
         }
     }
 

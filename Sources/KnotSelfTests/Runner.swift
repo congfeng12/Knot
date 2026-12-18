@@ -8,6 +8,7 @@ struct SelfTestRunner {
         print(String(repeating: "=", count: 40))
 
         await GitFoundationChecks.run(checker)
+        await RepositoryScannerChecks.run(checker)
         await GitReadChecks.run(checker)
         await GitWriteChecks.run(checker)
         await RepoKitChecks.run(checker)
