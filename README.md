@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.4.2--beta-purple" alt="0.4.2-beta">
+  <img src="https://img.shields.io/badge/version-0.5.0--beta-purple" alt="0.5.0-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.4.2 Beta 已发布**。当前主分支新增：合并代码评审、AI 智能协助与额度面板、以及一轮性能与稳定性修复（随下个版本发布）。
+> **状态：0.5.0 Beta 已发布**。本次版本带来合并代码评审、AI 智能协助与额度面板、项目列持久化与去重，以及一轮性能与稳定性修复。
 
 ---
 
@@ -157,8 +157,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.4.2-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.4.2-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.5.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.5.0-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -265,7 +265,7 @@ python3 scripts/check-localization.py  # 638 个用户文案键的中英文覆�
 - [x] **0.4.0 Beta**：M3 稳定性与性能优化第一阶段、撤销栈、并发刷新与取消、提交图索引
 - [x] **0.4.1 Beta**：性能优化第二批（mergeRecords 图化、CommitOrigin 缓存、summary 磁盘缓存、未拉取/未推送标记、分支搜索隔离等）
 - [x] **0.4.2 Beta**：多选分支更新主分支并逐分支合并、批量删除本地分支、提交说明推断、历史状态视觉强化
-- [x] **下一版本（当前源码已完成）**：合并代码评审与智能协助、AI 设置/额度面板、项目列持久化与去重、性能与闪退风险修复（待发布）
+- [x] **0.5.0 Beta**：合并代码评审与 AI 智能协助、AI 设置/额度面板、项目列持久化与去重、性能与闪退风险修复
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
