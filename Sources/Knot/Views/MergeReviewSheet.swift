@@ -161,11 +161,16 @@ struct MergeReviewSheet: View {
         }
         .padding(phase == .confirm ? 20 : 16)
         .frame(
-            width: phase == .confirm ? 700 : 1160,
-            height: phase == .confirm ? 486 : 780,
+            minWidth: phase == .confirm ? 700 : 1160,
+            idealWidth: phase == .confirm ? 700 : 1160,
+            maxWidth: phase == .confirm ? 700 : .infinity,
+            minHeight: phase == .confirm ? 486 : 780,
+            idealHeight: phase == .confirm ? 486 : 780,
+            maxHeight: phase == .confirm ? 486 : .infinity,
             alignment: .topLeading
         )
         .background(KnotTheme.Colors.nimbleBackground)
+        .background(MergeReviewWindowConfigurator(isPreview: phase == .preview))
         .animation(.spring(response: 0.46, dampingFraction: 0.86), value: phase)
         .onAppear {
             reconcileSelections()
@@ -1132,19 +1137,12 @@ struct MergeReviewSheet: View {
     }
 
     private func defaultTarget(for current: RefInfo) -> RefInfo {
+        if let remoteMain = RefSelection.remoteMainBranch(in: model.snapshot.refs) {
+            return remoteMain
+        }
         ensureCache()
-        let refs = cache.searchableRefs
-        let remoteMain = refs.first(where: { $0.kind == .remoteBranch && $0.shortName == "origin/main" })
-            ?? refs.first(where: { $0.kind == .remoteBranch && $0.shortName == "origin/master" })
-            ?? refs.first(where: {
-                guard $0.kind == .remoteBranch else { return false }
-                let leaf = $0.shortName.split(separator: "/").last.map(String.init)?.lowercased()
-                return leaf == "main" || leaf == "master"
-            })
-        if let remoteMain { return remoteMain }
         let localMain = cache.localBranches.first {
-            !$0.isHead && ($0.shortName.caseInsensitiveCompare("main") == .orderedSame
-                || $0.shortName.caseInsensitiveCompare("master") == .orderedSame)
+            !$0.isHead && RefSelection.mainBranchRank($0.shortName) < Int.max
         }
         return localMain ?? current
     }
@@ -1172,6 +1170,114 @@ struct MergeReviewSheet: View {
                 organized: organized
             )
         }
+    }
+}
+
+// MARK: - Window sizing
+
+/// Lets the merge-review preview sheet be resized larger than its initial
+/// 1160×780 size while keeping that size as the hard minimum. The small
+/// confirmation step remains fixed.
+private struct MergeReviewWindowConfigurator: NSViewRepresentable {
+    let isPreview: Bool
+
+    static let previewSize = NSSize(width: 1160, height: 780)
+    static let confirmSize = NSSize(width: 700, height: 486)
+
+    func makeNSView(context: Context) -> MergeReviewWindowProbeView {
+        let view = MergeReviewWindowProbeView(frame: .zero)
+        view.isHidden = true
+        view.isPreview = isPreview
+        return view
+    }
+
+    func updateNSView(_ nsView: MergeReviewWindowProbeView, context: Context) {
+        nsView.setPreview(isPreview)
+    }
+}
+
+private final class MergeReviewWindowProbeView: NSView {
+    var isPreview = false
+    private var appliedPreview: Bool?
+    private var resizeObserver: NSObjectProtocol?
+
+    deinit {
+        if let resizeObserver {
+            NotificationCenter.default.removeObserver(resizeObserver)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let resizeObserver {
+            NotificationCenter.default.removeObserver(resizeObserver)
+            self.resizeObserver = nil
+        }
+        if let window {
+            resizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.clampToMinimumSizeIfNeeded()
+            }
+        }
+        applyWindowConfiguration()
+    }
+
+    func setPreview(_ preview: Bool) {
+        isPreview = preview
+        if window != nil {
+            applyWindowConfiguration()
+        }
+    }
+
+    private func applyWindowConfiguration() {
+        guard let window else { return }
+        let previewSize = MergeReviewWindowConfigurator.previewSize
+        let confirmSize = MergeReviewWindowConfigurator.confirmSize
+        if appliedPreview != isPreview {
+            if isPreview {
+                if !window.styleMask.contains(.resizable) {
+                    window.styleMask.insert(.resizable)
+                }
+                window.contentMinSize = previewSize
+                window.minSize = previewSize
+                window.setContentSize(previewSize)
+            } else {
+                if window.styleMask.contains(.resizable) {
+                    window.styleMask.remove(.resizable)
+                }
+                window.contentMinSize = confirmSize
+                window.minSize = confirmSize
+                window.setContentSize(confirmSize)
+            }
+            appliedPreview = isPreview
+        } else if isPreview {
+            window.minSize = previewSize
+            window.contentMinSize = previewSize
+            clampToMinimumSizeIfNeeded()
+        }
+    }
+
+    /// SwiftUI's sheet hosting controller resets `minSize` during layout, so
+    /// enforce the 1160×780 floor as the window is resized as well.
+    private func clampToMinimumSizeIfNeeded() {
+        guard isPreview, let window else { return }
+        let minimum = MergeReviewWindowConfigurator.previewSize
+        let frame = window.frame
+        guard frame.width < minimum.width - 0.5 || frame.height < minimum.height - 0.5 else {
+            return
+        }
+        var adjusted = frame
+        adjusted.size.width = max(frame.width, minimum.width)
+        adjusted.size.height = max(frame.height, minimum.height)
+        let top = frame.maxY
+        adjusted.origin.y = top - adjusted.height
+        if let parent = window.sheetParent {
+            adjusted.origin.x = parent.frame.midX - adjusted.width / 2
+        }
+        window.setFrame(adjusted, display: true)
     }
 }
 
@@ -1203,8 +1309,14 @@ private struct MergeReviewFileRow: View {
     let isSelected: Bool
     @State private var isHovered = false
 
-    private var path: String {
+    private var fullPath: String {
         file.newPath.isEmpty ? file.oldPath : file.newPath
+    }
+
+    /// The anchor list stays compact and shows only the file name; the full
+    /// repository-relative path remains available via the hover tooltip.
+    private var fileName: String {
+        (fullPath as NSString).lastPathComponent
     }
 
     var body: some View {
@@ -1215,16 +1327,16 @@ private struct MergeReviewFileRow: View {
                 .frame(width: 18, alignment: .trailing)
                 .padding(.top, 2)
 
-            FileTypeIcon(path: path, size: 13)
+            FileTypeIcon(path: fullPath, size: 13)
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: path)
+                Text(verbatim: fileName)
                     .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(path)
+                    .help(fullPath)
                 HStack(spacing: 5) {
                     if file.isNewFile {
                         Text(L10n.t("新增"))

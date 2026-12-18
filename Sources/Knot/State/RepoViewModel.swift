@@ -1930,40 +1930,11 @@ final class RepoViewModel: ObservableObject {
         // Left/source defaults to the current branch; right/target defaults to
         // the remote main branch so the common "review my branch before merge"
         // flow needs no extra selection.
-        let target = Self.remoteMainBranch(in: refs)
-            ?? localBranches.first(where: { !$0.isHead && Self.mainBranchRank($0.shortName) < Int.max })
+        let target = RefSelection.remoteMainBranch(in: refs)
+            ?? localBranches.first(where: { !$0.isHead && RefSelection.mainBranchRank($0.shortName) < Int.max })
             ?? localBranches.first(where: { !$0.isHead })
             ?? current
         mergeReviewRequest = MergeReviewRequest(source: current, target: target)
-    }
-
-    private static func remoteMainBranch(in refs: [RefInfo]) -> RefInfo? {
-        let candidates = refs.filter {
-            $0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")
-        }
-        return candidates
-            .compactMap { ref -> (RefInfo, Int, Int)? in
-                let leaf = ref.shortName.split(separator: "/").last.map(String.init)?.lowercased() ?? ""
-                let rank = mainBranchRank(leaf)
-                guard rank < Int.max else { return nil }
-                let remote = ref.shortName.split(separator: "/").first.map(String.init)?.lowercased() ?? ""
-                let remotePriority = remote == "origin" ? 0 : 1
-                return (ref, rank, remotePriority)
-            }
-            .sorted { lhs, rhs in
-                if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
-                if lhs.2 != rhs.2 { return lhs.2 < rhs.2 }
-                return lhs.0.shortName.localizedStandardCompare(rhs.0.shortName) == .orderedAscending
-            }
-            .first?.0
-    }
-
-    private static func mainBranchRank(_ name: String) -> Int {
-        switch name.lowercased() {
-        case "main": return 0
-        case "master": return 1
-        default: return Int.max
-        }
     }
 
     func dismissMergeReview() {

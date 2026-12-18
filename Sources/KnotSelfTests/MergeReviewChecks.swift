@@ -5,6 +5,7 @@ import GitKit
 public enum MergeReviewChecks {
     public static func run(_ c: Checker) async {
         await organizerChecks(c)
+        await refSelectionChecks(c)
         await gitDiffChecks(c)
         await parserSafetyChecks(c)
     }
@@ -190,6 +191,77 @@ public enum MergeReviewChecks {
                 "organize places new-declaration files before edit-only files",
                 relevanceOrder.map(\.displayPath),
                 ["Feature.swift", "Plain.swift"]
+            )
+
+            // Text/document files always sort after code files, whether
+            // relevance organization is on or off.
+            let markdownWithDeclaration = FileDiff(
+                oldPath: "Notes.md",
+                newPath: "Notes.md",
+                kind: .text,
+                hunks: [firstDecl],
+                isNewFile: true
+            )
+            let codeFile = FileDiff(
+                oldPath: "Service.swift",
+                newPath: "Service.swift",
+                kind: .text,
+                hunks: [callerChange]
+            )
+            let textLastDefault = MergeReviewOrganizer.sortByNameAndType(
+                [markdownWithDeclaration, codeFile]
+            )
+            c.equal(
+                "default sort puts markdown after code despite added status",
+                textLastDefault.map(\.displayPath),
+                ["Service.swift", "Notes.md"]
+            )
+            let textLastOrganized = MergeReviewOrganizer.organize(
+                [markdownWithDeclaration, codeFile]
+            )
+            c.equal(
+                "relevance organize keeps text files after code files",
+                textLastOrganized.map(\.displayPath),
+                ["Service.swift", "Notes.md"]
+            )
+        }
+    }
+
+    private static func refSelectionChecks(_ c: Checker) async {
+        await c.run("MergeReview remote default branch") {
+            let masterOID = String(repeating: "a", count: 40)
+            let staleMainOID = String(repeating: "b", count: 40)
+            let refs = [
+                RefInfo(
+                    fullName: "refs/remotes/origin/HEAD",
+                    shortName: "origin/HEAD",
+                    oid: masterOID,
+                    kind: .remoteBranch
+                ),
+                RefInfo(
+                    fullName: "refs/remotes/origin/main",
+                    shortName: "origin/main",
+                    oid: staleMainOID,
+                    kind: .remoteBranch
+                ),
+                RefInfo(
+                    fullName: "refs/remotes/origin/master",
+                    shortName: "origin/master",
+                    oid: masterOID,
+                    kind: .remoteBranch
+                ),
+            ]
+            c.equal(
+                "remote HEAD target beats a stale origin/main",
+                RefSelection.remoteMainBranch(in: refs)?.shortName,
+                "origin/master"
+            )
+
+            let fallbackRefs = Array(refs.dropFirst())
+            c.equal(
+                "fallback without remote HEAD prefers origin/main",
+                RefSelection.remoteMainBranch(in: fallbackRefs)?.shortName,
+                "origin/main"
             )
         }
     }

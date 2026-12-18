@@ -59,6 +59,9 @@ public enum MergeReviewOrganizer {
             )
         }
         return reorganized.sorted { lhs, rhs in
+            let lhsCategory = fileCategoryRank(lhs)
+            let rhsCategory = fileCategoryRank(rhs)
+            if lhsCategory != rhsCategory { return lhsCategory < rhsCategory }
             let lhsHasDeclaration = containsAddedDeclaration(lhs)
             let rhsHasDeclaration = containsAddedDeclaration(rhs)
             if lhsHasDeclaration != rhsHasDeclaration { return lhsHasDeclaration }
@@ -80,12 +83,41 @@ public enum MergeReviewOrganizer {
     }
 
     private static func fileOrderedBefore(_ lhs: FileDiff, _ rhs: FileDiff) -> Bool {
+        let lhsCategory = fileCategoryRank(lhs)
+        let rhsCategory = fileCategoryRank(rhs)
+        if lhsCategory != rhsCategory { return lhsCategory < rhsCategory }
         let lhsRank = changeTypeRank(lhs)
         let rhsRank = changeTypeRank(rhs)
         if lhsRank != rhsRank { return lhsRank < rhsRank }
         let comparison = lhs.displayPath.localizedStandardCompare(rhs.displayPath)
         if comparison != .orderedSame { return comparison == .orderedAscending }
         return lhs.id < rhs.id
+    }
+
+    /// Code files always sort above text/document files, independent of the
+    /// relevance toggle. Non-code text (Markdown, JSON, properties, logs, …)
+    /// and binary files share the trailing group.
+    private static let codeExtensions: Set<String> = [
+        "swift", "m", "mm", "h", "c", "cc", "cpp", "cxx", "hpp", "hh",
+        "java", "kt", "kts", "groovy", "scala", "js", "mjs", "cjs", "jsx",
+        "ts", "tsx", "py", "pyi", "rb", "go", "rs", "cs", "dart", "lua",
+        "php", "sh", "bash", "zsh", "fish", "sql", "vue", "svelte", "html",
+        "htm", "css", "scss", "sass", "less", "gradle",
+    ]
+
+    private static let codeFileNames: Set<String> = [
+        "makefile", "dockerfile", "podfile", "gemfile", "rakefile", "gradlew",
+    ]
+
+    private static func fileCategoryRank(_ file: FileDiff) -> Int {
+        guard file.kind == .text else { return 1 }
+        let path = file.newPath.isEmpty ? file.oldPath : file.newPath
+        let extensionName = (path as NSString).pathExtension.lowercased()
+        if !extensionName.isEmpty, codeExtensions.contains(extensionName) {
+            return 0
+        }
+        let fileName = (path as NSString).lastPathComponent.lowercased()
+        return codeFileNames.contains(fileName) ? 0 : 1
     }
 
     /// Added files first, then modified, renamed and deleted files. Binary
