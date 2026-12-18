@@ -35,6 +35,20 @@ public struct LineChangeStatistics: Sendable, Hashable, Equatable {
     }
 }
 
+extension LineChangeStatistics {
+    /// Marks a parsed result as truncated when git output was capped.
+    func markingTruncated(_ truncated: Bool) -> LineChangeStatistics {
+        guard truncated, isAvailable, !isTruncated else { return self }
+        return LineChangeStatistics(
+            addedLines: addedLines,
+            modifiedLines: modifiedLines,
+            deletedLines: deletedLines,
+            isAvailable: isAvailable,
+            isTruncated: true
+        )
+    }
+}
+
 /// Lightweight parser for unified diffs generated with `--unified=0`.
 public enum LineChangeStatisticsParser {
     public static func parse(diff: String) -> LineChangeStatistics {

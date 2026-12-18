@@ -13,19 +13,25 @@ struct NewBranchSheet: View {
     @State private var baseBranch = ""
     @State private var baseSearch = ""
     @State private var isBasePickerPresented = false
+    @StateObject private var cache = BranchLookupCache()
 
     private var model: RepoViewModel? { appModel.viewModel }
 
     /// Local branches are small enough to sort immediately; remote branches
     /// and tags are searched lazily so a repository with thousands of refs
     /// does not stall the sheet while it is being presented.
+    private func ensureCache() {
+        guard let model else { return }
+        cache.prepare(
+            snapshot: model.snapshot,
+            repositoryPath: model.repositoryURL.path,
+            includeTags: true
+        )
+    }
+
     private var localBranches: [RefInfo] {
-        guard let model else { return [] }
-        return model.snapshot.refs
-            .filter { $0.kind == .branch }
-            .sorted {
-                $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending
-            }
+        ensureCache()
+        return cache.localBranches
     }
 
     private var currentBranchName: String? {
@@ -33,20 +39,14 @@ struct NewBranchSheet: View {
     }
 
     private var hasStartPoints: Bool {
-        model?.snapshot.refs.contains {
-            $0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag
-        } ?? false
+        ensureCache()
+        return !cache.startPointRefs.isEmpty
     }
 
     private func startPoint(named branchName: String) -> RefInfo? {
-        guard !branchName.isEmpty, let model else { return nil }
-        if let local = localBranches.first(where: { $0.shortName == branchName }) {
-            return local
-        }
-        return model.snapshot.refs.first {
-            ($0.kind == .branch || $0.kind == .remoteBranch || $0.kind == .tag)
-                && $0.shortName == branchName
-        }
+        guard !branchName.isEmpty, model != nil else { return nil }
+        ensureCache()
+        return cache.ref(named: branchName)
     }
 
     /// The primary branch selected in the sidebar, falling back to the
@@ -80,12 +80,10 @@ struct NewBranchSheet: View {
             }
             return (result, result.count)
         }
-        guard let model else { return ([], 0) }
-        let matches = model.snapshot.refs.filter { ref in
-            guard ref.kind == .branch || ref.kind == .remoteBranch || ref.kind == .tag else {
-                return false
-            }
-            return ref.shortName.localizedCaseInsensitiveContains(query)
+        guard model != nil else { return ([], 0) }
+        ensureCache()
+        let matches = cache.startPointRefs.filter {
+            $0.shortName.localizedCaseInsensitiveContains(query)
         }
         return (Array(matches.prefix(100)), matches.count)
     }

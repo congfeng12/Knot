@@ -104,8 +104,8 @@ public enum GitExecutableLocator {
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "[\(stamp)] \(message)\n"
         if let handle = FileHandle(forWritingAtPath: logPath) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
             try? handle.close()
         } else {
             try? line.write(toFile: logPath, atomically: true, encoding: .utf8)

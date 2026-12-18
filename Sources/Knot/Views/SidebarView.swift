@@ -24,6 +24,7 @@ struct SidebarView: View {
     /// Number of tags shown when the Tags section is opened normally. Searching
     /// and “Load more” bypass this small window.
     @State private var tagDisplayLimit = 10
+    @StateObject private var branchMemo = BranchTreeMemo()
 
     /// Branch tree folders the user collapsed. Persisted per repository so
     /// switching project tabs restores the folders that were open before.
@@ -90,7 +91,10 @@ struct SidebarView: View {
     }
 
     private var branchFolderIDs: Set<String> {
-        BranchTreeBuilder.folderIDs(from: localBranches)
+        branchMemo.folderIDs(
+            key: "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(localBranches.count)",
+            branches: localBranches
+        )
     }
 
     var body: some View {
@@ -123,7 +127,8 @@ struct SidebarView: View {
                                     collapsedFolders: $collapsedFolders,
                                     branches: filteredBranches,
                                     forceExpanded: !query.isEmpty,
-                                    depthOffset: 1
+                                    depthOffset: 1,
+                                    cacheKey: "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(query)"
                                 )
                             }
                         }

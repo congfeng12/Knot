@@ -69,7 +69,9 @@ public enum MergeReviewOrganizer {
                   !trimmed.hasPrefix("//"),
                   !trimmed.hasPrefix("*"),
                   !trimmed.hasPrefix("/*") else { continue }
-            for name in declarationNames(inLine: trimmed) where seen.insert(name).inserted {
+            let sanitized = strippingStringsAndComments(trimmed)
+            guard !sanitized.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            for name in declarationNames(inLine: sanitized) where seen.insert(name).inserted {
                 names.append(name)
             }
         }
@@ -86,7 +88,13 @@ public enum MergeReviewOrganizer {
     private static func organizeHunks(_ hunks: [DiffHunk]) -> [DiffHunk] {
         guard hunks.count > 1 else { return hunks }
         let declarations = hunks.map { addedDeclarationNames(in: $0) }
-        guard declarations.contains(where: { !$0.isEmpty }) else { return hunks }
+        let declaredNames = Set(declarations.flatMap { $0 })
+        guard !declaredNames.isEmpty else { return hunks }
+
+        // Index where each declared name is mentioned once, instead of
+        // compiling a regex and rescanning every hunk for every declaration.
+        let nameToHunks = mentionsByDeclaredName(declaredNames, in: hunks)
+        let sections = hunks.map { normalizedSection($0.section) }
 
         var output: [DiffHunk] = []
         var emitted = Set<Int>()
@@ -99,9 +107,10 @@ public enum MergeReviewOrganizer {
             let related = relatedHunkIndices(
                 for: index,
                 names: declarations[index],
-                hunks: hunks,
                 declarations: declarations,
-                emitted: emitted
+                emitted: emitted,
+                sections: sections,
+                nameToHunks: nameToHunks
             )
             for relatedIndex in related {
                 emitted.insert(relatedIndex)
@@ -118,45 +127,68 @@ public enum MergeReviewOrganizer {
     private static func relatedHunkIndices(
         for primaryIndex: Int,
         names: [String],
-        hunks: [DiffHunk],
         declarations: [[String]],
-        emitted: Set<Int>
+        emitted: Set<Int>,
+        sections: [String],
+        nameToHunks: [String: [Int]]
     ) -> [Int] {
-        let primarySection = normalizedSection(hunks[primaryIndex].section)
-        var candidates: [Int] = []
-        for index in hunks.indices where index != primaryIndex && !emitted.contains(index) {
-            // Other new declarations keep their own review group.
-            guard declarations[index].isEmpty else { continue }
-            let hunk = hunks[index]
-            let section = normalizedSection(hunk.section)
-            if !primarySection.isEmpty, section == primarySection {
-                candidates.append(index)
-                continue
-            }
-            if names.contains(where: { name in
-                mentions(name: name, in: hunk) || section.contains(name.lowercased())
-            }) {
-                candidates.append(index)
+        let primarySection = sections[primaryIndex]
+        let lowercaseNames = names.map { $0.lowercased() }
+        var candidates = Set<Int>()
+
+        if !primarySection.isEmpty {
+            for index in sections.indices where sections[index] == primarySection {
+                candidates.insert(index)
             }
         }
-        return candidates
+        for name in names {
+            if let matched = nameToHunks[name] {
+                candidates.formUnion(matched)
+            }
+        }
+        // Preserve the previous "section mentions the method name" match for
+        // section strings that contain more than the method name.
+        if !lowercaseNames.isEmpty {
+            for index in sections.indices where !sections[index].isEmpty {
+                if lowercaseNames.contains(where: { sections[index].contains($0) }) {
+                    candidates.insert(index)
+                }
+            }
+        }
+
+        candidates.remove(primaryIndex)
+        return candidates.filter { index in
+            !emitted.contains(index) && declarations[index].isEmpty
+        }.sorted()
+    }
+
+    /// Maps each declared name to the hunks whose lines contain that exact
+    /// identifier token.
+    private static func mentionsByDeclaredName(
+        _ names: Set<String>,
+        in hunks: [DiffHunk]
+    ) -> [String: [Int]] {
+        guard !names.isEmpty else { return [:] }
+        var result: [String: [Int]] = [:]
+        for (hunkIndex, hunk) in hunks.enumerated() {
+            var matchedInHunk = Set<String>()
+            for line in hunk.lines where line.kind != .context {
+                for token in line.text.split(whereSeparator: { character in
+                    !(character.isLetter || character.isNumber || character == "_" || character == "$")
+                }) {
+                    let name = String(token)
+                    guard names.contains(name), matchedInHunk.insert(name).inserted else {
+                        continue
+                    }
+                    result[name, default: []].append(hunkIndex)
+                }
+            }
+        }
+        return result
     }
 
     private static func normalizedSection(_ section: String) -> String {
         section.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private static func mentions(name: String, in hunk: DiffHunk) -> Bool {
-        let escaped = NSRegularExpression.escapedPattern(for: name)
-        guard let regex = try? NSRegularExpression(pattern: "\\b\(escaped)\\b") else {
-            return false
-        }
-        for line in hunk.lines {
-            let text = line.text
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            if regex.firstMatch(in: text, range: range) != nil { return true }
-        }
-        return false
     }
 
     // MARK: - Declaration detection
@@ -190,6 +222,42 @@ public enum MergeReviewOrganizer {
         "new", "throw", "throws", "do", "try", "guard", "defer", "repeat",
         "sizeof", "typeof", "nameof", "await", "yield", "using", "lock",
     ]
+
+    /// Removes string literal contents and trailing `//` comments before
+    /// declaration matching, so text such as `"func foo("` inside a string or
+    /// comment is not mistaken for a new declaration.
+    private static func strippingStringsAndComments(_ line: String) -> String {
+        guard line.contains("\"") || line.contains("'") || line.contains("`") || line.contains("//") else {
+            return line
+        }
+        var result = ""
+        var quote: Character?
+        var escaped = false
+        let characters = Array(line)
+        var index = 0
+        while index < characters.count {
+            let character = characters[index]
+            if let activeQuote = quote {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == activeQuote {
+                    quote = nil
+                    result.append(character)
+                }
+            } else if character == "/", index + 1 < characters.count, characters[index + 1] == "/" {
+                break
+            } else if character == "\"" || character == "'" || character == "`" {
+                quote = character
+                result.append(character)
+            } else {
+                result.append(character)
+            }
+            index += 1
+        }
+        return result
+    }
 
     private static func declarationNames(inLine line: String) -> [String] {
         let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)

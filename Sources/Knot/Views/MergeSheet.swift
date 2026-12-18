@@ -19,14 +19,18 @@ struct MergeSheet: View {
     @State private var mergeError: String?
     @AppStorage("settings.ai.mergeBranchAssist") private var aiEnabled = false
     @StateObject private var assistant = AIAssistController()
+    @StateObject private var cache = BranchLookupCache()
 
     private var model: RepoViewModel? { appModel.viewModel }
 
+    private func ensureCache() {
+        guard let model else { return }
+        cache.prepare(snapshot: model.snapshot, repositoryPath: model.repositoryURL.path)
+    }
+
     private var localBranches: [RefInfo] {
-        guard let model else { return [] }
-        return model.snapshot.refs
-            .filter { $0.kind == .branch }
-            .sorted(by: branchOrder)
+        ensureCache()
+        return cache.localBranches
     }
 
     private var currentBranch: RefInfo? {
@@ -42,15 +46,9 @@ struct MergeSheet: View {
     /// repository. This keeps opening the sheet instant even when a repo has
     /// thousands of remote refs.
     private func branch(for id: String) -> RefInfo? {
-        guard !id.isEmpty, let model else { return nil }
-        if let local = localBranches.first(where: { $0.id == id }) {
-            return local
-        }
-        return model.snapshot.refs.first {
-            $0.id == id
-                && ($0.kind == .branch
-                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
-        }
+        guard !id.isEmpty, model != nil else { return nil }
+        ensureCache()
+        return cache.branch(forID: id)
     }
 
     private var source: RefInfo? {
@@ -258,11 +256,9 @@ struct MergeSheet: View {
             result = localBranches
             total = result.count
         } else {
-            guard let model else { return BranchMatches(items: [], total: 0) }
-            let matches = model.snapshot.refs.filter {
-                ($0.kind == .branch
-                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
-                    && $0.shortName.localizedCaseInsensitiveContains(trimmed)
+            ensureCache()
+            let matches = cache.searchableRefs.filter {
+                $0.shortName.localizedCaseInsensitiveContains(trimmed)
             }
             total = matches.count
             result = Array(matches.sorted(by: branchOrder).prefix(150))

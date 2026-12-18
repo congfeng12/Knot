@@ -7,16 +7,25 @@ public struct AIUsage: Sendable, Equatable {
     public let totalTokens: Int
     public let cacheHitTokens: Int
 
+    /// Defensive upper bound per token field. Provider responses are clamped
+    /// before any arithmetic so a malformed/huge usage object cannot overflow
+    /// Swift's `Int` and crash the app.
+    static let maximumTokenComponent = 1_000_000_000
+    static let maximumTotalTokens = maximumTokenComponent * 2
+
     public init(
         promptTokens: Int,
         completionTokens: Int,
         totalTokens: Int? = nil,
         cacheHitTokens: Int = 0
     ) {
-        self.promptTokens = max(promptTokens, 0)
-        self.completionTokens = max(completionTokens, 0)
-        self.totalTokens = max(totalTokens ?? (promptTokens + completionTokens), 0)
-        self.cacheHitTokens = max(min(cacheHitTokens, max(promptTokens, 0)), 0)
+        let safePrompt = min(max(promptTokens, 0), Self.maximumTokenComponent)
+        let safeCompletion = min(max(completionTokens, 0), Self.maximumTokenComponent)
+        let derivedTotal = safePrompt + safeCompletion
+        self.promptTokens = safePrompt
+        self.completionTokens = safeCompletion
+        self.totalTokens = min(max(totalTokens ?? derivedTotal, 0), Self.maximumTotalTokens)
+        self.cacheHitTokens = min(max(cacheHitTokens, 0), safePrompt)
     }
 }
 

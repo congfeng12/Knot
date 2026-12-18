@@ -14,7 +14,6 @@ struct CommitDetailDrawer: View {
     var isCompact = false
 
     @State private var selectedFileID: String?
-    @State private var hoveredFileID: String?
 
     private var files: [FileDiff] { model.commitDetailDiffs }
 
@@ -217,16 +216,13 @@ struct CommitDetailDrawer: View {
                         .padding(.horizontal, 12)
                 }
             } else {
+                let currentSelectedID = selectedFile?.id
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(files) { file in
                             CommitFileRow(
                                 file: file,
-                                isSelected: file.id == selectedFile?.id,
-                                isHovered: hoveredFileID == file.id,
-                                onHover: { hovering in
-                                    hoveredFileID = hovering ? file.id : (hoveredFileID == file.id ? nil : hoveredFileID)
-                                },
+                                isSelected: file.id == currentSelectedID,
                                 action: { selectedFileID = file.id }
                             )
                         }
@@ -282,9 +278,8 @@ struct CommitDetailDrawer: View {
 private struct CommitFileRow: View {
     let file: FileDiff
     let isSelected: Bool
-    let isHovered: Bool
-    let onHover: (Bool) -> Void
     let action: () -> Void
+    @State private var isHovered = false
 
     private var pathForDisplay: String {
         file.newPath.isEmpty ? file.oldPath : file.newPath
@@ -352,7 +347,7 @@ private struct CommitFileRow: View {
                 .padding(.horizontal, 6)
         )
         .contentShape(Rectangle())
-        .onHover(perform: onHover)
+        .onHover { isHovered = $0 }
         .onTapGesture(perform: action)
     }
 }

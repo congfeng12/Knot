@@ -394,7 +394,7 @@ public actor RepoSession {
                 updated.unpulledCommitOIDs = refreshedUnpulled
             }
             updated.commits = CommitDecorations.apply(commits: previous.commits, refs: metadata.refs)
-            let decoratedByOID = Dictionary(uniqueKeysWithValues: updated.commits.map { ($0.oid, $0) })
+            let decoratedByOID = Dictionary(updated.commits.map { ($0.oid, $0) }, uniquingKeysWith: { first, _ in first })
             updated.graph = previous.graph.map { row in
                 guard let commit = decoratedByOID[row.commit.oid] else { return row }
                 return CommitGraphRow(
@@ -614,6 +614,7 @@ public actor RepoSession {
         } else {
             countTask = nil
         }
+        defer { countTask?.cancel() }
         let page: [Commit]
         do {
             page = try await self.repository.log(
@@ -1583,17 +1584,19 @@ public actor RepoSession {
             summaryCache[key] = entry
             return entry.summary
         }
-        if let diskCached = RepositorySummaryDiskCache.shared.read(
-            repoPath: repoPath,
-            headOID: oid
-        ) {
+        let diskCached = await Task.detached(priority: .utility) {
+            RepositorySummaryDiskCache.shared.read(repoPath: repoPath, headOID: oid)
+        }.value
+        if let diskCached {
             summaryAccessCounter &+= 1
             summaryCache[key] = (diskCached, summaryAccessCounter)
             return diskCached
         }
         let summary = try await repository.repositorySummary(revision: oid)
         try Task.checkCancellation()
-        RepositorySummaryDiskCache.shared.write(summary, repoPath: repoPath, headOID: oid)
+        await Task.detached(priority: .utility) {
+            RepositorySummaryDiskCache.shared.write(summary, repoPath: repoPath, headOID: oid)
+        }.value
         summaryAccessCounter &+= 1
         summaryCache[key] = (summary, summaryAccessCounter)
         if summaryCache.count > 3 {
@@ -1734,6 +1737,11 @@ public actor RepoSession {
                     refs: loadedMetadata.refs
                 )?.name
             )
+        }
+        defer {
+            countTask.cancel()
+            unpushedTask.cancel()
+            unpulledTask.cancel()
         }
         let loadedCommits: [Commit]
         do {

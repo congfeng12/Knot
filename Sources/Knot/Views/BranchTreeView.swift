@@ -130,15 +130,18 @@ enum BranchTreeBuilder {
 
     /// Every folder identifier in the tree, used to start with all folders collapsed.
     static func folderIDs(from refs: [RefInfo]) -> Set<String> {
-        func collect(_ nodes: [BranchTreeNode]) -> Set<String> {
-            var result: Set<String> = []
-            for node in nodes where node.branch == nil {
-                result.insert(node.id)
-                result.formUnion(collect(node.children))
-            }
-            return result
+        folderIDs(from: build(from: refs))
+    }
+
+    static func folderIDs(from nodes: [BranchTreeNode]) -> Set<String> {
+        var result: Set<String> = []
+        var stack = nodes
+        while let node = stack.popLast() {
+            guard node.branch == nil else { continue }
+            result.insert(node.id)
+            stack.append(contentsOf: node.children)
         }
-        return collect(build(from: refs))
+        return result
     }
 
     private static func nameOrder(_ lhs: String, _ rhs: String) -> Bool {
@@ -161,14 +164,19 @@ struct BranchTreeView: View {
     let forceExpanded: Bool
     /// Indent for rows below the root `Branches` section.
     let depthOffset: Int
+    /// Changes when refs or the sidebar search query change.
+    let cacheKey: String
+    @StateObject private var memo = BranchTreeMemo()
 
-    /// Flattening is O(branch count) and must always reflect the latest refs.
-    /// A `@State` cache previously started empty and could miss the first
-    /// `onChange`, leaving a freshly opened repository with no visible branch.
+    /// Building/sorting the tree is memoized; only flattening runs on each
+    /// unrelated model publish.
     private var rows: [BranchTreeNode] {
-        let tree = BranchTreeBuilder.build(from: branches)
-        let collapsed = forceExpanded ? [] : collapsedFolders
-        return BranchTreeBuilder.flatten(tree, collapsed: collapsed)
+        memo.rows(
+            key: cacheKey,
+            branches: branches,
+            collapsed: collapsedFolders,
+            forceExpanded: forceExpanded
+        )
     }
 
     var body: some View {

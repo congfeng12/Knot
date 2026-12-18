@@ -1,4 +1,5 @@
 import Foundation
+import PlatformKit
 
 /// One downloadable GitHub release asset.
 struct AppUpdateAsset: Identifiable, Equatable, Sendable {
@@ -71,8 +72,7 @@ enum UpdateChecker {
         }
         request.timeoutInterval = 15
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { return nil }
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
         if http.statusCode == 404 { return nil }
         guard (200..<300).contains(http.statusCode) else {
             throw UpdateCheckError.httpStatus(http.statusCode)

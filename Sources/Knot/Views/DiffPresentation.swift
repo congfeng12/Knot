@@ -24,9 +24,29 @@ struct DiffPresentation: Sendable {
         }
     }
 
+    struct UnifiedLineRow: Identifiable, Sendable {
+        let id: Int
+        let line: DiffLine
+    }
+
+    enum UnifiedItem: Identifiable, Sendable {
+        case header(DiffHunk, Int)
+        case line(UnifiedLineRow)
+
+        var id: String {
+            switch self {
+            case .header(let hunk, let index):
+                return "uh-\(index)-\(hunk.id)"
+            case .line(let row):
+                return "ul-\(row.id)"
+            }
+        }
+    }
+
     let unifiedWidth: CGFloat
     let sideWidths: SideWidths
     let sideBySideItems: [SideBySideItem]
+    let unifiedItems: [UnifiedItem]
 
     init(file: FileDiff) {
         var longest = 0
@@ -34,9 +54,13 @@ struct DiffPresentation: Sendable {
         var newLongest = 0
         var items: [DiffPresentation.SideBySideItem] = []
         items.reserveCapacity(file.hunks.reduce(0) { $0 + $1.lines.count + 1 })
+        var unifiedItems: [DiffPresentation.UnifiedItem] = []
+        unifiedItems.reserveCapacity(items.capacity)
+        var unifiedLineID = 0
 
         for (index, hunk) in file.hunks.enumerated() {
             items.append(.header(hunk, index))
+            unifiedItems.append(.header(hunk, index))
             for line in hunk.lines {
                 let length = Self.displayLength(of: line.text)
                 longest = max(longest, length)
@@ -49,6 +73,8 @@ struct DiffPresentation: Sendable {
                 case .addition:
                     newLongest = max(newLongest, length)
                 }
+                unifiedItems.append(.line(UnifiedLineRow(id: unifiedLineID, line: line)))
+                unifiedLineID += 1
             }
             items.append(contentsOf: Self.alignedRows(for: hunk).map(Self.SideBySideItem.row))
         }
@@ -61,6 +87,7 @@ struct DiffPresentation: Sendable {
             new: 30 + 12 + CGFloat(newLongest) * diffMonospacedAdvance + 36
         )
         self.sideBySideItems = items
+        self.unifiedItems = unifiedItems
     }
 
     static func lineCount(of file: FileDiff) -> Int {

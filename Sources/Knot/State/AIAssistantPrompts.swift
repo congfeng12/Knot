@@ -88,7 +88,7 @@ enum AIPromptBuilder {
         lines.append("## 分支信息")
         lines.append("- 分支名：\(branchName)")
         lines.append("- 是否为当前检出分支：\(isCurrent ? "是" : "否")")
-        lines.append("- 最新提交：\(String(details.tipOID.prefix(7))) \(details.tipSubject ?? "")")
+        lines.append("- 最新提交：\(String(details.tipOID.prefix(7))) \(clip(details.tipSubject ?? "", max: 240))")
         lines.append("- 远端对应分支：\(details.upstreamName ?? "未设置")")
         if let originBranch = details.remoteOrigin?.branchName ?? details.origin.branchName {
             lines.append("- 切出分支：\(originBranch)")
@@ -109,7 +109,7 @@ enum AIPromptBuilder {
             }
             let paths = (stats.addedFilePaths + stats.modifiedFilePaths + stats.deletedFilePaths).prefix(30)
             if !paths.isEmpty {
-                lines.append("- 远端变更文件示例：\(paths.joined(separator: "、"))")
+                lines.append("- 远端变更文件示例：\(clip(paths.joined(separator: "、"), max: 1_200))")
             }
         }
         lines.append("")
@@ -130,8 +130,8 @@ enum AIPromptBuilder {
         lines.append("")
         lines.append("## 提交信息")
         lines.append("- SHA：\(commit.oid)")
-        lines.append("- 标题：\(commit.subject)")
-        let body = commit.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.append("- 标题：\(clip(commit.subject, max: 300))")
+        let body = clip(commit.body.trimmingCharacters(in: .whitespacesAndNewlines), max: 2_000)
         if !body.isEmpty {
             lines.append("- 说明：\(body)")
         }
@@ -150,7 +150,7 @@ enum AIPromptBuilder {
             }
             let paths = (statistics.addedFilePaths + statistics.modifiedFilePaths + statistics.deletedFilePaths).prefix(30)
             if !paths.isEmpty {
-                lines.append("- 变更文件：\(paths.joined(separator: "、"))")
+                lines.append("- 变更文件：\(clip(paths.joined(separator: "、"), max: 1_200))")
             }
         }
         if !files.isEmpty {
@@ -170,22 +170,29 @@ enum AIPromptBuilder {
         var output = ""
         var truncated = false
         let perFileLimit = 2_800
+        let maxLineLength = 400
+
         for file in files {
             guard !truncated else { break }
-            var block = "\n### \(file.displayPath)"
+            var block = "\n### \(clip(file.displayPath, max: 300))"
             if file.isNewFile { block += "（新增文件）" }
             if file.isDeletedFile { block += "（删除文件）" }
             block += "（+\(file.additions) -\(file.removals)）\n"
             if let notice = file.notice, !notice.isEmpty {
-                block += "> \(notice)\n"
+                block += "> \(clip(notice, max: 200))\n"
             }
             if file.kind == .binary {
                 block += "（二进制文件，无文本 diff）\n"
+                guard output.count + block.count <= maxCharacters else {
+                    truncated = true
+                    break
+                }
                 output += block
                 continue
             }
+
             for hunk in file.hunks {
-                var hunkBlock = "\(hunk.header) \(hunk.section)\n"
+                var hunkText = "\(clip(hunk.header, max: 160)) \(clip(hunk.section, max: 160))\n"
                 for line in hunk.lines {
                     let prefix: String
                     switch line.kind {
@@ -193,24 +200,39 @@ enum AIPromptBuilder {
                     case .addition: prefix = "+"
                     case .deletion: prefix = "-"
                     }
-                    hunkBlock += prefix + line.text + "\n"
+                    var content = line.text
+                    if content.count > maxLineLength {
+                        content = String(content.prefix(maxLineLength)) + "…"
+                    }
+                    let rendered = prefix + content + "\n"
+                    if hunkText.count + rendered.count > perFileLimit {
+                        hunkText += "…（此文件差异已截断）\n"
+                        break
+                    }
+                    hunkText += rendered
                 }
-                if block.count + hunkBlock.count > perFileLimit {
+                if block.count + hunkText.count > perFileLimit {
                     block += "…（此文件差异已截断）\n"
                     break
                 }
-                block += hunkBlock
+                if output.count + block.count + hunkText.count > maxCharacters {
+                    truncated = true
+                    break
+                }
+                block += hunkText
             }
-            if output.count + block.count > maxCharacters {
-                truncated = true
-                break
-            }
+            guard !truncated else { break }
             output += block
         }
         if truncated {
             output += "\n…（差异过长，其余内容已截断）\n"
         }
         return output
+    }
+
+    private static func clip(_ text: String, max: Int) -> String {
+        guard max > 0, text.count > max else { return text }
+        return String(text.prefix(max)) + "…"
     }
 
     private static func fileList(files: [FileDiff]) -> String {
@@ -222,7 +244,7 @@ enum AIPromptBuilder {
             else if file.isDeletedFile { action = "删除" }
             else if file.oldPath != file.newPath { action = "重命名" }
             else { action = "修改" }
-            return "- [\(action)] \(file.displayPath) (+\(file.additions) -\(file.removals))"
+            return "- [\(action)] \(clip(file.displayPath, max: 300)) (+\(file.additions) -\(file.removals))"
         }
         if files.count > shown.count {
             lines.append("- …其余 \(files.count - shown.count) 个文件未列出")

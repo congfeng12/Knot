@@ -204,27 +204,129 @@ enum AppUpdateInstaller {
         process.standardError = stderrPipe
         process.standardOutput = FileHandle.nullDevice
 
-        let status: Result<Int32, Error> = await withCheckedContinuation { continuation in
-            process.terminationHandler = { finished in
-                continuation.resume(returning: .success(finished.terminationStatus))
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: .failure(error))
-            }
+        // Drain stderr while the tool runs. Reading only after termination can
+        // deadlock once `ditto` fills the pipe buffer with diagnostics.
+        let readHandle = stderrPipe.fileHandleForReading
+        let writeHandle = stderrPipe.fileHandleForWriting
+        let stderrReader = Task.detached(priority: .utility) { () -> Data in
+            (try? readHandle.readToEnd()) ?? Data()
         }
-        switch status {
-        case .failure(let error):
-            throw UpdateInstallError.extractionFailed(error.localizedDescription)
+
+        let state = UpdateProcessState()
+        let status: Int32
+        do {
+            status = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    guard state.install(continuation) else {
+                        try? writeHandle.close()
+                        return
+                    }
+                    process.terminationHandler = { finished in
+                        _ = state.finish(.success(finished.terminationStatus))
+                    }
+                    do {
+                        try process.run()
+                        // Drop the parent's write end so the reader sees EOF
+                        // when the child exits.
+                        try? writeHandle.close()
+                    } catch {
+                        try? writeHandle.close()
+                        _ = state.finish(.failure(error))
+                        return
+                    }
+                    state.setProcess(process)
+                    let timeout: TimeInterval = 120
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                        _ = state.finish(.failure(
+                            UpdateInstallError.extractionFailed("解压超时，请重试。")
+                        ))
+                    }
+                }
+            } onCancel: {
+                try? writeHandle.close()
+                state.cancel()
+            }
+        } catch {
+            throw error
+        }
+        let stderrData = await stderrReader.value
+        guard status == 0 else {
+            let text = String(decoding: stderrData.prefix(16 * 1024), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw UpdateInstallError.extractionFailed(text)
+        }
+    }
+}
+
+private final class UpdateProcessState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Int32, Error>?
+    private var process: Process?
+    private var finished = false
+    private var cancelled = false
+
+    func install(_ continuation: CheckedContinuation<Int32, Error>) -> Bool {
+        lock.lock()
+        if finished || cancelled {
+            lock.unlock()
+            continuation.resume(throwing: CancellationError())
+            return false
+        }
+        self.continuation = continuation
+        lock.unlock()
+        return true
+    }
+
+    func setProcess(_ process: Process) {
+        lock.lock()
+        self.process = process
+        let shouldTerminate = cancelled && !finished
+        lock.unlock()
+        if shouldTerminate {
+            process.terminate()
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        cancelled = true
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let process = self.process
+        self.process = nil
+        lock.unlock()
+        process?.terminate()
+        continuation?.resume(throwing: CancellationError())
+    }
+
+    @discardableResult
+    func finish(_ result: Result<Int32, Error>) -> Bool {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return false
+        }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let process = self.process
+        self.process = nil
+        lock.unlock()
+        if case .failure = result {
+            process?.terminate()
+        }
+        switch result {
         case .success(let code):
-            guard code == 0 else {
-                let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let message = String(decoding: data, as: UTF8.self)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                throw UpdateInstallError.extractionFailed(message)
-            }
+            continuation?.resume(returning: code)
+        case .failure(let error):
+            continuation?.resume(throwing: error)
         }
+        return true
     }
 }
 
@@ -238,6 +340,7 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
     private var onProgress: (@Sendable (UpdateDownloadProgress) -> Void)?
     private var lastReportedFraction: Double = -1
     private var lastReportedBytes: Int64 = -1
+    private var cancelled = false
 
     func download(
         from url: URL,
@@ -245,6 +348,7 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
     ) async throws -> URL {
         if Task.isCancelled { throw CancellationError() }
+        self.resetCancelledFlag()
         let request = URLRequest(
             url: url,
             cachePolicy: .reloadIgnoringLocalCacheData,
@@ -253,6 +357,11 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 self.lock.lock()
+                if self.cancelled {
+                    self.lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 self.continuation = continuation
                 self.destination = destination
                 self.onProgress = onProgress
@@ -275,8 +384,15 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         }
     }
 
+    private func resetCancelledFlag() {
+        lock.lock()
+        cancelled = false
+        lock.unlock()
+    }
+
     func cancel() {
         self.lock.lock()
+        self.cancelled = true
         let task = self.task
         self.lock.unlock()
         task?.cancel()

@@ -126,13 +126,13 @@ struct ProjectDetailSheet: View {
                             .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                     }
                     infoRow(label: L10n.t("远端地址")) {
-                        Text(verbatim: SecretRedactor.redact(remoteURL))
+                        Text(verbatim: remoteURL)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                             .lineLimit(2)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
-                            .help(SecretRedactor.redact(remoteURL))
+                            .help(remoteURL)
                     }
                     infoRow(label: L10n.t("仓库类型")) {
                         visibilityView

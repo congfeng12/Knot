@@ -823,7 +823,7 @@
 "DeepSeek 官方使用开放平台创建的 API Key（sk-…），默认模型为 deepseek-flash。" = "DeepSeek official uses an API key (sk-…) from the open platform. Default model: deepseek-flash.";
 
 "复制 AI 结果" = "Copy AI result";
-"当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在 macOS 钥匙串中，只在调用智能协助时发送给对应服务商。" = "Currently supports OpenCode GO and DeepSeek official. Keys are stored in the macOS Keychain and only sent to the provider when AI assistance is invoked.";
+"当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在 macOS 钥匙串中，只在调用智能协助时发送给对应服务商。" = "Currently supports OpenCode GO and DeepSeek official. Keys are stored in the macOS Keychain and only sent to the provider when AI assistance is invoked or quota is checked.";
 "在合并分支弹窗中提供 AI 风险检查、变更摘要与测试建议。" = "Offer an AI risk check, change summary and test suggestions in the Merge branch dialog.";
 "在合并代码评审预览中生成 AI 评审结论与风险提示。" = "Generate an AI review conclusion and risk notes in the merge code-review preview.";
 "在分支详情弹窗中生成 AI 分支解读与下一步建议。" = "Generate an AI explanation and next steps in the branch detail dialog.";

@@ -302,11 +302,14 @@ final class RepoViewModel: ObservableObject {
     /// the selection the person made afterwards.
     private var diffRequestID = 0
     private var commitRequestID = 0
+    private var selectedDiffIdentity = ""
+    private var selectedDiffStamp: String?
     @Published var commitMessage = ""
     /// Last draft written by the local commit-message suggester. It lets a
     /// later staging refresh update its own draft while preserving any text the
     /// user edited manually.
     private var suggestedCommitMessage: String?
+    private var suggestionRequestID = 0
     @Published var amendLastCommit = false
     @Published var isBusy = false
     /// Read-only diff loading. Kept separate from `isBusy` so inspecting a
@@ -646,13 +649,21 @@ final class RepoViewModel: ObservableObject {
     /// snapshot is published immediately. HEAD/upstream changes promote this
     /// to a full refresh automatically inside `RepoSession`.
     func refreshStatus(showError: Bool = false) async {
+        let previousStamp = selectedDiffStamp
         do {
             let result = try await session.refreshStatus()
             snapshot = result.snapshot
             reconcileBranchSelection()
             reconcileHistorySelection()
             if let path = selectedPath {
-                await loadDiff(path: path, isStaged: selectedDiffIsStaged)
+                // Watcher events fire for every file in the workspace. Only
+                // re-run git diff for the selected path when its status or
+                // working-tree/index stamp actually changed, unless a full
+                // refresh moved HEAD.
+                let stamp = self.currentSelectedDiffStamp(path: path, isStaged: selectedDiffIsStaged)
+                if result.refreshedFully || stamp != previousStamp {
+                    await loadDiff(path: path, isStaged: selectedDiffIsStaged)
+                }
             }
             if result.refreshedFully, let commit = selectedCommit {
                 await loadCommit(commit)
@@ -792,6 +803,14 @@ final class RepoViewModel: ObservableObject {
                 diff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
             }
             guard requestID == diffRequestID else { return }
+            let identity = "\(path)|\(isStaged)"
+            let stamp = self.currentSelectedDiffStamp(path: path, isStaged: isStaged)
+            if diff == selectedDiff, identity == selectedDiffIdentity {
+                selectedDiffStamp = stamp
+                return
+            }
+            selectedDiffIdentity = identity
+            selectedDiffStamp = stamp
             selectedDiffVersion &+= 1
             selectedDiff = diff
         } catch {
@@ -799,6 +818,23 @@ final class RepoViewModel: ObservableObject {
             guard requestID == diffRequestID else { return }
             errorMessage = describe(error)
         }
+    }
+
+    /// Cheap change stamp for the selected change. Used to avoid re-running
+    /// git diff on watcher events for unrelated files.
+    private func currentSelectedDiffStamp(path: String, isStaged: Bool) -> String {
+        let indexURL = session.repository.gitDirectoryURL.appendingPathComponent("index")
+        let workingURL = session.repository.rootURL.appendingPathComponent(path)
+        return "\(snapshot.statusRevision)|idx:\(Self.fileStamp(indexURL))|wt:\(Self.fileStamp(workingURL))"
+    }
+
+    private static func fileStamp(_ url: URL) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return "missing"
+        }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        return "\(modified)-\(size)"
     }
 
     private func loadCommit(_ commit: Commit) async {
@@ -873,6 +909,8 @@ final class RepoViewModel: ObservableObject {
     /// Rebuilds a draft commit message from the currently staged files when
     /// the composer is empty or still contains the previous suggestion.
     private func refreshSuggestedCommitMessage() async {
+        suggestionRequestID &+= 1
+        let requestID = suggestionRequestID
         let staged = stagedEntries
         if staged.isEmpty {
             if commitMessage == suggestedCommitMessage {
@@ -881,7 +919,14 @@ final class RepoViewModel: ObservableObject {
             suggestedCommitMessage = nil
             return
         }
+        // If the user typed their own message, skip the expensive staged diff
+        // entirely until the composer is cleared.
+        let currentBefore = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !currentBefore.isEmpty {
+            guard let previous = suggestedCommitMessage, currentBefore == previous else { return }
+        }
         let diffs = (try? await session.repository.diffStaged(contextLines: 0)) ?? []
+        guard requestID == suggestionRequestID, !Task.isCancelled else { return }
         let suggestion = CommitMessageSuggester.suggest(staged: staged, diffs: diffs)
         let current = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard current.isEmpty || current == suggestedCommitMessage else { return }
@@ -901,7 +946,12 @@ final class RepoViewModel: ObservableObject {
     func toggleStage(_ entry: StatusEntry) async {
         if entry.kind == .unmerged && !entry.isStaged {
             let url = repositoryURL.appendingPathComponent(entry.path)
-            switch ConflictMarkerScanner.scan(url: url) {
+            // Conflict files can be several megabytes; scan off the main actor
+            // so staging a file never blocks the UI.
+            let scanResult = await Task.detached(priority: .userInitiated) {
+                ConflictMarkerScanner.scan(url: url)
+            }.value
+            switch scanResult {
             case .markersFound(let line, _):
                 conflictMarkerPrompt = ConflictMarkerPrompt(
                     entry: entry,
@@ -1872,11 +1922,17 @@ final class RepoViewModel: ObservableObject {
     /// defaults to the current branch; the source defaults to the first other
     /// local branch so the person can confirm or change either side.
     func requestMergeReview() {
-        let localBranches = snapshot.refs
+        let refs = snapshot.refs
+        let localBranches = refs
             .filter { $0.kind == .branch }
             .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
         guard let current = localBranches.first(where: \.isHead) else { return }
-        let initialSource = localBranches.first(where: { !$0.isHead }) ?? current
+        let otherLocal = localBranches.first(where: { !$0.isHead })
+        let remoteBranch = refs
+            .filter { $0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD") }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+            .first
+        let initialSource = otherLocal ?? remoteBranch ?? current
         mergeReviewRequest = MergeReviewRequest(source: initialSource, target: current)
     }
 
@@ -2043,7 +2099,10 @@ final class RepoViewModel: ObservableObject {
         let remoteURL = remote.map {
             $0.fetchURL.isEmpty ? $0.pushURL : $0.fetchURL
         }
-        let request = ProjectDetailState(remoteName: remote?.name, remoteURL: remoteURL)
+        let request = ProjectDetailState(
+            remoteName: remote?.name,
+            remoteURL: remoteURL.map { SecretRedactor.redact($0) }
+        )
         projectDetailState = request
         projectDetailSummaryTask?.cancel()
         projectDetailVisibilityTask?.cancel()

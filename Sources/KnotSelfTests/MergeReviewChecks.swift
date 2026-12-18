@@ -6,6 +6,7 @@ public enum MergeReviewChecks {
     public static func run(_ c: Checker) async {
         await organizerChecks(c)
         await gitDiffChecks(c)
+        await parserSafetyChecks(c)
     }
 
     // MARK: - Organizer
@@ -238,6 +239,42 @@ public enum MergeReviewChecks {
             c.equal("same branch review has no files", empty.files.count, 0)
             c.equal("same branch review has zero commits", empty.commitCount, 0)
             c.equal("same branch review still has merge base", empty.hasMergeBase, true)
+        }
+    }
+
+    private static func parserSafetyChecks(_ c: Checker) async {
+        await c.run("DiffParser malformed hunk safety") {
+            let malformed = """
+            diff --git a/a.txt b/a.txt
+            --- a/a.txt
+            +++ b/a.txt
+            @@ -9223372036854775807,9223372036854775807 +9223372036854775807,9223372036854775807 @@
+            +hello
+            """
+            var rejected = false
+            do {
+                let files = try DiffParser.parse(Data(malformed.utf8))
+                rejected = files.allSatisfy { $0.hunks.isEmpty }
+            } catch {
+                rejected = true
+            }
+            c.check("malformed hunk header is rejected without trapping", rejected)
+
+            let negative = """
+            diff --git a/a.txt b/a.txt
+            --- a/a.txt
+            +++ b/a.txt
+            @@ -1,-2 +1,3 @@
+            +hello
+            """
+            var negativeRejected = false
+            do {
+                let files = try DiffParser.parse(Data(negative.utf8))
+                negativeRejected = files.allSatisfy { $0.hunks.isEmpty }
+            } catch {
+                negativeRejected = true
+            }
+            c.check("negative hunk count is rejected without trapping", negativeRejected)
         }
     }
 }

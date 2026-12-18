@@ -1477,7 +1477,7 @@ private extension GitRepository {
         if let cached = await BranchDetailsCache.shared.lineChangeStatistics(repo: repo, base: base, tip: tip) {
             return cached
         }
-        guard let raw = try? await output([
+        guard let output = try? await boundedOutput([
             "diff",
             "--no-color",
             "--no-ext-diff",
@@ -1487,7 +1487,8 @@ private extension GitRepository {
         ]) else {
             return .unavailable
         }
-        let value = LineChangeStatisticsParser.parse(diff: raw)
+        let value = LineChangeStatisticsParser.parse(diff: output.text)
+            .markingTruncated(output.truncated)
         if !Task.isCancelled {
             await BranchDetailsCache.shared.storeLineChangeStatistics(
                 repo: repo, base: base, tip: tip, value: value

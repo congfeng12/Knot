@@ -130,6 +130,9 @@ public enum DeepSeekPricing {
 /// of records and writes atomically so a crash never leaves half a JSON file.
 public struct DeepSeekUsageLedger: Sendable {
     public let fileURL: URL
+    /// Serialises read-modify-write cycles from concurrent AI completions and
+    /// the Settings quota refresh, which can run on different executors.
+    private static let ioLock = NSLock()
 
     public init(fileURL: URL = DeepSeekUsageLedger.defaultFileURL) {
         self.fileURL = fileURL
@@ -168,7 +171,9 @@ public struct DeepSeekUsageLedger: Sendable {
             cacheHitTokens: usage.cacheHitTokens,
             costCNY: cost
         )
-        var records = load()
+        Self.ioLock.lock()
+        defer { Self.ioLock.unlock() }
+        var records = loadUnlocked()
         records.append(record)
         let cutoff = date.addingTimeInterval(-7 * 24 * 3600)
         records.removeAll { $0.timestamp < cutoff }
@@ -176,6 +181,12 @@ public struct DeepSeekUsageLedger: Sendable {
     }
 
     public func load() -> [DeepSeekUsageRecord] {
+        Self.ioLock.lock()
+        defer { Self.ioLock.unlock() }
+        return loadUnlocked()
+    }
+
+    private func loadUnlocked() -> [DeepSeekUsageRecord] {
         guard let data = try? Data(contentsOf: fileURL) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
@@ -186,17 +197,20 @@ public struct DeepSeekUsageLedger: Sendable {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> DeepSeekTodayUsage {
-        let records = load().filter { calendar.isDate($0.timestamp, inSameDayAs: now) }
+        Self.ioLock.lock()
+        let allRecords = loadUnlocked()
+        Self.ioLock.unlock()
+        let records = allRecords.filter { calendar.isDate($0.timestamp, inSameDayAs: now) }
         guard !records.isEmpty else { return .zero }
         var cost = Decimal.zero
         var totalTokens = 0
         var promptTokens = 0
         var completionTokens = 0
         for record in records {
-            cost += record.costCNY
-            totalTokens += record.totalTokens
-            promptTokens += record.promptTokens
-            completionTokens += record.completionTokens
+            cost += max(record.costCNY, .zero)
+            totalTokens = Self.saturatingAdd(totalTokens, record.totalTokens)
+            promptTokens = Self.saturatingAdd(promptTokens, record.promptTokens)
+            completionTokens = Self.saturatingAdd(completionTokens, record.completionTokens)
         }
         return DeepSeekTodayUsage(
             costCNY: cost,
@@ -205,6 +219,12 @@ public struct DeepSeekUsageLedger: Sendable {
             completionTokens: completionTokens,
             requests: records.count
         )
+    }
+
+    private static func saturatingAdd(_ lhs: Int, _ rhs: Int) -> Int {
+        let safeRHS = max(rhs, 0)
+        let (sum, overflow) = lhs.addingReportingOverflow(safeRHS)
+        return overflow ? Int.max : sum
     }
 
     private func save(_ records: [DeepSeekUsageRecord]) -> Bool {

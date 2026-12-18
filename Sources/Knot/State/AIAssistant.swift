@@ -87,29 +87,39 @@ final class AIAssistController: ObservableObject {
         let requestGeneration = generation
         task?.cancel()
         phase = .loading
-        task = Task { [weak self] in
+        // Build prompts, fetch Git diffs and call the network off the main
+        // actor so large diffs never freeze the sheet while AI is analyzing.
+        task = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let prompt = try await prepare()
                 guard let key = AISettings.apiKey(for: provider) else {
                     throw AIError.missingKey
                 }
+                try Task.checkCancellation()
+                let prompt = try await prepare()
+                try Task.checkCancellation()
                 let result = try await AIClient.chat(
                     provider: provider,
                     apiKey: key,
                     systemPrompt: prompt.system,
                     userPrompt: prompt.user
                 )
-                guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
                 if provider == .deepSeek, let usage = result.usage {
                     _ = DeepSeekUsageLedger().record(model: result.model, usage: usage)
                 }
-                guard let self, self.generation == requestGeneration else { return }
-                self.phase = .success(result.text)
+                let message = result.text
+                await MainActor.run { [weak self] in
+                    guard let self, self.generation == requestGeneration else { return }
+                    self.phase = .success(message)
+                }
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, self.generation == requestGeneration else { return }
-                self.phase = .failure(SecretRedactor.redact(error.localizedDescription))
+                let failure = SecretRedactor.redact(error.localizedDescription)
+                await MainActor.run { [weak self] in
+                    guard let self, self.generation == requestGeneration else { return }
+                    self.phase = .failure(failure)
+                }
             }
         }
     }

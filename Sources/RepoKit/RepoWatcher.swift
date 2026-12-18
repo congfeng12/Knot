@@ -164,7 +164,7 @@ public final class RepoWatcher: @unchecked Sendable {
     private static let eventCallback: FSEventStreamCallback = { _, info, _, eventPaths, _, _ in
         guard let info else { return }
         let box = Unmanaged<ContextBox>.fromOpaque(info).takeUnretainedValue()
-        let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
+        let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
         box.watcher?.scheduleNotification(paths: paths)
     }
 

@@ -121,11 +121,14 @@ struct FileDiffView: View {
         let key = presentationKey.isEmpty
             ? "\(file.id)|\(file.hunks.count)|\(file.additions)|\(file.removals)"
             : presentationKey
-        let cached = presentationKeyValue == key ? presentation : nil
-        let small = DiffPresentation.lineCount(of: file) <= 1200
-        let active = cached
-            ?? DiffPresentationStore.cached(forKey: key)
-            ?? (small ? DiffPresentation(file: file) : nil)
+        let cached = presentationKeyValue == key
+            ? presentation
+            : DiffPresentationStore.cached(forKey: key)
+        let isLoadingLarge = presentationKeyValue == key && presentation == nil
+        let small = cached == nil
+            && !isLoadingLarge
+            && DiffPresentation.lineCount(of: file) <= 1200
+        let active = cached ?? (small ? DiffPresentation(file: file) : nil)
         VStack(spacing: 0) {
             if canPreviewMarkdown {
                 markdownToolbar
@@ -225,7 +228,7 @@ struct FileDiffView: View {
                 model: model,
                 path: previewPath,
                 source: source,
-                refreshToken: model.snapshot.loadedAt
+                version: model.selectedDiffVersion
             )
         } else if file.kind == .binary {
             unavailable(
@@ -264,15 +267,14 @@ struct FileDiffView: View {
             let contentWidth = max(proxy.size.width, presentation.unifiedWidth)
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(file.hunks.indices, id: \.self) { index in
-                        let hunk = file.hunks[index]
-                        VStack(alignment: .leading, spacing: 0) {
+                    ForEach(presentation.unifiedItems) { item in
+                        switch item {
+                        case .header(let hunk, let index):
                             chunkHeader(hunk, index: index)
-                            ForEach(hunk.lines.indices, id: \.self) { lineIndex in
-                                UnifiedDiffLineRow(line: hunk.lines[lineIndex], language: language)
-                            }
+                                .padding(.top, index == 0 ? 22 : 14)
+                        case .line(let row):
+                            UnifiedDiffLineRow(line: row.line, language: language)
                         }
-                        .padding(.top, index == 0 ? 22 : 14)
                     }
                 }
                 .padding(.bottom, 16)
@@ -372,9 +374,11 @@ struct FileDiffView: View {
         // the meaningless "Lines 0 - 0" that a new-side-only header produces.
         let start = hunk.newCount == 0 ? hunk.oldStart : hunk.newStart
         let count = hunk.newCount == 0 ? hunk.oldCount : hunk.newCount
-        let end = start + max(count - 1, 0)
+        let offset = min(max(count - 1, 0), 1_000_000_000)
+        let (rawEnd, overflow) = start.addingReportingOverflow(offset)
+        let endText = overflow ? "\(start)" : "\(rawEnd)"
         return HunkHeaderView(
-            title: "Chunk \(index + 1): Lines \(start) - \(end)",
+            title: "Chunk \(index + 1): Lines \(start) - \(endText)",
             isStaged: model.selectedDiffIsStaged,
             showsActions: showsHunkActions && !isUntracked,
             onStage: { Task { await model.stage(hunk: hunk, in: file) } },

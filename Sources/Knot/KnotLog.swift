@@ -297,20 +297,34 @@ enum KnotLog {
 
     // MARK: - Formatters
 
-    private static func timestamp() -> String {
+    private static let formatterLock = NSLock()
+
+    private static let isoFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = .current
-        return formatter.string(from: Date())
-    }
+        return formatter
+    }()
 
-    private static func dayStamp(for date: Date) -> String {
+    private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        return formatter
+    }()
+
+    private static func timestamp() -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return isoFormatter.string(from: Date())
+    }
+
+    private static func dayStamp(for date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return dayFormatter.string(from: date)
     }
 
     // MARK: - Atomic configuration

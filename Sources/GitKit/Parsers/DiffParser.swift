@@ -296,9 +296,14 @@ public enum DiffParser {
 
         func parseRange(_ token: Substring) -> (start: Int, count: Int)? {
             let pieces = token.dropFirst().split(separator: ",", omittingEmptySubsequences: false)
-            guard let start = Int(pieces[0]) else { return nil }
+            guard let first = pieces.first, let start = Int(first) else { return nil }
             let count = pieces.count > 1 ? Int(pieces[1]) : 1
-            guard let count else { return nil }
+            // Reject absurd/negative ranges so line-number arithmetic and
+            // hunk headers can never overflow on malformed input.
+            let maximumLineNumber = 1_000_000_000
+            guard let count,
+                  (0...maximumLineNumber).contains(start),
+                  (0...maximumLineNumber).contains(count) else { return nil }
             return (start, count)
         }
 

@@ -10,13 +10,20 @@ public enum CommitMessageSuggester {
         let entries = staged.sorted {
             $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
-        let details = entries.map { entry -> ChangeDetail in
-            let diff = diffs.first { file in
-                file.path == entry.path
-                    || file.oldPath == entry.path
-                    || file.newPath == entry.path
+        // Index diffs once instead of linear-searching for every staged file.
+        var diffByPath: [String: FileDiff] = [:]
+        diffByPath.reserveCapacity(diffs.count * 2)
+        for file in diffs {
+            if diffByPath[file.path] == nil { diffByPath[file.path] = file }
+            if !file.oldPath.isEmpty, diffByPath[file.oldPath] == nil {
+                diffByPath[file.oldPath] = file
             }
-            return ChangeDetail(entry: entry, diff: diff)
+            if !file.newPath.isEmpty, diffByPath[file.newPath] == nil {
+                diffByPath[file.newPath] = file
+            }
+        }
+        let details = entries.map { entry -> ChangeDetail in
+            ChangeDetail(entry: entry, diff: diffByPath[entry.path])
         }
         if details.count == 1, let only = details.first {
             return only.singleLine

@@ -71,12 +71,7 @@ extension GitRepository {
             if foundLoose { continue }
             for directory in [commonDir, gitDirectory] {
                 let packed = directory.appendingPathComponent("packed-refs")
-                guard let raw = try? String(contentsOf: packed, encoding: .utf8) else { continue }
-                for line in raw.split(separator: "\n") {
-                    guard !line.hasPrefix("#"), !line.hasPrefix("^") else { continue }
-                    let fields = line.split(separator: " ", maxSplits: 1)
-                    guard fields.count == 2, String(fields[1]) == refName else { continue }
-                    let oid = String(fields[0])
+                if let oid = PackedRefsCache.shared.resolve(packedRefs: packed, refName: refName) {
                     return isValidOID(oid) ? .some(oid) : nil
                 }
             }
@@ -93,5 +88,46 @@ extension GitRepository {
 
     private static func isValidOID(_ value: String) -> Bool {
         (value.count == 40 || value.count == 64) && value.allSatisfy(\.isHexDigit)
+    }
+}
+
+/// Caches parsed `packed-refs` by path + mtime/size so repeated HEAD lookups
+/// do not re-read the entire packed-refs file on every refresh.
+private final class PackedRefsCache: @unchecked Sendable {
+    static let shared = PackedRefsCache()
+    private let lock = NSLock()
+    private var entries: [String: (stamp: String, refs: [String: String])] = [:]
+    private let maxEntries = 16
+
+    func resolve(packedRefs url: URL, refName: String) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return nil
+        }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        let stamp = "\(modified)-\(size)"
+        let key = url.path
+        lock.lock()
+        if let entry = entries[key], entry.stamp == stamp {
+            let refs = entry.refs
+            lock.unlock()
+            return refs[refName]
+        }
+        lock.unlock()
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        var map: [String: String] = [:]
+        for line in raw.split(separator: "\n") {
+            guard !line.hasPrefix("#"), !line.hasPrefix("^") else { continue }
+            let fields = line.split(separator: " ", maxSplits: 1)
+            guard fields.count == 2 else { continue }
+            map[String(fields[1])] = String(fields[0])
+        }
+        lock.lock()
+        if entries.count >= maxEntries {
+            entries.removeAll()
+        }
+        entries[key] = (stamp, map)
+        lock.unlock()
+        return map[refName]
     }
 }

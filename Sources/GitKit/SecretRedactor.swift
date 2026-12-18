@@ -14,6 +14,7 @@ public struct SecretRedactor {
         "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
         "AKIA",
         "sk-",
+        "oc_sk_",
         "xoxb-", "xoxp-",
         "eyJ",
         "-----BEGIN",
@@ -39,6 +40,7 @@ public struct SecretRedactor {
         regex(#"(?<![A-Za-z0-9_])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"#),
         regex(#"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}"#),
         regex(#"\bAKIA[0-9A-Z]{16}\b"#),
+        regex(#"(?<![A-Za-z0-9_])oc_sk_[A-Za-z0-9_-]{20,}"#),
         regex(#"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}"#),
         regex(#"\bxox[bp]-[A-Za-z0-9-]{10,}"#),
         regex(#"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}"#),
@@ -60,7 +62,7 @@ public struct SecretRedactor {
 
     /// Replaces every recognised secret in `text` with `***`.
     public static func redact(_ text: String) -> String {
-        guard !text.isEmpty else { return text }
+        guard !text.isEmpty, mightContainSecret(text) else { return text }
         var result = text
 
         result = replaceMatches(of: privateKeyBlock, in: result)
@@ -77,6 +79,25 @@ public struct SecretRedactor {
             withTemplate: "$1" + replacement
         )
         return result
+    }
+
+    /// Cheap prefilter so ordinary git command lines and source snippets do
+    /// not pay for nine regex passes on every log message.
+    private static func mightContainSecret(_ text: String) -> Bool {
+        if text.contains("-----BEGIN") || text.contains("eyJ") || text.contains("AKIA") {
+            return true
+        }
+        if text.contains("://"), text.contains("@") { return true }
+        for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "oc_sk_", "xoxb-", "xoxp-"] {
+            if text.contains(prefix) { return true }
+        }
+        if text.contains("=") {
+            let lower = text.lowercased()
+            if lower.contains("key") || lower.contains("token") || lower.contains("secret") || lower.contains("password") {
+                return true
+            }
+        }
+        return false
     }
 
     /// Returns `true` when `text` contains anything `redact` would replace.

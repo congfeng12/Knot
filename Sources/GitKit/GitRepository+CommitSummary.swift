@@ -1,6 +1,25 @@
 import Foundation
 
 public extension GitRepository {
+    /// Runs a display/statistics git command with a bounded output buffer.
+    func boundedOutput(
+        _ arguments: [String],
+        maxBytes: Int = 8 * 1024 * 1024
+    ) async throws -> (text: String, truncated: Bool) {
+        let result = try await run(
+            arguments,
+            options: GitRunOptions(maxOutputBytes: maxBytes, outputLimitPolicy: .truncate)
+        )
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: arguments,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        return (result.stdoutString, result.truncated)
+    }
+
     /// Local branches whose history contains the commit. A commit can belong to
     /// more than one branch, so the detail sheet shows every match.
     func branchesContaining(commit oid: String) async throws -> [String] {
@@ -56,16 +75,16 @@ public extension GitRepository {
     /// the branch tip it moved to. A commit recorded with `commit:` (or amend /
     /// cherry-pick / revert) is preferred over a fast-forward/pull update.
     private func reflogOriginBranch(commit oid: String, containing: [String]) async -> String? {
-        guard let raw = try? await output([
+        guard let output = try? await boundedOutput([
             "reflog", "show", "--all",
             "--format=%H%x09%gD%x09%gs"
-        ]) else {
+        ], maxBytes: 8 * 1024 * 1024) else {
             return nil
         }
         let containingSet = Set(containing)
         var best: (branch: String, rank: Int)?
-        for line in raw.components(separatedBy: "\n") {
-            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        for rawLine in output.text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let fields = rawLine.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard fields.count == 3,
                   String(fields[0]) == oid,
                   let branch = Self.localBranchName(fromReflogSelector: String(fields[1])),
@@ -126,21 +145,40 @@ public extension GitRepository {
 
     private func closestContainingBranch(commit oid: String, branches: [String]) async -> String? {
         var best: (name: String, distance: Int)?
-        for branch in branches {
-            if Task.isCancelled { return nil }
-            guard let raw = try? await output(["rev-list", "--count", "\(oid)..\(branch)"]),
-                  let distance = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                continue
+        let batchSize = 8
+        var start = 0
+        while start < branches.count, !Task.isCancelled {
+            let end = min(start + batchSize, branches.count)
+            let batch = Array(branches[start..<end])
+            let results = await withTaskGroup(of: (String, Int)?.self) { group in
+                for branch in batch {
+                    group.addTask { [self] in
+                        if Task.isCancelled { return nil }
+                        guard let raw = try? await output(["rev-list", "--count", "\(oid)..\(branch)"]),
+                              let distance = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                            return nil
+                        }
+                        return (branch, distance)
+                    }
+                }
+                var collected: [(String, Int)] = []
+                for await item in group {
+                    if let item { collected.append(item) }
+                }
+                return collected
             }
-            if let current = best {
-                if distance < current.distance
-                    || (distance == current.distance
-                        && branch.localizedStandardCompare(current.name) == .orderedAscending) {
+            for (branch, distance) in results {
+                if let current = best {
+                    if distance < current.distance
+                        || (distance == current.distance
+                            && branch.localizedStandardCompare(current.name) == .orderedAscending) {
+                        best = (branch, distance)
+                    }
+                } else {
                     best = (branch, distance)
                 }
-            } else {
-                best = (branch, distance)
             }
+            start = end
         }
         return best?.name ?? branches.first
     }
@@ -157,7 +195,7 @@ public extension GitRepository {
         }
         let diffTask = Task<CommitDiffFetchResult, Never> { [self] in
             do {
-                let diff = try await output([
+                let output = try await boundedOutput([
                     "show",
                     "--format=",
                     "--no-color",
@@ -168,7 +206,7 @@ public extension GitRepository {
                     "--root",
                     oid,
                 ])
-                return .success(diff)
+                return .success(output.text, output.truncated)
             } catch is CancellationError {
                 return .cancelled
             } catch let error as GitError {
@@ -198,8 +236,8 @@ public extension GitRepository {
         let counts = details.counts
         let lineStats: LineChangeStatistics
         switch await diffTask.value {
-        case .success(let diff):
-            lineStats = LineChangeStatisticsParser.parse(diff: diff)
+        case .success(let diff, let truncated):
+            lineStats = LineChangeStatisticsParser.parse(diff: diff).markingTruncated(truncated)
         case .cancelled:
             throw CancellationError()
         case .failed:
@@ -229,7 +267,7 @@ public extension GitRepository {
 }
 
 private enum CommitDiffFetchResult: Sendable {
-    case success(String)
+    case success(String, Bool)
     case cancelled
     case failed
 }

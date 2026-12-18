@@ -232,7 +232,14 @@ struct AISettingsPane: View {
 
     private func refreshQuota(showLoading: Bool) async {
         let currentProvider = provider
-        guard let key = AISettings.apiKey(for: currentProvider) else {
+        let token = quotaRefreshToken
+        // Keychain and ledger reads happen off the main actor; a save/remove
+        // increments quotaRefreshToken so stale responses are discarded.
+        let key = await Task.detached(priority: .utility) {
+            AISettings.apiKey(for: currentProvider)
+        }.value
+        guard token == quotaRefreshToken, provider == currentProvider else { return }
+        guard let key else {
             quotaPhase = .needsKey
             return
         }
@@ -244,21 +251,28 @@ struct AISettingsPane: View {
             case .openCodeGo:
                 let usage = try await AIClient.fetchOpenCodeUsage(apiKey: key)
                 guard !Task.isCancelled,
-                      provider == currentProvider,
-                      AISettings.apiKey(for: currentProvider) == key else { return }
+                      token == quotaRefreshToken,
+                      provider == currentProvider else { return }
                 quotaPhase = .openCode(usage)
             case .deepSeek:
                 let balance = try await AIClient.fetchDeepSeekBalance(apiKey: key)
                 guard !Task.isCancelled,
-                      provider == currentProvider,
-                      AISettings.apiKey(for: currentProvider) == key else { return }
-                let today = DeepSeekUsageLedger().today()
+                      token == quotaRefreshToken,
+                      provider == currentProvider else { return }
+                let today = await Task.detached(priority: .utility) {
+                    DeepSeekUsageLedger().today()
+                }.value
+                guard !Task.isCancelled,
+                      token == quotaRefreshToken,
+                      provider == currentProvider else { return }
                 quotaPhase = .deepSeek(balance, today)
             }
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled, provider == currentProvider else { return }
+            guard !Task.isCancelled,
+                  token == quotaRefreshToken,
+                  provider == currentProvider else { return }
             quotaPhase = .failure(SecretRedactor.redact(error.localizedDescription))
         }
     }

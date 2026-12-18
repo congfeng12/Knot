@@ -155,11 +155,6 @@ public final class GitExecutor: @unchecked Sendable {
         let group = DispatchGroup()
         let termination = TerminationStatus()
         group.enter()
-        process.terminationHandler = { finished in
-            state.markExited(finished.terminationStatus)
-            termination.set(finished.terminationStatus)
-            group.leave()
-        }
         let stdoutReader = PipeReader(
             handle: stdoutPipe.fileHandleForReading,
             group: group,
@@ -171,6 +166,74 @@ public final class GitExecutor: @unchecked Sendable {
             group: group,
             onLine: options.onStandardErrorLine
         )
+
+        let completeProcess: @Sendable () -> Void = {
+            let stdout = stdoutReader.collectedData
+            let stderr = stderrReader.collectedData
+            if state.isFinished { return }
+            let exitCode = termination.value ?? -1
+            let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
+            let stdoutTruncated = stdoutReader.truncated
+            let stderrTruncated = stderrReader.truncated
+            let outputLimitFailure = stderrTruncated
+                || (stdoutTruncated && options.outputLimitPolicy == .fail)
+            let outcome: String
+            if state.cancelled, exitCode != 0 {
+                outcome = "cancelled"
+            } else if state.timedOut, exitCode != 0 {
+                outcome = "timeout"
+            } else if outputLimitFailure {
+                outcome = "output-truncated"
+            } else if stdoutTruncated {
+                outcome = "output-truncated(partial)"
+            } else {
+                outcome = "exit=\(exitCode)"
+            }
+            GitLog.record("finish git \(loggedCommand) \(outcome) \(elapsedMS)ms")
+            if exitCode != 0, !stderr.isEmpty {
+                GitLog.record("git stderr \(loggedCommand): \(Self.stderrSummary(stderr))")
+            }
+            // A process that already exited successfully must not be
+            // reported as cancelled/timed out just because the signal
+            // arrived in the narrow window before pipes reached EOF.
+            if state.cancelled, exitCode != 0 {
+                state.finishWithFailure(GitError.cancelled(arguments: arguments))
+            } else if state.timedOut, exitCode != 0 {
+                state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: effectiveTimeout))
+            } else if outputLimitFailure {
+                let limit = options.maxOutputBytes ?? PipeReader.maxBytes
+                state.finishWithFailure(GitError.invalidOutput(
+                    command: arguments.first ?? "git",
+                    detail: "输出超过 \(limit / (1024 * 1024)) MB（\(limit) 字节）上限，已中止"
+                ))
+            } else {
+                let result = GitProcessResult(
+                    arguments: arguments,
+                    exitCode: termination.value ?? -1,
+                    stdout: stdout,
+                    stderr: stderr,
+                    truncated: stdoutTruncated
+                )
+                state.finish(with: result)
+            }
+        }
+        let completionRelay = CompletionRelay()
+        completionRelay.set(completeProcess)
+        process.terminationHandler = { finished in
+            state.markExited(finished.terminationStatus)
+            termination.set(finished.terminationStatus)
+            group.leave()
+            // If a descendant process escaped the process group and still
+            // holds stdout/stderr open, readers never see EOF. Give them a
+            // short grace period, then force-close the read ends and complete
+            // with what was collected instead of hanging forever.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+                guard !state.isFinished else { return }
+                try? stdoutPipe.fileHandleForReading.close()
+                try? stderrPipe.fileHandleForReading.close()
+                completionRelay.runOnce()
+            }
+        }
 
         // stdin must be configured before the task is launched; Process forbids
         // replacing standardInput afterwards (raises NSInvalidArgumentException).
@@ -241,61 +304,14 @@ public final class GitExecutor: @unchecked Sendable {
                 stderrReader.start()
 
                 if effectiveTimeout > 0 {
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + effectiveTimeout) { [weak state] in
-                        guard let state, state.beginTimeout() else { return }
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + effectiveTimeout) { [weak state, weak process] in
+                        guard let state, state.beginTimeout(), let process else { return }
                         Self.terminateTree(process)
                     }
                 }
 
                 group.notify(queue: .global(qos: .utility)) {
-                    let stdout = stdoutReader.collectedData
-                    let stderr = stderrReader.collectedData
-                    if state.isFinished { return }
-                    let exitCode = termination.value ?? -1
-                    let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
-                    let stdoutTruncated = stdoutReader.truncated
-                    let stderrTruncated = stderrReader.truncated
-                    let outputLimitFailure = stderrTruncated
-                        || (stdoutTruncated && options.outputLimitPolicy == .fail)
-                    let outcome: String
-                    if state.cancelled, exitCode != 0 {
-                        outcome = "cancelled"
-                    } else if state.timedOut, exitCode != 0 {
-                        outcome = "timeout"
-                    } else if outputLimitFailure {
-                        outcome = "output-truncated"
-                    } else if stdoutTruncated {
-                        outcome = "output-truncated(partial)"
-                    } else {
-                        outcome = "exit=\(exitCode)"
-                    }
-                    GitLog.record("finish git \(loggedCommand) \(outcome) \(elapsedMS)ms")
-                    if exitCode != 0, !stderr.isEmpty {
-                        GitLog.record("git stderr \(loggedCommand): \(Self.stderrSummary(stderr))")
-                    }
-                    // A process that already exited successfully must not be
-                    // reported as cancelled/timed out just because the signal
-                    // arrived in the narrow window before pipes reached EOF.
-                    if state.cancelled, exitCode != 0 {
-                        state.finishWithFailure(GitError.cancelled(arguments: arguments))
-                    } else if state.timedOut, exitCode != 0 {
-                        state.finishWithFailure(GitError.timedOut(arguments: arguments, seconds: effectiveTimeout))
-                    } else if outputLimitFailure {
-                        let limit = options.maxOutputBytes ?? PipeReader.maxBytes
-                        state.finishWithFailure(GitError.invalidOutput(
-                            command: arguments.first ?? "git",
-                            detail: "输出超过 \(limit / (1024 * 1024)) MB（\(limit) 字节）上限，已中止"
-                        ))
-                    } else {
-                        let result = GitProcessResult(
-                            arguments: arguments,
-                            exitCode: termination.value ?? -1,
-                            stdout: stdout,
-                            stderr: stderr,
-                            truncated: stdoutTruncated
-                        )
-                        state.finish(with: result)
-                    }
+                    completionRelay.runOnce()
                 }
             }
         } onCancel: {
@@ -334,18 +350,56 @@ public final class GitExecutor: @unchecked Sendable {
         if getpgid(pid) == pid {
             kill(-pid, SIGTERM)
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
-                kill(-pid, SIGKILL)
+                if process.isRunning {
+                    kill(-pid, SIGKILL)
+                }
             }
         } else {
+            // `setpgid` can fail when the child has already exec'd (common with
+            // Process). Snapshot descendants before git exits so ssh/credential
+            // helpers are signalled too instead of outliving a cancelled call.
+            let descendants = descendantPIDs(of: pid)
+            for child in descendants {
+                kill(child, SIGTERM)
+            }
             process.terminate()
-            forceKillIfNeeded(process)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+                for child in descendants {
+                    kill(child, SIGKILL)
+                }
+                if process.isRunning {
+                    kill(pid, SIGKILL)
+                }
+            }
         }
     }
 
-    private static func forceKillIfNeeded(_ process: Process) {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    /// Collects the recursive child process tree using libproc before the
+    /// parent exits and the OS reparents its children.
+    private static func descendantPIDs(of root: pid_t) -> [pid_t] {
+        var result: [pid_t] = []
+        var queue: [pid_t] = [root]
+        var seen = Set<pid_t>([root])
+        var iterations = 0
+        let maxDepthNodes = 512
+        while !queue.isEmpty, iterations < maxDepthNodes {
+            let parent = queue.removeFirst()
+            iterations += 1
+            var buffer = [pid_t](repeating: 0, count: 256)
+            let count = proc_listchildpids(
+                parent,
+                &buffer,
+                Int32(buffer.count * MemoryLayout<pid_t>.size)
+            )
+            guard count > 0 else { continue }
+            for index in 0..<min(Int(count), buffer.count) {
+                let child = buffer[index]
+                guard child > 0, seen.insert(child).inserted else { continue }
+                result.append(child)
+                queue.append(child)
+            }
         }
+        return result
     }
 
     /// Runs git and throws `GitError.commandFailed` on a non-zero exit code.
@@ -448,6 +502,7 @@ private final class ProcessState: @unchecked Sendable {
         finished = true
         let continuation = self.continuation
         self.continuation = nil
+        self.storedProcess = nil
         lock.unlock()
         continuation?.resume(returning: result)
     }
@@ -458,8 +513,29 @@ private final class ProcessState: @unchecked Sendable {
         finished = true
         let continuation = self.continuation
         self.continuation = nil
+        self.storedProcess = nil
         lock.unlock()
         continuation?.resume(throwing: error)
+    }
+}
+
+/// Runs a completion closure at most once (reader EOF or termination fallback).
+private final class CompletionRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (@Sendable () -> Void)?
+
+    func set(_ action: @escaping @Sendable () -> Void) {
+        lock.lock()
+        self.action = action
+        lock.unlock()
+    }
+
+    func runOnce() {
+        lock.lock()
+        let action = self.action
+        self.action = nil
+        lock.unlock()
+        action?()
     }
 }
 
@@ -529,7 +605,8 @@ private final class PipeReader: @unchecked Sendable {
                     continue
                 }
                 data.append(chunk)
-                if let onLine {
+                var lines: [String] = []
+                if onLine != nil {
                     buffer.append(chunk)
                     // Git's transfer progress is written with carriage returns
                     // (`\r`) instead of newlines. Treat both as record
@@ -539,11 +616,15 @@ private final class PipeReader: @unchecked Sendable {
                         let lineData = buffer[buffer.startIndex..<separator]
                         buffer.removeSubrange(buffer.startIndex...separator)
                         let line = String(decoding: lineData, as: UTF8.self)
-                        if !line.isEmpty { onLine(line) }
+                        if !line.isEmpty { lines.append(line) }
                     }
                 }
                 lock.unlock()
+                if let onLine {
+                    for line in lines { onLine(line) }
+                }
             }
+            var trailingLine: String?
             lock.lock()
             if truncated, policy == .truncate {
                 if let newline = data.lastIndex(of: 0x0A) {
@@ -552,12 +633,13 @@ private final class PipeReader: @unchecked Sendable {
                     data = Data()
                 }
             }
-            if let onLine, !buffer.isEmpty {
+            if onLine != nil, !buffer.isEmpty {
                 let line = String(decoding: buffer, as: UTF8.self)
-                if !line.isEmpty { onLine(line) }
+                if !line.isEmpty { trailingLine = line }
                 buffer.removeAll()
             }
             lock.unlock()
+            if let onLine, let trailingLine { onLine(trailingLine) }
             try? handle.close()
             group.leave()
         }

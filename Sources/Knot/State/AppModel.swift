@@ -200,8 +200,11 @@ final class AppModel: ObservableObject {
 
         do {
             let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+            let token = await Task.detached(priority: .utility) {
+                GitHubCredentialStore.token()
+            }.value
             let release = try await UpdateChecker.latestRelease(
-                token: GitHubCredentialStore.token(),
+                token: token,
                 currentVersion: current
             )
             if let release, UpdateChecker.isNewer(release.version, than: current) {
@@ -266,6 +269,12 @@ final class AppModel: ObservableObject {
             do {
                 let root = FileManager.default.temporaryDirectory
                     .appendingPathComponent("knot-update-\(UUID().uuidString)", isDirectory: true)
+                var keepRootForInstaller = false
+                defer {
+                    if !keepRootForInstaller {
+                        try? FileManager.default.removeItem(at: root)
+                    }
+                }
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 let zipURL = root.appendingPathComponent("update.zip")
                 let progressHandler: @Sendable (UpdateDownloadProgress) -> Void = { [weak self] progress in
@@ -290,6 +299,7 @@ final class AppModel: ObservableObject {
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .installing
                 try AppUpdateInstaller.scheduleInstallAndRelaunch(sourceApp: appURL)
+                keepRootForInstaller = true
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .restarting
                 self.updatePrompt = nil
@@ -561,6 +571,13 @@ final class AppModel: ObservableObject {
 
     func selectTab(_ id: UUID) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        // Re-selecting the already active tab must not rebuild the watcher,
+        // restart periodic refresh, or trigger another fetchOnOpen request.
+        if activeTabID == id, viewModel === tab.model, !isShowingHome, watcher != nil {
+            recentRepositories = store.add(tab.url)
+            UserDefaults.standard.set(tab.url.path, forKey: "settings.lastRepositoryPath")
+            return
+        }
         if activeTabID != id || viewModel !== tab.model || isShowingHome {
             stopActiveMonitoring()
         }

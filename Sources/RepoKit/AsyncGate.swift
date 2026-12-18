@@ -37,6 +37,13 @@ actor AsyncGate {
         } onCancel: {
             Task { await self.cancelWaiter(id: id) }
         }
+        // The onCancel hop is asynchronous. If release() handed ownership to
+        // this waiter just before cancelWaiter ran, it is now marked locked;
+        // hand it to the next waiter (or unlock) before throwing.
+        if Task.isCancelled {
+            release()
+            throw CancellationError()
+        }
     }
 
     private func cancelWaiter(id: UUID) {

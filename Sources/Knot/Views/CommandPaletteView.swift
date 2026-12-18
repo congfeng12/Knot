@@ -15,6 +15,7 @@ struct CommandPaletteView: View {
     @State private var query = ""
     @State private var scope: PaletteScope = .all
     @State private var selectedID: String?
+    @StateObject private var branchCache = BranchLookupCache()
     @FocusState private var focused: Bool
 
     private enum PaletteScope: String, CaseIterable, Identifiable {
@@ -106,19 +107,20 @@ struct CommandPaletteView: View {
     }
 
     private var branches: [PaletteItem] {
-        model.snapshot.refs
-            .filter { $0.kind == .branch }
-            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
-            .map { ref in
-                PaletteItem(
-                    title: ref.shortName,
-                    detail: ref.isHead ? "Current branch" : "Switch to this branch",
-                    shortcut: ref.isHead ? "●" : nil,
-                    icon: .branch
-                ) {
-                    Task { await model.checkout(branch: ref.shortName) }
-                }
+        branchCache.prepare(
+            snapshot: model.snapshot,
+            repositoryPath: model.repositoryURL.path
+        )
+        return branchCache.localBranches.map { ref in
+            PaletteItem(
+                title: ref.shortName,
+                detail: ref.isHead ? "Current branch" : "Switch to this branch",
+                shortcut: ref.isHead ? "●" : nil,
+                icon: .branch
+            ) {
+                Task { await model.checkout(branch: ref.shortName) }
             }
+        }
     }
 
     private var files: [PaletteItem] {
@@ -151,13 +153,14 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
+        let currentItems = items
         VStack(spacing: 0) {
             searchHeader
             Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
-            scopeBar
+            scopeBar(itemCount: currentItems.count)
             Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
 
-            if items.isEmpty {
+            if currentItems.isEmpty {
                 VStack(spacing: 6) {
                     Text("No matches")
                         .font(.system(size: 13, weight: .medium))
@@ -170,7 +173,7 @@ struct CommandPaletteView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(items) { item in
+                        ForEach(currentItems) { item in
                             PaletteRow(item: item, isSelected: selectedID == item.id) {
                                 dismiss()
                                 item.run()
@@ -241,7 +244,7 @@ struct CommandPaletteView: View {
         .frame(height: 44)
     }
 
-    private var scopeBar: some View {
+    private func scopeBar(itemCount: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(PaletteScope.allCases) { item in
                 Button {
@@ -261,7 +264,7 @@ struct CommandPaletteView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
-            Text("\(items.count)")
+            Text("\(itemCount)")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .padding(.trailing, 4)

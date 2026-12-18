@@ -41,8 +41,10 @@ struct MergeReviewSheet: View {
     @State private var layout: PreviewLayout = .sideBySide
     @State private var organizeHunks = true
     @State private var loadToken = 0
-    @State private var hoveredFileID: String?
+    @State private var loadTask: Task<Void, Never>?
+    @State private var organizeTask: Task<Void, Never>?
     @StateObject private var assistant = AIAssistController()
+    @StateObject private var cache = BranchLookupCache()
 
     init(model: RepoViewModel, request: RepoViewModel.MergeReviewRequest) {
         self.model = model
@@ -53,10 +55,16 @@ struct MergeReviewSheet: View {
 
     // MARK: - Branch lookup
 
+    private func ensureCache() {
+        cache.prepare(
+            snapshot: model.snapshot,
+            repositoryPath: model.repositoryURL.path
+        )
+    }
+
     private var localBranches: [RefInfo] {
-        model.snapshot.refs
-            .filter { $0.kind == .branch }
-            .sorted(by: branchOrder)
+        ensureCache()
+        return cache.localBranches
     }
 
     private var currentBranch: RefInfo? {
@@ -70,14 +78,8 @@ struct MergeReviewSheet: View {
 
     private func branch(for id: String) -> RefInfo? {
         guard !id.isEmpty else { return nil }
-        if let local = localBranches.first(where: { $0.id == id }) {
-            return local
-        }
-        return model.snapshot.refs.first {
-            $0.id == id
-                && ($0.kind == .branch
-                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
-        }
+        ensureCache()
+        return cache.branch(forID: id)
     }
 
     private var source: RefInfo? {
@@ -88,16 +90,12 @@ struct MergeReviewSheet: View {
         branch(for: targetID) ?? currentBranch
     }
 
-    private func comparableName(_ ref: RefInfo?) -> String? {
-        guard let ref else { return nil }
-        return model.localBranchName(for: ref) ?? ref.shortName
-    }
-
+    /// The preview is read-only, so compare the exact refs (not local-branch
+    /// display names). This allows reviewing `origin/main` against `main` even
+    /// though both map to the same local name.
     private var sameBranch: Bool {
-        guard let left = comparableName(source), let right = comparableName(target) else {
-            return false
-        }
-        return left == right
+        guard let source, let target else { return false }
+        return source.id == target.id
     }
 
     private var canConfirm: Bool {
@@ -117,10 +115,9 @@ struct MergeReviewSheet: View {
             result = localBranches
             total = result.count
         } else {
-            let matches = model.snapshot.refs.filter {
-                ($0.kind == .branch
-                    || ($0.kind == .remoteBranch && !$0.shortName.hasSuffix("/HEAD")))
-                    && $0.shortName.localizedCaseInsensitiveContains(trimmed)
+            ensureCache()
+            let matches = cache.searchableRefs.filter {
+                $0.shortName.localizedCaseInsensitiveContains(trimmed)
             }
             total = matches.count
             result = Array(matches.sorted(by: branchOrder).prefix(150))
@@ -156,8 +153,17 @@ struct MergeReviewSheet: View {
         )
         .background(KnotTheme.Colors.nimbleBackground)
         .animation(.spring(response: 0.46, dampingFraction: 0.86), value: phase)
+        .onChange(of: organizeHunks) { _, enabled in
+            if enabled {
+                startOrganizing(token: loadToken)
+            }
+        }
         .onDisappear {
             loadToken &+= 1
+            loadTask?.cancel()
+            loadTask = nil
+            organizeTask?.cancel()
+            organizeTask = nil
             assistant.reset()
         }
     }
@@ -250,7 +256,7 @@ struct MergeReviewSheet: View {
     // MARK: - Preview step
 
     private var displayedFiles: [FileDiff] {
-        organizeHunks ? organizedFiles : rawFiles
+        organizeHunks ? (organizedFiles.isEmpty ? rawFiles : organizedFiles) : rawFiles
     }
 
     private var selectedFile: FileDiff? {
@@ -273,8 +279,8 @@ struct MergeReviewSheet: View {
                     loadingView
                 } else if let loadError {
                     errorView(loadError)
-                } else if let diff = reviewDiff {
-                    previewBody(diff)
+                } else if reviewDiff != nil {
+                    previewBody
                 } else {
                     loadingView
                 }
@@ -429,23 +435,24 @@ struct MergeReviewSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func previewBody(_ diff: MergeReviewDiff) -> some View {
+    private var previewBody: some View {
         let files = displayedFiles
+        let selected = selectedFile
         return HStack(spacing: 0) {
-            fileSidebar(files)
+            fileSidebar(files, currentSelectionID: selected?.id)
                 .frame(width: 278)
 
             Rectangle()
                 .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(width: 1)
 
-            diffPane
+            diffPane(selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .transition(.opacity)
     }
 
-    private func fileSidebar(_ files: [FileDiff]) -> some View {
+    private func fileSidebar(_ files: [FileDiff], currentSelectionID: String?) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text(L10n.t("变更文件"))
@@ -481,18 +488,14 @@ struct MergeReviewSheet: View {
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 1) {
-                        ForEach(files) { file in
+                        ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
                             MergeReviewFileRow(
                                 file: file,
-                                index: files.firstIndex(where: { $0.id == file.id }) ?? 0,
-                                isSelected: file.id == selectedFile?.id,
-                                isHovered: hoveredFileID == file.id
+                                index: index,
+                                isSelected: file.id == currentSelectionID
                             )
                             .onTapGesture {
                                 selectedFileID = file.id
-                            }
-                            .onHover { hovering in
-                                hoveredFileID = hovering ? file.id : nil
                             }
                         }
                     }
@@ -505,8 +508,8 @@ struct MergeReviewSheet: View {
     }
 
     @ViewBuilder
-    private var diffPane: some View {
-        if let file = selectedFile {
+    private func diffPane(_ selected: FileDiff?) -> some View {
+        if let file = selected {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     FileTypeIcon(path: displayPath(file), size: 14)
@@ -532,12 +535,14 @@ struct MergeReviewSheet: View {
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 1)
 
+                let diff = reviewDiff
+                let revision = "\(diff?.sourceOID ?? "")-\(diff?.targetOID ?? "")-\(diff?.mergeBase ?? "")"
                 FileDiffView(
                     model: model,
                     file: file,
                     showsHunkActions: false,
                     layoutOverride: layout == .sideBySide ? .sideBySide : .unified,
-                    presentationKey: "merge-review-\(request.id.uuidString)-\(file.id)-\(organizeHunks ? "organized" : "raw")"
+                    presentationKey: "merge-review-\(request.id.uuidString)-\(revision)-\(file.id)-\(organizeHunks ? "organized" : "raw")"
                 )
             }
         } else {
@@ -584,7 +589,7 @@ struct MergeReviewSheet: View {
 
     private var previewFooter: some View {
         HStack(spacing: 10) {
-            if organizeHunks, reviewDiff != nil, !isLoading {
+            if organizeHunks, reviewDiff != nil, !isLoading, !organizedFiles.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 9, weight: .semibold))
@@ -621,6 +626,10 @@ struct MergeReviewSheet: View {
 
     private func resetToConfirm() {
         loadToken &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        organizeTask?.cancel()
+        organizeTask = nil
         assistant.reset()
         isLoading = false
         loadError = nil
@@ -631,6 +640,10 @@ struct MergeReviewSheet: View {
 
     private func close() {
         loadToken &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        organizeTask?.cancel()
+        organizeTask = nil
         assistant.reset()
         model.dismissMergeReview()
         dismiss()
@@ -639,6 +652,9 @@ struct MergeReviewSheet: View {
     private func loadReview(source: RefInfo, target: RefInfo) {
         loadToken &+= 1
         let token = loadToken
+        loadTask?.cancel()
+        organizeTask?.cancel()
+        organizeTask = nil
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -650,28 +666,47 @@ struct MergeReviewSheet: View {
         let repository = model.session.repository
         let sourceRef = source.fullName
         let targetRef = target.fullName
-        Task {
+        loadTask = Task {
             do {
                 let diff = try await repository.mergeReviewDiff(
                     source: sourceRef,
                     target: targetRef
                 )
-                let organized = await Task.detached(priority: .userInitiated) {
-                    MergeReviewOrganizer.organize(diff.files)
-                }.value
+                try Task.checkCancellation()
                 guard token == loadToken, !Task.isCancelled else { return }
                 reviewDiff = diff
                 rawFiles = diff.files
-                organizedFiles = organized
-                selectedFileID = organized.first?.id
+                organizedFiles = []
+                selectedFileID = diff.files.first?.id
                 isLoading = false
+                // Show the raw diff immediately; organize hunks in the
+                // background when the relevance ordering toggle is on.
+                startOrganizing(token: token)
             } catch is CancellationError {
                 return
             } catch {
-                guard token == loadToken else { return }
+                guard token == loadToken, !Task.isCancelled else { return }
                 let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 loadError = SecretRedactor.redact(text)
                 isLoading = false
+            }
+        }
+    }
+
+    private func startOrganizing(token: Int) {
+        guard organizeHunks, organizedFiles.isEmpty, !rawFiles.isEmpty else { return }
+        organizeTask?.cancel()
+        let files = rawFiles
+        organizeTask = Task {
+            let organized = await Task.detached(priority: .userInitiated) {
+                MergeReviewOrganizer.organize(files)
+            }.value
+            guard token == loadToken, !Task.isCancelled else { return }
+            organizedFiles = organized
+            if let current = selectedFileID, organized.contains(where: { $0.id == current }) == false {
+                selectedFileID = organized.first?.id
+            } else if selectedFileID == nil {
+                selectedFileID = organized.first?.id
             }
         }
     }
@@ -708,7 +743,7 @@ private struct MergeReviewFileRow: View {
     let file: FileDiff
     let index: Int
     let isSelected: Bool
-    let isHovered: Bool
+    @State private var isHovered = false
 
     private var path: String {
         file.newPath.isEmpty ? file.oldPath : file.newPath
@@ -769,5 +804,6 @@ private struct MergeReviewFileRow: View {
                 )
         )
         .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
     }
 }

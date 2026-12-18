@@ -97,10 +97,7 @@ enum GitHubAccountService {
             forHTTPHeaderField: "User-Agent"
         )
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw GitHubAuthError.invalidResponse
-        }
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 { throw GitHubAuthError.unauthorized }
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String

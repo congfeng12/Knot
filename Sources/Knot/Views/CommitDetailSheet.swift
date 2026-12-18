@@ -90,7 +90,7 @@ struct CommitDetailSheet: View {
         let statistics = state.statistics
         let repository = model.session.repository
         assistant.run {
-            let files = (try? await repository.diff(commit: commit.oid)) ?? []
+            let files = try await repository.diff(commit: commit.oid)
             return AIPromptBuilder.commitDetailPrompt(
                 commit: commit,
                 originBranch: originBranch,

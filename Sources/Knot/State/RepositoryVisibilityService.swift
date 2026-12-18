@@ -47,20 +47,68 @@ private final class SameHostRedirectGuard: NSObject, URLSessionTaskDelegate, @un
 /// private repositories are reported exactly. Other hosts fall back to a
 /// bounded web probe: a successful repository page is public, while an
 /// auth/not-found response or a login page means private.
+private actor VisibilityCache {
+    static let shared = VisibilityCache()
+    private struct Entry {
+        let result: RepositoryVisibilityResult
+        let date: Date
+    }
+    private var entries: [String: Entry] = [:]
+    private let ttl: TimeInterval = 300
+
+    func get(_ key: String, now: Date = Date()) -> RepositoryVisibilityResult? {
+        guard let entry = entries[key] else { return nil }
+        if now.timeIntervalSince(entry.date) > ttl {
+            entries.removeValue(forKey: key)
+            return nil
+        }
+        return entry.result
+    }
+
+    func set(_ key: String, result: RepositoryVisibilityResult, now: Date = Date()) {
+        if entries.count > 64 {
+            entries = entries.filter { now.timeIntervalSince($0.value.date) <= ttl }
+            if entries.count > 64 {
+                let oldest = entries.min { $0.value.date < $1.value.date }?.key
+                if let oldest { entries.removeValue(forKey: oldest) }
+            }
+        }
+        entries[key] = Entry(result: result, date: now)
+    }
+}
+
 enum RepositoryVisibilityService {
     private static let userAgent = "Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")"
     private static let maxProbeBytes = 4096
 
-    static func detect(remoteURL: String?, token: String? = GitHubCredentialStore.token()) async -> RepositoryVisibilityResult {
+    static func detect(remoteURL: String?, token: String? = nil) async -> RepositoryVisibilityResult {
         guard let remoteURL,
               let location = RemoteRepositoryLocation(remoteURL: remoteURL) else {
             return .unknown
         }
-        if location.host.lowercased() == "github.com" {
-            return await detectGitHub(location: location, token: token)
+        if isPrivateHost(location.host) {
+            return .unknown
         }
-        guard !isPrivateHost(location.host) else { return .unknown }
-        return await detectViaWeb(location: location)
+        let resolvedToken: String?
+        if let token {
+            resolvedToken = token
+        } else {
+            resolvedToken = await Task.detached(priority: .utility) {
+                GitHubCredentialStore.token()
+            }.value
+        }
+        let key = "\(remoteURL)|\(resolvedToken?.isEmpty == false ? "auth" : "anon")"
+        if let cached = await VisibilityCache.shared.get(key) {
+            return cached
+        }
+        let result: RepositoryVisibilityResult
+        if location.host.lowercased() == "github.com" {
+            result = await detectGitHub(location: location, token: resolvedToken)
+        } else {
+            result = await detectViaWeb(location: location)
+        }
+        await VisibilityCache.shared.set(key, result: result)
+        return result
     }
 
     private static func detectGitHub(

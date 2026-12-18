@@ -19,6 +19,24 @@ public struct AIChatPayload: Sendable, Equatable {
 public enum AIClient {
     public static let openCodeSessionID = "ses_" + UUID().uuidString
 
+    /// Dedicated session: never follows redirects (so a provider redirect can
+    /// never forward the Bearer API key to another host) and bounds total
+    /// resource time instead of only the idle timeout.
+    public static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 120
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        return URLSession(
+            configuration: configuration,
+            delegate: AIRedirectRejectingDelegate(),
+            delegateQueue: nil
+        )
+    }()
+
+    private static let modelCache = OpenCodeModelCache()
+
     private static let openCodeChatPath = "https://opencode.ai/inference/go/openai/v1/chat/completions"
     private static let openCodeModelsPath = "https://opencode.ai/inference/go/v1/models"
     private static let openCodeUsagePath = "https://opencode.ai/inference/go/v1/usage"
@@ -36,7 +54,7 @@ public enum AIClient {
         systemPrompt: String,
         userPrompt: String,
         model: String? = nil,
-        session: URLSession = .shared
+        session: URLSession = AIClient.defaultSession
     ) async throws -> AIChatResult {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AIError.missingKey }
@@ -48,7 +66,7 @@ public enum AIClient {
             if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 resolvedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                resolvedModel = try await resolveOpenCodeModel(apiKey: key, session: session)
+                resolvedModel = try await Self.modelCache.resolve(apiKey: key, session: session)
             }
             endpointPath = openCodeChatPath
         case .deepSeek:
@@ -62,7 +80,10 @@ public enum AIClient {
         if !systemPrompt.isEmpty {
             messages.append(["role": "system", "content": systemPrompt])
         }
-        messages.append(["role": "user", "content": userPrompt])
+        // Redact credential-shaped strings before any repository diff or
+        // commit text leaves the machine for a third-party AI provider.
+        let safeUserPrompt = SecretRedactor.redact(userPrompt)
+        messages.append(["role": "user", "content": safeUserPrompt])
         let body: [String: Any] = [
             "model": resolvedModel,
             "messages": messages,
@@ -91,7 +112,7 @@ public enum AIClient {
     /// when present, otherwise the first chat model returned by the account.
     public static func resolveOpenCodeModel(
         apiKey: String,
-        session: URLSession = .shared
+        session: URLSession = AIClient.defaultSession
     ) async throws -> String {
         let url = try requireURL(openCodeModelsPath)
         let request = makeRequest(url: url, apiKey: apiKey, method: "GET")
@@ -110,7 +131,7 @@ public enum AIClient {
     /// OpenCode GO usage: 5-hour rolling, weekly and monthly meters.
     public static func fetchOpenCodeUsage(
         apiKey: String,
-        session: URLSession = .shared
+        session: URLSession = AIClient.defaultSession
     ) async throws -> OpenCodeUsageSnapshot {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AIError.missingKey }
@@ -124,7 +145,7 @@ public enum AIClient {
     /// DeepSeek official account balance.
     public static func fetchDeepSeekBalance(
         apiKey: String,
-        session: URLSession = .shared
+        session: URLSession = AIClient.defaultSession
     ) async throws -> DeepSeekBalanceSnapshot {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AIError.missingKey }
@@ -173,9 +194,9 @@ public enum AIClient {
             throw AIError.invalidResponse
         }
         return OpenCodeUsageSnapshot(
-            rolling: try parseQuotaWindow(usage["rolling"], name: "rolling"),
-            weekly: try parseQuotaWindow(usage["weekly"], name: "weekly"),
-            monthly: try parseQuotaWindow(usage["monthly"], name: "monthly")
+            rolling: try parseQuotaWindow(usage["rolling"]),
+            weekly: try parseQuotaWindow(usage["weekly"]),
+            monthly: try parseQuotaWindow(usage["monthly"])
         )
     }
 
@@ -220,7 +241,7 @@ public enum AIClient {
 
     // MARK: - Internals
 
-    private static func parseQuotaWindow(_ raw: Any?, name: String) throws -> AIQuotaWindow {
+    private static func parseQuotaWindow(_ raw: Any?) throws -> AIQuotaWindow {
         guard let dict = raw as? [String: Any] else {
             throw AIError.invalidResponse
         }
@@ -249,7 +270,7 @@ public enum AIClient {
         return AIUsage(
             promptTokens: prompt,
             completionTokens: completion,
-            totalTokens: total > 0 ? total : prompt + completion,
+            totalTokens: total > 0 ? total : nil,
             cacheHitTokens: cacheHit
         )
     }
@@ -301,8 +322,17 @@ public enum AIClient {
     }()
 
     private static func send(_ request: URLRequest, session: URLSession) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
+        let data: Data
+        let http: HTTPURLResponse
+        do {
+            let result = try await HTTPResponseReader.read(
+                request,
+                session: session,
+                maxBytes: 4 * 1024 * 1024
+            )
+            data = result.data
+            http = result.response
+        } catch is HTTPResponseLimitError {
             throw AIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -328,5 +358,48 @@ public enum AIClient {
         if let error = object["error"] as? String, !error.isEmpty { return error }
         if let message = object["message"] as? String, !message.isEmpty { return message }
         return nil
+    }
+}
+
+// MARK: - Session + model cache helpers
+
+/// Blocks HTTP redirects so an `Authorization: Bearer` header can never be
+/// replayed to a different host by a 3xx response.
+private final class AIRedirectRejectingDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+/// Caches the OpenCode Go model selected from `/v1/models` so repeated AI
+/// actions do not each pay for an extra catalog request.
+private actor OpenCodeModelCache {
+    private var cachedFingerprint: Int?
+    private var cachedModel: String?
+
+    func resolve(apiKey: String, session: URLSession) async throws -> String {
+        let fingerprint = apiKey.hashValue
+        if cachedFingerprint == fingerprint, let cachedModel {
+            return cachedModel
+        }
+        do {
+            let model = try await AIClient.resolveOpenCodeModel(apiKey: apiKey, session: session)
+            cachedFingerprint = fingerprint
+            cachedModel = model
+            return model
+        } catch AIError.unauthorized {
+            throw AIError.unauthorized
+        } catch {
+            // The catalog endpoint can be unavailable (for example a service
+            // account key without Models read permission). Fall back to the
+            // documented default model so the chat request can still proceed.
+            return AIProvider.openCodeGo.defaultModel
+        }
     }
 }

@@ -7,6 +7,55 @@ public enum AIChecks {
     public static func run(_ c: Checker) async {
         await parsingChecks(c)
         await pricingAndLedgerChecks(c)
+        await redactionAndOverflowChecks(c)
+        if let key = ProcessInfo.processInfo.environment["OPENCODE_GO_API_KEY"],
+           !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await liveOpenCodeChecks(c, apiKey: key)
+        }
+    }
+
+    /// Opt-in live integration check (run with OPENCODE_GO_API_KEY set).
+    /// Never prints the API key or request headers; skipped in normal test runs.
+    private static func liveOpenCodeChecks(_ c: Checker, apiKey: String) async {
+        await c.run("AI OpenCode GO live") {
+            do {
+                let usage = try await AIClient.fetchOpenCodeUsage(apiKey: apiKey)
+                c.check("live usage rolling percent valid", (0...100).contains(usage.rolling.percent))
+                c.check("live usage weekly percent valid", (0...100).contains(usage.weekly.percent))
+                c.check("live usage monthly percent valid", (0...100).contains(usage.monthly.percent))
+                c.check("live usage rolling reset present", usage.rolling.resetsAt != nil)
+                print("  live usage: rolling=\(usage.rolling.percent)% weekly=\(usage.weekly.percent)% monthly=\(usage.monthly.percent)%")
+
+                let model = try await AIClient.resolveOpenCodeModel(apiKey: apiKey)
+                c.check("live OpenCode model resolved", !model.isEmpty)
+                print("  live model: \(model)")
+
+                let result = try await AIClient.chat(
+                    provider: .openCodeGo,
+                    apiKey: apiKey,
+                    systemPrompt: "You are a terse assistant.",
+                    userPrompt: "Reply with exactly: OK",
+                    model: nil
+                )
+                c.check("live chat returns text", !result.text.isEmpty)
+                c.equal("live chat provider", result.provider, .openCodeGo)
+                c.check("live chat model non-empty", !result.model.isEmpty)
+                c.check("live chat usage present", result.usage != nil)
+                let preview = result.text.replacingOccurrences(of: "\n", with: " ")
+                print("  live chat: model=\(result.model) text=\(preview.prefix(60)) usage=\(result.usage.map { "\($0.totalTokens) tokens" } ?? "none")")
+
+                let cachedResult = try await AIClient.chat(
+                    provider: .openCodeGo,
+                    apiKey: apiKey,
+                    systemPrompt: "You are a terse assistant.",
+                    userPrompt: "Reply with exactly: OK",
+                    model: nil
+                )
+                c.check("live chat second call succeeds (cached model)", !cachedResult.text.isEmpty)
+            } catch {
+                c.check("live OpenCode GO checks failed: \(error.localizedDescription)", false)
+            }
+        }
     }
 
     private static func parsingChecks(_ c: Checker) async {
@@ -147,6 +196,36 @@ public enum AIChecks {
                 emptyThrew = false
             }
             c.check("empty chat content throws emptyResponse", emptyThrew)
+        }
+    }
+
+    private static func redactionAndOverflowChecks(_ c: Checker) async {
+        await c.run("AI redaction and overflow safety") {
+            let huge = AIUsage(promptTokens: Int.max, completionTokens: Int.max)
+            c.equal("huge prompt tokens are clamped", huge.promptTokens, 1_000_000_000)
+            c.equal("huge completion tokens are clamped", huge.completionTokens, 1_000_000_000)
+            c.equal("huge total tokens are clamped", huge.totalTokens, 2_000_000_000)
+            c.equal("cache hit is clamped to prompt", huge.cacheHitTokens, 0)
+
+            let hugeJSON = """
+            {
+              "choices": [ { "message": { "content": "ok" } } ],
+              "usage": {
+                "prompt_tokens": 9223372036854775807,
+                "completion_tokens": 9223372036854775807
+              }
+            }
+            """
+            let parsed = try AIClient.parseChatResponse(Data(hugeJSON.utf8), requestedModel: "m")
+            c.equal("overflowing usage does not trap", parsed.usage?.totalTokens ?? -1, 2_000_000_000)
+
+            let openCodeKey = "oc_sk_" + String(repeating: "a", count: 32)
+            let redacted = SecretRedactor.redact("Authorization: Bearer \(openCodeKey)")
+            c.check("OpenCode key is redacted", !redacted.contains(openCodeKey))
+            c.check("OpenCode key is detected", SecretRedactor.containsSecrets(openCodeKey))
+            let samplePrompt = "token: ghp_" + String(repeating: "b", count: 36)
+            c.check("prompt secret is redacted idempotently", SecretRedactor.redact(redacted) == redacted)
+            c.check("GitHub token redaction still works", !SecretRedactor.redact(samplePrompt).contains("ghp_bbbb"))
         }
     }
 
