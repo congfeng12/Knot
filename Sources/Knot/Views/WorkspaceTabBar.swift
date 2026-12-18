@@ -127,98 +127,152 @@ struct WorkspaceTabBar: View {
         let isHovered = hoveredTabID == tab.id
         let showsService = tab.showsServiceName
 
-        return HStack(spacing: 7) {
+        return tabRowContent(tab: tab, isSelected: isSelected, showsService: showsService)
+            .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+            .padding(.leading, 8)
+            .padding(.trailing, 24)
+            .frame(height: showsService ? 42 : 30)
+            .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                appModel.selectTab(tab.id)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(Text(tab.title))
+            .overlay(alignment: .trailing) {
+                tabCloseOverlay(tab: tab, visible: isHovered || isSelected)
+            }
+            .overlay(alignment: tabDropIndicatorAlignment(for: tab)) {
+                tabDropIndicator(tab: tab)
+            }
+            .onHover { hovering in
+                hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
+            }
+            .knotContextMenu(tabMenuGroups(for: tab))
+            .help(tabHelpText(tab))
+            .onDrag {
+                draggingTabID = tab.id
+                return NSItemProvider(object: tab.id.uuidString as NSString)
+            } preview: {
+                tabDragPreview(tab)
+            }
+            .onDrop(
+                of: [UTType.plainText],
+                delegate: tabDropDelegate(for: tab)
+            )
+    }
+
+    private func tabRowContent(
+        tab: AppModel.RepoTab,
+        isSelected: Bool,
+        showsService: Bool
+    ) -> some View {
+        HStack(spacing: 7) {
             Image(systemName: "folder")
                 .font(.system(size: 11, weight: .medium))
                 .frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(tab.title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if showsService, let service = tab.serviceName {
-                    Text(verbatim: service)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
+            tabTitleBlock(
+                tab: tab,
+                isSelected: isSelected,
+                showsService: showsService
+            )
             Spacer(minLength: 0)
         }
-        .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
-        .padding(.leading, 8)
-        .padding(.trailing, 24)
-        .frame(height: showsService ? 42 : 30)
-        .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            appModel.selectTab(tab.id)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(tab.title))
-        .overlay(alignment: .trailing) {
-            if isHovered || isSelected {
-                Button {
-                    appModel.closeTab(tab.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("关闭标签页"))
-                .padding(.trailing, 4)
+    }
+
+    @ViewBuilder
+    private func tabTitleBlock(
+        tab: AppModel.RepoTab,
+        isSelected: Bool,
+        showsService: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            tabTitleText(tab.title, isSelected: isSelected)
+            if showsService, let service = tab.serviceName {
+                tabServiceText(service)
             }
         }
-        .overlay(alignment: dropTarget?.tabID == tab.id
-            ? (dropTarget?.insertAfter == true ? .bottom : .top)
-            : .center
-        ) {
-            if let dropTarget, dropTarget.tabID == tab.id {
-                TabInsertionIndicator()
-                    .offset(y: dropTarget.insertAfter ? 4 : -4)
-                    .allowsHitTesting(false)
+    }
+
+    private func tabTitleText(_ title: String, isSelected: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    private func tabServiceText(_ service: String) -> some View {
+        Text(verbatim: service)
+            .font(.system(size: 9.5))
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    @ViewBuilder
+    private func tabCloseOverlay(tab: AppModel.RepoTab, visible: Bool) -> some View {
+        if visible {
+            Button {
+                appModel.closeTab(tab.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(L10n.t("关闭标签页"))
+            .padding(.trailing, 4)
         }
-        .onHover { hovering in
-            hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
+    }
+
+    private func tabDropIndicatorAlignment(for tab: AppModel.RepoTab) -> Alignment {
+        guard let dropTarget, dropTarget.tabID == tab.id else { return .center }
+        return dropTarget.insertAfter ? .bottom : .top
+    }
+
+    @ViewBuilder
+    private func tabDropIndicator(tab: AppModel.RepoTab) -> some View {
+        if let dropTarget, dropTarget.tabID == tab.id {
+            TabInsertionIndicator()
+                .offset(y: dropTarget.insertAfter ? 4 : -4)
+                .allowsHitTesting(false)
         }
-        .knotContextMenu(tabMenuGroups(for: tab))
-        .help(L10n.t("拖动可调整项目顺序") + (tab.showsServiceName ? " · " + (tab.serviceName ?? "") : "") + " · " + tab.url.path)
-        .onDrag {
-            draggingTabID = tab.id
-            return NSItemProvider(object: tab.id.uuidString as NSString)
-        } preview: {
-            tabDragPreview(tab)
-        }
-        .onDrop(
-            of: [UTType.plainText],
-            delegate: TabDropDelegate(
-                tabID: tab.id,
-                onHover: { targetID, insertAfter in
-                    guard targetID != draggingTabID else {
-                        dropTarget = nil
-                        return
-                    }
-                    let target = TabDropTarget(tabID: targetID, insertAfter: insertAfter)
-                    if dropTarget != target { dropTarget = target }
-                },
-                onLeave: { targetID in
-                    if dropTarget?.tabID == targetID { dropTarget = nil }
-                },
-                onDrop: { targetID, insertAfter, providers in
-                    handleTabDrop(
-                        targetID: targetID,
-                        insertAfter: insertAfter,
-                        providers: providers
-                    )
+    }
+
+    private func tabDropDelegate(for tab: AppModel.RepoTab) -> TabDropDelegate {
+        TabDropDelegate(
+            tabID: tab.id,
+            onHover: { targetID, insertAfter in
+                guard targetID != draggingTabID else {
+                    dropTarget = nil
+                    return
                 }
-            )
+                let target = TabDropTarget(tabID: targetID, insertAfter: insertAfter)
+                if dropTarget != target { dropTarget = target }
+            },
+            onLeave: { targetID in
+                if dropTarget?.tabID == targetID { dropTarget = nil }
+            },
+            onDrop: { targetID, insertAfter, providers in
+                handleTabDrop(
+                    targetID: targetID,
+                    insertAfter: insertAfter,
+                    providers: providers
+                )
+            }
         )
+    }
+
+    private func tabHelpText(_ tab: AppModel.RepoTab) -> String {
+        var parts = [L10n.t("拖动可调整项目顺序")]
+        if tab.showsServiceName, let service = tab.serviceName {
+            parts.append(service)
+        }
+        parts.append(tab.url.path)
+        return parts.joined(separator: " · ")
     }
 
     private func tabMenuGroups(for tab: AppModel.RepoTab) -> [KnotContextMenuGroup] {
