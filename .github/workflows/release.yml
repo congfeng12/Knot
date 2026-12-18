@@ -29,7 +29,21 @@ jobs:
         run: swift --version
 
       - name: Build
-        run: make build
+        run: |
+          set -o pipefail
+          make build 2>&1 | tee build.log || {
+            python3 - <<'PY'
+          log = open("build.log", errors="ignore").read()
+          lines = [line.strip() for line in log.splitlines()
+                   if "error:" in line or "fatal error" in line]
+          if not lines:
+              lines = [line.strip() for line in log.splitlines() if line.strip()][-10:]
+          for line in lines[:12]:
+              msg = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Build error::{msg}")
+          PY
+            exit 1
+          }
 
       - name: Self tests
         run: make test
