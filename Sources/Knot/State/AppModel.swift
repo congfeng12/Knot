@@ -65,6 +65,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 菜单只需少量派生状态；避免把 RepoViewModel 的每次发布（例如 commitMessage
+    /// 逐字输入）全量转发给 AppModel，从而重建根视图与整个菜单树。
+    struct MenuSnapshot: Equatable {
+        var hasRepo = false
+        var canCommit = false
+        var amendLastCommit = false
+        var branchDisplayName = ""
+        var historyCurrentBranchOnly = false
+        var hasStashes = false
+    }
+
     @Published private(set) var recentRepositories: [URL] = []
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
@@ -86,6 +97,8 @@ final class AppModel: ObservableObject {
         didSet { observeViewModel() }
     }
     private var viewModelObservation: AnyCancellable?
+    private var menuRefreshScheduled = false
+    @Published private(set) var menuSnapshot = MenuSnapshot()
     @Published var errorMessage: String?
     @Published var isWorking = false
     @Published var showCloneSheet = false
@@ -341,7 +354,10 @@ final class AppModel: ObservableObject {
                 )
                 try Task.checkCancellation()
                 guard self.updateInstallGeneration == generation else { return }
-                try AppUpdateInstaller.verifyChecksum(of: zipURL, expectedHex: expectedChecksum)
+                try await AppUpdateInstaller.verifyChecksumInBackground(
+                    of: zipURL,
+                    expectedHex: expectedChecksum
+                )
                 try Task.checkCancellation()
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .extracting
@@ -560,7 +576,8 @@ final class AppModel: ObservableObject {
             let failure = await openRepositoryDetailed(
                 at: child,
                 selectAfterOpen: false,
-                reportsError: false
+                reportsError: false,
+                preopenedRepository: preopenedRepositories[self.locationKey(child)]
             )
             guard batchGeneration == batchOpenGeneration, !Task.isCancelled else { return }
             if let added = tabs.first(where: { !beforeIDs.contains($0.id) }) {
@@ -805,12 +822,38 @@ final class AppModel: ObservableObject {
         await viewModel?.setHistoryPageSize(size)
     }
 
-    /// Menus observe `AppModel`, not the nested `RepoViewModel`. Forward the
-    /// latter's changes so Commit/Push/Pop stash enablement updates live.
+    /// Menus observe `AppModel`, not the nested `RepoViewModel`. Only publish a
+    /// small derived snapshot when menu-relevant fields actually change, rather
+    /// than forwarding every RepoViewModel update (including commit typing).
     private func observeViewModel() {
         viewModelObservation?.cancel()
+        refreshMenuSnapshot()
         viewModelObservation = viewModel?.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
+            guard let self else { return }
+            // objectWillChange fires before the stored property changes.
+            if !self.menuRefreshScheduled {
+                self.menuRefreshScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.menuRefreshScheduled = false
+                    self.refreshMenuSnapshot()
+                }
+            }
+        }
+    }
+
+    private func refreshMenuSnapshot() {
+        let model = viewModel
+        let next = MenuSnapshot(
+            hasRepo: model != nil,
+            canCommit: model?.canCommit ?? false,
+            amendLastCommit: model?.amendLastCommit ?? false,
+            branchDisplayName: model?.branch.displayName ?? "",
+            historyCurrentBranchOnly: model?.historyCurrentBranchOnly ?? false,
+            hasStashes: model?.snapshot.stashes.isEmpty == false
+        )
+        if next != menuSnapshot {
+            menuSnapshot = next
         }
     }
 

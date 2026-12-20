@@ -54,6 +54,8 @@ struct MergeReviewSheet: View {
     /// AI assistance switches the preview body to the static reference tree;
     /// without AI assist the existing diff preview remains unchanged.
     @State private var previewMode: PreviewMode = .diff
+    @State private var pendingDiffScrollFileID: String?
+
     @State private var referenceAnalysis: MergeReferenceAnalysis?
     @State private var referenceAnalysisError: String?
     @State private var referenceAnalysisLoading = false
@@ -605,6 +607,9 @@ struct MergeReviewSheet: View {
                             .frame(minHeight: geometry.size.height, alignment: .topLeading)
                         }
                         .background(KnotTheme.Colors.nimbleBackground)
+                        .onAppear {
+                            consumePendingDiffScroll(proxy: proxy)
+                        }
                     }
                 }
             }
@@ -613,6 +618,9 @@ struct MergeReviewSheet: View {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     proxy.scrollTo("file:\(fileID)", anchor: .topLeading)
                 }
+            }
+            .onChange(of: flatRows.count) { _, _ in
+                consumePendingDiffScroll(proxy: proxy)
             }
         }
         .transition(.opacity)
@@ -669,10 +677,22 @@ struct MergeReviewSheet: View {
     private func openReferenceFileDiff(_ filePath: String) {
         if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
             selectedFileID = file.id
-            requestScrollToSelectedFile()
+            pendingDiffScrollFileID = file.id
         }
         withAnimation(.easeInOut(duration: 0.16)) {
             previewMode = .diff
+        }
+    }
+
+    /// Consume the topology-jump scroll request only after the diff scroll
+    /// view and its lazy rows have mounted.
+    private func consumePendingDiffScroll(proxy: ScrollViewProxy) {
+        guard let fileID = pendingDiffScrollFileID, !flatRows.isEmpty else { return }
+        pendingDiffScrollFileID = nil
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                proxy.scrollTo("file:\(fileID)", anchor: .topLeading)
+            }
         }
     }
 
@@ -832,6 +852,7 @@ struct MergeReviewSheet: View {
         presentations: [String: DiffPresentation],
         layout: PreviewLayout
     ) -> [MergeReviewFlatRow] {
+        if Task.isCancelled { return [] }
         var rows: [MergeReviewFlatRow] = []
         rows.reserveCapacity(
             files.reduce(0) { total, file in
@@ -839,6 +860,7 @@ struct MergeReviewSheet: View {
             }
         )
         for (fileIndex, file) in files.enumerated() {
+            if Task.isCancelled { return [] }
             let language = SyntaxLanguage(
                 pathExtension: ((file.newPath.isEmpty ? file.oldPath : file.newPath) as NSString).pathExtension
             )
@@ -894,6 +916,7 @@ struct MergeReviewSheet: View {
             switch layout {
             case .unified:
                 for item in presentation.unifiedItems {
+                    if Task.isCancelled { return [] }
                     switch item {
                     case .header(let hunk, let index):
                         rows.append(
@@ -920,6 +943,7 @@ struct MergeReviewSheet: View {
                 }
             case .sideBySide:
                 for item in presentation.sideBySideItems {
+                    if Task.isCancelled { return [] }
                     switch item {
                     case .header(let hunk, let index):
                         rows.append(
@@ -1215,7 +1239,17 @@ struct MergeReviewSheet: View {
                 guard token == loadToken, !Task.isCancelled else { return }
                 reviewDiff = diff
                 rawFiles = diff.files
-                sortedRawFiles = MergeReviewOrganizer.sortByNameAndType(diff.files)
+                let sortWorker = Task.detached(priority: .userInitiated) {
+                    MergeReviewOrganizer.sortByNameAndType(diff.files)
+                }
+                let sortedFiles = await withTaskCancellationHandler {
+                    await sortWorker.value
+                } onCancel: {
+                    sortWorker.cancel()
+                }
+                try Task.checkCancellation()
+                guard token == loadToken, !Task.isCancelled else { return }
+                sortedRawFiles = sortedFiles
                 organizedFiles = []
                 selectedFileID = sortedRawFiles.first?.id
                 isLoading = false

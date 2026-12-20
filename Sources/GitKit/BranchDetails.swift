@@ -1129,9 +1129,8 @@ private extension GitRepository {
             // Prefer the branch named by Git's merge message. It remains correct
             // when the target advanced after the merge.
             let messageMatches = records.filter { record in
-                self.mergedBranchNames(from: record.subject).contains { name in
-                    self.canonicalBranchName(name, localBranches: branches) == target.shortName
-                }
+                self.resolvedBranchNames(from: record.subject, localBranches: branches)
+                    .contains(target.shortName)
             }
             if let relation = self.relationWithAuthors(
                 name: branch.shortName,
@@ -1142,10 +1141,14 @@ private extension GitRepository {
 
             // Exact parent tip catches custom merge messages when the target
             // has not moved since the merge. Do not use it when the message
-            // names another branch: a lookalike branch can share the same
-            // commit without ever having been merged.
+            // names another local branch: a lookalike branch can share the
+            // same commit without ever having been merged.
             let tipMatches = records.filter { record in
-                self.mergedBranchNames(from: record.subject).isEmpty
+                let resolved = self.resolvedBranchNames(
+                    from: record.subject,
+                    localBranches: branches
+                )
+                return (resolved.isEmpty || resolved.contains(target.shortName))
                     && record.parents.dropFirst().contains(target.oid)
             }
             if let relation = self.relationWithAuthors(
@@ -1159,7 +1162,11 @@ private extension GitRepository {
             // custom message on a merge of some other branch that shares the
             // same base is not enough evidence that this target was merged.
             let baseMatches = records.filter { record in
-                self.mergedBranchNames(from: record.subject).isEmpty
+                let resolved = self.resolvedBranchNames(
+                    from: record.subject,
+                    localBranches: branches
+                )
+                return (resolved.isEmpty || resolved.contains(target.shortName))
                     && record.parents.dropFirst().contains(base)
             }
             if let relation = self.relationWithAuthors(
@@ -1288,6 +1295,15 @@ private extension GitRepository {
         return names
     }
 
+    func resolvedBranchNames(
+        from subject: String,
+        localBranches: [RefInfo]
+    ) -> [String] {
+        mergedBranchNames(from: subject).compactMap {
+            canonicalBranchName($0, localBranches: localBranches)
+        }
+    }
+
     func canonicalBranchName(
         _ raw: String,
         localBranches: [RefInfo]
@@ -1300,12 +1316,17 @@ private extension GitRepository {
             name = String(name.dropFirst("refs/remotes/".count))
         }
 
-        if name.hasPrefix("origin/") || name.hasPrefix("upstream/"),
-           let prefixEnd = name.firstIndex(of: "/") {
-            let rest = String(name[name.index(after: prefixEnd)...])
-            if localBranches.contains(where: { $0.shortName == rest }) {
-                name = rest
-            }
+        if localBranches.contains(where: { $0.shortName == name }) {
+            return name
+        }
+        // GitHub PR subjects use "from <owner>/<branch>"; custom remote names
+        // and fork owners are also prefixes. Match the longest local branch
+        // name that is a path suffix instead of only origin/upstream.
+        let suffixMatches = localBranches.filter {
+            name.hasSuffix("/\($0.shortName)")
+        }
+        if let best = suffixMatches.max(by: { $0.shortName.count < $1.shortName.count }) {
+            return best.shortName
         }
         return name
     }
@@ -1571,6 +1592,11 @@ private extension GitRepository {
             break
         }
         guard let result = try? await run(["merge-base", "--is-ancestor", ancestor, descendant]) else {
+            return false
+        }
+        // Git defines 0 = ancestor, 1 = not ancestor; any other exit code is a
+        // real error (bad object/repo) and must not poison the shared cache.
+        guard result.exitCode == 0 || result.exitCode == 1 else {
             return false
         }
         let value = result.exitCode == 0

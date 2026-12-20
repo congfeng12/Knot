@@ -300,6 +300,8 @@ final class RepoViewModel: ObservableObject {
     /// the selection the person made afterwards.
     private var diffRequestID = 0
     private var commitRequestID = 0
+    private var diffLoadTask: Task<FileDiff?, Error>?
+    private var commitLoadTask: Task<[FileDiff], Error>?
     private var selectedDiffIdentity = ""
     private var selectedDiffStamp: String?
     @Published var commitMessage = ""
@@ -664,7 +666,11 @@ final class RepoViewModel: ObservableObject {
                 // re-run git diff for the selected path when its status or
                 // working-tree/index stamp actually changed, unless a full
                 // refresh moved HEAD.
-                let stamp = self.currentSelectedDiffStamp(path: path, isStaged: selectedDiffIsStaged)
+                let stamp = await self.currentSelectedDiffStamp(
+                    path: path,
+                    isStaged: selectedDiffIsStaged
+                )
+                guard !Task.isCancelled else { return }
                 if result.refreshedFully || stamp != previousStamp {
                     await loadDiff(path: path, isStaged: selectedDiffIsStaged)
                 }
@@ -747,6 +753,8 @@ final class RepoViewModel: ObservableObject {
 
     func select(path: String, isStaged: Bool) async {
         commitRequestID &+= 1
+        commitLoadTask?.cancel()
+        commitLoadTask = nil
         isLoadingCommit = false
         selectedPath = path
         selectedDiffIsStaged = isStaged
@@ -759,6 +767,8 @@ final class RepoViewModel: ObservableObject {
 
     func selectCommit(_ commit: Commit) async {
         diffRequestID &+= 1
+        diffLoadTask?.cancel()
+        diffLoadTask = nil
         isLoadingDiff = false
         selectedCommit = commit
         selectedDiff = nil
@@ -776,6 +786,8 @@ final class RepoViewModel: ObservableObject {
         self.clearCommitDetailDiff()
         commitDetailError = nil
         commitRequestID &+= 1
+        commitLoadTask?.cancel()
+        commitLoadTask = nil
     }
 
     private func clearCommitDetailDiff() {
@@ -799,27 +811,33 @@ final class RepoViewModel: ObservableObject {
     private func loadDiff(path: String, isStaged: Bool) async {
         diffRequestID &+= 1
         let requestID = diffRequestID
+        diffLoadTask?.cancel()
         isLoadingDiff = true
         defer {
             if requestID == diffRequestID { isLoadingDiff = false }
         }
-        do {
-            let entry = snapshot.status.entries.first { $0.path == path }
-            let repository = session.repository
-            let contextLines = showWholeFile ? 100_000 : 3
-            let diff: FileDiff?
+        let entry = snapshot.status.entries.first { $0.path == path }
+        let repository = session.repository
+        let contextLines = showWholeFile ? 100_000 : 3
+        let task = Task<FileDiff?, Error> {
             if let entry, entry.kind == .unmerged {
-                diff = try await repository.conflictDiff(path: path)
+                return try await repository.conflictDiff(path: path)
             } else if let entry, entry.kind == .untracked {
-                diff = try await repository.diffUntracked(file: path)
+                return try await repository.diffUntracked(file: path)
             } else if isStaged {
-                diff = try await repository.diffStaged(path: path, contextLines: contextLines).first
+                return try await repository.diffStaged(path: path, contextLines: contextLines).first
             } else {
-                diff = try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
+                return try await repository.diffWorkingTree(path: path, contextLines: contextLines).first
             }
-            guard requestID == diffRequestID else { return }
+        }
+        diffLoadTask = task
+        do {
+            let diff = try await task.value
+            guard !Task.isCancelled, requestID == diffRequestID else { return }
+            diffLoadTask = nil
             let identity = "\(path)|\(isStaged)"
-            let stamp = self.currentSelectedDiffStamp(path: path, isStaged: isStaged)
+            let stamp = await self.currentSelectedDiffStamp(path: path, isStaged: isStaged)
+            guard !Task.isCancelled, requestID == diffRequestID else { return }
             if diff == selectedDiff, identity == selectedDiffIdentity {
                 selectedDiffStamp = stamp
                 return
@@ -829,6 +847,9 @@ final class RepoViewModel: ObservableObject {
             selectedDiffVersion &+= 1
             selectedDiff = diff
         } catch {
+            if requestID == diffRequestID {
+                diffLoadTask = nil
+            }
             guard !self.isCancellation(error) else { return }
             guard requestID == diffRequestID else { return }
             errorMessage = describe(error)
@@ -837,13 +858,17 @@ final class RepoViewModel: ObservableObject {
 
     /// Cheap change stamp for the selected change. Used to avoid re-running
     /// git diff on watcher events for unrelated files.
-    private func currentSelectedDiffStamp(path: String, isStaged: Bool) -> String {
-        let indexURL = session.repository.gitDirectoryURL.appendingPathComponent("index")
-        let workingURL = session.repository.rootURL.appendingPathComponent(path)
-        return "\(snapshot.statusRevision)|idx:\(Self.fileStamp(indexURL))|wt:\(Self.fileStamp(workingURL))"
+    private func currentSelectedDiffStamp(path: String, isStaged: Bool) async -> String {
+        let revision = snapshot.statusRevision
+        let repository = session.repository
+        let indexURL = repository.gitDirectoryURL.appendingPathComponent("index")
+        let workingURL = repository.rootURL.appendingPathComponent(path)
+        return await Task.detached(priority: .utility) {
+            "\(revision)|idx:\(Self.fileStamp(indexURL))|wt:\(Self.fileStamp(workingURL))"
+        }.value
     }
 
-    private static func fileStamp(_ url: URL) -> String {
+    nonisolated private static func fileStamp(_ url: URL) -> String {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
             return "missing"
         }
@@ -855,12 +880,20 @@ final class RepoViewModel: ObservableObject {
     private func loadCommit(_ commit: Commit) async {
         commitRequestID &+= 1
         let requestID = commitRequestID
+        commitLoadTask?.cancel()
         isLoadingCommit = true
         defer {
             if requestID == commitRequestID { isLoadingCommit = false }
         }
+        let repository = session.repository
+        let task = Task<[FileDiff], Error> {
+            try await repository.diff(commit: commit.oid)
+        }
+        commitLoadTask = task
         do {
-            let diffs = try await session.repository.diff(commit: commit.oid)
+            let diffs = try await task.value
+            guard !Task.isCancelled, requestID == commitRequestID else { return }
+            commitLoadTask = nil
             let summary = await Task.detached(priority: .userInitiated) {
                 CommitDiffSummary(files: diffs)
             }.value
@@ -869,6 +902,9 @@ final class RepoViewModel: ObservableObject {
             commitDiffSummary = summary
             commitDetailError = nil
         } catch {
+            if requestID == commitRequestID {
+                commitLoadTask = nil
+            }
             guard !self.isCancellation(error) else { return }
             guard requestID == commitRequestID else { return }
             self.clearCommitDetailDiff()
@@ -1173,14 +1209,14 @@ final class RepoViewModel: ObservableObject {
 
     func stageSelected() async {
         guard let path = selectedPath else { return }
-        await perform { try await session.stage(paths: [path]) }
+        guard await perform({ try await session.stage(paths: [path]) }) else { return }
         await select(path: path, isStaged: true)
         await refreshSuggestedCommitMessage()
     }
 
     func unstageSelected() async {
         guard let path = selectedPath else { return }
-        await perform { try await session.unstage(paths: [path]) }
+        guard await perform({ try await session.unstage(paths: [path]) }) else { return }
         await select(path: path, isStaged: false)
         await refreshSuggestedCommitMessage()
     }
@@ -1239,14 +1275,14 @@ final class RepoViewModel: ObservableObject {
 
     func stage(hunk: DiffHunk, in file: FileDiff) async {
         guard !selectedDiffIsStaged else { return }
-        await perform { try await session.stage(hunk: hunk, in: file) }
+        guard await perform({ try await session.stage(hunk: hunk, in: file) }) else { return }
         if let path = selectedPath { await loadDiff(path: path, isStaged: false) }
         await refreshSuggestedCommitMessage()
     }
 
     func unstage(hunk: DiffHunk, in file: FileDiff) async {
         guard selectedDiffIsStaged else { return }
-        await perform { try await session.unstage(hunk: hunk, in: file) }
+        guard await perform({ try await session.unstage(hunk: hunk, in: file) }) else { return }
         if let path = selectedPath { await loadDiff(path: path, isStaged: true) }
         await refreshSuggestedCommitMessage()
     }

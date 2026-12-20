@@ -1205,6 +1205,55 @@ extension RepoKitChecks {
             let logOutput = try await fixture.gitChecked(["log", "--all", "--oneline"])
                 .stdoutString
             c.check("撤销备份不污染 git log --all", !logOutput.contains("WIP on"))
+
+            // Hard reset undo preflight: missing bundle must not move HEAD first.
+            try fixture.write("tracked.txt", "v2\n")
+            try await fixture.commitAll("v2")
+            try fixture.write("tracked.txt", "v2-dirty\n")
+            _ = try await session.reset(to: baseOID, mode: .hard)
+            if let enumerator = FileManager.default.enumerator(
+                at: undoDir,
+                includingPropertiesForKeys: nil
+            ) {
+                while let file = enumerator.nextObject() as? URL {
+                    if file.lastPathComponent == "reset.bundle" {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
+            var missingBundleFailed = false
+            do {
+                _ = try await session.undoLastDestructiveAction()
+            } catch {
+                missingBundleFailed = true
+            }
+            let headAfterMissingBundle = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stillUndoable = await session.undoInfo().canUndo
+            c.check(
+                "Hard Reset 备份缺失时撤销失败且 HEAD 不提前移动",
+                missingBundleFailed
+                    && headAfterMissingBundle == baseOID
+                    && stillUndoable
+            )
+
+            // Undo preflight: a missing payload must not delete the current file.
+            try fixture.write("tracked.txt", "keep-me\n")
+            try await fixture.commitAll("keep-me")
+            try fixture.write("tracked.txt", "discard-me\n")
+            _ = try await session.discard(paths: ["tracked.txt"])
+            try? FileManager.default.removeItem(at: undoDir)
+            var missingPayloadFailed = false
+            do {
+                _ = try await session.undoLastDestructiveAction()
+            } catch {
+                missingPayloadFailed = true
+            }
+            let preservedText = try fixture.read("tracked.txt")
+            c.check(
+                "撤销备份缺失时保留当前工作区文件",
+                missingPayloadFailed && preservedText == "keep-me\n"
+            )
         }
     }
 

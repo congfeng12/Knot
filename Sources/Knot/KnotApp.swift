@@ -45,7 +45,7 @@ struct KnotCommands: Commands {
     @AppStorage("settings.showTabBar") private var showTabBar = true
 
     private var model: RepoViewModel? { appModel.viewModel }
-    private var hasRepo: Bool { model != nil }
+    private var hasRepo: Bool { appModel.menuSnapshot.hasRepo }
     private var repoURL: URL? { model?.repositoryURL }
 
     var body: some Commands {
@@ -154,18 +154,18 @@ struct KnotCommands: Commands {
             Divider()
             Button(L10n.t("Commit")) { Task { await model?.commit() } }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .commit))
-                .disabled(!(model?.canCommit ?? false))
+                .disabled(!appModel.menuSnapshot.canCommit)
             Button(L10n.t("Commit and push")) { Task { await model?.commitAndPush() } }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .commitAndPush))
-                .disabled(!(model?.canCommit ?? false))
+                .disabled(!appModel.menuSnapshot.canCommit)
             Toggle(
                 L10n.t("Amend last commit"),
                 isOn: Binding(
-                    get: { model?.amendLastCommit ?? false },
+                    get: { appModel.menuSnapshot.amendLastCommit },
                     set: { model?.amendLastCommit = $0 }
                 )
             )
-            .disabled(!(model?.canCommit ?? false))
+            .disabled(!appModel.menuSnapshot.canCommit)
             Divider()
             Button(L10n.t("Discard all changes")) { discardAllChanges() }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .discardAll))
@@ -194,14 +194,14 @@ struct KnotCommands: Commands {
                 _ = model?.copyBranchName()
             }
             .knotKeyboardShortcut(shortcutStore.shortcut(for: .copyBranchName))
-            .disabled(!hasRepo || model?.branch.displayName.isEmpty != false)
+            .disabled(!hasRepo || appModel.menuSnapshot.branchDisplayName.isEmpty)
             Button(L10n.t("Merge…")) { appModel.showMergeSheet = true }
                 .disabled(!hasRepo)
             Button(L10n.t("Filter History to this branch")) {
                 model?.section = .history
                 Task { await model?.setHistoryCurrentBranchOnly(true) }
             }
-            .disabled(!hasRepo || model?.historyCurrentBranchOnly == true)
+            .disabled(!hasRepo || appModel.menuSnapshot.historyCurrentBranchOnly)
 
             Divider()
 
@@ -210,7 +210,7 @@ struct KnotCommands: Commands {
                 .disabled(!hasRepo)
             Button(L10n.t("Pop stash")) { Task { await model?.applyStash(index: 0) } }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .popStash))
-                .disabled(!(model?.snapshot.stashes.isEmpty == false))
+                .disabled(!appModel.menuSnapshot.hasStashes)
 
             Divider()
 

@@ -11,6 +11,7 @@ struct NewTabSheet: View {
     @EnvironmentObject private var appModel: AppModel
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredPath: String?
+    @State private var normalizedPaths: [URL: String] = [:]
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -73,6 +74,19 @@ struct NewTabSheet: View {
                 .padding(.vertical, 16)
             }
             .scrollIndicators(.never)
+            .task(id: pathResolutionKey) {
+                let urls = openTabs.map(\.url) + appModel.recentRepositories
+                let resolved = await Task.detached(priority: .utility) {
+                    var map: [URL: String] = [:]
+                    map.reserveCapacity(urls.count)
+                    for url in urls {
+                        map[url] = url.resolvingSymlinksInPath().standardizedFileURL.path
+                    }
+                    return map
+                }.value
+                guard !Task.isCancelled else { return }
+                normalizedPaths = resolved
+            }
 
             Rectangle()
                 .fill(KnotTheme.Colors.nimbleDivider)
@@ -241,7 +255,12 @@ struct NewTabSheet: View {
         Task { await appModel.openRepository(at: url) }
     }
 
+    private var pathResolutionKey: String {
+        (openTabs.map(\.url.path) + appModel.recentRepositories.map(\.path)).joined(separator: "\n")
+    }
+
     private func normalizedPath(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path
+        // 不在 body/hover 中同步解析 symlink；缓存由 .task 在后台填充。
+        normalizedPaths[url] ?? url.standardizedFileURL.path
     }
 }

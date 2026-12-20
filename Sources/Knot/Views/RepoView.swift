@@ -923,39 +923,54 @@ private extension ToolbarContent {
 private struct ToolbarSystemChromeRemover: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ChromeRemovalView() }
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? ChromeRemovalView)?.scheduleApply()
+        (nsView as? ChromeRemovalView)?.refreshChrome()
     }
 }
 
 private final class ChromeRemovalView: NSView {
+    private var lastSignature = ""
+    private var delayedRefresh: DispatchWorkItem?
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        scheduleApply()
+        lastSignature = ""
+        refreshChrome()
     }
 
-    func scheduleApply() {
-        apply()
-        DispatchQueue.main.async { [weak self] in self?.apply() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.apply() }
-        // Switching between History and Changes rebuilds toolbar items; keep
-        // the icon-only header free of the stock display-mode menu.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.apply() }
+    deinit {
+        delayedRefresh?.cancel()
     }
 
-    private func apply() {
-        guard let toolbar = window?.toolbar else { return }
-        for item in toolbar.items where item.isBordered {
-            item.isBordered = false
+    func refreshChrome() {
+        guard let window else { return }
+        let toolbar = window.toolbar
+        if let toolbar {
+            for item in toolbar.items where item.isBordered {
+                item.isBordered = false
+            }
+            if toolbar.showsBaselineSeparator { toolbar.showsBaselineSeparator = false }
+            // Knot draws its own header controls, so the stock "icon and text /
+            // icon only" context menu would only fight the design. Force icon-only
+            // and drop the menu the toolbar installs on its background view.
+            if toolbar.displayMode != .iconOnly { toolbar.displayMode = .iconOnly }
+            if toolbar.allowsUserCustomization { toolbar.allowsUserCustomization = false }
         }
-        toolbar.showsBaselineSeparator = false
-        // Knot draws its own header controls, so the stock "icon and text /
-        // icon only" context menu would only fight the design. Force icon-only
-        // and drop the menu the toolbar installs on its background view.
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        if let content = window?.contentView?.superview {
+        let itemSignature = toolbar?.items.map(\.itemIdentifier.rawValue).joined(separator: ",") ?? ""
+        let signature = "\(ObjectIdentifier(window))|\(toolbar.map { String(describing: ObjectIdentifier($0)) } ?? "")|\(itemSignature)"
+        guard signature != lastSignature else { return }
+        lastSignature = signature
+        if let content = window.contentView?.superview {
             Self.removeToolbarMenu(in: content)
         }
+        // Switching History/Changes can rebuild the private toolbar view just
+        // after the item list changes; retry once for that transition only.
+        delayedRefresh?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let content = self.window?.contentView?.superview else { return }
+            Self.removeToolbarMenu(in: content)
+        }
+        delayedRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// The display-mode menu lives on AppKit's private `NSToolbarView`, so it

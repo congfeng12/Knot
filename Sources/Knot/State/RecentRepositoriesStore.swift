@@ -10,18 +10,19 @@ struct RecentRepositoriesStore {
     private let key = "knot.recentRepositories"
     private let openedAtKey = "knot.recentRepositoriesOpenedAt"
     private let defaults: UserDefaults
+    private var normalizedPathCache: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    func load() -> [URL] {
+    mutating func load() -> [URL] {
         let entries = sortedEntries()
         return entries.prefix(Self.maximumCount).map { URL(fileURLWithPath: $0.path) }
     }
 
     @discardableResult
-    func add(_ url: URL) -> [URL] {
+    mutating func add(_ url: URL) -> [URL] {
         let path = normalizedPath(url)
         let targetKey = canonicalKey(path)
         var entries = sortedEntries()
@@ -39,13 +40,13 @@ struct RecentRepositoriesStore {
         defaults.removeObject(forKey: openedAtKey)
     }
 
-    func remove(_ url: URL) -> [URL] {
+    mutating func remove(_ url: URL) -> [URL] {
         remove([url])
     }
 
     /// Batch removal for multi-selection on the home screen. Compares paths in
     /// resolved form so `/var` vs `/private/var` aliases are removed too.
-    func remove(_ urls: [URL]) -> [URL] {
+    mutating func remove(_ urls: [URL]) -> [URL] {
         guard !urls.isEmpty else { return load() }
         let keys = Set(urls.map { canonicalKey(normalizedPath($0)) })
         var entries = sortedEntries()
@@ -61,7 +62,7 @@ struct RecentRepositoriesStore {
     /// Reads stored paths, deduplicates them and returns them newest-first.
     /// Older builds stored no timestamps; their array order (already newest
     /// first because `add` inserted at index zero) is used as a fallback.
-    private func sortedEntries() -> [Entry] {
+    private mutating func sortedEntries() -> [Entry] {
         let rawPaths = defaults.stringArray(forKey: key) ?? []
         let timestamps = defaults.dictionary(forKey: openedAtKey) as? [String: TimeInterval] ?? [:]
         var seen = Set<String>()
@@ -100,8 +101,15 @@ struct RecentRepositoriesStore {
 
     /// `/var` and `/private/var` (or a symlinked workspace) can name the same
     /// repository; resolve both so Recents never shows duplicates.
-    private func normalizedPath(_ url: URL) -> String {
-        url.resolvingSymlinksInPath().standardizedFileURL.path
+    private mutating func normalizedPath(_ url: URL) -> String {
+        let raw = url.path
+        if let cached = normalizedPathCache[raw] { return cached }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if normalizedPathCache.count >= 256 {
+            normalizedPathCache.removeAll(keepingCapacity: true)
+        }
+        normalizedPathCache[raw] = resolved
+        return resolved
     }
 
     /// Case/Unicode-insensitive key for duplicate detection on macOS volumes.

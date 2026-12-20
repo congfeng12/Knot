@@ -316,8 +316,18 @@ actor CommitGraphCache {
         guard !attempted else { return }
         attempted = true
         let tips = await Self.branchTips(repository: repository)
+        if Task.isCancelled {
+            attempted = false
+            return
+        }
         guard !tips.isEmpty else { return }
-        graph = await CommitGraph.build(repository: repository, tips: tips)
+        let built = await CommitGraph.build(repository: repository, tips: tips)
+        if let built {
+            graph = built
+        } else {
+            // 构建失败或被取消时允许后续重试，避免永久退化为逐分支 git 查询。
+            attempted = false
+        }
     }
 
     func mergeBase(

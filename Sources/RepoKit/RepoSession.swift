@@ -160,6 +160,7 @@ public actor RepoSession {
     private let undoStore: UndoStore
     private var undoStack: [UndoEntry] = []
     private static let maxUndoEntries = 20
+    private static let maxHardResetBundleBytes = 512 * 1024 * 1024
 
     private var activeHistoryFilter: HistoryFilter {
         HistoryFilter(
@@ -802,7 +803,10 @@ public actor RepoSession {
         try await withMutation {
             let plan = try await self.repository.prepareDiscard(paths: paths)
             guard !plan.requestedPaths.isEmpty else { return snapshot }
-            let entryDirectory = try await self.undoStore.beginEntry(repoPath: self.repository.rootURL.path)
+            let entryDirectory = try await self.undoStore.beginEntry(
+                repoPath: self.repository.rootURL.path,
+                preserving: Set(self.undoStack.map(\.entryDirectory))
+            )
             let backupPaths = plan.trackedFiles + plan.untrackedPaths
             let backups: [UndoPathBackup]
             do {
@@ -863,7 +867,10 @@ public actor RepoSession {
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
             let targetPath = file.newPath == "/dev/null" ? file.oldPath : file.newPath
-            let entryDirectory = try await self.undoStore.beginEntry(repoPath: self.repository.rootURL.path)
+            let entryDirectory = try await self.undoStore.beginEntry(
+                repoPath: self.repository.rootURL.path,
+                preserving: Set(self.undoStack.map(\.entryDirectory))
+            )
             let backups: [UndoPathBackup]
             do {
                 backups = try await self.undoStore.backupPaths(
@@ -1308,7 +1315,8 @@ public actor RepoSession {
                     return try await refreshLocked()
                 }
                 let entryDirectory = try await self.undoStore.beginEntry(
-                    repoPath: self.repository.rootURL.path
+                    repoPath: self.repository.rootURL.path,
+                    preserving: Set(self.undoStack.map(\.entryDirectory))
                 )
                 var tempRef: String?
                 do {
@@ -1332,12 +1340,17 @@ public actor RepoSession {
                             _ = try await self.repository.runChecked(["update-ref", ref, created])
                             let bundleURL = entryDirectory.appendingPathComponent("reset.bundle")
                             _ = try await self.repository.runChecked([
-                                "bundle", "create", bundleURL.path, ref,
+                                "bundle", "create", bundleURL.path, ref, "^\(originalHead)",
                             ])
                             let attrs = try? FileManager.default.attributesOfItem(atPath: bundleURL.path)
                             let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
                             guard size > 0 else {
                                 throw GitError.io("Hard Reset 撤销备份为空或创建失败")
+                            }
+                            guard size <= Self.maxHardResetBundleBytes else {
+                                throw GitError.io(
+                                    "Hard Reset 撤销备份超过 512 MB 上限，已中止操作"
+                                )
                             }
                             bundlePath = bundleURL.path
                             backupOID = created
@@ -1484,18 +1497,37 @@ public actor RepoSession {
                             detail: "Hard Reset 后工作区已有新改动，无法自动撤销"
                         )
                     }
-                    try await self.repository.reset(to: originalHead, mode: .hard)
+                    // 在修改 HEAD 之前先确认备份包可用并导入对象，避免 bundle
+                    // 缺失/损坏时先 reset 再失败导致撤销记录无法重试。
                     if let backupOID, let bundlePath {
+                        guard FileManager.default.fileExists(atPath: bundlePath) else {
+                            throw UndoStoreError.missingBackup("reset.bundle")
+                        }
                         _ = try await self.repository.runChecked(["bundle", "unbundle", bundlePath])
-                        _ = try await self.repository.runChecked(["stash", "apply", "--index", backupOID])
-                    }
-                    if !collisions.isEmpty {
-                        try await self.undoStore.restore(
-                            backups: collisions,
-                            entryDirectory: entry.entryDirectory,
-                            repoRoot: self.repository.rootURL,
-                            verifyDigests: false
+                        _ = try await self.repository.runChecked(
+                            ["cat-file", "-e", "\(backupOID)^{commit}"]
                         )
+                    }
+                    try await self.repository.reset(to: originalHead, mode: .hard)
+                    do {
+                        if let backupOID {
+                            _ = try await self.repository.runChecked([
+                                "stash", "apply", "--index", backupOID,
+                            ])
+                        }
+                        if !collisions.isEmpty {
+                            try await self.undoStore.restore(
+                                backups: collisions,
+                                entryDirectory: entry.entryDirectory,
+                                repoRoot: self.repository.rootURL,
+                                verifyDigests: false
+                            )
+                        }
+                    } catch {
+                        // 恢复工作区失败时回滚到 Hard Reset 后的 HEAD，
+                        // 保留 undo entry，使用户可以修复原因后重试。
+                        _ = try? await self.repository.reset(to: postOperationHead, mode: .hard)
+                        throw error
                     }
                     undoStack.removeLast()
                     await self.undoStore.removeEntry(entry.entryDirectory)

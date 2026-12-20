@@ -143,9 +143,10 @@ public actor UndoStore {
     }
 
     /// Creates a fresh entry directory for `repoPath` and prunes expired ones.
-    public func beginEntry(repoPath: String) throws -> URL {
+    /// Entries still referenced by the in-memory undo stack must be preserved.
+    public func beginEntry(repoPath: String, preserving: Set<URL> = []) throws -> URL {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        pruneExpired(repoPath: repoPath)
+        pruneExpired(repoPath: repoPath, preserving: preserving)
         let repoHash = Self.stableHash(repoPath)
         let repoDir = baseDirectory.appendingPathComponent(repoHash, isDirectory: true)
         try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
@@ -243,6 +244,14 @@ public actor UndoStore {
         verifyDigests: Bool
     ) throws {
         let files = FileManager.default
+        struct ValidatedBackup {
+            let backup: UndoPathBackup
+            let url: URL
+            let payloadURL: URL?
+        }
+        // 先完整预检所有目标与备份文件，确认失败时不会留下被删除的当前文件。
+        var validated: [ValidatedBackup] = []
+        validated.reserveCapacity(backups.count)
         for backup in backups {
             let url = try Self.entryURL(repoRoot: repoRoot, relativePath: backup.relativePath)
             if verifyDigests, let expected = backup.digestAfter {
@@ -251,11 +260,33 @@ public actor UndoStore {
                     throw UndoStoreError.stateChanged(backup.relativePath)
                 }
             }
+            var payloadURL: URL?
+            switch backup.kind {
+            case .missing:
+                break
+            case .symlink:
+                guard backup.linkTarget != nil else {
+                    throw UndoStoreError.missingBackup(backup.relativePath)
+                }
+            case .directory, .file:
+                guard let payload = backup.payloadRelativePath else {
+                    throw UndoStoreError.missingBackup(backup.relativePath)
+                }
+                let candidate = entryDirectory.appendingPathComponent(payload)
+                guard files.fileExists(atPath: candidate.path) else {
+                    throw UndoStoreError.missingBackup(backup.relativePath)
+                }
+                payloadURL = candidate
+            }
+            validated.append(ValidatedBackup(backup: backup, url: url, payloadURL: payloadURL))
+        }
+
+        for item in validated {
+            let backup = item.backup
+            let url = item.url
             if files.fileExists(atPath: url.path) || (try? files.attributesOfItem(atPath: url.path)) != nil {
                 try files.removeItem(at: url)
             }
-            let parent = url.deletingLastPathComponent()
-            try files.createDirectory(at: parent, withIntermediateDirectories: true)
             switch backup.kind {
             case .missing:
                 break
@@ -263,15 +294,19 @@ public actor UndoStore {
                 guard let target = backup.linkTarget else {
                     throw UndoStoreError.missingBackup(backup.relativePath)
                 }
+                try files.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
                 try files.createSymbolicLink(atPath: url.path, withDestinationPath: target)
             case .directory, .file:
-                guard let payload = backup.payloadRelativePath else {
+                guard let payloadURL = item.payloadURL else {
                     throw UndoStoreError.missingBackup(backup.relativePath)
                 }
-                let payloadURL = entryDirectory.appendingPathComponent(payload)
-                guard files.fileExists(atPath: payloadURL.path) else {
-                    throw UndoStoreError.missingBackup(backup.relativePath)
-                }
+                try files.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
                 if backup.kind == .directory {
                     try Self.copyTree(from: payloadURL, to: url)
                 } else {
@@ -290,7 +325,7 @@ public actor UndoStore {
 
     // MARK: - Helpers
 
-    private func pruneExpired(repoPath: String) {
+    private func pruneExpired(repoPath: String, preserving: Set<URL>) {
         let repoDir = baseDirectory.appendingPathComponent(Self.stableHash(repoPath), isDirectory: true)
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: repoDir,
@@ -298,7 +333,9 @@ public actor UndoStore {
             options: [.skipsHiddenFiles]
         ) else { return }
         let cutoff = Date().addingTimeInterval(-24 * 3600)
+        let preservedPaths = Set(preserving.map { $0.standardizedFileURL.path })
         for entry in entries {
+            if preservedPaths.contains(entry.standardizedFileURL.path) { continue }
             let date = (try? entry.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
             if date < cutoff {
                 try? FileManager.default.removeItem(at: entry)

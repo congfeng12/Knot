@@ -75,6 +75,7 @@ public extension GitRepository {
         var resolved: [String] = []
         var failures: [ConflictResolutionFailure] = []
         for path in paths {
+            try Task.checkCancellation()
             guard Self.isSafeConflictPath(path) else {
                 failures.append(ConflictResolutionFailure(path: path, message: "非法路径"))
                 continue
@@ -105,6 +106,17 @@ public extension GitRepository {
                 }
                 resolved.append(path)
             } catch {
+                if error is CancellationError {
+                    throw error
+                }
+                if let gitError = error as? GitError {
+                    switch gitError {
+                    case .cancelled, .timedOut:
+                        throw error
+                    default:
+                        break
+                    }
+                }
                 failures.append(
                     ConflictResolutionFailure(path: path, message: Self.describeConflictError(error))
                 )

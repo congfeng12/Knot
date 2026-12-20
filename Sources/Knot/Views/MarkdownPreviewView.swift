@@ -18,7 +18,7 @@ struct MarkdownPreviewView: View {
 
     private enum LoadState {
         case loading
-        case loaded(String, stamp: String)
+        case loaded(String, stamp: String, blocks: [MarkdownBlock])
         case unavailable(String)
         case failed(String)
     }
@@ -83,10 +83,6 @@ struct MarkdownPreviewView: View {
         "\(path)|\(sourceIdentity)|\(version)|\(reloadToken)"
     }
 
-    private var documentKey: String {
-        "\(model.repositoryURL.path)|\(path)|\(sourceIdentity)|\(version)|\(reloadToken)"
-    }
-
     private var sourceIdentity: String {
         switch source {
         case .workingTree: return "working-tree"
@@ -106,11 +102,11 @@ struct MarkdownPreviewView: View {
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .loaded(let text, let stamp):
+            case .loaded(let text, _, let blocks):
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     emptyPreview(L10n.t("文件为空"))
                 } else {
-                    MarkdownDocumentView(markdown: text, cacheKey: "\(documentKey)|\(stamp)")
+                    MarkdownDocumentView(blocks: blocks)
                 }
             case .unavailable(let message):
                 emptyPreview(message)
@@ -166,7 +162,7 @@ struct MarkdownPreviewView: View {
                 }.value
                 try Task.checkCancellation()
                 let stamp = loaded.0
-                if case .loaded(_, let loadedStamp) = state, loadedStamp == stamp {
+                if case .loaded(_, let loadedStamp, _) = state, loadedStamp == stamp {
                     return
                 }
                 let key = Self.cacheKey(root: root, path: path)
@@ -175,7 +171,11 @@ struct MarkdownPreviewView: View {
                     forKey: key
                 )
                 if let text = loaded.1 {
-                    state = .loaded(text, stamp: stamp)
+                    let blocks = await Task.detached(priority: .userInitiated) {
+                        MarkdownParser.parse(text)
+                    }.value
+                    try Task.checkCancellation()
+                    state = .loaded(text, stamp: stamp, blocks: blocks)
                 } else {
                     state = .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
                 }
@@ -196,7 +196,11 @@ struct MarkdownPreviewView: View {
             let text = try await model.loadFileText(path: path, source: source)
             try Task.checkCancellation()
             if let text {
-                state = .loaded(text, stamp: sourceIdentity)
+                let blocks = await Task.detached(priority: .userInitiated) {
+                    MarkdownParser.parse(text)
+                }.value
+                try Task.checkCancellation()
+                state = .loaded(text, stamp: sourceIdentity, blocks: blocks)
             } else {
                 state = .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
             }
@@ -214,32 +218,7 @@ struct MarkdownPreviewView: View {
 // MARK: - Document renderer
 
 private struct MarkdownDocumentView: View {
-    private let blocks: [MarkdownBlock]
-
-    private final class BlocksBox: NSObject {
-        let blocks: [MarkdownBlock]
-
-        init(_ blocks: [MarkdownBlock]) {
-            self.blocks = blocks
-        }
-    }
-
-    private static let cache: NSCache<NSString, BlocksBox> = {
-        let cache = NSCache<NSString, BlocksBox>()
-        cache.countLimit = 8
-        return cache
-    }()
-
-    init(markdown: String, cacheKey: String) {
-        let key = cacheKey as NSString
-        if let cached = Self.cache.object(forKey: key) {
-            self.blocks = cached.blocks
-        } else {
-            let parsed = MarkdownParser.parse(markdown)
-            self.blocks = parsed
-            Self.cache.setObject(BlocksBox(parsed), forKey: key)
-        }
-    }
+    let blocks: [MarkdownBlock]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -259,14 +238,14 @@ private struct MarkdownDocumentView: View {
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(MarkdownParser.inline(text))
+            Text(text)
                 .font(.system(size: headingSize(level), weight: .bold))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, level <= 2 ? 8 : 4)
         case .paragraph(let text):
-            Text(MarkdownParser.inline(text))
+            Text(text)
                 .font(.system(size: 12.5))
                 .lineSpacing(3)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
@@ -278,7 +257,7 @@ private struct MarkdownDocumentView: View {
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .frame(minWidth: 16, alignment: .trailing)
-                Text(MarkdownParser.inline(text))
+                Text(text)
                     .font(.system(size: 12.5))
                     .lineSpacing(3)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
@@ -312,7 +291,7 @@ private struct MarkdownDocumentView: View {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.45))
                     .frame(width: 3)
-                Text(MarkdownParser.inline(text))
+                Text(text)
                     .font(.system(size: 12.5))
                     .lineSpacing(3)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
@@ -357,8 +336,8 @@ private struct MarkdownDocumentView: View {
     }
 
     @ViewBuilder
-    private func cellText(_ text: String, bold: Bool) -> some View {
-        Text(MarkdownParser.inline(text))
+    private func cellText(_ text: AttributedString, bold: Bool) -> some View {
+        Text(text)
             .font(.system(size: 11.5, weight: bold ? .semibold : .regular))
             .foregroundStyle(
                 bold ? KnotTheme.Colors.nimbleTextPrimary : KnotTheme.Colors.nimbleTextSecondary
@@ -379,14 +358,14 @@ private struct MarkdownDocumentView: View {
 
 // MARK: - Block parser
 
-private enum MarkdownBlock {
-    case heading(level: Int, text: String)
-    case paragraph(String)
-    case listItem(indent: Int, marker: String, text: String)
+private enum MarkdownBlock: Sendable {
+    case heading(level: Int, text: AttributedString)
+    case paragraph(AttributedString)
+    case listItem(indent: Int, marker: String, text: AttributedString)
     case code(language: String?, text: String)
-    case quote(String)
+    case quote(AttributedString)
     case divider
-    case table(headers: [String], rows: [[String]])
+    case table(headers: [AttributedString], rows: [[AttributedString]])
 }
 
 private enum MarkdownParser {
@@ -440,7 +419,7 @@ private enum MarkdownParser {
             }
 
             if let heading = heading(from: trimmed) {
-                blocks.append(.heading(level: heading.level, text: heading.text))
+                blocks.append(.heading(level: heading.level, text: inline(heading.text)))
                 index += 1
                 continue
             }
@@ -470,7 +449,10 @@ private enum MarkdownParser {
                     rows.append(cells)
                     index += 1
                 }
-                blocks.append(.table(headers: headers, rows: rows))
+                blocks.append(.table(
+                    headers: headers.map(inline),
+                    rows: rows.map { $0.map(inline) }
+                ))
                 continue
             }
 
@@ -484,7 +466,7 @@ private enum MarkdownParser {
                     quoteLines.append(content)
                     index += 1
                 }
-                blocks.append(.quote(quoteLines.joined(separator: "\n")))
+                blocks.append(.quote(inline(quoteLines.joined(separator: "\n"))))
                 continue
             }
 
@@ -501,7 +483,11 @@ private enum MarkdownParser {
                     text += " " + nextTrimmed
                     index += 1
                 }
-                blocks.append(.listItem(indent: item.indent, marker: item.marker, text: text))
+                blocks.append(.listItem(
+                    indent: item.indent,
+                    marker: item.marker,
+                    text: inline(text)
+                ))
                 continue
             }
 
@@ -520,7 +506,7 @@ private enum MarkdownParser {
             if paragraphLines.isEmpty {
                 index += 1
             } else {
-                blocks.append(.paragraph(paragraphLines.joined(separator: " ")))
+                blocks.append(.paragraph(inline(paragraphLines.joined(separator: " "))))
             }
         }
         return blocks

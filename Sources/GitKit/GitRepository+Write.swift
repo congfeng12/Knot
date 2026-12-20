@@ -47,12 +47,39 @@ extension GitRepository {
         } catch {
             // `git restore` needs git ≥ 2.23; older versions only know `git reset`.
             // The fallback also covers an unborn HEAD, where `restore --staged` fails.
+            guard Self.shouldFallbackToResetUnstage(error) else { throw error }
             let primaryError = error
+            try Task.checkCancellation()
             do {
                 try await runChecked(["--literal-pathspecs", "reset", "-q", "HEAD", "--"] + paths)
             } catch {
                 throw primaryError
             }
+        }
+    }
+
+    /// Only fall back to `git reset HEAD` for git versions without `restore`
+    /// or an unborn HEAD; cancellation/timeouts and real errors must propagate.
+    private static func shouldFallbackToResetUnstage(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        guard let gitError = error as? GitError else { return false }
+        switch gitError {
+        case .cancelled, .timedOut:
+            return false
+        case .commandFailed(_, _, let message):
+            let lower = message.lowercased()
+                .replacingOccurrences(of: "'", with: "")
+                .replacingOccurrences(of: "\"", with: "")
+            return lower.contains("unknown option")
+                || lower.contains("unknown switch")
+                || lower.contains("usage:")
+                || lower.contains("could not resolve head")
+                || lower.contains("not a valid object name")
+                || lower.contains("ambiguous argument head")
+                || lower.contains("bad revision head")
+                || lower.contains("unborn")
+        default:
+            return false
         }
     }
 
@@ -219,15 +246,21 @@ extension GitRepository {
         try BranchName.validate(name)
         try await BranchName.gitCheck(name, repository: self)
         var arguments = checkout ? ["switch", "-c", name] : ["branch", name]
-        if let startPoint, !startPoint.isEmpty { arguments.append(startPoint) }
+        if let startPoint, !startPoint.isEmpty {
+            guard !startPoint.hasPrefix("-"),
+                  startPoint.rangeOfCharacter(from: .newlines) == nil else {
+                throw GitError.invalidOutput(command: "branch", detail: "起始点非法：\(startPoint)")
+            }
+            arguments.append(startPoint)
+        }
         try await runChecked(arguments)
     }
 
     /// Checks out a remote-tracking branch as a new local branch and records
     /// the remote branch as its upstream.
     public func createTrackingBranch(localName: String, remoteRef: String) async throws {
-        guard !localName.isEmpty, !remoteRef.isEmpty else {
-            throw GitError.invalidOutput(command: "switch --track", detail: "本地或远端分支名为空")
+        guard !localName.isEmpty, !remoteRef.isEmpty, !remoteRef.hasPrefix("-") else {
+            throw GitError.invalidOutput(command: "switch --track", detail: "本地或远端分支名为空/非法")
         }
         try BranchName.validate(localName)
         try await BranchName.gitCheck(localName, repository: self)
@@ -235,11 +268,23 @@ extension GitRepository {
     }
 
     public func deleteBranch(_ name: String, force: Bool = false) async throws {
-        let defaultBranch = await defaultBranchName(remote: "origin")
+        try BranchName.validate(name)
+        let defaultBranch: String?
+        do {
+            defaultBranch = try await resolveDefaultBranchName(
+                remote: "origin",
+                allowNetwork: false
+            )
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            if let gitError = error as? GitError, case .cancelled = gitError { throw error }
+            defaultBranch = nil
+        }
         guard !BranchProtection.isProtectedLocalBranch(name, defaultBranch: defaultBranch) else {
             throw GitError.protectedBranch(name: name)
         }
-        try await runChecked(["branch", force ? "-D" : "-d", name])
+        try Task.checkCancellation()
+        try await runChecked(["branch", force ? "-D" : "-d", "--", name])
     }
 
     /// Reads the remote's default branch.
@@ -249,23 +294,39 @@ extension GitRepository {
     /// (`ls-remote --symref`) before giving up. Returns nil only when neither
     /// source can name a default branch.
     public func defaultBranchName(remote: String = "origin") async -> String? {
+        try? await resolveDefaultBranchName(remote: remote, allowNetwork: true)
+    }
+
+    /// Resolves the remote default branch; `allowNetwork` is false for local
+    /// branch deletion so an unreachable remote cannot block for 15 seconds.
+    private func resolveDefaultBranchName(
+        remote: String,
+        allowNetwork: Bool
+    ) async throws -> String? {
         guard Self.isValidRemoteName(remote) else { return nil }
-        if let value = try? await output([
-            "symbolic-ref", "--short", "refs/remotes/\(remote)/HEAD"
-        ]), !value.isEmpty {
-            let prefix = "\(remote)/"
-            return value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
+        let localResult = try await run([
+            "symbolic-ref", "--short", "refs/remotes/\(remote)/HEAD",
+        ])
+        if localResult.exitCode == 0 {
+            let value = localResult.stdoutString
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                let prefix = "\(remote)/"
+                return value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
+            }
         }
+        guard allowNetwork else { return nil }
+        try Task.checkCancellation()
 
         // `ls-remote --symref <remote> HEAD` prints:
         //   ref: refs/heads/main\tHEAD
         //   <oid>\tHEAD
-        guard let listing = try? await output(
+        let listingResult = try await run(
             ["ls-remote", "--symref", remote, "HEAD"],
             options: GitRunOptions(timeout: 15)
-        ) else {
-            return nil
-        }
+        )
+        guard listingResult.exitCode == 0 else { return nil }
+        let listing = listingResult.stdoutString
         for line in listing.split(separator: "\n") {
             guard line.hasPrefix("ref: ") else { continue }
             let fields = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
@@ -287,7 +348,18 @@ extension GitRepository {
             throw GitError.invalidOutput(command: "push --delete", detail: "远端分支名为空或非法")
         }
         try Self.validateRemoteName(remote, command: "push --delete")
-        let defaultBranch = await defaultBranchName(remote: remote)
+        let defaultBranch: String?
+        do {
+            defaultBranch = try await resolveDefaultBranchName(
+                remote: remote,
+                allowNetwork: true
+            )
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            if let gitError = error as? GitError, case .cancelled = gitError { throw error }
+            defaultBranch = nil
+        }
+        try Task.checkCancellation()
         guard !BranchProtection.isProtectedRemoteBranch(
             branch,
             defaultBranch: defaultBranch
@@ -301,7 +373,8 @@ extension GitRepository {
     }
 
     public func switchTo(branch name: String) async throws {
-        try await runChecked(["switch", name])
+        try BranchName.validate(name)
+        try await runChecked(["switch", "--", name])
     }
 
     /// Merges `source` into any local branch without changing the user's
@@ -437,7 +510,8 @@ extension GitRepository {
             throw GitError.invalidOutput(command: "config", detail: "姓名或邮箱为空/非法")
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let previous = await globalIdentity(using: executor)
+        let previousName = await globalConfigValue("user.name", using: executor, in: home)
+        let previousEmail = await globalConfigValue("user.email", using: executor, in: home)
         try await runGlobalConfig(
             ["config", "--global", "user.name", name],
             using: executor,
@@ -450,28 +524,47 @@ extension GitRepository {
                 in: home
             )
         } catch {
-            if let previous {
+            if let previousName {
                 _ = try? await runGlobalConfig(
-                    ["config", "--global", "user.name", previous.name],
-                    using: executor,
-                    in: home
-                )
-                _ = try? await runGlobalConfig(
-                    ["config", "--global", "user.email", previous.email],
+                    ["config", "--global", "user.name", previousName],
                     using: executor,
                     in: home
                 )
             } else {
-                // There was no previous pair; remove the half-applied name
-                // instead of leaving a global identity without an email.
                 _ = try? await runGlobalConfig(
                     ["config", "--global", "--unset-all", "user.name"],
                     using: executor,
                     in: home
                 )
             }
+            if let previousEmail {
+                _ = try? await runGlobalConfig(
+                    ["config", "--global", "user.email", previousEmail],
+                    using: executor,
+                    in: home
+                )
+            } else {
+                _ = try? await runGlobalConfig(
+                    ["config", "--global", "--unset-all", "user.email"],
+                    using: executor,
+                    in: home
+                )
+            }
             throw error
         }
+    }
+
+    private static func globalConfigValue(
+        _ key: String,
+        using executor: GitExecutor,
+        in home: URL
+    ) async -> String? {
+        guard let result = try? await executor.run(
+            ["config", "--global", "--get", key],
+            in: home
+        ), result.exitCode == 0 else { return nil }
+        let value = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     private static func runGlobalConfig(
@@ -508,19 +601,31 @@ extension GitRepository {
             throw GitError.invalidOutput(command: "config --local", detail: "姓名或邮箱为空/非法")
         }
 
-        let previous = await localIdentity()
+        let previousName = await localConfigValue("user.name")
+        let previousEmail = await localConfigValue("user.email")
         try await runChecked(["config", "--local", "user.name", name])
         do {
             try await runChecked(["config", "--local", "user.email", email])
         } catch {
-            if let previous {
-                _ = try? await runChecked(["config", "--local", "user.name", previous.name])
-                _ = try? await runChecked(["config", "--local", "user.email", previous.email])
+            if let previousName {
+                _ = try? await runChecked(["config", "--local", "user.name", previousName])
             } else {
                 _ = try? await run(["config", "--local", "--unset-all", "user.name"])
             }
+            if let previousEmail {
+                _ = try? await runChecked(["config", "--local", "user.email", previousEmail])
+            } else {
+                _ = try? await run(["config", "--local", "--unset-all", "user.email"])
+            }
             throw error
         }
+    }
+
+    private func localConfigValue(_ key: String) async -> String? {
+        guard let result = try? await run(["config", "--local", "--get", key]),
+              result.exitCode == 0 else { return nil }
+        let value = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     /// Removes the local override so the repository inherits the global
@@ -541,9 +646,10 @@ extension GitRepository {
     }
 
     public func renameBranch(_ old: String, to new: String) async throws {
+        try BranchName.validate(old)
         try BranchName.validate(new)
         try await BranchName.gitCheck(new, repository: self)
-        try await runChecked(["branch", "-m", old, new])
+        try await runChecked(["branch", "-m", "--", old, new])
     }
 
     // MARK: Synchronisation
@@ -954,10 +1060,16 @@ extension GitRepository {
     // MARK: Reset and detached checkout
 
     public func reset(to oid: String, mode: ResetMode) async throws {
+        guard !oid.isEmpty, !oid.hasPrefix("-"), oid.rangeOfCharacter(from: .newlines) == nil else {
+            throw GitError.invalidOutput(command: "reset", detail: "目标修订号非法：\(oid)")
+        }
         try await runChecked(["reset", "--\(mode.rawValue)", oid])
     }
 
     public func checkoutDetached(oid: String) async throws {
+        guard !oid.isEmpty, !oid.hasPrefix("-"), oid.rangeOfCharacter(from: .newlines) == nil else {
+            throw GitError.invalidOutput(command: "checkout", detail: "目标修订号非法：\(oid)")
+        }
         try await runChecked(["checkout", "--detach", oid])
     }
 

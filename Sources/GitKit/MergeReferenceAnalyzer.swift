@@ -28,6 +28,8 @@ actor MergeReferenceAnalyzer {
     static let maxTreeEdges = 3_500
     static let maxFileTopologyNodes = 120
     static let maxFileTopologyEdges = 320
+    static let maxDeclaringFilesPerName = 64
+    static let maxTopologyScanOperations = 1_000_000
     static let maxGrepNamesPerCall = 18
     static let maxGrepOutputBytes = 4_000_000
     static let maxFileBytes = 1_500_000
@@ -159,6 +161,7 @@ actor MergeReferenceAnalyzer {
 
         // MARK: Modified declaration extraction
         for file in modifiedFiles {
+            if stopTraversal { break }
             try Task.checkCancellation()
             let sourcePath = Self.primaryPath(file)
             let oldPath = file.oldPath.isEmpty ? sourcePath : file.oldPath
@@ -198,6 +201,7 @@ actor MergeReferenceAnalyzer {
             var unmappedChange = false
             var mappedAny = false
             for line in newLineNumbers {
+                if stopTraversal { break }
                 if let declaration = sourceParsed?.enclosingDeclaration(line: line) {
                     addRootSymbol(filePath: sourcePath, declaration: declaration)
                     mappedAny = true
@@ -206,6 +210,7 @@ actor MergeReferenceAnalyzer {
                 }
             }
             for line in oldLineNumbers {
+                if stopTraversal { break }
                 if let declaration = oldParsed?.enclosingDeclaration(line: line) {
                     addRootSymbol(filePath: sourcePath, declaration: declaration)
                     mappedAny = true
@@ -606,7 +611,8 @@ actor MergeReferenceAnalyzer {
         // edge A → B. Scan only analyzed modified files to keep it bounded.
         let declaredFilesByName = Self.declaredFilesByName(in: parsedByPath)
         var edgeCounts: [FileEdgeKey: Int] = [:]
-        for (callerPath, parsed) in parsedByPath.sorted(by: { $0.key < $1.key }) {
+        var topologyWork = 0
+        scan: for (callerPath, parsed) in parsedByPath.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()
             let localRanges = declarationRangesByPath[callerPath] ?? [:]
             for (lineIndex, line) in parsed.sanitizedLines.enumerated() {
@@ -628,6 +634,14 @@ actor MergeReferenceAnalyzer {
                         continue
                     }
                     for declaringPath in declaringFiles where declaringPath != callerPath {
+                        topologyWork += 1
+                        if topologyWork > Self.maxTopologyScanOperations {
+                            isTruncated = true
+                            break scan
+                        }
+                        if topologyWork % 256 == 0 {
+                            try Task.checkCancellation()
+                        }
                         let key = FileEdgeKey(from: declaringPath, to: callerPath)
                         let current = edgeCounts[key] ?? 0
                         if current < 10_000 {
@@ -803,13 +817,20 @@ actor MergeReferenceAnalyzer {
 
     private static func declaredFilesByName(
         in parsedByPath: [String: SourceReferenceParser.ParsedFile]
-    ) -> [String: Set<String>] {
-        var result: [String: Set<String>] = [:]
+    ) -> [String: [String]] {
+        var sets: [String: Set<String>] = [:]
         for (path, parsed) in parsedByPath {
             for declaration in parsed.declarations {
                 guard !declaration.name.isEmpty else { continue }
-                result[declaration.name, default: []].insert(path)
+                sets[declaration.name, default: []].insert(path)
             }
+        }
+        var result: [String: [String]] = [:]
+        result.reserveCapacity(sets.count)
+        for (name, paths) in sets {
+            // 限制同名声明参与拓扑展开的文件数，避免常见短名产生无界笛卡尔展开。
+            let sorted = paths.sorted()
+            result[name] = Array(sorted.prefix(Self.maxDeclaringFilesPerName))
         }
         return result
     }

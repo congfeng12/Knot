@@ -16,6 +16,8 @@ public enum HTTPRedirectPolicy: Sendable {
     case rejectAll
     case sameHost
     case follow
+    /// 仅允许 HTTPS 且目标 host 在给定域名或其子域名内。
+    case httpsHosts(Set<String>)
 }
 
 /// Reads an HTTP response body with a hard byte cap using chunked URLSession
@@ -148,6 +150,18 @@ private final class HTTPDataCollector: NSObject, URLSessionDataDelegate, @unchec
                 return
             }
             completionHandler(request)
+        case .httpsHosts(let allowedHosts):
+            guard let target = request.url,
+                  target.scheme?.lowercased() == "https",
+                  let targetHost = target.host?.lowercased() else {
+                completionHandler(nil)
+                return
+            }
+            let allowed = allowedHosts.contains { allowedHost in
+                let host = allowedHost.lowercased()
+                return targetHost == host || targetHost.hasSuffix("." + host)
+            }
+            completionHandler(allowed ? request : nil)
         }
     }
 

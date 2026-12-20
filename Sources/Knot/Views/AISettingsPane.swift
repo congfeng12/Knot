@@ -59,14 +59,14 @@ struct AISettingsPane: View {
 
                 HStack(spacing: 10) {
                     Button(L10n.t("保存 Key")) {
-                        saveKey()
+                        Task { await saveKey() }
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.primary))
                     .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     if hasStoredKey {
                         Button(L10n.t("移除 Key")) {
-                            removeKey()
+                            Task { await removeKey() }
                         }
                         .buttonStyle(KnotCapsuleButtonStyle(.secondary))
 
@@ -134,13 +134,13 @@ struct AISettingsPane: View {
             }
         }
         .onAppear {
-            loadStoredKeyState()
+            Task { await loadStoredKeyState() }
             AIAssistAvailability.shared.refresh()
         }
         .onChange(of: providerRaw) { _, _ in
             keyDraft = ""
             keyMessage = ""
-            loadStoredKeyState()
+            Task { await loadStoredKeyState() }
             AIAssistAvailability.shared.refresh()
             quotaRefreshToken &+= 1
         }
@@ -177,23 +177,33 @@ struct AISettingsPane: View {
 
     // MARK: - Key actions
 
-    private func loadStoredKeyState() {
+    private func loadStoredKeyState() async {
+        let currentProvider = provider
         keyMessage = ""
         keyMessageIsError = false
         do {
-            hasStoredKey = try AISettings.keyStore.readKey(for: provider) != nil
+            let key = try await Task.detached(priority: .utility) {
+                try AISettings.keyStore.readKey(for: currentProvider)
+            }.value
+            guard currentProvider == provider else { return }
+            hasStoredKey = key != nil
         } catch {
+            guard currentProvider == provider else { return }
             hasStoredKey = false
             keyMessage = SecretRedactor.redact(error.localizedDescription)
             keyMessageIsError = true
         }
     }
 
-    private func saveKey() {
+    private func saveKey() async {
         let value = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
+        let currentProvider = provider
         do {
-            try AISettings.keyStore.save(value, for: provider)
+            try await Task.detached(priority: .utility) {
+                try AISettings.keyStore.save(value, for: currentProvider)
+            }.value
+            guard currentProvider == provider else { return }
             keyDraft = ""
             hasStoredKey = true
             keyMessage = L10n.t("已保存 API Key 到钥匙串。")
@@ -201,19 +211,25 @@ struct AISettingsPane: View {
             AIAssistAvailability.shared.refresh()
             quotaRefreshToken &+= 1
         } catch {
+            guard currentProvider == provider else { return }
             keyMessage = SecretRedactor.redact(error.localizedDescription)
             keyMessageIsError = true
         }
     }
 
-    private func removeKey() {
+    private func removeKey() async {
+        let currentProvider = provider
         do {
-            try AISettings.keyStore.removeKey(for: provider)
+            try await Task.detached(priority: .utility) {
+                try AISettings.keyStore.removeKey(for: currentProvider)
+            }.value
         } catch {
+            guard currentProvider == provider else { return }
             keyMessage = SecretRedactor.redact(error.localizedDescription)
             keyMessageIsError = true
             return
         }
+        guard currentProvider == provider else { return }
         keyDraft = ""
         hasStoredKey = false
         keyMessage = L10n.t("已移除 API Key。")

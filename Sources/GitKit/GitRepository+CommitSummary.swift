@@ -217,17 +217,24 @@ public extension GitRepository {
             }
         }
         let raw: String
+        let nameStatusTruncated: Bool
         do {
-            raw = try await output([
-                "show",
-                "--format=",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--first-parent",
-                "--root",
-                oid,
-            ])
+            let rawOutput = try await withTaskCancellationHandler {
+                try await boundedOutput([
+                    "show",
+                    "--format=",
+                    "--name-status",
+                    "-z",
+                    "--find-renames",
+                    "--first-parent",
+                    "--root",
+                    oid,
+                ])
+            } onCancel: {
+                diffTask.cancel()
+            }
+            raw = rawOutput.text
+            nameStatusTruncated = rawOutput.truncated
         } catch {
             diffTask.cancel()
             throw error
@@ -235,7 +242,12 @@ public extension GitRepository {
         let details = NameStatusDetails.parse(raw)
         let counts = details.counts
         let lineStats: LineChangeStatistics
-        switch await diffTask.value {
+        let diffOutcome = await withTaskCancellationHandler {
+            await diffTask.value
+        } onCancel: {
+            diffTask.cancel()
+        }
+        switch diffOutcome {
         case .success(let diff, let truncated):
             lineStats = LineChangeStatisticsParser.parse(diff: diff).markingTruncated(truncated)
         case .cancelled:
@@ -255,7 +267,7 @@ public extension GitRepository {
             modifiedLines: lineStats.modifiedLines,
             deletedLines: lineStats.deletedLines,
             linesAvailable: lineStats.isAvailable,
-            linesTruncated: lineStats.isTruncated
+            linesTruncated: lineStats.isTruncated || nameStatusTruncated
         )
         await detailCache.storeStatistics(statistics, oid: oid)
         return statistics

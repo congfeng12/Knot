@@ -48,6 +48,18 @@ struct AppUpdateInfo: Identifiable, Equatable, Sendable {
 /// after the user confirms the update prompt. Keeping network/parsing separate
 /// also lets automatic checks stay silent when offline.
 enum UpdateChecker {
+    /// GitHub release 资产与校验文件允许的 HTTPS host（及其子域名）。
+    static let allowedReleaseHosts: Set<String> = ["github.com", "githubusercontent.com"]
+
+    static func isAllowedAssetURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        return allowedReleaseHosts.contains { allowed in
+            let normalized = allowed.lowercased()
+            return host == normalized || host.hasSuffix("." + normalized)
+        }
+    }
+
     private static let releasesEndpoint: URL? = URLComponents(
         string: "https://api.github.com/repos/congfeng12/Knot/releases?per_page=50"
     )?.url
@@ -172,7 +184,8 @@ enum UpdateChecker {
             guard object["draft"] as? Bool != true,
                   let tag = object["tag_name"] as? String,
                   let urlString = object["html_url"] as? String,
-                  let url = URL(string: urlString) else { return nil }
+                  let url = URL(string: urlString),
+                  isAllowedAssetURL(url) else { return nil }
             let version = normalizedVersion(tag)
             let prerelease = object["prerelease"] as? Bool ?? false
             if !includePrereleases && (prerelease || isPrereleaseVersion(version)) {
@@ -181,7 +194,8 @@ enum UpdateChecker {
             let assets: [AppUpdateAsset] = (object["assets"] as? [[String: Any]] ?? []).compactMap { asset in
                 guard let assetName = asset["name"] as? String, !assetName.isEmpty,
                       let downloadString = asset["browser_download_url"] as? String,
-                      let downloadURL = URL(string: downloadString) else {
+                      let downloadURL = URL(string: downloadString),
+                      isAllowedAssetURL(downloadURL) else {
                     return nil
                 }
                 return AppUpdateAsset(

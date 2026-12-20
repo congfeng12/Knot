@@ -90,7 +90,7 @@ struct MainBranchSyncSheet: View {
             startUpdate()
         }
         .onDisappear {
-            if isUpdating {
+            if isUpdating || isMerging {
                 workTask?.cancel()
                 workTask = nil
             }

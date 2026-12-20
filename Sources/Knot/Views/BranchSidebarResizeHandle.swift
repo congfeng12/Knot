@@ -11,7 +11,7 @@ struct BranchSidebarResizeHandleOverlay: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: BranchSidebarResizeHandleView, context: Context) {
-        nsView.refreshHandlePosition()
+        nsView.refreshHandlePositionIfNeeded()
     }
 }
 
@@ -196,6 +196,13 @@ final class BranchSidebarResizeHandleView: NSView {
         path.addClip()
         gradient.draw(in: lineRect, angle: 90)
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// SwiftUI re-runs updateNSView for unrelated model changes; geometry is
+    /// already maintained by layout/resize notifications once attached.
+    func refreshHandlePositionIfNeeded() {
+        guard window != nil, splitView == nil else { return }
+        refreshHandlePosition()
     }
 
     func refreshHandlePosition() {

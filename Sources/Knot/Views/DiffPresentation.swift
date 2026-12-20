@@ -59,9 +59,11 @@ struct DiffPresentation: Sendable {
         var unifiedLineID = 0
 
         for (index, hunk) in file.hunks.enumerated() {
+            if Task.isCancelled { break }
             items.append(.header(hunk, index))
             unifiedItems.append(.header(hunk, index))
             for line in hunk.lines {
+                if Task.isCancelled { break }
                 let length = Self.displayLength(of: line.text)
                 longest = max(longest, length)
                 switch line.kind {
@@ -76,6 +78,7 @@ struct DiffPresentation: Sendable {
                 unifiedItems.append(.line(UnifiedLineRow(id: unifiedLineID, line: line)))
                 unifiedLineID += 1
             }
+            if Task.isCancelled { break }
             items.append(contentsOf: Self.alignedRows(for: hunk).map(Self.SideBySideItem.row))
         }
 
@@ -104,6 +107,7 @@ struct DiffPresentation: Sendable {
         let lines = hunk.lines
 
         while index < lines.count {
+            if Task.isCancelled { break }
             if lines[index].kind == .context {
                 rows.append(AlignedDiffRow(id: nextID, left: lines[index], right: lines[index]))
                 nextID += 1
@@ -124,6 +128,7 @@ struct DiffPresentation: Sendable {
 
             let count = max(deletions.count, additions.count)
             for offset in 0..<count {
+                if Task.isCancelled { break }
                 rows.append(
                     AlignedDiffRow(
                         id: nextID,

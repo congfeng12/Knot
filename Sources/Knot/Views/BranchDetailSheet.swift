@@ -692,8 +692,9 @@ struct BranchDetailSheet: View {
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 2)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(paths.indices, id: \.self) { index in
+                        let path = paths[index]
                         let displayPath = path.components(separatedBy: " → ").last ?? path
                         HStack(spacing: 6) {
                             FileTypeIcon(path: displayPath, size: 14)

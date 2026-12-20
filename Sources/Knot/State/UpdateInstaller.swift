@@ -93,6 +93,9 @@ enum AppUpdateInstaller {
         expectedSize: Int64? = nil,
         onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
     ) async throws {
+        guard UpdateChecker.isAllowedAssetURL(url) else {
+            throw UpdateInstallError.missingDownloadURL
+        }
         let operation = UpdateDownloadOperation()
         _ = try await operation.download(
             from: url,
@@ -109,6 +112,9 @@ enum AppUpdateInstaller {
         from checksumURL: URL,
         archiveName: String
     ) async throws -> String {
+        guard UpdateChecker.isAllowedAssetURL(checksumURL) else {
+            throw UpdateInstallError.checksumUnavailable
+        }
         var request = URLRequest(
             url: checksumURL,
             cachePolicy: .reloadIgnoringLocalCacheData,
@@ -122,7 +128,7 @@ enum AppUpdateInstaller {
             request,
             session: checksumFetchSession,
             maxBytes: 128 * 1024,
-            redirectPolicy: .follow
+            redirectPolicy: .httpsHosts(UpdateChecker.allowedReleaseHosts)
         )
         guard (200..<300).contains(http.statusCode),
               let text = String(data: data, encoding: .utf8) else {
@@ -153,11 +159,27 @@ enum AppUpdateInstaller {
         }
     }
 
+    /// 在后台线程校验更新包摘要，避免在主线程同步读取最高 512 MB 的安装包。
+    static func verifyChecksumInBackground(
+        of zipURL: URL,
+        expectedHex: String
+    ) async throws {
+        let task = Task.detached(priority: .utility) {
+            try Self.verifyChecksum(of: zipURL, expectedHex: expectedHex)
+        }
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     static func sha256Hex(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
+            if Task.isCancelled { throw CancellationError() }
             let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
             if data.isEmpty { break }
             hasher.update(data: data)
@@ -172,11 +194,50 @@ enum AppUpdateInstaller {
                 arguments: ["--verify", "--deep", "--strict", appURL.path],
                 failure: { UpdateInstallError.invalidSignature($0) }
             )
+            let details = try await runProcess(
+                executablePath: "/usr/bin/codesign",
+                arguments: ["-dv", "--verbose=4", appURL.path],
+                failure: { UpdateInstallError.invalidSignature($0) }
+            )
+            let expectedBundleID = Bundle.main.bundleIdentifier ?? "com.knot.gitclient"
+            guard Self.codesignField("Identifier", in: details) == expectedBundleID else {
+                throw UpdateInstallError.invalidSignature("签名 Identifier 与当前应用不一致")
+            }
+            let candidateTeam = Self.codesignTeamIdentifier(in: details)
+            let currentDetails = try? await runProcess(
+                executablePath: "/usr/bin/codesign",
+                arguments: ["-dv", "--verbose=4", Bundle.main.bundleURL.path],
+                failure: { UpdateInstallError.invalidSignature($0) }
+            )
+            if let currentDetails,
+               let currentTeam = Self.codesignTeamIdentifier(in: currentDetails),
+               candidateTeam != currentTeam {
+                throw UpdateInstallError.invalidSignature("签名 TeamIdentifier 与当前应用不一致")
+            }
         } catch let error as UpdateInstallError {
             throw error
         } catch {
             throw UpdateInstallError.invalidSignature(error.localizedDescription)
         }
+    }
+
+    private static func codesignField(_ key: String, in details: String) -> String? {
+        let prefix = key + "="
+        for line in details.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix(prefix) {
+                return String(trimmed.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return nil
+    }
+
+    private static func codesignTeamIdentifier(in details: String) -> String? {
+        guard let value = codesignField("TeamIdentifier", in: details),
+              value != "not set",
+              !value.isEmpty else { return nil }
+        return value
     }
 
     static func extractApp(from zipURL: URL, expectedVersion: String) async throws -> URL {
@@ -370,11 +431,12 @@ enum AppUpdateInstaller {
         }
     }
 
+    @discardableResult
     private static func runProcess(
         executablePath: String,
         arguments: [String],
         failure: (String) -> Error = { UpdateInstallError.extractionFailed($0) }
-    ) async throws {
+    ) async throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
@@ -432,11 +494,12 @@ enum AppUpdateInstaller {
             throw error
         }
         let stderrData = await stderrReader.value
+        let text = String(decoding: stderrData.prefix(16 * 1024), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard status == 0 else {
-            let text = String(decoding: stderrData.prefix(16 * 1024), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
             throw failure(text)
         }
+        return text
     }
 }
 
@@ -698,6 +761,20 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         } catch {
             self.finish(.failure(error))
         }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let target = request.url, UpdateChecker.isAllowedAssetURL(target) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 
     func urlSession(

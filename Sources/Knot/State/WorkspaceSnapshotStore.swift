@@ -104,18 +104,24 @@ enum WorkspaceSnapshotStore {
             let latest = pendingData
             pendingData = nil
             saveScheduled = false
+            if let latest {
+                write(latest, to: url)
+            }
             saveLock.unlock()
-            guard let latest else { return }
-            write(latest, to: url)
         }
     }
 
     /// Synchronous write for relaunch/reset paths that must be durable before
-    /// returning.
+    /// returning. It also cancels any queued debounce payload so an older
+    /// snapshot cannot overwrite this newer one.
     static func saveNow(defaults: UserDefaults = .standard) {
         guard !WorkspaceEnvironment.isEphemeral,
               let data = snapshotData(defaults: defaults) else { return }
+        saveLock.lock()
+        pendingData = nil
+        saveScheduled = false
         write(data, to: fileURL)
+        saveLock.unlock()
     }
 
     static func restoreIfNeeded(defaults: UserDefaults = .standard) {

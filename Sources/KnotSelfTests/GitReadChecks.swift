@@ -611,6 +611,17 @@ public enum GitReadChecks {
             c.equal("path 过滤工作区 diff", filtered.count, 1)
             let noMatch = try await repo.diffWorkingTree(path: "missing.txt")
             c.equal("不匹配 path 的工作区 diff", noMatch.count, 0)
+
+            // Literal pathspecs: filenames containing glob characters must not
+            // match sibling files.
+            try fixture.write("star*.txt", "star\n")
+            try fixture.write("star1.txt", "star1\n")
+            try await fixture.commitAll("glob names")
+            try fixture.write("star*.txt", "star changed\n")
+            try fixture.write("star1.txt", "star1 changed\n")
+            let literal = try await repo.diffWorkingTree(path: "star*.txt")
+            c.equal("含通配符路径只返回目标文件", literal.count, 1)
+            c.check("含通配符路径文件正确", literal.first?.newPath == "star*.txt")
         }
 
         await c.run("GitRead diff staged") {

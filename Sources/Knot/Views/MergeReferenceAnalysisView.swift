@@ -11,14 +11,12 @@ struct MergeReferenceAnalysisView: View {
     let highlightedFilePath: String?
     let onOpenDiff: ((String) -> Void)?
     let onSelectFile: ((String) -> Void)?
-    private let fileDiffByPath: [String: FileDiff]
+    private let fileDiffs: [FileDiff]
 
     @State private var isTopologyExpanded = true
     @State private var selectedTreeID: String?
     @State private var selectedTopologyFile: String?
-    @State private var treeLayout: ReferenceTreeLayout
-    @State private var topologyLayout: FileTopologyLayout
-    @State private var treeViewport = ReferenceCanvasViewport()
+    @StateObject private var layoutCache = ReferenceLayoutCache()
 
     init(
         analysis: MergeReferenceAnalysis,
@@ -31,15 +29,7 @@ struct MergeReferenceAnalysisView: View {
         self.highlightedFilePath = highlightedFilePath
         self.onOpenDiff = onOpenDiff
         self.onSelectFile = onSelectFile
-        var diffsByPath: [String: FileDiff] = [:]
-        diffsByPath.reserveCapacity(fileDiffs.count)
-        for file in fileDiffs {
-            let path = file.newPath.isEmpty ? file.oldPath : file.newPath
-            diffsByPath[path] = file
-        }
-        self.fileDiffByPath = diffsByPath
-        _treeLayout = State(initialValue: ReferenceTreeLayout(tree: analysis.tree))
-        _topologyLayout = State(initialValue: FileTopologyLayout(topology: analysis.fileTopology))
+        self.fileDiffs = fileDiffs
     }
 
     private var selectedTreeFilePath: String? {
@@ -48,7 +38,7 @@ struct MergeReferenceAnalysisView: View {
     }
 
     private var activeTreeID: String? {
-        if let selectedTreeID, analysis.tree.node(for: selectedTreeID) != nil {
+        if let selectedTreeID, layoutCache.node(for: selectedTreeID) != nil {
             return selectedTreeID
         }
         return analysis.tree.rootIDs.first
@@ -72,14 +62,16 @@ struct MergeReferenceAnalysisView: View {
     }
 
     var body: some View {
+        let layouts = layoutCache.layouts(for: analysis)
+        let diffMap = layoutCache.fileDiffMap(for: fileDiffs)
         VStack(spacing: 0) {
             if !analysis.fileTopology.isEmpty {
-                topologySection
+                topologySection(layout: layouts.topology, fileDiffByPath: diffMap)
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 1)
             }
-            treeSection
+            treeSection(layout: layouts.tree)
         }
         .background(KnotTheme.Colors.nimbleBackground)
         .onChange(of: highlightedFilePath) { _, newValue in
@@ -87,19 +79,18 @@ struct MergeReferenceAnalysisView: View {
                 selectedTopologyFile = nil
             }
         }
-        .onChange(of: analysis) { _, updated in
-            treeLayout = ReferenceTreeLayout(tree: updated.tree)
-            topologyLayout = FileTopologyLayout(topology: updated.fileTopology)
-        }
     }
 
     // MARK: - File topology
 
-    private var topologySection: some View {
+    private func topologySection(
+        layout: FileTopologyLayout,
+        fileDiffByPath: [String: FileDiff]
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             topologyHeader
             if isTopologyExpanded {
-                topologyCanvas(layout: topologyLayout)
+                topologyCanvas(layout: layout, fileDiffByPath: fileDiffByPath)
             }
         }
     }
@@ -154,7 +145,10 @@ struct MergeReferenceAnalysisView: View {
         .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
     }
 
-    private func topologyCanvas(layout: FileTopologyLayout) -> some View {
+    private func topologyCanvas(
+        layout: FileTopologyLayout,
+        fileDiffByPath: [String: FileDiff]
+    ) -> some View {
         let selectedPath = selectedTopologyFile
         let graphHeight = min(max(layout.containerSize.height + 4, 96), 202)
         let sectionHeight = selectedPath == nil ? graphHeight : max(graphHeight, 236)
@@ -249,7 +243,7 @@ struct MergeReferenceAnalysisView: View {
                 control2: CGPoint(x: end.x - bend, y: end.y)
             )
             context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-            drawArrowHead(context: &context, tip: end, color: edgeColor)
+            drawReferenceArrowHead(context: &context, tip: end, color: edgeColor)
             if analysis.fileTopology.edges.count <= 24, edge.referenceCount > 1 {
                 let labelPoint = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 5)
                 context.draw(
@@ -265,13 +259,18 @@ struct MergeReferenceAnalysisView: View {
 
     // MARK: - Method reference tree
 
-    private var treeSection: some View {
+    private func treeSection(layout: ReferenceTreeLayout) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             treeHeader
             if analysis.tree.isEmpty {
                 emptyTreeState
             } else {
-                treeCanvas(layout: treeLayout)
+                MergeReferenceTreeCanvas(
+                    layout: layout,
+                    activeID: activeTreeID,
+                    selectedTreeFilePath: selectedTreeFilePath,
+                    selectedTreeID: $selectedTreeID
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -297,13 +296,14 @@ struct MergeReferenceAnalysisView: View {
                     .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
             }
             Spacer(minLength: 8)
-            if let selected = activeTreeID, let node = analysis.tree.node(for: selected) {
-                Text(verbatim: selectedDescription(node))
+            if let selected = activeTreeID, let node = layoutCache.node(for: selected) {
+                let description = selectedDescription(node)
+                Text(verbatim: description)
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(selectedDescription(node))
+                    .help(description)
             }
         }
         .padding(.horizontal, 12)
@@ -336,16 +336,40 @@ struct MergeReferenceAnalysisView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func treeCanvas(layout: ReferenceTreeLayout) -> some View {
-        let activeID = activeTreeID
+}
+
+private struct MergeReferenceTreeCanvas: View {
+    let layout: ReferenceTreeLayout
+    let activeID: String?
+    let selectedTreeFilePath: String?
+    @Binding var selectedTreeID: String?
+    @State private var viewport = ReferenceCanvasViewport()
+
+    var body: some View {
         let visiblePlacements = visibleTreePlacements(layout.placements)
-        return GeometryReader { outer in
+        let viewWidth = viewport.width > 1 ? viewport.width : 1400
+        let viewHeight = viewport.height > 1 ? viewport.height : 900
+        let originX = -viewport.contentMinX
+        let originY = -viewport.contentMinY
+        let visibleRect = CGRect(
+            x: originX,
+            y: originY,
+            width: viewWidth,
+            height: viewHeight
+        )
+        GeometryReader { outer in
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 ZStack(alignment: .topLeading) {
-                    Canvas { context, size in
-                        drawTreeEdges(context: &context, size: size, layout: layout)
+                    Canvas { context, _ in
+                        context.translateBy(x: -originX, y: -originY)
+                        drawTreeEdges(
+                            context: &context,
+                            layout: layout,
+                            visibleRect: visibleRect.insetBy(dx: -80, dy: -80)
+                        )
                     }
-                    .frame(width: layout.containerSize.width, height: layout.containerSize.height)
+                    .frame(width: viewWidth, height: viewHeight)
+                    .offset(x: originX, y: originY)
 
                     ForEach(layout.columnHeaders, id: \.id) { header in
                         Text(verbatim: header.title)
@@ -390,9 +414,9 @@ struct MergeReferenceAnalysisView: View {
                 )
             }
             .coordinateSpace(name: "referenceTreeScroll")
-            .onPreferenceChange(ReferenceCanvasViewportKey.self) { viewport in
-                if viewport != treeViewport {
-                    treeViewport = viewport
+            .onPreferenceChange(ReferenceCanvasViewportKey.self) { newViewport in
+                if newViewport != viewport {
+                    viewport = newViewport
                 }
             }
         }
@@ -404,13 +428,13 @@ struct MergeReferenceAnalysisView: View {
     private func visibleTreePlacements(
         _ placements: [ReferenceTreeLayout.Placement]
     ) -> [ReferenceTreeLayout.Placement] {
-        let width = treeViewport.width > 1 ? treeViewport.width : 1400
-        let height = treeViewport.height > 1 ? treeViewport.height : 900
+        let width = viewport.width > 1 ? viewport.width : 1400
+        let height = viewport.height > 1 ? viewport.height : 900
         let marginX: CGFloat = 280
         let marginY: CGFloat = 220
         let visible = CGRect(
-            x: -treeViewport.contentMinX - marginX,
-            y: -treeViewport.contentMinY - marginY,
+            x: -viewport.contentMinX - marginX,
+            y: -viewport.contentMinY - marginY,
             width: width + marginX * 2,
             height: height + marginY * 2
         )
@@ -419,13 +443,14 @@ struct MergeReferenceAnalysisView: View {
 
     private func drawTreeEdges(
         context: inout GraphicsContext,
-        size: CGSize,
-        layout: ReferenceTreeLayout
+        layout: ReferenceTreeLayout,
+        visibleRect: CGRect
     ) {
         let edgeColor = Color(nsColor: .secondaryLabelColor).opacity(0.38)
         for edge in layout.edges {
             guard let parentFrame = layout.frames[edge.parentID],
                   let childFrame = layout.frames[edge.childID] else { continue }
+            guard parentFrame.union(childFrame).intersects(visibleRect) else { continue }
             let start = CGPoint(x: parentFrame.maxX, y: parentFrame.midY)
             let end = CGPoint(x: childFrame.minX, y: childFrame.midY)
             let bend = max(abs(end.x - start.x) * 0.46, 16)
@@ -437,22 +462,22 @@ struct MergeReferenceAnalysisView: View {
                 control2: CGPoint(x: end.x - bend, y: end.y)
             )
             context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-            drawArrowHead(context: &context, tip: end, color: edgeColor)
+            drawReferenceArrowHead(context: &context, tip: end, color: edgeColor)
         }
     }
+}
 
-    private func drawArrowHead(
-        context: inout GraphicsContext,
-        tip: CGPoint,
-        color: Color
-    ) {
-        var arrow = Path()
-        arrow.move(to: tip)
-        arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y - 3.5))
-        arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y + 3.5))
-        arrow.closeSubpath()
-        context.fill(arrow, with: .color(color))
-    }
+private func drawReferenceArrowHead(
+    context: inout GraphicsContext,
+    tip: CGPoint,
+    color: Color
+) {
+    var arrow = Path()
+    arrow.move(to: tip)
+    arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y - 3.5))
+    arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y + 3.5))
+    arrow.closeSubpath()
+    context.fill(arrow, with: .color(color))
 }
 
 // MARK: - Cards
@@ -786,24 +811,59 @@ private struct MergeFileModificationInspector: View {
         .frame(height: 23)
     }
 
+    private struct PreviewHunk {
+        let hunk: DiffHunk
+        let lineRange: Range<Int>
+    }
+
+    private struct PreviewContent {
+        let hunks: [PreviewHunk]
+        let isTruncated: Bool
+    }
+
+    private static let maxPreviewLines = 500
+
+    /// 只构造预览范围内的行，避免超大单个 hunk 在主线程创建十万级视图。
+    private func previewContent(for file: FileDiff) -> PreviewContent {
+        var remaining = Self.maxPreviewLines
+        var previewHunks: [PreviewHunk] = []
+        var truncated = false
+        for hunk in file.hunks {
+            if remaining <= 0 {
+                truncated = true
+                break
+            }
+            let take = min(hunk.lines.count, remaining)
+            previewHunks.append(PreviewHunk(hunk: hunk, lineRange: 0..<take))
+            remaining -= take
+            if take < hunk.lines.count {
+                truncated = true
+                break
+            }
+        }
+        return PreviewContent(hunks: previewHunks, isTruncated: truncated)
+    }
+
     @ViewBuilder
     private func diffContent(_ file: FileDiff) -> some View {
         if file.kind == .binary || file.hunks.isEmpty {
             noticeContent(file.notice ?? L10n.t("该文件没有可显示的文本差异。"))
         } else {
+            let preview = previewContent(for: file)
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if file.isTruncated {
+                    if file.isTruncated || preview.isTruncated {
                         Text(L10n.t("Diff 过大，仅显示前一部分内容"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                     }
-                    ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
-                        hunkHeader(hunk)
-                        ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                            MergeModificationDiffLine(line: line)
+                    ForEach(preview.hunks.indices, id: \.self) { index in
+                        let item = preview.hunks[index]
+                        hunkHeader(item.hunk)
+                        ForEach(item.lineRange, id: \.self) { lineIndex in
+                            MergeModificationDiffLine(line: item.hunk.lines[lineIndex])
                         }
                     }
                 }
@@ -978,6 +1038,54 @@ private struct ReferenceCanvasViewportKey: PreferenceKey {
 
     static func reduce(value: inout ReferenceCanvasViewport, nextValue: () -> ReferenceCanvasViewport) {
         value = nextValue()
+    }
+}
+
+private final class ReferenceLayoutCache: ObservableObject {
+    private var cachedAnalysis: MergeReferenceAnalysis?
+    private var cachedTree: ReferenceTreeLayout?
+    private var cachedTopology: FileTopologyLayout?
+    private var cachedNodes: [String: MergeReferenceTreeNode] = [:]
+    private var cachedDiffs: [FileDiff]?
+    private var cachedDiffMap: [String: FileDiff] = [:]
+
+    func layouts(
+        for analysis: MergeReferenceAnalysis
+    ) -> (tree: ReferenceTreeLayout, topology: FileTopologyLayout) {
+        if cachedAnalysis == analysis,
+           let tree = cachedTree,
+           let topology = cachedTopology {
+            return (tree, topology)
+        }
+        let tree = ReferenceTreeLayout(tree: analysis.tree)
+        let topology = FileTopologyLayout(topology: analysis.fileTopology)
+        cachedAnalysis = analysis
+        cachedTree = tree
+        cachedTopology = topology
+        cachedNodes = Dictionary(
+            analysis.tree.nodes.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return (tree, topology)
+    }
+
+    func node(for id: String) -> MergeReferenceTreeNode? {
+        cachedNodes[id]
+    }
+
+    func fileDiffMap(for fileDiffs: [FileDiff]) -> [String: FileDiff] {
+        if let cachedDiffs, cachedDiffs == fileDiffs {
+            return cachedDiffMap
+        }
+        var map: [String: FileDiff] = [:]
+        map.reserveCapacity(fileDiffs.count)
+        for file in fileDiffs {
+            let path = file.newPath.isEmpty ? file.oldPath : file.newPath
+            map[path] = file
+        }
+        cachedDiffs = fileDiffs
+        cachedDiffMap = map
+        return map
     }
 }
 

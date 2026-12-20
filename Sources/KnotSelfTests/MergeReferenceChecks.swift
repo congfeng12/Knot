@@ -115,6 +115,36 @@ public enum MergeReferenceChecks {
                 "Overloaded method signatures differ",
                 Set(overloadDeclarations.map(\.signature)).count == 2
             )
+            let stringText = """
+            func withBraces() {
+                let marker = "}"
+                print("still inside // not comment")
+            }
+            func afterString() {
+                print("ok")
+            }
+            """
+            let stringParsed = SourceReferenceParser.parseFile(text: stringText, path: "Strings.swift")
+            let bracesMethod = stringParsed.declarations.first { $0.name == "withBraces" }
+            c.check(
+                "普通字符串中的括号和注释不截断声明范围",
+                bracesMethod?.endLine == 4
+                    && stringParsed.declarations.contains { $0.name == "afterString" }
+            )
+            let templateText = #"""
+            const first = `a \` b`
+            function afterTemplate() {
+                return 1
+            }
+            """#
+            let templateParsed = SourceReferenceParser.parseFile(
+                text: templateText,
+                path: "template.js"
+            )
+            c.check(
+                "JS 模板字符串转义反引号不隐藏后续声明",
+                templateParsed.declarations.contains { $0.name == "afterTemplate" }
+            )
             c.equal(
                 "identifier tokenizer handles $ and underscore",
                 SourceReferenceParser.identifiers(in: "let total = $foo_bar + other_1"),

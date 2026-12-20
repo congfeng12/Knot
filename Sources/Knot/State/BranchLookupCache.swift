@@ -78,6 +78,10 @@ final class BranchLookupCache: ObservableObject {
 final class BranchTreeMemo: ObservableObject {
     private var treeKey = ""
     private var tree: [BranchTreeNode] = []
+    private var rowsKey = ""
+    private var rowsResult: [BranchTreeNode] = []
+    private var rowsCollapsed: Set<String> = []
+    private var rowsForceExpanded = false
     private var folderTreeKey = ""
     private var folderTree: [BranchTreeNode] = []
     private var folderKey = ""
@@ -92,8 +96,15 @@ final class BranchTreeMemo: ObservableObject {
         if treeKey != key {
             tree = BranchTreeBuilder.build(from: branches)
             treeKey = key
+            rowsKey = ""
         }
-        return BranchTreeBuilder.flatten(tree, collapsed: forceExpanded ? [] : collapsed)
+        if rowsKey != key || rowsCollapsed != collapsed || rowsForceExpanded != forceExpanded {
+            rowsResult = BranchTreeBuilder.flatten(tree, collapsed: forceExpanded ? [] : collapsed)
+            rowsKey = key
+            rowsCollapsed = collapsed
+            rowsForceExpanded = forceExpanded
+        }
+        return rowsResult
     }
 
     func folderIDs(key: String, branches: [RefInfo]) -> Set<String> {

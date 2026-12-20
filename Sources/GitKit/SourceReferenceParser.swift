@@ -104,6 +104,7 @@ public enum SourceReferenceParser {
     private struct SanitizeState {
         var blockCommentDepth = 0
         var multilineDelimiter: String?
+        var multilineEscapes = false
     }
 
     private struct SanitizeFlags {
@@ -112,6 +113,7 @@ public enum SourceReferenceParser {
         let allowsTripleDouble: Bool
         let allowsTripleSingle: Bool
         let allowsBacktickMultiline: Bool
+        let backtickMultilineEscapes: Bool
         let recognizesRegexLiterals: Bool
 
         init(style: LanguageStyle) {
@@ -121,6 +123,8 @@ public enum SourceReferenceParser {
                 || style == .javaLike || style == .rust
             allowsTripleSingle = style == .python
             allowsBacktickMultiline = style == .javascript || style == .go
+            // Go raw strings do not process backslash escapes; JS templates do.
+            backtickMultilineEscapes = style == .javascript
             recognizesRegexLiterals = style == .javascript
         }
     }
@@ -196,15 +200,16 @@ public enum SourceReferenceParser {
             }
 
             if let delimiter = state.multilineDelimiter {
+                if state.multilineEscapes, character == "\\", index + 1 < chars.count {
+                    output.append("  ")
+                    index += 2
+                    continue
+                }
                 if matchesDelimiter(delimiter, in: chars, at: index) {
                     output.append(String(repeating: " ", count: delimiter.count))
                     index += delimiter.count
                     state.multilineDelimiter = nil
-                    continue
-                }
-                if delimiter.first == "\"", character == "\\", index + 1 < chars.count {
-                    output.append("  ")
-                    index += 2
+                    state.multilineEscapes = false
                     continue
                 }
                 output.append(" ")
@@ -226,18 +231,21 @@ public enum SourceReferenceParser {
             }
             if flags.allowsTripleDouble, isTripleQuote("\"", in: chars, at: index) {
                 state.multilineDelimiter = String(repeating: "\"", count: 3)
+                state.multilineEscapes = true
                 output.append("   ")
                 index += 3
                 continue
             }
             if flags.allowsTripleSingle, isTripleQuote("'", in: chars, at: index) {
                 state.multilineDelimiter = String(repeating: "'", count: 3)
+                state.multilineEscapes = true
                 output.append("   ")
                 index += 3
                 continue
             }
             if flags.allowsBacktickMultiline, character == "`" {
                 state.multilineDelimiter = "`"
+                state.multilineEscapes = flags.backtickMultilineEscapes
                 output.append(" ")
                 index += 1
                 continue
@@ -249,7 +257,7 @@ public enum SourceReferenceParser {
                 index = closing + 1
                 continue
             }
-            if character == "\"", character == "'", character == "`" {
+            if character == "\"" || character == "'" || character == "`" {
                 let quote = character
                 output.append(" ")
                 index += 1
@@ -384,25 +392,81 @@ public enum SourceReferenceParser {
         declarations: [Declaration]
     ) -> [Int32] {
         guard lineCount > 0, !declarations.isEmpty else { return [] }
+        let order = declarations.indices.sorted { lhs, rhs in
+            let left = declarations[lhs]
+            let right = declarations[rhs]
+            let leftStart = max(left.startLine - 1, 0)
+            let rightStart = max(right.startLine - 1, 0)
+            if leftStart != rightStart { return leftStart < rightStart }
+            return lhs < rhs
+        }
         var index = [Int32](repeating: -1, count: lineCount)
-        for (declarationIndex, declaration) in declarations.enumerated() {
-            let start = max(declaration.startLine - 1, 0)
-            let end = min(declaration.endLine - 1, lineCount - 1)
-            guard start <= end else { continue }
-            for line in start...end {
-                let existing = Int(index[line])
-                if existing < 0 {
-                    index[line] = Int32(declarationIndex)
-                    continue
+        // 小顶堆：按 span 升序、specificity 降序、声明序号升序选择最内层声明，
+        // 将极端重叠场景从 O(声明数 × 行数) 降为 O((行数 + 声明数) log 声明数)。
+        var heap: [Int] = []
+        heap.reserveCapacity(min(declarations.count, 256))
+        func isBetter(_ lhs: Int, _ rhs: Int) -> Bool {
+            let left = declarations[lhs]
+            let right = declarations[rhs]
+            let leftSpan = left.endLine - left.startLine
+            let rightSpan = right.endLine - right.startLine
+            if leftSpan != rightSpan { return leftSpan < rightSpan }
+            if left.kind.specificity != right.kind.specificity {
+                return left.kind.specificity > right.kind.specificity
+            }
+            return lhs < rhs
+        }
+        func push(_ declarationIndex: Int) {
+            heap.append(declarationIndex)
+            var child = heap.count - 1
+            while child > 0 {
+                let parent = (child - 1) / 2
+                if isBetter(heap[child], heap[parent]) {
+                    heap.swapAt(child, parent)
+                    child = parent
+                } else {
+                    break
                 }
-                let current = declarations[existing]
-                let span = declaration.endLine - declaration.startLine
-                let currentSpan = current.endLine - current.startLine
-                if span < currentSpan
-                    || (span == currentSpan
-                        && declaration.kind.specificity > current.kind.specificity) {
-                    index[line] = Int32(declarationIndex)
+            }
+        }
+        func pop() {
+            guard !heap.isEmpty else { return }
+            let last = heap.removeLast()
+            guard !heap.isEmpty else { return }
+            heap[0] = last
+            var parent = 0
+            while true {
+                let left = parent * 2 + 1
+                let right = left + 1
+                var best = parent
+                if left < heap.count, isBetter(heap[left], heap[best]) { best = left }
+                if right < heap.count, isBetter(heap[right], heap[best]) { best = right }
+                if best == parent { break }
+                heap.swapAt(parent, best)
+                parent = best
+            }
+        }
+
+        var nextOrder = 0
+        for lineIndex in 0..<lineCount {
+            while nextOrder < order.count {
+                let candidate = order[nextOrder]
+                let start = max(declarations[candidate].startLine - 1, 0)
+                if start > lineIndex { break }
+                let end = min(declarations[candidate].endLine - 1, lineCount - 1)
+                if start <= end { push(candidate) }
+                nextOrder += 1
+            }
+            while let top = heap.first {
+                let end = min(declarations[top].endLine - 1, lineCount - 1)
+                if end < lineIndex {
+                    pop()
+                } else {
+                    break
                 }
+            }
+            if let top = heap.first {
+                index[lineIndex] = Int32(top)
             }
         }
         return index

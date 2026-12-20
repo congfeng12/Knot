@@ -164,9 +164,14 @@ struct FileDiffView: View {
             }
             presentation = nil
             presentationKeyValue = key
-            let built = await Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) {
                 DiffPresentation(file: file)
-            }.value
+            }
+            let built = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard !Task.isCancelled else { return }
             DiffPresentationStore.store(built, forKey: key)
             presentation = built

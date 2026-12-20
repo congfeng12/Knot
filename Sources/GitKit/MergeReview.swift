@@ -157,6 +157,7 @@ public enum MergeReviewOrganizer {
         var names: [String] = []
         var seen = Set<String>()
         for line in hunk.lines where line.kind == .addition {
+            if Task.isCancelled { return names }
             let trimmed = line.text.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty,
                   !trimmed.hasPrefix("//"),
@@ -180,7 +181,9 @@ public enum MergeReviewOrganizer {
 
     private static func organizeHunks(_ hunks: [DiffHunk]) -> [DiffHunk] {
         guard hunks.count > 1 else { return hunks }
+        if Task.isCancelled { return hunks }
         let declarations = hunks.map { addedDeclarationNames(in: $0) }
+        if Task.isCancelled { return hunks }
         let declaredNames = Set(declarations.flatMap { $0 })
         guard !declaredNames.isEmpty else { return hunks }
 
@@ -193,6 +196,7 @@ public enum MergeReviewOrganizer {
         var emitted = Set<Int>()
 
         for index in hunks.indices where !declarations[index].isEmpty {
+            if Task.isCancelled { return hunks }
             guard !emitted.contains(index) else { continue }
             emitted.insert(index)
             output.append(hunks[index])

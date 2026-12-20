@@ -413,6 +413,7 @@ extension GitRepository {
     public func diffWorkingTree(path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var arguments = [
             "-c", "core.quotePath=false",
+            "--literal-pathspecs",
             "diff",
             "--no-color",
             "--no-ext-diff",
@@ -429,6 +430,7 @@ extension GitRepository {
     public func diffStaged(path: String? = nil, contextLines: Int = 3) async throws -> [FileDiff] {
         var arguments = [
             "-c", "core.quotePath=false",
+            "--literal-pathspecs",
             "diff",
             "--cached",
             "--no-color",

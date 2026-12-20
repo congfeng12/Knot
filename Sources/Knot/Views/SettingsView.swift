@@ -278,10 +278,10 @@ struct SettingsView: View {
                 shortcutRecorder.stop()
             }
             SettingsActionRow(title: "Reset settings", systemImage: "arrow.counterclockwise") {
-                resetAllSettings()
+                Task { await resetAllSettings() }
             }
             SettingsActionRow(title: "清除本地数据", systemImage: "trash") {
-                clearLocalDataWithConfirmation()
+                Task { await clearLocalDataWithConfirmation() }
             }
         }
     }
@@ -518,7 +518,7 @@ struct SettingsView: View {
 
                     if hasStoredGitHubToken {
                         Button(L10n.t("移除令牌")) {
-                            removeGitHubToken()
+                            Task { await removeGitHubToken() }
                         }
                         .buttonStyle(KnotCapsuleButtonStyle(.secondary))
                     }
@@ -551,7 +551,7 @@ struct SettingsView: View {
                 )
             }
         }
-        .task { refreshStoredGitHubState() }
+        .task { await refreshStoredGitHubState() }
     }
 
     private var diagnosticsPane: some View {
@@ -878,7 +878,7 @@ struct SettingsView: View {
     @State private var githubMessage = ""
     @State private var isVerifyingGitHub = false
 
-    private func resetAllSettings() {
+    private func resetAllSettings() async {
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix("settings.") && !WorkspaceSnapshotStore.isWorkspaceKey(key) {
@@ -891,7 +891,7 @@ struct SettingsView: View {
         ProjectGitIdentityStore.save([])
         shortcutStore.reset()
         shortcutRecorder.stop()
-        refreshStoredGitHubState()
+        await refreshStoredGitHubState()
         WorkspaceSnapshotStore.saveNow()
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
@@ -899,7 +899,7 @@ struct SettingsView: View {
     /// Removes app-owned local state that is not a preference: the AI key in
     /// the Keychain and the recent-project list. Repositories on disk are
     /// never touched.
-    private func clearLocalDataWithConfirmation() {
+    private func clearLocalDataWithConfirmation() async {
         let alert = NSAlert()
         alert.messageText = L10n.t("清除本地数据？")
         alert.informativeText = L10n.t("将删除 AI 密钥、GitHub 令牌、项目身份列表和最近项目列表，不会删除磁盘上的仓库。")
@@ -907,13 +907,15 @@ struct SettingsView: View {
         alert.addButton(withTitle: L10n.t("清除"))
         alert.addButton(withTitle: L10n.t("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        AIKeyStore.shared.removeAll()
+        await Task.detached(priority: .utility) {
+            AIKeyStore.shared.removeAll()
+            GitHubCredentialStore.remove()
+        }.value
         AIAssistAvailability.shared.refresh()
-        GitHubCredentialStore.remove()
         projectIdentities = []
         ProjectGitIdentityStore.save([])
         githubToken = ""
-        refreshStoredGitHubState()
+        await refreshStoredGitHubState()
         appModel.clearPersistedSession()
         appModel.clearRecentRepositories()
         diagnosticsMessage = L10n.t("已清除本地数据。")
@@ -1103,19 +1105,25 @@ struct SettingsView: View {
         projectIdentityMessage = L10n.tFormat("已移除 %@ 的项目身份覆盖。", entry.displayPath)
     }
 
-    private func refreshStoredGitHubState() {
-        hasStoredGitHubToken = GitHubCredentialStore.token() != nil
+    private func refreshStoredGitHubState() async {
+        let hasToken = await Task.detached(priority: .utility) {
+            GitHubCredentialStore.token() != nil
+        }.value
+        hasStoredGitHubToken = hasToken
         githubLogin = GitHubCredentialStore.login ?? ""
     }
 
     private func saveGitHubToken() async {
+        let token = githubToken
         do {
-            try GitHubCredentialStore.save(token: githubToken)
+            try await Task.detached(priority: .utility) {
+                try GitHubCredentialStore.save(token: token)
+            }.value
             // A replacement token has not been verified yet, so any previously
             // displayed account name no longer describes what is stored.
             GitHubCredentialStore.login = nil
             githubToken = ""
-            refreshStoredGitHubState()
+            await refreshStoredGitHubState()
             githubMessage = L10n.t("GitHub 令牌已保存，请验证连接。")
         } catch {
             githubMessage = SecretRedactor.redact(error.localizedDescription)
@@ -1127,7 +1135,10 @@ struct SettingsView: View {
         // Prefer the token currently in the field: the user may be checking a
         // replacement before saving it. Fall back to the Keychain value when
         // the field is empty.
-        guard let token = typed.isEmpty ? GitHubCredentialStore.token() : typed else {
+        let storedToken: String? = typed.isEmpty
+            ? await Task.detached(priority: .utility) { GitHubCredentialStore.token() }.value
+            : nil
+        guard let token = typed.isEmpty ? storedToken : typed else {
             githubMessage = L10n.t("请先保存 GitHub 访问令牌。")
             return
         }
@@ -1136,17 +1147,19 @@ struct SettingsView: View {
         do {
             let account = try await GitHubAccountService.verify(token: token)
             GitHubCredentialStore.login = account.login
-            refreshStoredGitHubState()
+            await refreshStoredGitHubState()
             githubMessage = L10n.tFormat("已连接 GitHub 账号 @%@。", account.login)
         } catch {
             githubMessage = SecretRedactor.redact(error.localizedDescription)
         }
     }
 
-    private func removeGitHubToken() {
-        GitHubCredentialStore.remove()
+    private func removeGitHubToken() async {
+        await Task.detached(priority: .utility) {
+            GitHubCredentialStore.remove()
+        }.value
         githubToken = ""
-        refreshStoredGitHubState()
+        await refreshStoredGitHubState()
         githubMessage = L10n.t("已移除 GitHub 令牌。")
     }
 

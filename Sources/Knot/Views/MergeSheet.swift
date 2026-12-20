@@ -192,6 +192,7 @@ struct MergeSheet: View {
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary))
                 .keyboardShortcut(.cancelAction)
+                .disabled(isMerging)
 
                 Button(action: merge) {
                     HStack(spacing: 6) {
@@ -209,6 +210,7 @@ struct MergeSheet: View {
         }
         .padding(20)
         .frame(width: 700)
+        .interactiveDismissDisabled(isMerging)
         .onAppear(perform: prepareDefaults)
         .onChange(of: sourceID) { _, _ in
             mergeError = nil
