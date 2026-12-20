@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.5.5--beta-purple" alt="0.5.5-beta">
+  <img src="https://img.shields.io/badge/version-0.6.0--beta-purple" alt="0.6.0-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.5.5 Beta 已发布**。本次版本汇总项目选择多选导入、父目录子项目批量加载、已导入项目自动跳过与查重，以及带动态进度提示的加载弹窗。
+> **状态：0.6.0 Beta 已发布**。本次版本完成全局 UI 一致性与动效体系重构，统一 DesignSystem 令牌、详情浮层/错误态/按钮/输入框表面与 Reduce Motion 适配，并集中修复跨标签页状态隔离、并发打开、菜单同步取消与变更后选择协调等功能逻辑问题。
 
 ---
 
@@ -147,14 +147,16 @@
 - 左侧项目列展示所有已打开项目；支持拖动排序并显示插入指示线；直观展示当前活动项目；项目列与项目详情标题会展示根据 Git 远端地址解析出的原服务名称，便于区分 `cf_2026_q4_056` 等工作区目录。
 - 项目列与最近项目记录持久化到稳定的 Application Support 快照：应用更新、重启或替换软件后仍保留已开启项目记录与最近项目，并防止重复项目进入项目列；开发与验证启动使用隔离的临时工作区，不会覆盖真实项目记录。
 - 选择项目时支持多选项目目录或父目录，自动扫描直接子目录中的 Git 仓库并批量加载到项目列；加载过程显示平滑进度弹窗，已打开的项目自动跳过，不会重复添加。
+- 跨标签页状态按仓库隔离：Changes 批量选择、Push after commit 等状态分离并随同仓库 Changes/History 切换保留；切换标签自动关闭 App 级分支/合并 Sheet；设置偏好同步应用到全部已打开标签；并发打开/克隆不会静默丢弃。
 - 首页最近项目支持卡片 / 列表展示、多选删除与最近打开时间排序。
-- Fetch / Pull / Push 工具栏按钮带进度浮窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）。
+- Fetch / Pull / Push 工具栏按钮带进度浮窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）；离线回退保留已加载 History 分页，历史更新时显示刷新提示。
 - 拉取支持 Merge / Rebase / Fast-forward only 策略选择；非当前分支拉取先更新远端跟踪引用，避免 non-fast-forward 失败。
 - 应用内更新：自动/手动检查 GitHub Releases，弹窗提示、进度条下载、解压校验并自动重启；更新前显式保存项目会话快照；GitHub API 限流时自动回退到 Releases Atom 源，避免 403 导致检查失败。
 
 ### 外观、设置与安全
 - 浅色 / 深色 / 跟随系统外观；项目列与分支列、Changes、Diff 统一浅蓝灰视觉与柔和分割线。
 - 所有右键菜单统一为圆角分组弹窗：语义图标、组间分割线、普通项蓝色悬浮、删除等危险项红色文字与红色悬浮，支持点击外部或 Esc 关闭。
+- 统一 DesignSystem 设计令牌：语义字体/圆角/阴影/动效参数、自适应深浅色板（AI/语言/文件/作者），四类详情浮层、错误卡、关闭按钮、弹窗表面与输入框保持一致；动效支持 Reduce Motion 自动降级。
 - 界面语言即时切换；可录制与清除操作快捷键；工具提示延迟可配置；弹窗统一加载进度条与文字关闭按钮。
 - 支持全局与项目级 Git 身份覆盖、GitHub 令牌验证、本地诊断日志。
 - 无账号体系、无遥测；凭据保存在系统 Keychain / credential helper / ssh-agent。
@@ -165,8 +167,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.5.5-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.5.5-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.6.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.6.0-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -279,6 +281,7 @@ python3 scripts/check-localization.py  # 709 个用户文案键的中英文覆�
 - [x] **0.5.3 Beta**：分支列拖动块、项目列/详情展示原服务名称、检查更新限流自动回退 Releases Atom 源
 - [x] **0.5.4 Beta**：分支列悬浮拖动交互完善、Releases Atom 解析与 Release 构建稳定性修复
 - [x] **0.5.5 Beta**：项目选择多选导入、父目录子项目批量加载、已导入项目去重与加载进度弹窗动效
+- [x] **0.6.0 Beta**：全局 UI 一致性与动效体系重构、DesignSystem 语义令牌与 Reduce Motion、详情浮层/错误态/表单统一、跨标签页状态隔离与功能逻辑加固
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
