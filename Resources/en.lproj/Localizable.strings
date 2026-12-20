@@ -893,3 +893,7 @@
 "更新包签名校验失败，已中止安装。" = "Update signature verification failed. Installation was aborted.";
 "更新包签名校验失败：%@" = "Update signature verification failed: %@";
 "更新包超过大小上限（%d 字节），已中止下载。" = "Update exceeds the size limit (%d bytes). Download aborted.";
+"点击文件查看修改内容" = "Click a file to inspect its changes";
+"修改方法" = "Modified methods";
+"查看完整差异" = "Open Full Diff";
+"收起文件修改详情" = "Hide file changes";

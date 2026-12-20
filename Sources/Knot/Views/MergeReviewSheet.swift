@@ -636,7 +636,16 @@ struct MergeReviewSheet: View {
             } else if let analysis = referenceAnalysis {
                 MergeReferenceAnalysisView(
                     analysis: analysis,
-                    highlightedFilePath: selectedDisplayPath
+                    highlightedFilePath: selectedDisplayPath,
+                    fileDiffs: displayedFiles,
+                    onOpenDiff: { filePath in
+                        openReferenceFileDiff(filePath)
+                    },
+                    onSelectFile: { filePath in
+                        if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
+                            selectedFileID = file.id
+                        }
+                    }
                 )
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -652,6 +661,18 @@ struct MergeReviewSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             startReferenceAnalysisIfNeeded()
+        }
+    }
+
+    /// Jump from the topology modification inspector to the full code-diff
+    /// tab with the matching file selected.
+    private func openReferenceFileDiff(_ filePath: String) {
+        if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
+            selectedFileID = file.id
+            requestScrollToSelectedFile()
+        }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            previewMode = .diff
         }
     }
 
