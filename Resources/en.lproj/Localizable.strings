@@ -885,3 +885,5 @@
 "第 %@ 行" = "line %@";
 "第 %d 层引用" = "Level %d references";
 "箭头：被引用修改 → 引用它的修改" = "Arrow: referenced change → change referencing it";
+"收起文件引用拓扑" = "Collapse file reference topology";
+"展开文件引用拓扑" = "Expand file reference topology";
