@@ -29,25 +29,82 @@ struct BranchTreeNode: Identifiable {
 /// Example: `feature/offline-search` and `feature/inline-diff` become a `feature`
 /// folder with two branch leaves; `ai/notes/summaries` nests two folder levels.
 enum BranchTreeBuilder {
-    private struct Pending {
-        let components: [String]
-        let ref: RefInfo
+    private final class TrieNode {
+        let id: String
+        let name: String
+        let depth: Int
+        var folders: [String: TrieNode] = [:]
+        var leaves: [(name: String, ref: RefInfo)] = []
+
+        init(id: String, name: String, depth: Int) {
+            self.id = id
+            self.name = name
+            self.depth = depth
+        }
     }
 
-    /// Builds the folder tree from local branches, plus remote branches when the
-/// sidebar passes search results containing both.
+    private static let maximumFolderDepth = 64
+
     static func build(from refs: [RefInfo]) -> [BranchTreeNode] {
-        let pending = refs
-            .filter { $0.kind == .branch || $0.kind == .remoteBranch }
-            .map { ref in
-                Pending(
-                    components: ref.shortName
-                        .split(separator: "/", omittingEmptySubsequences: true)
-                        .map(String.init),
-                    ref: ref
-                )
+        let root = TrieNode(id: "", name: "", depth: -1)
+        for ref in refs where ref.kind == .branch || ref.kind == .remoteBranch {
+            let components = ref.shortName
+                .split(separator: "/", omittingEmptySubsequences: true)
+                .map(String.init)
+            guard !components.isEmpty else { continue }
+            let folderCount = min(max(components.count - 1, 0), maximumFolderDepth)
+            let leafName: String
+            if folderCount == components.count - 1 {
+                leafName = components.last ?? ref.shortName
+            } else {
+                // Avoid unbounded recursion for pathological names with hundreds
+                // of `/` components by collapsing the tail into one leaf label.
+                leafName = components.dropFirst(folderCount).joined(separator: "/")
             }
-        return nodes(from: pending, parentID: nil, depth: 0)
+            var current = root
+            for index in 0..<folderCount {
+                let component = components[index]
+                let folderID = current.id.isEmpty ? component : "\(current.id)/\(component)"
+                if let existing = current.folders[component] {
+                    current = existing
+                } else {
+                    let child = TrieNode(id: folderID, name: component, depth: index)
+                    current.folders[component] = child
+                    current = child
+                }
+            }
+            current.leaves.append((leafName, ref))
+        }
+        return materialize(root)
+    }
+
+    private static func materialize(_ node: TrieNode) -> [BranchTreeNode] {
+        var result: [BranchTreeNode] = []
+        result.reserveCapacity(node.folders.count + node.leaves.count)
+        for folderName in node.folders.keys.sorted(by: nameOrder) {
+            guard let child = node.folders[folderName] else { continue }
+            result.append(
+                BranchTreeNode(
+                    id: child.id,
+                    name: child.name,
+                    depth: child.depth,
+                    branch: nil,
+                    children: materialize(child)
+                )
+            )
+        }
+        for leaf in node.leaves.sorted(by: { nameOrder($0.ref.shortName, $1.ref.shortName) }) {
+            result.append(
+                BranchTreeNode(
+                    id: "branch:\(leaf.ref.fullName)",
+                    name: leaf.name,
+                    depth: node.depth + 1,
+                    branch: leaf.ref,
+                    children: []
+                )
+            )
+        }
+        return result
     }
 
     /// Depth-first flattening that skips the children of collapsed folders.
@@ -64,49 +121,6 @@ enum BranchTreeBuilder {
             }
         }
         return flattened
-    }
-
-    private static func nodes(from pending: [Pending], parentID: String?, depth: Int) -> [BranchTreeNode] {
-        var leaves: [Pending] = []
-        var folderChildren: [String: [Pending]] = [:]
-
-        for item in pending {
-            if item.components.count <= 1 {
-                leaves.append(item)
-            } else {
-                let folderName = item.components[0]
-                folderChildren[folderName, default: []].append(
-                    Pending(components: Array(item.components.dropFirst()), ref: item.ref)
-                )
-            }
-        }
-
-        var result: [BranchTreeNode] = folderChildren.keys
-            .sorted(by: nameOrder)
-            .map { folderName in
-                let folderID = parentID.map { "\($0)/\(folderName)" } ?? folderName
-                return BranchTreeNode(
-                    id: folderID,
-                    name: folderName,
-                    depth: depth,
-                    branch: nil,
-                    children: nodes(from: folderChildren[folderName] ?? [], parentID: folderID, depth: depth + 1)
-                )
-            }
-
-        result += leaves
-            .sorted { nameOrder($0.ref.shortName, $1.ref.shortName) }
-            .map { item in
-                BranchTreeNode(
-                    id: "branch:\(item.ref.fullName)",
-                    name: item.components.first ?? item.ref.shortName,
-                    depth: depth,
-                    branch: item.ref,
-                    children: []
-                )
-            }
-
-        return result
     }
 
     /// Ancestor folder identifiers for a branch name (`dev/test` -> `dev`).

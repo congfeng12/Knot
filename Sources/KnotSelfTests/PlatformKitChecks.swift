@@ -101,6 +101,15 @@ public enum PlatformKitChecks {
                 SecretRedactor.redact("export GITHUB_TOKEN=abc123"),
                 "export GITHUB_TOKEN=***"
             )
+            c.equal(
+                "URL 查询参数 token 脱敏",
+                SecretRedactor.redact("https://example.com/repo?access_token=abc123&x=1"),
+                "https://example.com/repo?access_token=***&x=1"
+            )
+            c.check(
+                "URL 查询参数 token 被识别",
+                SecretRedactor.containsSecrets("https://example.com/repo?token=abc123")
+            )
 
             // Ordinary code must be untouched.
             let plainText = """

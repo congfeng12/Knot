@@ -10,8 +10,8 @@ import SwiftUI
 struct WelcomeView: View {
     @EnvironmentObject private var appModel: AppModel
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
-    @State private var hoveredURL: URL?
     @State private var isList = false
+    @State private var missingRecentURLPaths: Set<String> = []
     @State private var appeared = false
     @State private var isSelecting = false
     @State private var selectedURLs: Set<URL> = []
@@ -43,6 +43,29 @@ struct WelcomeView: View {
             if newValue.isEmpty {
                 isSelecting = false
             }
+        }
+        .task(id: appModel.recentRepositories) {
+            let urls = appModel.recentRepositories
+            let missing = await Task.detached(priority: .utility) { () -> Set<String> in
+                Set(urls.filter { !FileManager.default.fileExists(atPath: $0.path) }.map(\.path))
+            }.value
+            guard !Task.isCancelled else { return }
+            missingRecentURLPaths = missing
+        }
+    }
+
+    /// Keeps hover state inside each recent-project row so moving the pointer
+    /// across the grid does not rebuild the whole welcome screen.
+    private struct WelcomeHoverContainer<Content: View>: View {
+        let content: (Bool) -> Content
+        @State private var isHovered = false
+
+        init(@ViewBuilder content: @escaping (Bool) -> Content) {
+            self.content = content
+        }
+
+        var body: some View {
+            content(isHovered).onHover { isHovered = $0 }
         }
     }
 
@@ -149,7 +172,7 @@ struct WelcomeView: View {
     }
 
     private func isMissing(_ url: URL) -> Bool {
-        !FileManager.default.fileExists(atPath: url.path)
+        missingRecentURLPaths.contains(url.path)
     }
 
     private func repoSubtitle(_ url: URL) -> String {
@@ -180,44 +203,44 @@ struct WelcomeView: View {
 
     private func sidebarRow(_ url: URL) -> some View {
         let isSelected = selectedURLs.contains(url)
-        let isHovered = hoveredURL == url
-        return Button {
-            handleRowClick(url)
-        } label: {
-            HStack(spacing: 7) {
-                if isSelecting {
-                    SelectionCheckbox(isOn: isSelected, size: 15)
+        return WelcomeHoverContainer { isHovered in
+            Button {
+                handleRowClick(url)
+            } label: {
+                HStack(spacing: 7) {
+                    if isSelecting {
+                        SelectionCheckbox(isOn: isSelected, size: 15)
+                    }
+                    FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
+                        .frame(width: 16, height: 16)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(repoSubtitle(url))
+                            .font(.system(size: 10))
+                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 2)
                 }
-                FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
-                    .frame(width: 16, height: 16)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(url.lastPathComponent)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(repoSubtitle(url))
-                        .font(.system(size: 10))
-                        .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 2)
+                .padding(.horizontal, 8)
+                .frame(height: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            isSelected
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.12)
+                                : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                        )
+                )
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .frame(height: 38)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? KnotTheme.Colors.nimbleModified.opacity(0.12)
-                            : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
-                    )
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .knotContextMenu(recentContextMenu(for: url))
         }
-        .buttonStyle(.plain)
-        .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
-        .knotContextMenu(recentContextMenu(for: url))
     }
 
     // MARK: - Detail
@@ -403,112 +426,109 @@ struct WelcomeView: View {
 
     private func tile(_ url: URL) -> some View {
         let isSelected = selectedURLs.contains(url)
-        let isHovered = hoveredURL == url
-        return Button {
-            handleRowClick(url)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                repoIcon(url)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(url.lastPathComponent)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(repoSubtitle(url))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+        return WelcomeHoverContainer { isHovered in
+            Button {
+                handleRowClick(url)
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    repoIcon(url)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(repoSubtitle(url))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
                     Spacer(minLength: 0)
+                    if isSelecting {
+                        SelectionCheckbox(isOn: isSelected, size: 15)
+                    }
                 }
-                Spacer(minLength: 0)
-                if isSelecting {
-                    SelectionCheckbox(isOn: isSelected, size: 15)
-                }
+                .padding(14)
+                .frame(height: 94)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    isSelected
+                        ? KnotTheme.Colors.nimbleModified.opacity(0.08)
+                        : KnotTheme.Colors.nimbleCardBackground,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                                : (isHovered
+                                    ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
+                                    : KnotTheme.Colors.nimbleCardBorder),
+                            lineWidth: isSelected ? 1.2 : 0.6
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .padding(14)
-            .frame(height: 94)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected
-                    ? KnotTheme.Colors.nimbleModified.opacity(0.08)
-                    : KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
-                            : (isHovered
-                                ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
-                                : KnotTheme.Colors.nimbleCardBorder),
-                        lineWidth: isSelected ? 1.2 : 0.6
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .buttonStyle(.plain)
+            .animation(.easeInOut(duration: 0.12), value: isHovered)
+            .knotContextMenu(recentContextMenu(for: url))
         }
-        .buttonStyle(.plain)
-        .onHover { hoveredURL = $0 ? url : (hoveredURL == url ? nil : hoveredURL) }
-        .animation(.easeInOut(duration: 0.12), value: hoveredURL)
-        .knotContextMenu(recentContextMenu(for: url))
     }
 
     private func listRow(_ url: URL) -> some View {
-        let isHovered = hoveredURL == url
         let isSelected = selectedURLs.contains(url)
-
-        return Button {
-            handleRowClick(url)
-        } label: {
-            HStack(spacing: 10) {
-                if isSelecting {
-                    SelectionCheckbox(isOn: isSelected, size: 15)
+        return WelcomeHoverContainer { isHovered in
+            Button {
+                handleRowClick(url)
+            } label: {
+                HStack(spacing: 10) {
+                    if isSelecting {
+                        SelectionCheckbox(isOn: isSelected, size: 15)
+                    }
+                    repoIcon(url)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text(url.deletingLastPathComponent().path)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    if !isSelecting {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
+                    }
                 }
-                repoIcon(url)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(url.lastPathComponent)
-                        .font(.system(size: 12.5, weight: .medium))
-                    Text(url.deletingLastPathComponent().path)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer()
-                if !isSelecting {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
-                }
+                .padding(.horizontal, 12)
+                .frame(height: 52)
+                .background(
+                    isSelected
+                        ? KnotTheme.Colors.nimbleModified.opacity(0.08)
+                        : (isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                                : (isHovered
+                                    ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
+                                    : KnotTheme.Colors.nimbleCardBorder)
+                        )
+                )
+                .shadow(color: .black.opacity(isHovered ? 0.05 : 0), radius: 5, y: 2)
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 52)
-            .background(
-                isSelected
-                    ? KnotTheme.Colors.nimbleModified.opacity(0.08)
-                    : (isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
-                            : (isHovered
-                                ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5)
-                                : KnotTheme.Colors.nimbleCardBorder)
-                    )
-            )
-            .shadow(color: .black.opacity(isHovered ? 0.05 : 0), radius: 5, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .buttonStyle(.plain)
+            .animation(.easeInOut(duration: 0.12), value: isHovered)
+            .knotContextMenu(recentContextMenu(for: url))
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredURL = hovering ? url : (hoveredURL == url ? nil : hoveredURL)
-        }
-        .animation(.easeInOut(duration: 0.12), value: hoveredURL)
-        .knotContextMenu(recentContextMenu(for: url))
     }
 
     // MARK: - Multi-selection

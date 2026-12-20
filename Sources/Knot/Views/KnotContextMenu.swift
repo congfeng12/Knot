@@ -125,10 +125,12 @@ final class RightClickCatcherView: NSView {
 
 extension View {
     /// Replaces the native right-click menu with Knot's styled grouped popup.
-    func knotContextMenu(_ groups: [KnotContextMenuGroup]) -> some View {
+    /// `groups` is an autoclosure so rows do not build menu items/UUIDs on
+    /// every body evaluation; it materializes only on an actual right-click.
+    func knotContextMenu(_ groups: @escaping @autoclosure () -> [KnotContextMenuGroup]) -> some View {
         overlay(
             RightClickCatcher { point in
-                KnotContextMenuPresenter.shared.show(groups: groups, at: point)
+                KnotContextMenuPresenter.shared.show(groups: groups(), at: point)
             }
         )
     }
@@ -164,20 +166,37 @@ final class KnotContextMenuPresenter {
 
         previousKeyWindow = NSApp.keyWindow
         let cardWidth = Self.menuWidth(for: visibleGroups)
+        let margin = KnotContextMenuMetrics.shadowMargin
+        let visible = Self.visibleFrame(for: screenPoint)
+        let maxPanelHeight = max(
+            visible.height - 16,
+            KnotContextMenuMetrics.rowHeight + KnotContextMenuMetrics.panelPadding * 2 + margin * 2
+        )
+        let probe = NSHostingView(
+            rootView: KnotContextMenuView(
+                groups: visibleGroups,
+                width: cardWidth,
+                maxContentHeight: nil,
+                onSelect: { _ in }
+            )
+        )
+        let fitting = probe.fittingSize
+        let needsScroll = fitting.height > maxPanelHeight
         let root = KnotContextMenuView(
             groups: visibleGroups,
-            width: cardWidth
+            width: cardWidth,
+            maxContentHeight: needsScroll ? maxPanelHeight - margin * 2 : nil
         ) { [weak self] item in
             self?.activate(item)
         }
         let hosting = NSHostingView(rootView: root)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        let fitting = hosting.fittingSize
-        let margin = KnotContextMenuMetrics.shadowMargin
         let panelSize = NSSize(
             width: cardWidth + margin * 2,
-            height: max(fitting.height, KnotContextMenuMetrics.rowHeight + margin * 2)
+            height: needsScroll
+                ? maxPanelHeight
+                : max(fitting.height, KnotContextMenuMetrics.rowHeight + margin * 2)
         )
         hosting.frame = NSRect(origin: .zero, size: panelSize)
 
@@ -298,12 +317,16 @@ final class KnotContextMenuPresenter {
         )
     }
 
+    private static func visibleFrame(for point: NSPoint) -> NSRect {
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
     private static func panelFrame(size: NSSize, near point: NSPoint) -> NSRect {
         let margin = KnotContextMenuMetrics.shadowMargin
         let cardWidth = size.width - margin * 2
         let cardHeight = size.height - margin * 2
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = Self.visibleFrame(for: point)
         let padding: CGFloat = 8
 
         // Default: the card's top-left corner appears at the pointer.
@@ -338,9 +361,39 @@ final class KnotContextMenuPresenter {
 private struct KnotContextMenuView: View {
     let groups: [KnotContextMenuGroup]
     let width: CGFloat
+    let maxContentHeight: CGFloat?
     let onSelect: (KnotContextMenuItem) -> Void
 
     var body: some View {
+        Group {
+            if let maxContentHeight {
+                ScrollView(.vertical, showsIndicators: true) {
+                    content
+                }
+                .frame(width: width, height: maxContentHeight, alignment: .top)
+            } else {
+                content.frame(width: width, alignment: .leading)
+            }
+        }
+        .background(
+            RoundedRectangle(
+                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
+                style: .continuous
+            )
+            .fill(KnotTheme.Colors.nimbleCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 5)
+        .padding(KnotContextMenuMetrics.shadowMargin)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                 if index > 0 {
@@ -360,23 +413,6 @@ private struct KnotContextMenuView: View {
             }
         }
         .padding(KnotContextMenuMetrics.panelPadding)
-        .frame(width: width, alignment: .leading)
-        .background(
-            RoundedRectangle(
-                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
-                style: .continuous
-            )
-            .fill(KnotTheme.Colors.nimbleCardBackground)
-        )
-        .overlay(
-            RoundedRectangle(
-                cornerRadius: KnotContextMenuMetrics.panelCornerRadius,
-                style: .continuous
-            )
-            .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 5)
-        .padding(KnotContextMenuMetrics.shadowMargin)
     }
 }
 

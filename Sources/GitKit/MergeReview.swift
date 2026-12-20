@@ -42,10 +42,16 @@ public enum MergeReviewOrganizer {
     /// new declarations before files with only edits. Files without hunks are
     /// returned untouched (their metadata is preserved).
     public static func organize(_ files: [FileDiff]) -> [FileDiff] {
-        let reorganized = files.map { file in
+        var reorganized: [FileDiff] = []
+        reorganized.reserveCapacity(files.count)
+        for file in files {
+            if Task.isCancelled { return files }
             let hunks = organizeHunks(file.hunks)
-            guard hunks != file.hunks else { return file }
-            return FileDiff(
+            guard hunks != file.hunks else {
+                reorganized.append(file)
+                continue
+            }
+            reorganized.append(FileDiff(
                 oldPath: file.oldPath,
                 newPath: file.newPath,
                 kind: file.kind,
@@ -56,17 +62,23 @@ public enum MergeReviewOrganizer {
                 newMode: file.newMode,
                 notice: file.notice,
                 isTruncated: file.isTruncated
+            ))
+        }
+        // Precompute ranks and declaration flags once per file. Calling
+        // `containsAddedDeclaration` inside the sort comparator rescanned all
+        // hunk lines O(F log F) times for large diffs.
+        let decorated = reorganized.map { file -> (file: FileDiff, category: Int, hasDeclaration: Bool) in
+            (
+                file,
+                fileCategoryRank(file),
+                containsAddedDeclaration(file)
             )
         }
-        return reorganized.sorted { lhs, rhs in
-            let lhsCategory = fileCategoryRank(lhs)
-            let rhsCategory = fileCategoryRank(rhs)
-            if lhsCategory != rhsCategory { return lhsCategory < rhsCategory }
-            let lhsHasDeclaration = containsAddedDeclaration(lhs)
-            let rhsHasDeclaration = containsAddedDeclaration(rhs)
-            if lhsHasDeclaration != rhsHasDeclaration { return lhsHasDeclaration }
-            return fileOrderedBefore(lhs, rhs)
-        }
+        return decorated.sorted { lhs, rhs in
+            if lhs.category != rhs.category { return lhs.category < rhs.category }
+            if lhs.hasDeclaration != rhs.hasDeclaration { return lhs.hasDeclaration }
+            return fileOrderedBefore(lhs.file, rhs.file)
+        }.map(\.file)
     }
 
     /// Default file order used when relevance organization is off: group by
@@ -74,7 +86,17 @@ public enum MergeReviewOrganizer {
     /// path. Deterministic so toggling the organize switch always settles on
     /// the same file order.
     public static func sortByNameAndType(_ files: [FileDiff]) -> [FileDiff] {
-        files.sorted(by: fileOrderedBefore)
+        if Task.isCancelled { return files }
+        let decorated = files.map { file -> (file: FileDiff, category: Int, changeRank: Int, path: String) in
+            (file, fileCategoryRank(file), changeTypeRank(file), file.displayPath)
+        }
+        return decorated.sorted { lhs, rhs in
+            if lhs.category != rhs.category { return lhs.category < rhs.category }
+            if lhs.changeRank != rhs.changeRank { return lhs.changeRank < rhs.changeRank }
+            let comparison = lhs.path.localizedStandardCompare(rhs.path)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return lhs.file.id < rhs.file.id
+        }.map(\.file)
     }
 
     /// Whether any hunk in the file adds a new method/type declaration.
@@ -242,6 +264,7 @@ public enum MergeReviewOrganizer {
         guard !names.isEmpty else { return [:] }
         var result: [String: [Int]] = [:]
         for (hunkIndex, hunk) in hunks.enumerated() {
+            if Task.isCancelled { return result }
             var matchedInHunk = Set<String>()
             for line in hunk.lines {
                 let trimmed = line.text.trimmingCharacters(in: .whitespaces)

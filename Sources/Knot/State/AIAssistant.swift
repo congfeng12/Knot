@@ -58,21 +58,43 @@ final class AIAssistAvailability: ObservableObject {
     static let shared = AIAssistAvailability()
 
     @Published private(set) var hasUsableKey: Bool = false
+    private var refreshGeneration = 0
+    private var refreshTask: Task<Void, Never>?
 
     private init() {
         refresh()
     }
 
+    /// Reads the selected provider's Keychain item off the main actor so a
+    /// locked/authorization-prompting keychain cannot freeze the UI.
     func refresh() {
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+        refreshTask?.cancel()
         #if DEBUG
         // UI review launches can opt into an interactive AI preview without
         // touching the developer's real Keychain item.
         if DebugFlags.isOn("KNOT_PREVIEW_AI_KEY") {
+            refreshTask = nil
             hasUsableKey = true
             return
         }
         #endif
-        hasUsableKey = AISettings.apiKey(for: AISettings.selectedProvider) != nil
+        let provider = AISettings.selectedProvider
+        let task = Task.detached(priority: .utility) { [weak self] in
+            let hasKey: Bool
+            do {
+                hasKey = try AISettings.keyStore.readKey(for: provider) != nil
+            } catch {
+                hasKey = false
+            }
+            await MainActor.run { [weak self] in
+                guard let self, self.refreshGeneration == generation else { return }
+                self.hasUsableKey = hasKey
+                self.refreshTask = nil
+            }
+        }
+        refreshTask = task
     }
 }
 

@@ -78,7 +78,7 @@ public enum AIClient {
         let endpoint = try requireURL(endpointPath)
         var messages: [[String: String]] = []
         if !systemPrompt.isEmpty {
-            messages.append(["role": "system", "content": systemPrompt])
+            messages.append(["role": "system", "content": SecretRedactor.redact(systemPrompt)])
         }
         // Redact credential-shaped strings before any repository diff or
         // commit text leaves the machine for a third-party AI provider.
@@ -328,7 +328,8 @@ public enum AIClient {
             let result = try await HTTPResponseReader.read(
                 request,
                 session: session,
-                maxBytes: 4 * 1024 * 1024
+                maxBytes: 4 * 1024 * 1024,
+                redirectPolicy: .rejectAll
             )
             data = result.data
             http = result.response

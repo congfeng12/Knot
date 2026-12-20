@@ -13,6 +13,16 @@ struct MergeReferenceAnalysisView: View {
     @State private var isTopologyExpanded = true
     @State private var selectedTreeID: String?
     @State private var selectedTopologyFile: String?
+    @State private var treeLayout: ReferenceTreeLayout
+    @State private var topologyLayout: FileTopologyLayout
+    @State private var treeViewport = ReferenceCanvasViewport()
+
+    init(analysis: MergeReferenceAnalysis, highlightedFilePath: String?) {
+        self.analysis = analysis
+        self.highlightedFilePath = highlightedFilePath
+        _treeLayout = State(initialValue: ReferenceTreeLayout(tree: analysis.tree))
+        _topologyLayout = State(initialValue: FileTopologyLayout(topology: analysis.fileTopology))
+    }
 
     private var selectedTreeFilePath: String? {
         if let selectedTopologyFile { return selectedTopologyFile }
@@ -40,16 +50,19 @@ struct MergeReferenceAnalysisView: View {
         .onChange(of: highlightedFilePath) { _, _ in
             selectedTopologyFile = nil
         }
+        .onChange(of: analysis) { _, updated in
+            treeLayout = ReferenceTreeLayout(tree: updated.tree)
+            topologyLayout = FileTopologyLayout(topology: updated.fileTopology)
+        }
     }
 
     // MARK: - File topology
 
     private var topologySection: some View {
-        let layout = FileTopologyLayout(topology: analysis.fileTopology)
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             topologyHeader
             if isTopologyExpanded {
-                topologyCanvas(layout: layout)
+                topologyCanvas(layout: topologyLayout)
             }
         }
     }
@@ -174,13 +187,12 @@ struct MergeReferenceAnalysisView: View {
     // MARK: - Method reference tree
 
     private var treeSection: some View {
-        let layout = ReferenceTreeLayout(tree: analysis.tree)
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             treeHeader
             if analysis.tree.isEmpty {
                 emptyTreeState
             } else {
-                treeCanvas(layout: layout)
+                treeCanvas(layout: treeLayout)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -246,42 +258,84 @@ struct MergeReferenceAnalysisView: View {
     }
 
     private func treeCanvas(layout: ReferenceTreeLayout) -> some View {
-        ScrollView([.horizontal, .vertical], showsIndicators: true) {
-            ZStack(alignment: .topLeading) {
-                Canvas { context, size in
-                    drawTreeEdges(context: &context, size: size, layout: layout)
-                }
-                .frame(width: layout.containerSize.width, height: layout.containerSize.height)
+        let activeID = activeTreeID
+        let visiblePlacements = visibleTreePlacements(layout.placements)
+        return GeometryReader { outer in
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                ZStack(alignment: .topLeading) {
+                    Canvas { context, size in
+                        drawTreeEdges(context: &context, size: size, layout: layout)
+                    }
+                    .frame(width: layout.containerSize.width, height: layout.containerSize.height)
 
-                ForEach(layout.columnHeaders, id: \.id) { header in
-                    Text(verbatim: header.title)
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .frame(width: layout.nodeSize.width, alignment: .leading)
-                        .offset(x: header.frame.minX, y: 4)
-                }
+                    ForEach(layout.columnHeaders, id: \.id) { header in
+                        Text(verbatim: header.title)
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .frame(width: layout.nodeSize.width, alignment: .leading)
+                            .offset(x: header.frame.minX, y: 4)
+                    }
 
-                ForEach(layout.placements) { placement in
-                    let node = placement.node
-                    let isSelected = activeTreeID == node.id
-                    let isFileHighlighted = selectedTreeFilePath == node.symbol.filePath
-                    MergeReferenceTreeCard(
-                        node: node,
-                        isSelected: isSelected,
-                        isFileHighlighted: isFileHighlighted
-                    )
-                    .frame(width: layout.nodeSize.width, height: layout.nodeSize.height)
-                    .offset(x: placement.frame.minX, y: placement.frame.minY)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        selectedTreeID = node.id
+                    ForEach(visiblePlacements) { placement in
+                        let node = placement.node
+                        let isSelected = activeID == node.id
+                        let isFileHighlighted = selectedTreeFilePath == node.symbol.filePath
+                        MergeReferenceTreeCard(
+                            node: node,
+                            isSelected: isSelected,
+                            isFileHighlighted: isFileHighlighted
+                        )
+                        .frame(width: layout.nodeSize.width, height: layout.nodeSize.height)
+                        .offset(x: placement.frame.minX, y: placement.frame.minY)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selectedTreeID = node.id
+                        }
                     }
                 }
+                .frame(width: layout.containerSize.width, height: layout.containerSize.height, alignment: .topLeading)
+                .background(
+                    GeometryReader { inner in
+                        let frame = inner.frame(in: .named("referenceTreeScroll"))
+                        Color.clear.preference(
+                            key: ReferenceCanvasViewportKey.self,
+                            value: ReferenceCanvasViewport(
+                                contentMinX: frame.minX,
+                                contentMinY: frame.minY,
+                                width: outer.size.width,
+                                height: outer.size.height
+                            )
+                        )
+                    }
+                )
             }
-            .frame(width: layout.containerSize.width, height: layout.containerSize.height, alignment: .topLeading)
+            .coordinateSpace(name: "referenceTreeScroll")
+            .onPreferenceChange(ReferenceCanvasViewportKey.self) { viewport in
+                if viewport != treeViewport {
+                    treeViewport = viewport
+                }
+            }
         }
         .background(KnotTheme.Colors.nimbleBackground)
+    }
+
+    /// Only materialize cards intersecting the scroll viewport (plus a margin)
+    /// so a 1500-node tree does not build every card view at once.
+    private func visibleTreePlacements(
+        _ placements: [ReferenceTreeLayout.Placement]
+    ) -> [ReferenceTreeLayout.Placement] {
+        let width = treeViewport.width > 1 ? treeViewport.width : 1400
+        let height = treeViewport.height > 1 ? treeViewport.height : 900
+        let marginX: CGFloat = 280
+        let marginY: CGFloat = 220
+        let visible = CGRect(
+            x: -treeViewport.contentMinX - marginX,
+            y: -treeViewport.contentMinY - marginY,
+            width: width + marginX * 2,
+            height: height + marginY * 2
+        )
+        return placements.filter { visible.intersects($0.frame) }
     }
 
     private func drawTreeEdges(
@@ -530,6 +584,23 @@ private struct MergeFileTopologyCard: View {
     }
 }
 
+// MARK: - Canvas viewport
+
+private struct ReferenceCanvasViewport: Equatable {
+    var contentMinX: CGFloat = 0
+    var contentMinY: CGFloat = 0
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+}
+
+private struct ReferenceCanvasViewportKey: PreferenceKey {
+    static var defaultValue = ReferenceCanvasViewport()
+
+    static func reduce(value: inout ReferenceCanvasViewport, nextValue: () -> ReferenceCanvasViewport) {
+        value = nextValue()
+    }
+}
+
 // MARK: - Graph layouts
 
 private struct FileTopologyLayout {
@@ -639,7 +710,10 @@ private struct ReferenceTreeLayout {
         let columnGap: CGFloat = 56
         let rowGap: CGFloat = 14
         let headerHeight: CGFloat = 28
-        let byID = Dictionary(uniqueKeysWithValues: tree.nodes.map { ($0.id, $0) })
+        let byID = Dictionary(
+            tree.nodes.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let depths = Array(Set(tree.nodes.map(\.depth))).sorted()
         let depthColumns = Dictionary(uniqueKeysWithValues: depths.enumerated().map { ($0.element, $0.offset) })
 

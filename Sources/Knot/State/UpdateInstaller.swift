@@ -1,5 +1,7 @@
 import AppKit
+import CryptoKit
 import Foundation
+import PlatformKit
 
 /// Progress snapshot emitted while the update archive is downloading.
 struct UpdateDownloadProgress: Sendable {
@@ -25,6 +27,11 @@ enum UpdateInstallError: LocalizedError, Sendable {
     case extractionFailed(String)
     case invalidBundle
     case versionMismatch(expected: String, actual: String)
+    case downloadTooLarge(Int)
+    case downloadSizeMismatch(expected: Int, actual: Int)
+    case checksumUnavailable
+    case checksumMismatch(expected: String, actual: String)
+    case invalidSignature(String)
     case destinationNotWritable(String)
     case installLaunchFailed(String)
 
@@ -44,6 +51,18 @@ enum UpdateInstallError: LocalizedError, Sendable {
             return L10n.t("更新包内容无效，未找到可安装的 Knot.app。")
         case .versionMismatch(let expected, let actual):
             return L10n.tFormat("更新包版本不匹配：期望 %@，实际 %@。", expected, actual)
+        case .downloadTooLarge(let bytes):
+            return L10n.tFormat("更新包超过大小上限（%d 字节），已中止下载。", bytes)
+        case .downloadSizeMismatch(let expected, let actual):
+            return L10n.tFormat("更新包大小不一致：期望 %d 字节，实际 %d 字节。", expected, actual)
+        case .checksumUnavailable:
+            return L10n.t("无法获取更新包校验文件，请打开下载页面手动安装。")
+        case .checksumMismatch:
+            return L10n.t("更新包 SHA256 校验失败，已中止安装，请重试或手动下载。")
+        case .invalidSignature(let detail):
+            return detail.isEmpty
+                ? L10n.t("更新包签名校验失败，已中止安装。")
+                : L10n.tFormat("更新包签名校验失败：%@", detail)
         case .destinationNotWritable(let path):
             return L10n.tFormat("没有权限替换当前应用（%@），请打开下载页面手动安装。", path)
         case .installLaunchFailed(let detail):
@@ -57,13 +76,107 @@ enum UpdateInstallError: LocalizedError, Sendable {
 /// exits, then relaunch. The helper is deliberately outside the app bundle so
 /// it survives the running process being replaced.
 enum AppUpdateInstaller {
+    /// GitHub release asset URLs redirect to a CDN host; this session is used
+    /// for the unauthenticated checksum fetch only.
+    private static let checksumFetchSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 30
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
     static func download(
         from url: URL,
         to destination: URL,
+        expectedSize: Int64? = nil,
         onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
     ) async throws {
         let operation = UpdateDownloadOperation()
-        _ = try await operation.download(from: url, to: destination, onProgress: onProgress)
+        _ = try await operation.download(
+            from: url,
+            to: destination,
+            expectedSize: expectedSize,
+            onProgress: onProgress
+        )
+    }
+
+    /// Fetches `SHA256SUMS.txt` and returns the digest recorded for the
+    /// archive being downloaded. Failures abort automatic installation so an
+    /// unverified archive can never replace the running app.
+    static func fetchExpectedChecksum(
+        from checksumURL: URL,
+        archiveName: String
+    ) async throws -> String {
+        var request = URLRequest(
+            url: checksumURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 15
+        )
+        request.setValue(
+            "Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")",
+            forHTTPHeaderField: "User-Agent"
+        )
+        let (data, http) = try await HTTPResponseReader.read(
+            request,
+            session: checksumFetchSession,
+            maxBytes: 128 * 1024,
+            redirectPolicy: .follow
+        )
+        guard (200..<300).contains(http.statusCode),
+              let text = String(data: data, encoding: .utf8) else {
+            throw UpdateInstallError.checksumUnavailable
+        }
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let fields = rawLine.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 2 else { continue }
+            let digest = String(fields[0]).lowercased()
+            guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { continue }
+            var fileName = String(fields[1])
+            if fileName.hasPrefix("*") { fileName.removeFirst() }
+            guard fileName == archiveName || (fileName as NSString).lastPathComponent == archiveName else {
+                continue
+            }
+            return digest
+        }
+        throw UpdateInstallError.checksumUnavailable
+    }
+
+    /// Computes the archive SHA256 on disk and compares it with the published
+    /// `SHA256SUMS.txt` entry.
+    static func verifyChecksum(of zipURL: URL, expectedHex: String) throws {
+        let actual = try sha256Hex(of: zipURL).lowercased()
+        let expected = expectedHex.lowercased()
+        guard actual == expected else {
+            throw UpdateInstallError.checksumMismatch(expected: expected, actual: actual)
+        }
+    }
+
+    static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if data.isEmpty { break }
+            hasher.update(data: data)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func verifySignature(at appURL: URL) async throws {
+        do {
+            try await runProcess(
+                executablePath: "/usr/bin/codesign",
+                arguments: ["--verify", "--deep", "--strict", appURL.path],
+                failure: { UpdateInstallError.invalidSignature($0) }
+            )
+        } catch let error as UpdateInstallError {
+            throw error
+        } catch {
+            throw UpdateInstallError.invalidSignature(error.localizedDescription)
+        }
     }
 
     static func extractApp(from zipURL: URL, expectedVersion: String) async throws -> URL {
@@ -73,6 +186,7 @@ enum AppUpdateInstaller {
             try fileManager.removeItem(at: extractRoot)
         }
         try fileManager.createDirectory(at: extractRoot, withIntermediateDirectories: true)
+        try await validateArchiveLimits(at: zipURL)
         try await runProcess(
             executablePath: "/usr/bin/ditto",
             arguments: ["-x", "-k", zipURL.path, extractRoot.path]
@@ -87,7 +201,62 @@ enum AppUpdateInstaller {
             throw UpdateInstallError.invalidBundle
         }
         try validateApp(at: appURL, expectedVersion: expectedVersion)
+        try await verifySignature(at: appURL)
         return appURL
+    }
+
+    private static let maxArchiveEntries = 20_000
+    private static let maxArchiveUncompressedBytes: Int64 = 1_500_000_000
+
+    /// Rejects zip bombs by reading `zipinfo -l` metadata in a detached
+    /// process before extraction. Fails closed when the listing is unavailable
+    /// or truncated so a malformed archive cannot be expanded unchecked.
+    private static func validateArchiveLimits(at zipURL: URL) async throws {
+        let limits = await Task.detached(priority: .utility) { () -> Result<(Int, Int64), Error> in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
+            process.arguments = ["-l", zipURL.path]
+            var environment = ProcessInfo.processInfo.environment
+            environment["LC_ALL"] = "C"
+            process.environment = environment
+            let stdoutPipe = Pipe()
+            process.standardOutput = stdoutPipe
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+            } catch {
+                return .failure(UpdateInstallError.extractionFailed("无法校验更新包内容。"))
+            }
+            let handle = stdoutPipe.fileHandleForReading
+            var data = Data()
+            let outputLimit = 4 * 1024 * 1024
+            while data.count < outputLimit {
+                guard let chunk = try? handle.read(upToCount: 64 * 1024), !chunk.isEmpty else { break }
+                data.append(chunk)
+            }
+            try? handle.close()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                return .failure(UpdateInstallError.extractionFailed("更新包内容无效或文件数量过多，无法校验。"))
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            let pattern = #"([0-9]+) files?, ([0-9]+) bytes uncompressed"#
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
+                  match.numberOfRanges >= 3,
+                  let entriesRange = Range(match.range(at: 1), in: text),
+                  let bytesRange = Range(match.range(at: 2), in: text),
+                  let entries = Int(text[entriesRange]),
+                  let bytes = Int64(text[bytesRange]) else {
+                return .failure(UpdateInstallError.extractionFailed("无法校验更新包大小。"))
+            }
+            return .success((entries, bytes))
+        }.value
+        let metrics = try limits.get()
+        guard metrics.0 <= Self.maxArchiveEntries,
+              metrics.1 <= Self.maxArchiveUncompressedBytes else {
+            throw UpdateInstallError.extractionFailed("更新包解压后内容过大，已中止安装。")
+        }
     }
 
     private static func nestedApps(in directory: URL) -> [URL] {
@@ -148,12 +317,16 @@ enum AppUpdateInstaller {
         DEST_APP="$3"
         BACKUP_APP="${DEST_APP}.update-backup-$$"
 
+        ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
         for _ in $(seq 1 200); do
           if ! kill -0 "$APP_PID" 2>/dev/null; then
             break
           fi
           sleep 0.1
         done
+        if kill -0 "$APP_PID" 2>/dev/null; then
+          exit 1
+        fi
         sleep 0.25
 
         if [ -d "$BACKUP_APP" ]; then
@@ -171,6 +344,7 @@ enum AppUpdateInstaller {
         rm -rf "$BACKUP_APP"
         /usr/bin/xattr -dr com.apple.quarantine "$DEST_APP" >/dev/null 2>&1 || true
         /usr/bin/open -n "$DEST_APP"
+        rm -rf "$ROOT_DIR" >/dev/null 2>&1 || true
         """
         do {
             try script.write(to: scriptURL, atomically: true, encoding: .utf8)
@@ -196,7 +370,11 @@ enum AppUpdateInstaller {
         }
     }
 
-    private static func runProcess(executablePath: String, arguments: [String]) async throws {
+    private static func runProcess(
+        executablePath: String,
+        arguments: [String],
+        failure: (String) -> Error = { UpdateInstallError.extractionFailed($0) }
+    ) async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
@@ -223,6 +401,10 @@ enum AppUpdateInstaller {
                     }
                     process.terminationHandler = { finished in
                         _ = state.finish(.success(finished.terminationStatus))
+                    }
+                    guard state.claimLaunch() else {
+                        try? writeHandle.close()
+                        return
                     }
                     do {
                         try process.run()
@@ -253,7 +435,20 @@ enum AppUpdateInstaller {
         guard status == 0 else {
             let text = String(decoding: stderrData.prefix(16 * 1024), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw UpdateInstallError.extractionFailed(text)
+            throw failure(text)
+        }
+    }
+}
+
+/// Terminates an update helper process, escalating to SIGKILL if it ignores
+/// SIGTERM (for example a stuck `ditto`).
+private func terminateUpdateProcess(_ process: Process) {
+    guard process.isRunning else { return }
+    let pid = process.processIdentifier
+    process.terminate()
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+        if process.isRunning, pid > 0 {
+            kill(pid, SIGKILL)
         }
     }
 }
@@ -277,13 +472,27 @@ private final class UpdateProcessState: @unchecked Sendable {
         return true
     }
 
+    /// Checks immediately before `process.run()` that cancellation has not
+    /// already completed the continuation. Any cancellation arriving after
+    /// this check is handled by `setProcess` terminating the newly started
+    /// process.
+    func claimLaunch() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !cancelled && !finished
+    }
+
     func setProcess(_ process: Process) {
         lock.lock()
-        self.process = process
-        let shouldTerminate = cancelled && !finished
+        let shouldTerminate = cancelled || finished
+        if shouldTerminate {
+            self.process = nil
+        } else {
+            self.process = process
+        }
         lock.unlock()
         if shouldTerminate {
-            process.terminate()
+            terminateUpdateProcess(process)
         }
     }
 
@@ -300,7 +509,7 @@ private final class UpdateProcessState: @unchecked Sendable {
         let process = self.process
         self.process = nil
         lock.unlock()
-        process?.terminate()
+        if let process { terminateUpdateProcess(process) }
         continuation?.resume(throwing: CancellationError())
     }
 
@@ -317,8 +526,8 @@ private final class UpdateProcessState: @unchecked Sendable {
         let process = self.process
         self.process = nil
         lock.unlock()
-        if case .failure = result {
-            process?.terminate()
+        if case .failure = result, let process {
+            terminateUpdateProcess(process)
         }
         switch result {
         case .success(let code):
@@ -332,12 +541,14 @@ private final class UpdateProcessState: @unchecked Sendable {
 
 /// URLSession delegate bridging download progress to an async call.
 private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let maxDownloadBytes: Int64 = 512 * 1024 * 1024
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
     private var destination: URL?
     private var onProgress: (@Sendable (UpdateDownloadProgress) -> Void)?
+    private var expectedSize: Int64?
     private var lastReportedFraction: Double = -1
     private var lastReportedBytes: Int64 = -1
     private var cancelled = false
@@ -345,6 +556,7 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
     func download(
         from url: URL,
         to destination: URL,
+        expectedSize: Int64? = nil,
         onProgress: @escaping @Sendable (UpdateDownloadProgress) -> Void
     ) async throws -> URL {
         if Task.isCancelled { throw CancellationError() }
@@ -364,6 +576,7 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
                 }
                 self.continuation = continuation
                 self.destination = destination
+                self.expectedSize = expectedSize
                 self.onProgress = onProgress
                 self.lastReportedFraction = -1
                 self.lastReportedBytes = -1
@@ -406,6 +619,10 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        if totalBytesWritten > Self.maxDownloadBytes {
+            self.finish(.failure(UpdateInstallError.downloadTooLarge(Int(Self.maxDownloadBytes))))
+            return
+        }
         let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0
         let fraction = total > 0
             ? min(max(Double(totalBytesWritten) / Double(total), 0), 1)
@@ -448,9 +665,23 @@ private final class UpdateDownloadOperation: NSObject, URLSessionDownloadDelegat
         }
         self.lock.lock()
         let destination = self.destination
+        let expectedSize = self.expectedSize
         self.lock.unlock()
         guard let destination else {
             self.finish(.failure(UpdateInstallError.downloadIncomplete))
+            return
+        }
+        let actualSize = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?
+            .int64Value ?? -1
+        if actualSize > Self.maxDownloadBytes {
+            self.finish(.failure(UpdateInstallError.downloadTooLarge(Int(Self.maxDownloadBytes))))
+            return
+        }
+        if let expectedSize, expectedSize > 0, actualSize != expectedSize {
+            self.finish(.failure(UpdateInstallError.downloadSizeMismatch(
+                expected: Int(expectedSize),
+                actual: Int(max(actualSize, 0))
+            )))
             return
         }
         do {

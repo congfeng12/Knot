@@ -249,6 +249,7 @@ extension GitRepository {
     /// (`ls-remote --symref`) before giving up. Returns nil only when neither
     /// source can name a default branch.
     public func defaultBranchName(remote: String = "origin") async -> String? {
+        guard Self.isValidRemoteName(remote) else { return nil }
         if let value = try? await output([
             "symbolic-ref", "--short", "refs/remotes/\(remote)/HEAD"
         ]), !value.isEmpty {
@@ -285,6 +286,7 @@ extension GitRepository {
         guard !branch.isEmpty, !branch.hasPrefix("-") else {
             throw GitError.invalidOutput(command: "push --delete", detail: "远端分支名为空或非法")
         }
+        try Self.validateRemoteName(remote, command: "push --delete")
         let defaultBranch = await defaultBranchName(remote: remote)
         guard !BranchProtection.isProtectedRemoteBranch(
             branch,
@@ -331,7 +333,11 @@ extension GitRepository {
                 in: tempDirectory
             )
             if result.exitCode != 0 {
-                _ = try? await executor.run(["merge", "--abort"], in: tempDirectory)
+                await self.cleanupTemporaryMergeWorktree(
+                    directory: tempDirectory,
+                    abortMerge: true
+                )
+                addedWorktree = false
                 var detail = result.diagnosticText
                 if result.exitCode == 1 {
                     let note = "已自动中止对分支 \(target) 的临时合并，该分支保持不变；请检出该分支后手动合并并解决冲突。"
@@ -343,16 +349,42 @@ extension GitRepository {
                     message: detail
                 )
             }
-            _ = try? await run(["worktree", "remove", "--force", tempDirectory.path])
+            await self.cleanupTemporaryMergeWorktree(directory: tempDirectory, abortMerge: false)
             addedWorktree = false
-            try? FileManager.default.removeItem(at: tempDirectory)
         } catch {
             if addedWorktree {
-                _ = try? await run(["worktree", "remove", "--force", tempDirectory.path])
+                await self.cleanupTemporaryMergeWorktree(
+                    directory: tempDirectory,
+                    abortMerge: true
+                )
             }
             try? FileManager.default.removeItem(at: tempDirectory)
             throw error
         }
+    }
+
+    /// Cleanup runs in a detached, non-cancelled task so a cancelled caller
+    /// can still abort the temporary merge and remove the worktree registration.
+    private func cleanupTemporaryMergeWorktree(directory: URL, abortMerge: Bool) async {
+        let executor = self.executor
+        let rootURL = self.rootURL
+        let path = directory.path
+        let task = Task.detached(priority: .utility) {
+            if abortMerge {
+                _ = try? await executor.run(
+                    ["merge", "--abort"],
+                    in: directory,
+                    options: GitRunOptions(timeout: 60)
+                )
+            }
+            _ = try? await executor.run(
+                ["worktree", "remove", "--force", path],
+                in: rootURL,
+                options: GitRunOptions(timeout: 60)
+            )
+            try? FileManager.default.removeItem(at: directory)
+        }
+        await task.value
     }
 
     /// Reads the global author identity, if configured.
@@ -523,6 +555,7 @@ extension GitRepository {
     ) async throws {
         var arguments = ["fetch"]
         if let remote, !remote.isEmpty {
+            try Self.validateRemoteName(remote, command: "fetch")
             arguments.append(remote)
         } else {
             arguments.append("--all")
@@ -548,6 +581,12 @@ extension GitRepository {
         strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
+        if let branch = try? await output(["symbolic-ref", "--short", "HEAD"]),
+           !branch.isEmpty,
+           let configuredRemote = try? await output(["config", "--get", "branch.\(branch).remote"]),
+           !configuredRemote.isEmpty, configuredRemote != "." {
+            try Self.validateRemoteName(configuredRemote, command: "pull")
+        }
         var arguments = ["pull"]
         switch strategy {
         case .merge:
@@ -573,6 +612,7 @@ extension GitRepository {
         forceWithLease: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
+        try BranchName.validate(branch)
         var arguments = ["push"]
         if forceWithLease { arguments.append("--force-with-lease") }
         if progress != nil { arguments.append("--progress") }
@@ -626,6 +666,7 @@ extension GitRepository {
                     detail: "分支 \(branch) 的上游配置不完整：缺少 branch.\(branch).merge"
                 )
             }
+            try Self.validateRemoteName(remoteValue, command: "pull")
             let remoteBranch = try Self.remoteBranchName(fromMerge: mergeValue, branch: branch)
             return PullTarget(remote: remoteValue, remoteBranch: remoteBranch, localBranch: branch)
         }
@@ -867,6 +908,7 @@ extension GitRepository {
         for key in ["branch.\(branch).remote", "remote.pushDefault"] {
             if let value = try? await output(["config", "--get", key]),
                !value.isEmpty {
+                try Self.validateRemoteName(value, command: "push")
                 return value
             }
         }
@@ -874,7 +916,10 @@ extension GitRepository {
             .split(separator: "\n")
             .map(String.init)
             .filter { !$0.isEmpty }
-        if names.count == 1 { return names[0] }
+        if names.count == 1 {
+            try Self.validateRemoteName(names[0], command: "push")
+            return names[0]
+        }
         if names.contains("origin") { return "origin" }
         throw GitError.invalidOutput(
             command: "push",
@@ -1038,5 +1083,23 @@ public enum HunkPatchBuilder {
             }
         }
         return "\"\(escaped)\""
+    }
+}
+
+
+private extension GitRepository {
+    /// Rejects remote names that Git could interpret as options or that cannot
+    /// be safely placed in a command argument.
+    static func isValidRemoteName(_ remote: String) -> Bool {
+        !remote.isEmpty
+            && !remote.hasPrefix("-")
+            && remote.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+            && !remote.contains("\u{0}")
+    }
+
+    static func validateRemoteName(_ remote: String, command: String) throws {
+        guard isValidRemoteName(remote) else {
+            throw GitError.invalidOutput(command: command, detail: "远端名称非法：\(remote)")
+        }
     }
 }

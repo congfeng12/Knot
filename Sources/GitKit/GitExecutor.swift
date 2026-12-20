@@ -169,26 +169,44 @@ public final class GitExecutor: @unchecked Sendable {
         let group = DispatchGroup()
         let termination = TerminationStatus()
         group.enter()
+        let onOutputLimitExceeded: @Sendable () -> Void = { [state] in
+            state.markOutputLimitTruncated()
+            if let process = state.process, process.isRunning {
+                state.markOutputLimitTerminated()
+                Self.terminateTree(process)
+            }
+        }
         let stdoutReader = PipeReader(
             handle: stdoutPipe.fileHandleForReading,
             group: group,
             maxBytes: options.maxOutputBytes ?? PipeReader.maxBytes,
-            policy: options.outputLimitPolicy
+            policy: options.outputLimitPolicy,
+            onLimitExceeded: onOutputLimitExceeded
         )
         let stderrReader = PipeReader(
             handle: stderrPipe.fileHandleForReading,
             group: group,
-            onLine: options.onStandardErrorLine
+            onLine: options.onStandardErrorLine,
+            onLimitExceeded: onOutputLimitExceeded
         )
 
         let completeProcess: @Sendable () -> Void = {
             let stdout = stdoutReader.collectedData
             let stderr = stderrReader.collectedData
             if state.isFinished { return }
-            let exitCode = termination.value ?? -1
-            let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
             let stdoutTruncated = stdoutReader.truncated
             let stderrTruncated = stderrReader.truncated
+            // A display command intentionally stopped after reaching its
+            // truncate limit is still a successful partial result; its
+            // process exit status will be the termination signal.
+            let exitCode: Int32
+            if stdoutTruncated, options.outputLimitPolicy == .truncate,
+               state.outputLimitTerminated, !state.cancelled, !state.timedOut {
+                exitCode = 0
+            } else {
+                exitCode = termination.value ?? -1
+            }
+            let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1000)
             let outputLimitFailure = stderrTruncated
                 || (stdoutTruncated && options.outputLimitPolicy == .fail)
             let outcome: String
@@ -223,7 +241,7 @@ public final class GitExecutor: @unchecked Sendable {
             } else {
                 let result = GitProcessResult(
                     arguments: arguments,
-                    exitCode: termination.value ?? -1,
+                    exitCode: exitCode,
                     stdout: stdout,
                     stderr: stderr,
                     truncated: stdoutTruncated
@@ -455,6 +473,8 @@ private final class ProcessState: @unchecked Sendable {
     private var timedOutFlag = false
     private var cancelledFlag = false
     private var exited = false
+    private var outputLimitTruncatedFlag = false
+    private var outputLimitTerminatedFlag = false
 
     var process: Process? {
         lock.lock(); defer { lock.unlock() }
@@ -474,6 +494,28 @@ private final class ProcessState: @unchecked Sendable {
     var cancelled: Bool {
         lock.lock(); defer { lock.unlock() }
         return cancelledFlag
+    }
+
+    var outputLimitTruncated: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return outputLimitTruncatedFlag
+    }
+
+    var outputLimitTerminated: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return outputLimitTerminatedFlag
+    }
+
+    func markOutputLimitTruncated() {
+        lock.lock()
+        outputLimitTruncatedFlag = true
+        lock.unlock()
+    }
+
+    func markOutputLimitTerminated() {
+        lock.lock()
+        outputLimitTerminatedFlag = true
+        lock.unlock()
     }
 
     func setProcess(_ process: Process) {
@@ -564,24 +606,33 @@ private final class PipeReader: @unchecked Sendable {
     private let onLine: (@Sendable (String) -> Void)?
     private let maxBytes: Int
     private let policy: OutputLimitPolicy
+    private let onLimitExceeded: (@Sendable () -> Void)?
     private let lock = NSLock()
     private var buffer = Data()
     private var data = Data()
     private var started = false
-    private(set) var truncated = false
+    private var truncatedFlag = false
+    private var limitNotified = false
 
     init(
         handle: FileHandle,
         group: DispatchGroup,
         onLine: (@Sendable (String) -> Void)? = nil,
         maxBytes: Int = PipeReader.maxBytes,
-        policy: OutputLimitPolicy = .fail
+        policy: OutputLimitPolicy = .fail,
+        onLimitExceeded: (@Sendable () -> Void)? = nil
     ) {
         self.handle = handle
         self.group = group
         self.onLine = onLine
         self.maxBytes = max(1, maxBytes)
         self.policy = policy
+        self.onLimitExceeded = onLimitExceeded
+    }
+
+    var truncated: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return truncatedFlag
     }
 
     var collectedData: Data {
@@ -608,15 +659,21 @@ private final class PipeReader: @unchecked Sendable {
                 lock.lock()
                 let remaining = maxBytes - data.count
                 if remaining <= 0 {
-                    truncated = true
+                    truncatedFlag = true
+                    let shouldNotify = !limitNotified
+                    limitNotified = true
                     lock.unlock()
-                    continue
+                    if shouldNotify { onLimitExceeded?() }
+                    break
                 }
                 if chunk.count > remaining {
-                    truncated = true
+                    truncatedFlag = true
                     data.append(chunk.prefix(remaining))
+                    let shouldNotify = !limitNotified
+                    limitNotified = true
                     lock.unlock()
-                    continue
+                    if shouldNotify { onLimitExceeded?() }
+                    break
                 }
                 data.append(chunk)
                 var lines: [String] = []
@@ -640,7 +697,7 @@ private final class PipeReader: @unchecked Sendable {
             }
             var trailingLine: String?
             lock.lock()
-            if truncated, policy == .truncate {
+            if truncatedFlag, policy == .truncate {
                 if let newline = data.lastIndex(of: 0x0A) {
                     data = Data(data.prefix(through: newline))
                 } else {

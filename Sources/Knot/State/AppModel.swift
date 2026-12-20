@@ -74,6 +74,11 @@ final class AppModel: ObservableObject {
     /// Monotonic token for repository-open requests. A slow `git rev-parse`
     /// must not steal focus from a newer open request that already finished.
     private var openGeneration = 0
+    private var batchOpenGeneration = 0
+    private var locationKeyCache: [String: String] = [:]
+    private var normalizedPathCache: [String: String] = [:]
+    private var workingOperationCount = 0
+    private var inFlightOpens: [String: Task<Void, Never>] = [:]
     /// Home is a first-class state, not "no repositories are open": every tab
     /// stays alive while the welcome screen is shown.
     @Published private(set) var isShowingHome = true
@@ -133,6 +138,7 @@ final class AppModel: ObservableObject {
     private var watcher: RepoWatcher?
     private var scheduledRefresh: Task<Void, Never>?
     private var refreshExecutionTask: Task<Void, Never>?
+    private var refreshExecutionGeneration = 0
     private var pendingRefreshGit = false
     private var pendingRefreshWorktree = false
     private var periodicRefresh: Task<Void, Never>?
@@ -290,6 +296,10 @@ final class AppModel: ObservableObject {
             updateInstallState = .failed(UpdateInstallError.missingDownloadURL.localizedDescription)
             return
         }
+        guard let checksumURL = update.checksumURL else {
+            updateInstallState = .failed(UpdateInstallError.checksumUnavailable.localizedDescription)
+            return
+        }
         updateInstallState = .downloading(
             progress: 0,
             receivedBytes: 0,
@@ -317,11 +327,21 @@ final class AppModel: ObservableObject {
                         self.applyUpdateDownloadProgress(progress)
                     }
                 }
+                let expectedChecksum = try await AppUpdateInstaller.fetchExpectedChecksum(
+                    from: checksumURL,
+                    archiveName: downloadURL.lastPathComponent
+                )
+                try Task.checkCancellation()
+                guard self.updateInstallGeneration == generation else { return }
                 try await AppUpdateInstaller.download(
                     from: downloadURL,
                     to: zipURL,
+                    expectedSize: update.downloadSize.map(Int64.init),
                     onProgress: progressHandler
                 )
+                try Task.checkCancellation()
+                guard self.updateInstallGeneration == generation else { return }
+                try AppUpdateInstaller.verifyChecksum(of: zipURL, expectedHex: expectedChecksum)
                 try Task.checkCancellation()
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .extracting
@@ -412,11 +432,12 @@ final class AppModel: ObservableObject {
         guard let executor = await resolvedExecutor() else { return }
 
         var discovered: [URL] = []
+        var preopenedRepositories: [String: GitRepository] = [:]
         var seen = Set<String>()
         var failures: [String] = []
 
         func appendDiscovered(_ url: URL) {
-            let key = Self.locationKey(url)
+            let key = self.locationKey(url)
             guard seen.insert(key).inserted else { return }
             discovered.append(url)
         }
@@ -424,6 +445,7 @@ final class AppModel: ObservableObject {
         for url in urls {
             do {
                 let repository = try await GitRepository.open(at: url, executor: executor)
+                preopenedRepositories[self.locationKey(repository.rootURL)] = repository
                 appendDiscovered(repository.rootURL)
                 continue
             } catch let error as GitError {
@@ -437,7 +459,9 @@ final class AppModel: ObservableObject {
             }
 
             do {
-                let children = try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
+                let children = try await Task.detached(priority: .userInitiated) {
+                    try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
+                }.value
                 if children.isEmpty {
                     failures.append(L10n.tFormat(
                         "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。",
@@ -455,15 +479,15 @@ final class AppModel: ObservableObject {
 
         var existingTabIDs: [String: UUID] = [:]
         for tab in tabs {
-            let key = Self.locationKey(tab.url)
+            let key = self.locationKey(tab.url)
             if existingTabIDs[key] == nil {
                 existingTabIDs[key] = tab.id
             }
         }
-        let pending = discovered.filter { existingTabIDs[Self.locationKey($0)] == nil }
+        let pending = discovered.filter { existingTabIDs[self.locationKey($0)] == nil }
         if pending.isEmpty {
-            if let match = discovered.first(where: { existingTabIDs[Self.locationKey($0)] != nil }),
-               let tabID = existingTabIDs[Self.locationKey(match)] {
+            if let match = discovered.first(where: { existingTabIDs[self.locationKey($0)] != nil }),
+               let tabID = existingTabIDs[self.locationKey(match)] {
                 selectTab(tabID)
             }
             if !failures.isEmpty {
@@ -481,7 +505,8 @@ final class AppModel: ObservableObject {
         await openChildRepositories(
             at: pending,
             sourceName: sourceName,
-            initialFailures: failures
+            initialFailures: failures,
+            preopenedRepositories: preopenedRepositories
         )
     }
 
@@ -491,19 +516,20 @@ final class AppModel: ObservableObject {
     private func openChildRepositories(
         at children: [URL],
         sourceName: String,
-        initialFailures: [String] = []
+        initialFailures: [String] = [],
+        preopenedRepositories: [String: GitRepository] = [:]
     ) async {
-        var existingKeys = Set(tabs.map { Self.locationKey($0.url) })
+        var existingKeys = Set(tabs.map { self.locationKey($0.url) })
         var pending: [URL] = []
         for child in children {
-            guard existingKeys.insert(Self.locationKey(child)).inserted else { continue }
+            guard existingKeys.insert(self.locationKey(child)).inserted else { continue }
             pending.append(child)
         }
 
         guard !pending.isEmpty else {
             if let first = children.first(where: { child in
-                tabs.contains { Self.sameLocation($0.url, child) }
-            }), let tab = tabs.first(where: { Self.sameLocation($0.url, first) }) {
+                tabs.contains { self.sameLocation($0.url, child) }
+            }), let tab = tabs.first(where: { self.sameLocation($0.url, first) }) {
                 selectTab(tab.id)
             }
             if !initialFailures.isEmpty {
@@ -512,7 +538,8 @@ final class AppModel: ObservableObject {
             return
         }
 
-        errorMessage = nil
+        batchOpenGeneration &+= 1
+        let batchGeneration = batchOpenGeneration
         let startedAt = Date()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             batchOpenProgress = BatchOpenProgress(
@@ -527,12 +554,15 @@ final class AppModel: ObservableObject {
         var openedTabIDs: [UUID] = []
         var failures = initialFailures
         for (index, child) in pending.enumerated() {
+            guard batchGeneration == batchOpenGeneration, !Task.isCancelled else { return }
             batchOpenProgress?.currentName = child.lastPathComponent
             let beforeIDs = Set(tabs.map(\.id))
-            errorMessage = nil
-            await openRepository(at: child, selectAfterOpen: false)
-            let failure = errorMessage
-            errorMessage = nil
+            let failure = await openRepositoryDetailed(
+                at: child,
+                selectAfterOpen: false,
+                reportsError: false
+            )
+            guard batchGeneration == batchOpenGeneration, !Task.isCancelled else { return }
             if let added = tabs.first(where: { !beforeIDs.contains($0.id) }) {
                 openedTabIDs.append(added.id)
             } else if let failure {
@@ -556,6 +586,7 @@ final class AppModel: ObservableObject {
                 nanoseconds: UInt64(remaining * 1_000_000_000)
             )
         }
+        guard batchGeneration == batchOpenGeneration, !Task.isCancelled else { return }
         withAnimation(.easeInOut(duration: 0.22)) {
             batchOpenProgress = nil
         }
@@ -588,26 +619,69 @@ final class AppModel: ObservableObject {
     }
 
     func openRepository(at url: URL, selectAfterOpen: Bool = true) async {
-        // Clicking a tab or an already-open recent repository must never create
-        // a second session for the same directory.
-        if let existing = tabs.first(where: { Self.sameLocation($0.url, url) }) {
-            if selectAfterOpen { selectTab(existing.id) }
+        let key = self.locationKey(url)
+        if let existing = inFlightOpens[key] {
+            await existing.value
+            if selectAfterOpen,
+               let tab = tabs.first(where: { self.sameLocation($0.url, url) }) {
+                selectTab(tab.id)
+            }
             return
         }
-        guard let executor = await resolvedExecutor() else { return }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.openRepositoryDetailed(
+                at: url,
+                selectAfterOpen: selectAfterOpen,
+                reportsError: true
+            )
+        }
+        inFlightOpens[key] = task
+        await task.value
+        inFlightOpens.removeValue(forKey: key)
+    }
+
+    /// Opens one repository. Returns a failure description instead of relying
+    /// on the shared `errorMessage` channel so batch imports cannot lose or
+    /// overwrite per-selector failures when another open request runs
+    /// concurrently.
+    private func openRepositoryDetailed(
+        at url: URL,
+        selectAfterOpen: Bool,
+        reportsError: Bool,
+        preopenedRepository: GitRepository? = nil
+    ) async -> String? {
+        // Clicking a tab or an already-open recent repository must never create
+        // a second session for the same directory.
+        if let existing = tabs.first(where: { self.sameLocation($0.url, url) }) {
+            if selectAfterOpen { selectTab(existing.id) }
+            return nil
+        }
+        guard let executor = await resolvedExecutor() else {
+            return reportsError ? errorMessage : L10n.t("GitNotAvailable")
+        }
         openGeneration += 1
         let generation = openGeneration
-        isWorking = true
-        defer { isWorking = false }
+        self.beginWorking()
+        defer { self.endWorking() }
         do {
-            let repository = try await GitRepository.open(at: url, executor: executor)
-            guard generation == openGeneration else { return }
-            // A concurrent open may have won while this one was resolving.
-            if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
-                if selectAfterOpen { selectTab(existing.id) }
-                return
+            let repository: GitRepository
+            if let preopenedRepository {
+                repository = preopenedRepository
+            } else {
+                repository = try await GitRepository.open(at: url, executor: executor)
             }
-            try await activate(repository: repository, selectAfterOpen: selectAfterOpen)
+            guard generation == openGeneration else { return nil }
+            // A concurrent open may have won while this one was resolving.
+            if let existing = tabs.first(where: { self.sameLocation($0.url, repository.rootURL) }) {
+                if selectAfterOpen { selectTab(existing.id) }
+                return nil
+            }
+            try await activate(
+                repository: repository,
+                selectAfterOpen: selectAfterOpen,
+                generation: generation
+            )
             trace("opened repository: \(repository.rootURL.path)")
             KnotLog.info(.app, "repository opened: \(repository.rootURL.path)")
             #if DEBUG
@@ -636,10 +710,15 @@ final class AppModel: ObservableObject {
                 }
             }
             #endif
+            return nil
         } catch {
-            errorMessage = describe(error)
-            trace("open failed: \(describe(error))")
-            KnotLog.error(.app, "repository open failed at \(url.path): \(describe(error))")
+            let message = self.describe(error)
+            if reportsError, generation == openGeneration {
+                errorMessage = message
+            }
+            trace("open failed: \(message)")
+            KnotLog.error(.app, "repository open failed at \(url.path): \(message)")
+            return message
         }
     }
 
@@ -647,12 +726,12 @@ final class AppModel: ObservableObject {
         guard let executor = await resolvedExecutor() else { return }
         openGeneration += 1
         let generation = openGeneration
-        isWorking = true
-        defer { isWorking = false }
+        self.beginWorking()
+        defer { self.endWorking() }
         do {
             let repository = try await GitRepository.initialize(at: url, executor: executor)
             guard generation == openGeneration else { return }
-            try await activate(repository: repository)
+            try await activate(repository: repository, generation: generation)
         } catch {
             errorMessage = describe(error)
         }
@@ -679,8 +758,8 @@ final class AppModel: ObservableObject {
         }
         openGeneration += 1
         let generation = openGeneration
-        isWorking = true
-        defer { isWorking = false }
+        self.beginWorking()
+        defer { self.endWorking() }
         let repository: GitRepository
         do {
             repository = try await GitRepository.clone(
@@ -704,7 +783,7 @@ final class AppModel: ObservableObject {
         // instead of reporting it as a failed clone.
         do {
             guard generation == openGeneration else { return false }
-            try await activate(repository: repository)
+            try await activate(repository: repository, generation: generation)
         } catch {
             let message = L10n.tFormat(
                 "已克隆到 %@，但打开失败：%@",
@@ -831,15 +910,15 @@ final class AppModel: ObservableObject {
         var seen = Set<String>()
         var paths: [String] = []
         for tab in tabs {
-            let path = Self.normalizedPath(tab.url)
-            guard seen.insert(Self.locationKey(tab.url)).inserted else { continue }
+            let path = self.normalizedPath(tab.url)
+            guard seen.insert(self.locationKey(tab.url)).inserted else { continue }
             paths.append(path)
         }
         defaults.set(paths, forKey: Self.openTabPathsKey)
         if !isShowingHome,
            let activeTabID,
            let tab = tabs.first(where: { $0.id == activeTabID }) {
-            defaults.set(Self.normalizedPath(tab.url), forKey: Self.activeTabPathKey)
+            defaults.set(self.normalizedPath(tab.url), forKey: Self.activeTabPathKey)
             defaults.set(false, forKey: Self.tabsShowingHomeKey)
         } else {
             defaults.removeObject(forKey: Self.activeTabPathKey)
@@ -852,11 +931,20 @@ final class AppModel: ObservableObject {
     /// app bundle, so the project column keeps its open/recent records.
     func persistWorkspaceForRelaunch() {
         persistTabState()
-        saveWorkspaceSnapshot()
+        WorkspaceSnapshotStore.saveNow()
     }
 
     nonisolated private static func normalizedPath(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private func normalizedPath(_ url: URL) -> String {
+        let raw = url.standardizedFileURL.path
+        if let cached = normalizedPathCache[raw] { return cached }
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if normalizedPathCache.count > 4096 { normalizedPathCache.removeAll(keepingCapacity: true) }
+        normalizedPathCache[raw] = path
+        return path
     }
 
     /// Removes persisted tab/session state so the next launch starts clean.
@@ -898,22 +986,28 @@ final class AppModel: ObservableObject {
             var seen = Set<String>()
             let existingPaths = storedPaths.filter { path in
                 guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
-                return seen.insert(Self.locationKey(URL(fileURLWithPath: path))).inserted
+                return seen.insert(self.locationKey(URL(fileURLWithPath: path))).inserted
             }
             // No tabs to restore (or the stored volumes are temporarily
             // missing): stay on Home without erasing the saved paths.
             guard !existingPaths.isEmpty else { return }
 
+            let baseline = openGeneration
             isRestoringTabs = true
+            defer { isRestoringTabs = false }
             for path in existingPaths {
-                await openRepository(at: URL(fileURLWithPath: path), selectAfterOpen: false)
+                guard !Task.isCancelled, baseline == openGeneration else { break }
+                _ = await openRepositoryForRestore(
+                    at: URL(fileURLWithPath: path),
+                    baseline: baseline
+                )
             }
             isRestoringTabs = false
             guard !tabs.isEmpty else { return }
 
             let activeTab = activePath.flatMap { path in
-                let normalized = Self.normalizedPath(URL(fileURLWithPath: path))
-                return tabs.first { Self.normalizedPath($0.url) == normalized }
+                let normalized = self.normalizedPath(URL(fileURLWithPath: path))
+                return tabs.first { self.normalizedPath($0.url) == normalized }
             } ?? tabs.first
 
             if wantsHome || wasShowingHome {
@@ -958,7 +1052,7 @@ final class AppModel: ObservableObject {
 
     private func addRecent(_ url: URL) -> [URL] {
         guard isEphemeralWorkspace else { return store.add(url) }
-        var urls = recentRepositories.filter { !Self.sameLocation($0, url) }
+        var urls = recentRepositories.filter { !self.sameLocation($0, url) }
         urls.insert(url, at: 0)
         return Array(urls.prefix(RecentRepositoriesStore.maximumCount))
     }
@@ -966,7 +1060,7 @@ final class AppModel: ObservableObject {
     private func removeRecentEntries(_ urls: [URL]) -> [URL] {
         guard isEphemeralWorkspace else { return store.remove(urls) }
         return recentRepositories.filter { candidate in
-            !urls.contains { Self.sameLocation($0, candidate) }
+            !urls.contains { self.sameLocation($0, candidate) }
         }
     }
 
@@ -998,14 +1092,37 @@ final class AppModel: ObservableObject {
         persistTabState()
     }
 
-    private func activate(repository: GitRepository, selectAfterOpen: Bool = true) async throws {
+    private func openRepositoryForRestore(at url: URL, baseline: Int) async -> Bool {
+        if tabs.contains(where: { self.sameLocation($0.url, url) }) { return false }
+        guard let executor = await resolvedExecutor() else { return false }
+        do {
+            let repository = try await GitRepository.open(at: url, executor: executor)
+            guard baseline == openGeneration else { return false }
+            try await activate(
+                repository: repository,
+                selectAfterOpen: false,
+                generation: baseline
+            )
+            return true
+        } catch {
+            guard !self.isCancellation(error) else { return false }
+            KnotLog.warning(.app, "restore repository failed at \(url.path): \(self.describe(error))")
+            return false
+        }
+    }
+
+    private func activate(
+        repository: GitRepository,
+        selectAfterOpen: Bool = true,
+        generation: Int? = nil
+    ) async throws {
         guard !repository.isBare else {
             throw GitError.invalidOutput(
                 command: "open",
                 detail: L10n.t("暂不支持裸仓库（bare repository），请打开带工作区的仓库。")
             )
         }
-        if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
+        if let existing = tabs.first(where: { self.sameLocation($0.url, repository.rootURL) }) {
             if selectAfterOpen { selectTab(existing.id) }
             return
         }
@@ -1023,6 +1140,8 @@ final class AppModel: ObservableObject {
             historyCurrentBranchOnly: currentBranchOnly
         )
         let initialSnapshot = await session.snapshot
+        if let generation, generation != openGeneration { return }
+        if Task.isCancelled { throw CancellationError() }
         let model = RepoViewModel(
             session: session,
             snapshot: initialSnapshot,
@@ -1030,7 +1149,7 @@ final class AppModel: ObservableObject {
         )
         // A concurrent open may have added the same repository while the
         // session/snapshot were being constructed; keep a single tab.
-        if let existing = tabs.first(where: { Self.sameLocation($0.url, repository.rootURL) }) {
+        if let existing = tabs.first(where: { self.sameLocation($0.url, repository.rootURL) }) {
             if selectAfterOpen { selectTab(existing.id) }
             return
         }
@@ -1046,7 +1165,7 @@ final class AppModel: ObservableObject {
 
     private func startMonitoring(for tab: RepoTab) {
         let repository = tab.model.session.repository
-        let gitRoot = Self.normalizedPath(repository.gitDirectoryURL)
+        let gitRoot = self.normalizedPath(repository.gitDirectoryURL)
         let watcher = RepoWatcher(
             watchPaths: [repository.rootURL, repository.gitDirectoryURL],
             pathsHandler: { [weak self] paths in
@@ -1102,6 +1221,7 @@ final class AppModel: ObservableObject {
     private func stopActiveMonitoring() {
         viewModel?.dismissProjectDetail()
         scheduledRefresh?.cancel()
+        refreshExecutionGeneration &+= 1
         refreshExecutionTask?.cancel()
         periodicRefresh?.cancel()
         fetchOnOpenTask?.cancel()
@@ -1115,15 +1235,23 @@ final class AppModel: ObservableObject {
         watcher = nil
     }
 
-    private static func locationKey(_ url: URL) -> String {
-        url.standardizedFileURL
+    /// Cached canonical location key. Resolving symlinks performs filesystem
+    /// calls; batch open/dedup loops must not repeat them on the main thread
+    /// for every previously opened tab.
+    private func locationKey(_ url: URL) -> String {
+        let raw = url.standardizedFileURL.path
+        if let cached = locationKeyCache[raw] { return cached }
+        let key = url.standardizedFileURL
             .resolvingSymlinksInPath()
             .path
             .precomposedStringWithCanonicalMapping
             .lowercased()
+        if locationKeyCache.count > 4096 { locationKeyCache.removeAll(keepingCapacity: true) }
+        locationKeyCache[raw] = key
+        return key
     }
 
-    private static func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
+    private func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
         locationKey(lhs) == locationKey(rhs)
     }
 
@@ -1234,18 +1362,36 @@ final class AppModel: ObservableObject {
         pendingRefreshGit = false
         pendingRefreshWorktree = false
 
+        refreshExecutionGeneration &+= 1
+        let generation = refreshExecutionGeneration
         refreshExecutionTask = Task { @MainActor [weak self] in
             if gitChanged {
                 await model.refreshMetadata(showError: false)
             } else if worktreeChanged {
                 await model.refreshStatus(showError: false)
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, generation == self.refreshExecutionGeneration else { return }
             self.refreshExecutionTask = nil
             if self.pendingRefreshGit || self.pendingRefreshWorktree {
                 self.startPendingRefreshIfNeeded()
             }
         }
+    }
+
+    private func beginWorking() {
+        workingOperationCount += 1
+        if !isWorking { isWorking = true }
+    }
+
+    private func endWorking() {
+        workingOperationCount = max(0, workingOperationCount - 1)
+        if workingOperationCount == 0 { isWorking = false }
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let gitError = error as? GitError, case .cancelled = gitError { return true }
+        return false
     }
 
     /// Debug tracing enabled with KNOT_DEBUG=1 (used by smoke tests).

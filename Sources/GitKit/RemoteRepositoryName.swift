@@ -31,6 +31,9 @@ public enum RemoteRepositoryName {
     public static func serviceName(fromRemoteURL raw: String) -> String? {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
+        if let queryOrFragment = value.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            value = String(value[..<queryOrFragment])
+        }
         while value.hasSuffix("/") { value.removeLast() }
         if value.lowercased().hasSuffix(".git") {
             value.removeLast(4)
@@ -52,7 +55,8 @@ public enum RemoteRepositoryName {
         }
 
         let decoded = candidate.removingPercentEncoding ?? candidate
-        let name = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leaf = decoded.split(separator: "/").last.map(String.init) ?? decoded
+        let name = leaf.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != ".", name != ".." else { return nil }
         return name
     }

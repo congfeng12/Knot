@@ -32,13 +32,17 @@ actor MergeReferenceAnalyzer {
     static let maxGrepOutputBytes = 4_000_000
     static let maxFileBytes = 1_500_000
     static let maxGrepMatchesPerScan = 18_000
+    static let maxParsedCacheBytes = 64 * 1024 * 1024
 
     private let repository: GitRepository
-    private var textCache: [String: String] = [:]
-    private var missingText: Set<String> = []
     private var parsedCache: [String: SourceReferenceParser.ParsedFile] = [:]
+    private var parsedCacheBytes = 0
     private var missingParsed: Set<String> = []
     private var isTruncated = false
+    /// Stops the reference BFS when a global budget is exhausted. Per-file
+    /// skips (for example an oversized source file) only report truncation and
+    /// must not abort traversal of the remaining files.
+    private var stopTraversal = false
 
     init(repository: GitRepository) {
         self.repository = repository
@@ -58,11 +62,11 @@ actor MergeReferenceAnalyzer {
         review: MergeReviewDiff,
         maxDepth: Int = 16
     ) async throws -> MergeReferenceAnalysis {
-        textCache.removeAll()
-        missingText.removeAll()
         parsedCache.removeAll()
+        parsedCacheBytes = 0
         missingParsed.removeAll()
         isTruncated = false
+        stopTraversal = false
 
         let depthLimit = min(max(maxDepth, 0), Self.maxReferenceDepth)
         let sourceRevision = review.sourceOID
@@ -93,7 +97,7 @@ actor MergeReferenceAnalyzer {
         ) {
             let name = declaration.name
             guard !name.isEmpty else { return }
-            let canonical = "\(filePath)|\(declaration.kind.rawValue)|\(name)"
+            let canonical = "\(filePath)|\(declaration.kind.rawValue)|\(name)|\(declaration.signature)"
             if rootIDByCanonical[canonical] != nil { return }
             let id = Self.symbolID(
                 filePath: filePath,
@@ -103,6 +107,11 @@ actor MergeReferenceAnalyzer {
             )
             guard symbolsByID[id] == nil else {
                 rootIDByCanonical[canonical] = id
+                return
+            }
+            guard symbolsByID.count < Self.maxTreeSymbols else {
+                isTruncated = true
+                stopTraversal = true
                 return
             }
             let symbol = MergeReferenceSymbol(
@@ -124,20 +133,27 @@ actor MergeReferenceAnalyzer {
             let canonical = "\(filePath)|file|file"
             if rootIDByCanonical[canonical] != nil { return }
             let id = "file#\(filePath)"
-            if symbolsByID[id] == nil {
-                let symbol = MergeReferenceSymbol(
-                    id: id,
-                    filePath: filePath,
-                    name: (filePath as NSString).lastPathComponent,
-                    kind: .file,
-                    startLine: nil,
-                    endLine: nil,
-                    isModified: true,
-                    isInModifiedFile: true
-                )
-                symbolsByID[id] = symbol
-                rootOrder.append(id)
+            if let existing = symbolsByID[id] {
+                rootIDByCanonical[canonical] = existing.id
+                return
             }
+            guard symbolsByID.count < Self.maxTreeSymbols else {
+                isTruncated = true
+                stopTraversal = true
+                return
+            }
+            let symbol = MergeReferenceSymbol(
+                id: id,
+                filePath: filePath,
+                name: (filePath as NSString).lastPathComponent,
+                kind: .file,
+                startLine: nil,
+                endLine: nil,
+                isModified: true,
+                isInModifiedFile: true
+            )
+            symbolsByID[id] = symbol
+            rootOrder.append(id)
             rootIDByCanonical[canonical] = id
         }
 
@@ -147,7 +163,7 @@ actor MergeReferenceAnalyzer {
             let sourcePath = Self.primaryPath(file)
             let oldPath = file.oldPath.isEmpty ? sourcePath : file.oldPath
 
-            guard file.kind == .text, SourceReferenceParser.isAnalyzableFile(path: sourcePath) else {
+            guard Self.isTextFile(file), SourceReferenceParser.isAnalyzableFile(path: sourcePath) else {
                 addFileRootSymbol(filePath: sourcePath)
                 continue
             }
@@ -156,12 +172,12 @@ actor MergeReferenceAnalyzer {
             if file.isDeletedFile {
                 sourceParsed = nil
             } else {
-                sourceParsed = await loadParsedFile(path: sourcePath, revision: sourceRevision)
+                sourceParsed = try await loadParsedFile(path: sourcePath, revision: sourceRevision)
             }
 
             var oldParsed: SourceReferenceParser.ParsedFile?
             if !file.isNewFile {
-                oldParsed = await loadParsedFile(path: oldPath, revision: baseRevision)
+                oldParsed = try await loadParsedFile(path: oldPath, revision: baseRevision)
             }
 
             var newLineNumbers: [Int] = []
@@ -181,24 +197,16 @@ actor MergeReferenceAnalyzer {
 
             var unmappedChange = false
             var mappedAny = false
-            let newDeclarations = sourceParsed?.declarations ?? []
             for line in newLineNumbers {
-                if let declaration = SourceReferenceParser.enclosingDeclaration(
-                    line: line,
-                    declarations: newDeclarations
-                ) {
+                if let declaration = sourceParsed?.enclosingDeclaration(line: line) {
                     addRootSymbol(filePath: sourcePath, declaration: declaration)
                     mappedAny = true
                 } else {
                     unmappedChange = true
                 }
             }
-            let oldDeclarations = oldParsed?.declarations ?? []
             for line in oldLineNumbers {
-                if let declaration = SourceReferenceParser.enclosingDeclaration(
-                    line: line,
-                    declarations: oldDeclarations
-                ) {
+                if let declaration = oldParsed?.enclosingDeclaration(line: line) {
                     addRootSymbol(filePath: sourcePath, declaration: declaration)
                     mappedAny = true
                 } else {
@@ -238,7 +246,7 @@ actor MergeReferenceAnalyzer {
 
         var frontier = rootIDs.filter { Self.isSearchable(symbolsByID[$0]?.kind) }
         var currentDepth = 0
-        while !frontier.isEmpty, currentDepth < depthLimit, !isTruncated {
+        while !frontier.isEmpty, currentDepth < depthLimit, !stopTraversal {
             try Task.checkCancellation()
             let nextDepth = currentDepth + 1
             var namesToSymbols: [String: [String]] = [:]
@@ -261,11 +269,12 @@ actor MergeReferenceAnalyzer {
                 for match in matches {
                     if matchBudget <= 0 {
                         isTruncated = true
+                        stopTraversal = true
                         break
                     }
                     matchBudget -= 1
                     guard SourceReferenceParser.isAnalyzableFile(path: match.path) else { continue }
-                    guard let parsed = await loadParsedFile(path: match.path, revision: sourceRevision) else {
+                    guard let parsed = try await loadParsedFile(path: match.path, revision: sourceRevision) else {
                         continue
                     }
                     guard match.line >= 1, match.line <= parsed.sanitizedLines.count else { continue }
@@ -274,12 +283,16 @@ actor MergeReferenceAnalyzer {
                     guard !tokens.isEmpty else { continue }
                     let matchedNames = tokens.filter { namesToSymbols[$0] != nil }
                     guard !matchedNames.isEmpty else { continue }
-                    let enclosing = SourceReferenceParser.enclosingDeclaration(
-                        line: match.line,
-                        declarations: parsed.declarations
-                    )
+                    let enclosing = parsed.enclosingDeclaration(line: match.line)
                     for token in matchedNames.sorted() {
-                        guard let calleeIDs = namesToSymbols[token] else { continue }
+                        guard let allCalleeIDs = namesToSymbols[token] else { continue }
+                        let calleeIDs = Self.resolvedCalleeIDs(
+                            allCalleeIDs,
+                            token: token,
+                            callerPath: match.path,
+                            enclosing: enclosing,
+                            symbolsByID: symbolsByID
+                        )
                         for calleeID in calleeIDs {
                             if let enclosing {
                                 if enclosing.startLine == match.line, enclosing.name == token {
@@ -302,6 +315,7 @@ actor MergeReferenceAnalyzer {
                                 } else {
                                     if symbolsByID.count >= Self.maxTreeSymbols {
                                         isTruncated = true
+                                        stopTraversal = true
                                         continue
                                     }
                                     let symbol = MergeReferenceSymbol(
@@ -324,6 +338,7 @@ actor MergeReferenceAnalyzer {
                                 } else {
                                     if symbolsByID.count >= Self.maxTreeSymbols {
                                         isTruncated = true
+                                        stopTraversal = true
                                         continue
                                     }
                                     let symbol = MergeReferenceSymbol(
@@ -344,6 +359,7 @@ actor MergeReferenceAnalyzer {
                             if edgeSeen.insert(edgeKey).inserted {
                                 if edgeSeen.count > Self.maxTreeEdges {
                                     isTruncated = true
+                                    stopTraversal = true
                                     break
                                 }
                                 callersByCallee[calleeID, default: []].append(callerSymbol.id)
@@ -357,11 +373,11 @@ actor MergeReferenceAnalyzer {
                                 }
                             }
                         }
-                        if isTruncated { break }
+                        if stopTraversal { break }
                     }
-                    if isTruncated { break }
+                    if stopTraversal { break }
                 }
-                if isTruncated { break }
+                if stopTraversal { break }
             }
             frontier = discoveredThisLevel
             currentDepth = nextDepth
@@ -376,7 +392,7 @@ actor MergeReferenceAnalyzer {
         )
 
         // MARK: Build file-level topology
-        let topology = await buildFileTopology(
+        let topology = try await buildFileTopology(
             modifiedFiles: modifiedFiles,
             rootIDs: rootIDs,
             symbolsByID: symbolsByID,
@@ -386,7 +402,7 @@ actor MergeReferenceAnalyzer {
         return MergeReferenceAnalysis(
             tree: tree,
             fileTopology: topology,
-            modifiedFileCount: review.files.count,
+            modifiedFileCount: modifiedFiles.count,
             isTruncated: isTruncated || tree.isTruncated || topology.isTruncated
         )
     }
@@ -542,7 +558,7 @@ actor MergeReferenceAnalyzer {
         rootIDs: [String],
         symbolsByID: [String: MergeReferenceSymbol],
         sourceRevision: String
-    ) async -> MergeFileReferenceTopology {
+    ) async throws -> MergeFileReferenceTopology {
         var orderedPaths: [String] = []
         var seenPaths = Set<String>()
         for file in modifiedFiles {
@@ -555,20 +571,28 @@ actor MergeReferenceAnalyzer {
         }
 
         var parsedByPath: [String: SourceReferenceParser.ParsedFile] = [:]
-        var declarationStartLines: [String: [Int: SourceReferenceParser.Declaration]] = [:]
+        var declarationRangesByPath: [String: [String: [(start: Int, end: Int)]]] = [:]
+        var topologyParsedBytes = 0
         for file in modifiedFiles {
-            guard file.kind == .text, !file.isDeletedFile else { continue }
+            try Task.checkCancellation()
+            guard Self.isTextFile(file), !file.isDeletedFile else { continue }
             let path = Self.primaryPath(file)
             guard SourceReferenceParser.isAnalyzableFile(path: path) else { continue }
-            guard let parsed = await loadParsedFile(path: path, revision: sourceRevision) else { continue }
-            parsedByPath[path] = parsed
-            var starts: [Int: SourceReferenceParser.Declaration] = [:]
-            for declaration in parsed.declarations where declaration.kind == .method {
-                if starts[declaration.startLine] == nil {
-                    starts[declaration.startLine] = declaration
-                }
+            guard let parsed = try await loadParsedFile(path: path, revision: sourceRevision) else { continue }
+            let parsedBytes = Self.estimatedBufferBytes(lines: parsed.sanitizedLines, declarationCount: parsed.declarations.count)
+            if topologyParsedBytes + parsedBytes > Self.maxParsedCacheBytes {
+                isTruncated = true
+                break
             }
-            declarationStartLines[path] = starts
+            topologyParsedBytes += parsedBytes
+            parsedByPath[path] = parsed
+            var ranges: [String: [(start: Int, end: Int)]] = [:]
+            for declaration in parsed.declarations {
+                ranges[declaration.name, default: []].append(
+                    (declaration.startLine, declaration.endLine)
+                )
+            }
+            declarationRangesByPath[path] = ranges
         }
 
         let modifiedSymbolCounts = Dictionary(grouping: rootIDs.compactMap { id -> String? in
@@ -583,20 +607,24 @@ actor MergeReferenceAnalyzer {
         let declaredFilesByName = Self.declaredFilesByName(in: parsedByPath)
         var edgeCounts: [FileEdgeKey: Int] = [:]
         for (callerPath, parsed) in parsedByPath.sorted(by: { $0.key < $1.key }) {
-            try? Task.checkCancellation()
-            let starts = declarationStartLines[callerPath] ?? [:]
+            try Task.checkCancellation()
+            let localRanges = declarationRangesByPath[callerPath] ?? [:]
             for (lineIndex, line) in parsed.sanitizedLines.enumerated() {
+                if lineIndex % 512 == 0 { try Task.checkCancellation() }
+                let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+                if trimmedLine.hasPrefix("import ") || trimmedLine.hasPrefix("#include")
+                    || trimmedLine.hasPrefix("package ") {
+                    continue
+                }
                 let tokens = SourceReferenceParser.identifiers(in: line)
                 guard !tokens.isEmpty else { continue }
                 let lineNumber = lineIndex + 1
                 for token in tokens {
                     guard let declaringFiles = declaredFilesByName[token] else { continue }
-                    if let localDeclaration = starts[lineNumber],
-                       localDeclaration.kind == .method,
-                       localDeclaration.name == token,
-                       declaringFiles.contains(callerPath) {
-                        // A same-named method definition in this file is not a
-                        // reference to another file's method.
+                    if let ranges = localRanges[token],
+                       ranges.contains(where: { $0.start <= lineNumber && $0.end >= lineNumber }) {
+                        // Recursive call/definition inside a same-named local
+                        // declaration is not a reference to another file.
                         continue
                     }
                     for declaringPath in declaringFiles where declaringPath != callerPath {
@@ -646,34 +674,13 @@ actor MergeReferenceAnalyzer {
             return $0.toFile < $1.toFile
         }
 
-        // Assign layers by longest directed path from files with no incoming
-        // references, keeping cycles deterministic.
+        // Collapse strongly connected components before computing longest
+        // layers. Cycle members share one layer and downstream files continue
+        // from the cycle instead of all collapsing onto layer 0.
+        let layers = Self.layeredFilePaths(paths: selectedPaths, edges: edges)
         var adjacency: [String: [String]] = [:]
-        var indegree: [String: Int] = [:]
-        for path in selectedPaths { indegree[path] = 0 }
         for edge in edges {
             adjacency[edge.fromFile, default: []].append(edge.toFile)
-            indegree[edge.toFile, default: 0] += 1
-        }
-        var layers = Dictionary(uniqueKeysWithValues: selectedPaths.map { ($0, 0) })
-        var queue = selectedPaths.filter { (indegree[$0] ?? 0) == 0 }.sorted()
-        var head = 0
-        var processed = Set<String>()
-        while head < queue.count {
-            let from = queue[head]
-            head += 1
-            processed.insert(from)
-            for to in (adjacency[from] ?? []).sorted() {
-                layers[to] = max(layers[to] ?? 0, (layers[from] ?? 0) + 1)
-                indegree[to, default: 0] -= 1
-                if indegree[to] == 0 {
-                    queue.append(to)
-                }
-            }
-        }
-        for path in selectedPaths where !processed.contains(path) {
-            // Cycle member: keep layer 0 so its outgoing edges remain visible.
-            layers[path] = 0
         }
 
         let nodes = selectedPaths.map { path -> MergeFileReferenceNode in
@@ -701,6 +708,97 @@ actor MergeReferenceAnalyzer {
             omittedFileCount: omitted,
             isTruncated: isTruncated
         )
+    }
+
+    /// Assigns file topology layers using Tarjan SCC condensation so cycles are
+    /// deterministic and files downstream of a cycle keep increasing layers.
+    private static func layeredFilePaths(
+        paths: [String],
+        edges: [MergeFileReferenceEdge]
+    ) -> [String: Int] {
+        let pathSet = Set(paths)
+        var adjacency: [String: [String]] = [:]
+        for edge in edges where pathSet.contains(edge.fromFile) && pathSet.contains(edge.toFile) {
+            adjacency[edge.fromFile, default: []].append(edge.toFile)
+        }
+        for key in adjacency.keys {
+            adjacency[key]?.sort()
+        }
+
+        var nextIndex = 0
+        var indices: [String: Int] = [:]
+        var lowlinks: [String: Int] = [:]
+        var stack: [String] = []
+        var onStack = Set<String>()
+        var componentByPath: [String: Int] = [:]
+        var componentCount = 0
+
+        func strongConnect(_ node: String) {
+            indices[node] = nextIndex
+            lowlinks[node] = nextIndex
+            nextIndex += 1
+            stack.append(node)
+            onStack.insert(node)
+            for next in adjacency[node] ?? [] {
+                if indices[next] == nil {
+                    strongConnect(next)
+                    lowlinks[node] = min(lowlinks[node] ?? 0, lowlinks[next] ?? 0)
+                } else if onStack.contains(next) {
+                    lowlinks[node] = min(lowlinks[node] ?? 0, indices[next] ?? 0)
+                }
+            }
+            if lowlinks[node] == indices[node] {
+                while let member = stack.popLast() {
+                    onStack.remove(member)
+                    componentByPath[member] = componentCount
+                    if member == node { break }
+                }
+                componentCount += 1
+            }
+        }
+
+        for path in paths.sorted() where indices[path] == nil {
+            strongConnect(path)
+        }
+
+        var componentAdjacency: [Int: Set<Int>] = [:]
+        var components = Set<Int>()
+        for path in paths {
+            if let component = componentByPath[path] { components.insert(component) }
+        }
+        for edge in edges {
+            guard let from = componentByPath[edge.fromFile],
+                  let to = componentByPath[edge.toFile], from != to else { continue }
+            componentAdjacency[from, default: []].insert(to)
+        }
+        var indegree: [Int: Int] = [:]
+        for component in components { indegree[component] = indegree[component] ?? 0 }
+        for (_, targets) in componentAdjacency {
+            for target in targets { indegree[target, default: 0] += 1 }
+        }
+        var layerByComponent: [Int: Int] = [:]
+        var queue = components.filter { (indegree[$0] ?? 0) == 0 }.sorted()
+        var head = 0
+        while head < queue.count {
+            let component = queue[head]
+            head += 1
+            for target in (componentAdjacency[component] ?? []).sorted() {
+                layerByComponent[target] = max(
+                    layerByComponent[target] ?? 0,
+                    (layerByComponent[component] ?? 0) + 1
+                )
+                indegree[target, default: 0] -= 1
+                if indegree[target] == 0 {
+                    queue.append(target)
+                }
+            }
+        }
+        var result: [String: Int] = [:]
+        for path in paths {
+            let component = componentByPath[path] ?? -1
+            result[path] = layerByComponent[component] ?? 0
+        }
+        return result
     }
 
     private static func declaredFilesByName(
@@ -737,7 +835,7 @@ actor MergeReferenceAnalyzer {
 
     private func grepReferences(names: [String], revision: String) async throws -> [GrepMatch] {
         guard !names.isEmpty else { return [] }
-        var arguments = ["grep", "-n", "-F", "-w", "--no-color", "-I"]
+        var arguments = ["-c", "core.quotePath=false", "grep", "-n", "-F", "-w", "--no-color", "-I"]
         for name in names {
             guard !name.isEmpty, !name.contains("\n"), !name.contains("\u{0}") else { continue }
             arguments.append("-e")
@@ -752,7 +850,10 @@ actor MergeReferenceAnalyzer {
                 outputLimitPolicy: .truncate
             )
         )
-        if result.truncated { isTruncated = true }
+        if result.truncated {
+            isTruncated = true
+            stopTraversal = true
+        }
         if result.exitCode == 1 { return [] }
         guard result.exitCode == 0 else {
             throw GitError.commandFailed(
@@ -796,10 +897,7 @@ actor MergeReferenceAnalyzer {
         return GrepMatch(path: path, line: lineNumber)
     }
 
-    private func loadText(path: String, revision: String) async -> String? {
-        let key = "\(revision)|\(path)"
-        if let cached = textCache[key] { return cached }
-        if missingText.contains(key) { return nil }
+    private func loadText(path: String, revision: String) async throws -> String? {
         guard path.contains("\n") == false, path.contains("\u{0}") == false else { return nil }
         let result: GitProcessResult
         do {
@@ -812,43 +910,87 @@ actor MergeReferenceAnalyzer {
                 )
             )
         } catch {
-            missingText.insert(key)
+            if Task.isCancelled || error is CancellationError {
+                throw CancellationError()
+            }
+            throw error
+        }
+        if result.truncated {
+            // Treat an over-limit file as unavailable for reference analysis.
+            // This is a per-file condition and must not abort the remaining
+            // traversal (stopTraversal stays false).
+            isTruncated = true
             return nil
         }
-        if result.truncated { isTruncated = true }
         guard result.exitCode == 0, !result.stderrString.contains("does not exist") else {
-            missingText.insert(key)
             return nil
         }
         let data = result.stdout
         if data.prefix(8 * 1024).contains(0) {
-            missingText.insert(key)
             return nil
         }
         guard let text = String(data: data, encoding: .utf8) else {
-            missingText.insert(key)
             return nil
         }
-        textCache[key] = text
         return text
     }
 
     private func loadParsedFile(
         path: String,
         revision: String
-    ) async -> SourceReferenceParser.ParsedFile? {
+    ) async throws -> SourceReferenceParser.ParsedFile? {
         let key = "\(revision)|\(path)"
         if let cached = parsedCache[key] { return cached }
         if missingParsed.contains(key) { return nil }
-        guard let text = await loadText(path: path, revision: revision) else {
+        guard let text = try await loadText(path: path, revision: revision) else {
             missingParsed.insert(key)
             return nil
         }
         let parsed = SourceReferenceParser.parseFile(text: text, path: path)
-        parsedCache[key] = parsed
+        let cost = text.utf8.count
+            + Self.estimatedBufferBytes(
+                lines: parsed.sanitizedLines,
+                declarationCount: parsed.declarations.count
+            )
+            + parsed.declarations.count * 64
+        if parsedCacheBytes + cost <= Self.maxParsedCacheBytes {
+            parsedCache[key] = parsed
+            parsedCacheBytes += cost
+        } else {
+            isTruncated = true
+            stopTraversal = true
+        }
         return parsed
     }
 
+    private static func estimatedBufferBytes(
+        lines: [String],
+        declarationCount: Int
+    ) -> Int {
+        var total = declarationCount * 48
+        for line in lines {
+            total += line.utf8.count + 20
+        }
+        return total
+    }
+
+    /// Narrows same-named callee candidates before creating an edge. Without a
+    /// full semantic index, prefer callees in the caller's own file and avoid
+    /// linking a same-named method's recursive call to another file's overload.
+    private static func resolvedCalleeIDs(
+        _ calleeIDs: [String],
+        token: String,
+        callerPath: String,
+        enclosing: SourceReferenceParser.Declaration?,
+        symbolsByID: [String: MergeReferenceSymbol]
+    ) -> [String] {
+        if let enclosing, enclosing.name == token {
+            return calleeIDs.filter { symbolsByID[$0]?.filePath == callerPath }
+        }
+        guard calleeIDs.count > 1 else { return calleeIDs }
+        let sameFile = calleeIDs.filter { symbolsByID[$0]?.filePath == callerPath }
+        return sameFile.isEmpty ? calleeIDs : sameFile
+    }
 
     private static func reachableCallerCount(
         from start: String,
@@ -868,6 +1010,10 @@ actor MergeReferenceAnalyzer {
     }
 
     // MARK: - Helpers
+
+    private static func isTextFile(_ file: FileDiff) -> Bool {
+        file.kind == .text || file.kind == .untracked
+    }
 
     private static func primaryPath(_ file: FileDiff) -> String {
         file.newPath.isEmpty ? file.oldPath : file.newPath

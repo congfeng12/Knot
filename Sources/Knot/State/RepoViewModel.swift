@@ -294,9 +294,7 @@ final class RepoViewModel: ObservableObject {
     @Published private(set) var selectedDiffVersion: UInt64 = 0
     @Published var selectedDiffIsStaged = false
     @Published var selectedCommit: Commit?
-    @Published var commitDetailDiffs: [FileDiff] = [] {
-        didSet { commitDiffSummary = CommitDiffSummary(files: commitDetailDiffs) }
-    }
+    @Published var commitDetailDiffs: [FileDiff] = []
     @Published private(set) var commitDiffSummary: CommitDiffSummary = .empty
     /// Monotonic request tokens: a slow diff/commit read must never overwrite
     /// the selection the person made afterwards.
@@ -748,20 +746,26 @@ final class RepoViewModel: ObservableObject {
     // MARK: - Selection
 
     func select(path: String, isStaged: Bool) async {
+        commitRequestID &+= 1
+        isLoadingCommit = false
         selectedPath = path
         selectedDiffIsStaged = isStaged
         selectedCommit = nil
-        commitDetailDiffs = []
+        self.clearCommitDetailDiff()
         commitDetailError = nil
         selectedDiff = nil
         await loadDiff(path: path, isStaged: isStaged)
     }
 
     func selectCommit(_ commit: Commit) async {
+        diffRequestID &+= 1
+        isLoadingDiff = false
         selectedCommit = commit
         selectedDiff = nil
         selectedPath = nil
-        commitDetailDiffs = []
+        selectedDiffIdentity = ""
+        selectedDiffStamp = nil
+        self.clearCommitDetailDiff()
         commitDetailError = nil
         await loadCommit(commit)
     }
@@ -769,9 +773,14 @@ final class RepoViewModel: ObservableObject {
     /// Collapse the commit drawer without changing the selected file.
     func clearCommitSelection() {
         selectedCommit = nil
-        commitDetailDiffs = []
+        self.clearCommitDetailDiff()
         commitDetailError = nil
         commitRequestID &+= 1
+    }
+
+    private func clearCommitDetailDiff() {
+        commitDetailDiffs = []
+        commitDiffSummary = .empty
     }
 
     /// Loads text content for a read-only Markdown preview at the requested
@@ -852,13 +861,17 @@ final class RepoViewModel: ObservableObject {
         }
         do {
             let diffs = try await session.repository.diff(commit: commit.oid)
-            guard requestID == commitRequestID else { return }
+            let summary = await Task.detached(priority: .userInitiated) {
+                CommitDiffSummary(files: diffs)
+            }.value
+            guard !Task.isCancelled, requestID == commitRequestID else { return }
             commitDetailDiffs = diffs
+            commitDiffSummary = summary
             commitDetailError = nil
         } catch {
             guard !self.isCancellation(error) else { return }
             guard requestID == commitRequestID else { return }
-            commitDetailDiffs = []
+            self.clearCommitDetailDiff()
             commitDetailError = describe(error)
         }
     }
@@ -1815,6 +1828,7 @@ final class RepoViewModel: ObservableObject {
             let hasUnmergedEntries = latest.status.entries.contains { $0.kind == .unmerged }
             let canRollback = !hasUnmergedEntries && latest.operation.isIdle
 
+            let mergeFailure = describe(error)
             if mergeStarted, canRollback, stayOnCurrentBranch,
                let originalCurrent, originalCurrent != targetLocalName {
                 do {
@@ -1823,7 +1837,7 @@ final class RepoViewModel: ObservableObject {
                 } catch {
                     errorMessage = L10n.tFormat(
                         "%@；同时无法切回 %@：%@",
-                        describe(error),
+                        mergeFailure,
                         originalCurrent,
                         describe(error)
                     )
@@ -1831,7 +1845,7 @@ final class RepoViewModel: ObservableObject {
                 }
             }
 
-            errorMessage = describe(error)
+            errorMessage = mergeFailure
             return false
         }
     }
@@ -1954,6 +1968,10 @@ final class RepoViewModel: ObservableObject {
         mergeReviewRequest = nil
         mainBranchSyncRequest = nil
         branchDeletionRequest = nil
+        dismissBranchDetail()
+        dismissTagDetail()
+        dismissCommitDetail()
+        dismissProjectDetail()
     }
 
     // MARK: - Branch details

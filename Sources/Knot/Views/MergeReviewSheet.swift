@@ -45,6 +45,7 @@ struct MergeReviewSheet: View {
     @State private var loadError: String?
     @State private var reviewDiff: MergeReviewDiff?
     @State private var rawFiles: [FileDiff] = []
+    @State private var sortedRawFiles: [FileDiff] = []
     @State private var organizedFiles: [FileDiff] = []
     @State private var selectedFileID: String?
     /// The merge review opens in the unified block-diff layout by default.
@@ -200,12 +201,7 @@ struct MergeReviewSheet: View {
         }
         .onChange(of: layout) { _, _ in
             guard !presentations.isEmpty else { return }
-            flatRows = buildFlatRows(
-                files: displayedFiles,
-                presentations: presentations,
-                layout: layout
-            )
-            requestScrollToSelectedFile()
+            refreshFlatRows(using: presentations)
         }
         .onChange(of: aiAssistActive) { _, active in
             if active {
@@ -220,6 +216,13 @@ struct MergeReviewSheet: View {
         .onChange(of: previewMode) { _, mode in
             if mode == .references {
                 startReferenceAnalysisIfNeeded()
+            } else if referenceAnalysisLoading {
+                // Switching back to the diff view should stop expensive
+                // static reference scans rather than keep them running hidden.
+                referenceAnalysisToken &+= 1
+                referenceAnalysisTask?.cancel()
+                referenceAnalysisTask = nil
+                referenceAnalysisLoading = false
             }
         }
         .onChange(of: model.repositoryURL) { _, _ in
@@ -338,7 +341,7 @@ struct MergeReviewSheet: View {
         if organizeHunks, !organizedFiles.isEmpty {
             return organizedFiles
         }
-        return MergeReviewOrganizer.sortByNameAndType(rawFiles)
+        return sortedRawFiles
     }
 
     private var showsReferenceTree: Bool {
@@ -566,9 +569,7 @@ struct MergeReviewSheet: View {
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(width: 1)
 
-                if showsReferenceTree {
-                    referenceTreePane
-                } else if files.isEmpty {
+                if files.isEmpty {
                     VStack(spacing: 6) {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 24))
@@ -578,6 +579,8 @@ struct MergeReviewSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if showsReferenceTree {
+                    referenceTreePane
                 } else if flatRows.isEmpty {
                     VStack(spacing: 8) {
                         ProgressView()
@@ -679,7 +682,7 @@ struct MergeReviewSheet: View {
     }
 
     private func startReferenceAnalysisIfNeeded(force: Bool = false) {
-        guard aiAssistActive, phase == .preview, let diff = reviewDiff else { return }
+        guard aiAssistActive, phase == .preview, let diff = reviewDiff, !diff.files.isEmpty else { return }
         if !force, referenceAnalysisLoading || referenceAnalysis != nil {
             return
         }
@@ -803,7 +806,7 @@ struct MergeReviewSheet: View {
         return max(minimumColumn, maximum.rounded(.up))
     }
 
-    private func buildFlatRows(
+    nonisolated private static func makeFlatRows(
         files: [FileDiff],
         presentations: [String: DiffPresentation],
         layout: PreviewLayout
@@ -816,7 +819,7 @@ struct MergeReviewSheet: View {
         )
         for (fileIndex, file) in files.enumerated() {
             let language = SyntaxLanguage(
-                pathExtension: (displayPath(file) as NSString).pathExtension
+                pathExtension: ((file.newPath.isEmpty ? file.oldPath : file.newPath) as NSString).pathExtension
             )
             rows.append(
                 MergeReviewFlatRow(
@@ -878,7 +881,7 @@ struct MergeReviewSheet: View {
                                 fileID: file.id,
                                 language: language,
                                 kind: .hunkHeader(
-                                    title: hunkTitle(hunk, index: index),
+                                    title: Self.hunkTitle(hunk, index: index),
                                     topPadding: index == 0 ? 12 : 16
                                 )
                             )
@@ -904,7 +907,7 @@ struct MergeReviewSheet: View {
                                 fileID: file.id,
                                 language: language,
                                 kind: .hunkHeader(
-                                    title: hunkTitle(hunk, index: index),
+                                    title: Self.hunkTitle(hunk, index: index),
                                     topPadding: index == 0 ? 12 : 16
                                 )
                             )
@@ -925,7 +928,7 @@ struct MergeReviewSheet: View {
         return rows
     }
 
-    private func hunkTitle(_ hunk: DiffHunk, index: Int) -> String {
+    nonisolated private static func hunkTitle(_ hunk: DiffHunk, index: Int) -> String {
         let start = hunk.newCount == 0 ? hunk.oldStart : hunk.newStart
         let count = hunk.newCount == 0 ? hunk.oldCount : hunk.newCount
         let offset = min(max(count - 1, 0), 1_000_000_000)
@@ -1173,6 +1176,7 @@ struct MergeReviewSheet: View {
         loadError = nil
         reviewDiff = nil
         rawFiles = []
+        sortedRawFiles = []
         organizedFiles = []
         selectedFileID = nil
         assistant.reset()
@@ -1190,8 +1194,9 @@ struct MergeReviewSheet: View {
                 guard token == loadToken, !Task.isCancelled else { return }
                 reviewDiff = diff
                 rawFiles = diff.files
+                sortedRawFiles = MergeReviewOrganizer.sortByNameAndType(diff.files)
                 organizedFiles = []
-                selectedFileID = MergeReviewOrganizer.sortByNameAndType(diff.files).first?.id
+                selectedFileID = sortedRawFiles.first?.id
                 isLoading = false
                 // Show the default-sorted raw diff immediately, then organize
                 // hunks/files in the background when the toggle is on.
@@ -1226,7 +1231,8 @@ struct MergeReviewSheet: View {
     /// Rebuilds presentation rows for the current files, layout and ordering.
     /// Small diffs are built synchronously so toggling the layout/organize
     /// switch refreshes the file anchor list and diff pane in the same frame;
-    /// large diffs build off the main actor.
+    /// large diffs build both presentations and flattened rows off the main
+    /// actor with cooperative cancellation.
     private func refreshFlatContent() {
         renderGeneration &+= 1
         let generation = renderGeneration
@@ -1248,31 +1254,74 @@ struct MergeReviewSheet: View {
                 built[file.id] = DiffPresentation(file: file)
             }
             presentations = built
-            flatRows = buildFlatRows(files: files, presentations: built, layout: layout)
-            isRenderingDiff = false
-            requestScrollToSelectedFile()
+            scheduleFlatRows(files: files, presentations: built, layout: layout, generation: generation)
         } else {
             isRenderingDiff = true
             renderTask = Task {
-                let built = await Task.detached(priority: .userInitiated) { () -> [String: DiffPresentation] in
+                let worker = Task.detached(priority: .userInitiated) { () -> [String: DiffPresentation] in
                     var result: [String: DiffPresentation] = [:]
                     result.reserveCapacity(files.count)
-                    for file in files {
+                    for (index, file) in files.enumerated() {
+                        if index % 64 == 0, Task.isCancelled { return [:] }
                         result[file.id] = DiffPresentation(file: file)
                     }
                     return result
-                }.value
-                guard !Task.isCancelled, generation == renderGeneration else { return }
+                }
+                let built = await withTaskCancellationHandler(
+                    operation: { await worker.value },
+                    onCancel: { worker.cancel() }
+                )
+                guard !Task.isCancelled, generation == renderGeneration, !built.isEmpty else { return }
                 presentations = built
-                flatRows = buildFlatRows(files: files, presentations: built, layout: layout)
-                isRenderingDiff = false
-                requestScrollToSelectedFile()
+                scheduleFlatRows(files: files, presentations: built, layout: layout, generation: generation)
             }
         }
         if let current = selectedFileID, files.contains(where: { $0.id == current }) == false {
             selectedFileID = files.first?.id
         } else if selectedFileID == nil {
             selectedFileID = files.first?.id
+        }
+    }
+
+    /// Rebuilds flat diff rows for a layout switch without rebuilding
+    /// presentations or sorting files.
+    private func refreshFlatRows(using presentations: [String: DiffPresentation]) {
+        guard !displayedFiles.isEmpty else { return }
+        renderGeneration &+= 1
+        let generation = renderGeneration
+        renderTask?.cancel()
+        renderTask = nil
+        let files = displayedFiles
+        scheduleFlatRows(files: files, presentations: presentations, layout: layout, generation: generation)
+    }
+
+    private func scheduleFlatRows(
+        files: [FileDiff],
+        presentations: [String: DiffPresentation],
+        layout: PreviewLayout,
+        generation: Int
+    ) {
+        let totalLines = files.reduce(0) { $0 + DiffPresentation.lineCount(of: $1) }
+        if totalLines <= 2_500 {
+            flatRows = Self.makeFlatRows(files: files, presentations: presentations, layout: layout)
+            isRenderingDiff = false
+            requestScrollToSelectedFile()
+            return
+        }
+        isRenderingDiff = true
+        let worker = Task.detached(priority: .userInitiated) { () -> [MergeReviewFlatRow] in
+            if Task.isCancelled { return [] }
+            return Self.makeFlatRows(files: files, presentations: presentations, layout: layout)
+        }
+        renderTask = Task {
+            let built = await withTaskCancellationHandler(
+                operation: { await worker.value },
+                onCancel: { worker.cancel() }
+            )
+            guard !Task.isCancelled, generation == renderGeneration, !built.isEmpty else { return }
+            flatRows = built
+            isRenderingDiff = false
+            requestScrollToSelectedFile()
         }
     }
 
@@ -1289,9 +1338,13 @@ struct MergeReviewSheet: View {
         let files = rawFiles
         let requestToken = token
         organizeTask = Task {
-            let organized = await Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) {
                 MergeReviewOrganizer.organize(files)
-            }.value
+            }
+            let organized = await withTaskCancellationHandler(
+                operation: { await worker.value },
+                onCancel: { worker.cancel() }
+            )
             guard requestToken == loadToken, !Task.isCancelled else { return }
             organizedFiles = organized
             isOrganizing = false

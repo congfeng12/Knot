@@ -23,9 +23,9 @@ struct RecentRepositoriesStore {
     @discardableResult
     func add(_ url: URL) -> [URL] {
         let path = normalizedPath(url)
-        let targetKey = normalizedKey(url)
+        let targetKey = canonicalKey(path)
         var entries = sortedEntries()
-        entries.removeAll { normalizedKey(URL(fileURLWithPath: $0.path)) == targetKey }
+        entries.removeAll { canonicalKey($0.path) == targetKey }
         // Keep the newly opened entry strictly newest even when the system
         // clock is coarse or moves backwards.
         let latest = entries.map(\.openedAt).max() ?? 0
@@ -47,9 +47,9 @@ struct RecentRepositoriesStore {
     /// resolved form so `/var` vs `/private/var` aliases are removed too.
     func remove(_ urls: [URL]) -> [URL] {
         guard !urls.isEmpty else { return load() }
-        let keys = Set(urls.map(normalizedKey))
+        let keys = Set(urls.map { canonicalKey(normalizedPath($0)) })
         var entries = sortedEntries()
-        entries.removeAll { keys.contains(normalizedKey(URL(fileURLWithPath: $0.path))) }
+        entries.removeAll { keys.contains(canonicalKey($0.path)) }
         return persist(entries)
     }
 
@@ -70,7 +70,7 @@ struct RecentRepositoriesStore {
         for (index, rawPath) in rawPaths.enumerated() {
             let url = URL(fileURLWithPath: rawPath)
             let path = normalizedPath(url)
-            guard seen.insert(normalizedKey(url)).inserted else { continue }
+            guard seen.insert(canonicalKey(path)).inserted else { continue }
             let fallback = -Double(index)
             entries.append(
                 Entry(path: path, openedAt: timestamps[path] ?? timestamps[rawPath] ?? fallback)
@@ -105,8 +105,8 @@ struct RecentRepositoriesStore {
     }
 
     /// Case/Unicode-insensitive key for duplicate detection on macOS volumes.
-    private func normalizedKey(_ url: URL) -> String {
-        normalizedPath(url)
+    private func canonicalKey(_ normalizedPath: String) -> String {
+        normalizedPath
             .precomposedStringWithCanonicalMapping
             .lowercased()
     }

@@ -23,7 +23,7 @@ struct MarkdownPreviewView: View {
         case failed(String)
     }
 
-    private final class CachedPreview: NSObject {
+    nonisolated private final class CachedPreview: NSObject {
         let stamp: String
         let text: String?
 
@@ -33,7 +33,7 @@ struct MarkdownPreviewView: View {
         }
     }
 
-    private static let workingTreeCache: NSCache<NSString, CachedPreview> = {
+    nonisolated(unsafe) private static let workingTreeCache: NSCache<NSString, CachedPreview> = {
         let cache = NSCache<NSString, CachedPreview>()
         cache.countLimit = 12
         return cache
@@ -44,14 +44,16 @@ struct MarkdownPreviewView: View {
         self.path = path
         self.source = source
         self.version = version
-        _state = State(initialValue: Self.initialState(model: model, path: path, source: source))
+        // File stat/read happens in the async task below; constructing a
+        // preview view must never block the main thread on a slow volume.
+        _state = State(initialValue: .loading)
     }
 
-    private static func cacheKey(root: URL, path: String) -> NSString {
+    nonisolated private static func cacheKey(root: URL, path: String) -> NSString {
         "\(root.path)|\(path)" as NSString
     }
 
-    private static func fileStamp(root: URL, path: String) -> String {
+    nonisolated private static func fileStamp(root: URL, path: String) -> String {
         let url = root.appendingPathComponent(path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
             return "missing"
@@ -63,29 +65,18 @@ struct MarkdownPreviewView: View {
 
     /// Unstaged files still render on the first frame, but body rebuilds reuse
     /// the stat-validated cache instead of re-reading and decoding the file.
-    private static func initialState(
-        model: RepoViewModel,
+    nonisolated private static func cachedWorkingTreeText(
+        root: URL,
         path: String,
-        source: FileContentSource
-    ) -> LoadState {
-        guard case .workingTree = source else { return .loading }
-        let root = model.repositoryURL
+        repository: GitRepository
+    ) throws -> (String, String?, Bool) {
         let stamp = fileStamp(root: root, path: path)
         let key = cacheKey(root: root, path: path)
         if let cached = workingTreeCache.object(forKey: key), cached.stamp == stamp {
-            if let text = cached.text { return .loaded(text, stamp: stamp) }
-            return .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
+            return (stamp, cached.text, true)
         }
-        do {
-            if let text = try model.loadWorkingTreeTextSync(path: path) {
-                workingTreeCache.setObject(CachedPreview(stamp: stamp, text: text), forKey: key)
-                return .loaded(text, stamp: stamp)
-            }
-            workingTreeCache.setObject(CachedPreview(stamp: stamp, text: nil), forKey: key)
-            return .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
-        } catch {
-            return .failed(model.describe(error))
-        }
+        let text = try repository.workingTreeTextFile(path: path)
+        return (stamp, text, false)
     }
 
     private var taskIdentity: String {
@@ -167,23 +158,25 @@ struct MarkdownPreviewView: View {
     private func load() async {
         if case .workingTree = source {
             let root = model.repositoryURL
-            let stamp = Self.fileStamp(root: root, path: path)
-            if case .loaded(_, let loadedStamp) = state, loadedStamp == stamp {
-                return
-            }
             let repository = model.session.repository
             let path = self.path
             do {
-                let text = try await Task.detached(priority: .userInitiated) {
-                    try repository.workingTreeTextFile(path: path)
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try Self.cachedWorkingTreeText(root: root, path: path, repository: repository)
                 }.value
                 try Task.checkCancellation()
+                let stamp = loaded.0
+                if case .loaded(_, let loadedStamp) = state, loadedStamp == stamp {
+                    return
+                }
                 let key = Self.cacheKey(root: root, path: path)
-                if let text {
-                    Self.workingTreeCache.setObject(Self.CachedPreview(stamp: stamp, text: text), forKey: key)
+                Self.workingTreeCache.setObject(
+                    Self.CachedPreview(stamp: stamp, text: loaded.1),
+                    forKey: key
+                )
+                if let text = loaded.1 {
                     state = .loaded(text, stamp: stamp)
                 } else {
-                    Self.workingTreeCache.setObject(Self.CachedPreview(stamp: stamp, text: nil), forKey: key)
                     state = .unavailable(L10n.t("文件在当前状态不存在，无法预览。"))
                 }
             } catch is CancellationError {

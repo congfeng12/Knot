@@ -100,23 +100,26 @@ struct ProjectDetailSheet: View {
     }
 
     private func errorView(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.t("无法读取项目详情"))
-                .font(.system(size: 12.5, weight: .semibold))
-            Text(verbatim: message)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                model.loadProjectDetail()
-            } label: {
-                Text(L10n.t("Retry"))
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.t("无法读取项目详情"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(verbatim: message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    model.loadProjectDetail()
+                } label: {
+                    Text(L10n.t("Retry"))
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
             }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(12)
     }
 
     // MARK: - Content

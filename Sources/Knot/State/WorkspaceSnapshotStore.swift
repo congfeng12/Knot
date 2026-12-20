@@ -5,7 +5,11 @@ import Foundation
 /// locally built preview app can wipe the project column after verification.
 enum WorkspaceEnvironment {
     static let isEphemeral: Bool = {
+        #if DEBUG
         ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("KNOT_") }
+        #else
+        false
+        #endif
     }()
 }
 
@@ -24,6 +28,21 @@ enum WorkspaceSnapshotStore {
         "knot.recentRepositoriesOpenedAt",
     ]
 
+    /// Workspace keys must survive a "reset all settings" pass; otherwise the
+    /// next snapshot write persists an empty tab list and destroys restoration.
+    static let workspaceKeys: Set<String> = [
+        "settings.openTabPaths",
+        "settings.activeTabPath",
+        "settings.openTabsShowingHome",
+        "settings.lastRepositoryPath",
+        "knot.recentRepositories",
+        "knot.recentRepositoriesOpenedAt",
+    ]
+
+    static func isWorkspaceKey(_ key: String) -> Bool {
+        workspaceKeys.contains(key)
+    }
+
     private static var fileURL: URL {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory,
@@ -34,20 +53,29 @@ enum WorkspaceSnapshotStore {
             .appendingPathComponent("workspace-state.plist", isDirectory: false)
     }
 
-    static func save(defaults: UserDefaults = .standard) {
-        guard !WorkspaceEnvironment.isEphemeral else { return }
+    private static let saveQueue = DispatchQueue(
+        label: "com.knot.workspace.snapshot",
+        qos: .utility
+    )
+    private static let saveLock = NSLock()
+    private static var pendingData: Data?
+    private static var saveScheduled = false
+
+    private static func snapshotData(defaults: UserDefaults) -> Data? {
         var values: [String: Any] = [:]
         for key in backupKeys {
             if let value = defaults.object(forKey: key) {
                 values[key] = value
             }
         }
-        guard let data = try? PropertyListSerialization.data(
+        return try? PropertyListSerialization.data(
             fromPropertyList: values,
             format: .binary,
             options: 0
-        ) else { return }
-        let url = fileURL
+        )
+    }
+
+    private static func write(_ data: Data, to url: URL) {
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
@@ -57,6 +85,37 @@ enum WorkspaceSnapshotStore {
         } catch {
             // Best-effort redundancy; UserDefaults remains the primary store.
         }
+    }
+
+    /// Captures the current workspace snapshot and writes it off the main
+    /// thread, coalescing rapid tab/recent changes into one trailing write.
+    static func save(defaults: UserDefaults = .standard) {
+        guard !WorkspaceEnvironment.isEphemeral,
+              let data = snapshotData(defaults: defaults) else { return }
+        saveLock.lock()
+        pendingData = data
+        let shouldSchedule = !saveScheduled
+        if shouldSchedule { saveScheduled = true }
+        saveLock.unlock()
+        guard shouldSchedule else { return }
+        let url = fileURL
+        saveQueue.asyncAfter(deadline: .now() + 0.08) {
+            saveLock.lock()
+            let latest = pendingData
+            pendingData = nil
+            saveScheduled = false
+            saveLock.unlock()
+            guard let latest else { return }
+            write(latest, to: url)
+        }
+    }
+
+    /// Synchronous write for relaunch/reset paths that must be durable before
+    /// returning.
+    static func saveNow(defaults: UserDefaults = .standard) {
+        guard !WorkspaceEnvironment.isEphemeral,
+              let data = snapshotData(defaults: defaults) else { return }
+        write(data, to: fileURL)
     }
 
     static func restoreIfNeeded(defaults: UserDefaults = .standard) {

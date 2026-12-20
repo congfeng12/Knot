@@ -90,6 +90,11 @@ public enum GitFoundationChecks {
                 RemoteRepositoryName.serviceName(fromRemoteURL: "   "),
                 nil
             )
+            c.equal(
+                "Query and fragment suffixes are stripped from remote names",
+                RemoteRepositoryName.serviceName(fromRemoteURL: "https://example.com/group/service.git?ref=main#readme"),
+                "service"
+            )
             let remotes = [
                 RemoteInfo(name: "upstream", fetchURL: "https://example.com/team/other.git", pushURL: ""),
                 RemoteInfo(name: "origin", fetchURL: "https://git-inc.dingteam.com/perf/dingteam-apps-perf.git", pushURL: ""),
@@ -134,6 +139,10 @@ public enum GitFoundationChecks {
                 let other = GitError.commandFailed(arguments: ["status"], exitCode: 1, message: "bad")
                 return other.errorDescription?.hasPrefix("git 命令失败（退出码 1）") == true
             }())
+            c.check(
+                "非有限超时值不会触发整数转换崩溃",
+                GitError.timedOut(arguments: ["fetch"], seconds: .infinity).errorDescription?.contains("∞") == true
+            )
         }
     }
 }

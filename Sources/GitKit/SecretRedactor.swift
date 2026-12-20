@@ -52,6 +52,13 @@ public struct SecretRedactor {
         #"(https?://)[^/\s:@]+:[^/\s@]+@"#
     )
 
+    /// Secret query/fragment parameters embedded in URLs, e.g.
+    /// `https://host/repo?access_token=abc` or `?token=...&x=1`.
+    private static let urlQuerySecret = regex(
+        #"([?&#](?:access_token|token|private_token|auth|api_key|apikey|key|password|secret|signature|sig)=)[^&#\s"'<>]+"#,
+        options: [.caseInsensitive]
+    )
+
     /// `.env` / shell style assignment: keep the key, redact the value.
     /// Anchored to the start of a line so ordinary expressions such as
     /// `let password = ...` are not touched.
@@ -68,6 +75,7 @@ public struct SecretRedactor {
         result = replaceMatches(of: privateKeyBlock, in: result)
         result = replaceMatches(of: privateKeyOrphan, in: result)
         result = replaceMatches(of: urlUserInfo, in: result, template: "$1***@")
+        result = replaceMatches(of: urlQuerySecret, in: result, template: "$1" + replacement)
         for pattern in tokenPatterns {
             result = replaceMatches(of: pattern, in: result)
         }
@@ -107,6 +115,7 @@ public struct SecretRedactor {
         if privateKeyBlock.firstMatch(in: text, range: range) != nil { return true }
         if privateKeyOrphan.firstMatch(in: text, range: range) != nil { return true }
         if urlUserInfo.firstMatch(in: text, range: range) != nil { return true }
+        if urlQuerySecret.firstMatch(in: text, range: range) != nil { return true }
         if tokenPatterns.contains(where: { $0.firstMatch(in: text, range: range) != nil }) { return true }
         return envAssignment.firstMatch(in: text, range: range) != nil
     }

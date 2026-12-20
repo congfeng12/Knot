@@ -880,7 +880,8 @@ struct SettingsView: View {
 
     private func resetAllSettings() {
         let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("settings.") {
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix("settings.") && !WorkspaceSnapshotStore.isWorkspaceKey(key) {
             defaults.removeObject(forKey: key)
         }
         localLoggingEnabled = false
@@ -891,7 +892,7 @@ struct SettingsView: View {
         shortcutStore.reset()
         shortcutRecorder.stop()
         refreshStoredGitHubState()
-        WorkspaceSnapshotStore.save()
+        WorkspaceSnapshotStore.saveNow()
         diagnosticsMessage = L10n.t("已恢复默认设置。")
     }
 

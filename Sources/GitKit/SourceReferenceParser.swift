@@ -10,28 +10,52 @@ public enum SourceReferenceParser {
         public let kind: MergeReferenceSymbol.Kind
         public let startLine: Int
         public let endLine: Int
+        /// Normalized parameter list for methods (used to distinguish
+        /// overloads of the same name in the same file).
+        public let signature: String
 
-        public init(name: String, kind: MergeReferenceSymbol.Kind, startLine: Int, endLine: Int) {
+        public init(
+            name: String,
+            kind: MergeReferenceSymbol.Kind,
+            startLine: Int,
+            endLine: Int,
+            signature: String = ""
+        ) {
             self.name = name
             self.kind = kind
             self.startLine = startLine
             self.endLine = endLine
+            self.signature = signature
         }
     }
 
     public struct ParsedFile: Sendable {
         public let sanitizedLines: [String]
         public let declarations: [Declaration]
+        private let enclosingIndex: [Int32]
 
         public init(sanitizedLines: [String], declarations: [Declaration]) {
             self.sanitizedLines = sanitizedLines
             self.declarations = declarations
+            self.enclosingIndex = SourceReferenceParser.makeEnclosingIndex(
+                lineCount: sanitizedLines.count,
+                declarations: declarations
+            )
+        }
+
+        /// Returns the innermost declaration covering `line` in O(1) using the
+        /// precomputed per-line index built at parse time.
+        public func enclosingDeclaration(line: Int) -> Declaration? {
+            guard line >= 1, line <= enclosingIndex.count else { return nil }
+            let index = Int(enclosingIndex[line - 1])
+            guard index >= 0, index < declarations.count else { return nil }
+            return declarations[index]
         }
     }
 
     // MARK: - Language classification
 
-    private enum LanguageStyle {
+    private enum LanguageStyle: Hashable {
         case swift
         case kotlin
         case javaLike
@@ -77,40 +101,91 @@ public enum SourceReferenceParser {
 
     // MARK: - Sanitizing
 
+    private struct SanitizeState {
+        var blockCommentDepth = 0
+        var multilineDelimiter: String?
+    }
+
+    private struct SanitizeFlags {
+        let usesHashComments: Bool
+        let allowsNestedBlockComments: Bool
+        let allowsTripleDouble: Bool
+        let allowsTripleSingle: Bool
+        let allowsBacktickMultiline: Bool
+        let recognizesRegexLiterals: Bool
+
+        init(style: LanguageStyle) {
+            usesHashComments = style == .python || style == .ruby
+            allowsNestedBlockComments = style == .swift || style == .kotlin || style == .rust
+            allowsTripleDouble = style == .swift || style == .kotlin || style == .python
+                || style == .javaLike || style == .rust
+            allowsTripleSingle = style == .python
+            allowsBacktickMultiline = style == .javascript || style == .go
+            recognizesRegexLiterals = style == .javascript
+        }
+    }
+
     /// Removes string-literal content and comments while preserving line count
-    /// and structural punctuation. Block comments carry across lines.
+    /// and structural punctuation. Multiline strings (Swift/Java/Kotlin/Python
+    /// triple quotes, JS/Go backticks), nested block comments and JS regex
+    /// literals are tracked across lines so braces inside them are not counted.
     private static func sanitizedLines(text: String, path: String) -> [String] {
         let style = style(for: path)
-        let usesHashComments = style == .python || style == .ruby
+        let flags = SanitizeFlags(style: style)
         let rawLines = text.components(separatedBy: "\n")
-        var inBlockComment = false
+        var state = SanitizeState()
         var result: [String] = []
         result.reserveCapacity(rawLines.count)
         for raw in rawLines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            result.append(sanitize(line: line, usesHashComments: usesHashComments, inBlockComment: &inBlockComment))
+            result.append(sanitize(line: line, flags: flags, state: &state))
         }
         return result
     }
 
+    private static func matchesDelimiter(
+        _ delimiter: String,
+        in chars: [Character],
+        at index: Int
+    ) -> Bool {
+        let delimiterChars = Array(delimiter)
+        guard index + delimiterChars.count <= chars.count else { return false }
+        for offset in 0..<delimiterChars.count where chars[index + offset] != delimiterChars[offset] {
+            return false
+        }
+        return true
+    }
+
+    private static func isTripleQuote(
+        _ quote: Character,
+        in chars: [Character],
+        at index: Int
+    ) -> Bool {
+        guard index + 2 < chars.count else { return false }
+        return chars[index] == quote && chars[index + 1] == quote && chars[index + 2] == quote
+    }
+
     private static func sanitize(
         line: String,
-        usesHashComments: Bool,
-        inBlockComment: inout Bool
+        flags: SanitizeFlags,
+        state: inout SanitizeState
     ) -> String {
         let chars = Array(line)
         guard !chars.isEmpty else { return "" }
         var output = ""
         output.reserveCapacity(chars.count)
         var index = 0
-        var quote: Character?
-        var escaped = false
         while index < chars.count {
             let character = chars[index]
             let next = index + 1 < chars.count ? chars[index + 1] : nil
-            if inBlockComment {
-                if character == "*", next == "/" {
-                    inBlockComment = false
+
+            if state.blockCommentDepth > 0 {
+                if character == "/", next == "*", flags.allowsNestedBlockComments {
+                    state.blockCommentDepth += 1
+                    output.append("  ")
+                    index += 2
+                } else if character == "*", next == "/" {
+                    state.blockCommentDepth -= 1
                     output.append("  ")
                     index += 2
                 } else {
@@ -119,40 +194,115 @@ public enum SourceReferenceParser {
                 }
                 continue
             }
-            if let activeQuote = quote {
-                if escaped {
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else if character == activeQuote {
-                    quote = nil
+
+            if let delimiter = state.multilineDelimiter {
+                if matchesDelimiter(delimiter, in: chars, at: index) {
+                    output.append(String(repeating: " ", count: delimiter.count))
+                    index += delimiter.count
+                    state.multilineDelimiter = nil
+                    continue
+                }
+                if delimiter.first == "\"", character == "\\", index + 1 < chars.count {
+                    output.append("  ")
+                    index += 2
+                    continue
                 }
                 output.append(" ")
                 index += 1
                 continue
             }
-            if usesHashComments, character == "#" {
+
+            if flags.usesHashComments, character == "#" {
                 break
             }
             if character == "/", next == "/" {
                 break
             }
             if character == "/", next == "*" {
-                inBlockComment = true
+                state.blockCommentDepth = 1
                 output.append("  ")
                 index += 2
                 continue
             }
-            if character == "\"", character == "'", character == "`" {
-                quote = character
+            if flags.allowsTripleDouble, isTripleQuote("\"", in: chars, at: index) {
+                state.multilineDelimiter = String(repeating: "\"", count: 3)
+                output.append("   ")
+                index += 3
+                continue
+            }
+            if flags.allowsTripleSingle, isTripleQuote("'", in: chars, at: index) {
+                state.multilineDelimiter = String(repeating: "'", count: 3)
+                output.append("   ")
+                index += 3
+                continue
+            }
+            if flags.allowsBacktickMultiline, character == "`" {
+                state.multilineDelimiter = "`"
                 output.append(" ")
                 index += 1
+                continue
+            }
+            if flags.recognizesRegexLiterals, character == "/",
+               isRegexLiteralStart(output),
+               let closing = consumeRegexLiteral(in: chars, after: index) {
+                output.append(String(repeating: " ", count: closing - index + 1))
+                index = closing + 1
+                continue
+            }
+            if character == "\"", character == "'", character == "`" {
+                let quote = character
+                output.append(" ")
+                index += 1
+                var escaped = false
+                while index < chars.count {
+                    let current = chars[index]
+                    output.append(" ")
+                    index += 1
+                    if escaped {
+                        escaped = false
+                    } else if current == "\\" {
+                        escaped = true
+                    } else if current == quote {
+                        break
+                    }
+                }
                 continue
             }
             output.append(character)
             index += 1
         }
         return output
+    }
+
+    private static func isRegexLiteralStart(_ output: String) -> Bool {
+        guard let last = output.last(where: { !$0.isWhitespace }) else { return true }
+        if "=(:,![&|?{};+-*%^~<>".contains(last) { return true }
+        let trimmed = output.trimmingCharacters(in: .whitespaces)
+        return trimmed.hasSuffix("return") || trimmed.hasSuffix("case") || trimmed.hasSuffix("typeof")
+    }
+
+    /// Returns the index of the closing `/` if a regex literal starting after
+    /// `start` closes on this line; nil for division-looking slashes.
+    private static func consumeRegexLiteral(in chars: [Character], after start: Int) -> Int? {
+        var index = start + 1
+        var escaped = false
+        var inCharacterClass = false
+        while index < chars.count {
+            let character = chars[index]
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "[" {
+                inCharacterClass = true
+            } else if character == "]" {
+                inCharacterClass = false
+            } else if character == "/", !inCharacterClass {
+                return index
+            }
+            index += 1
+        }
+        return nil
     }
 
     // MARK: - Public API
@@ -170,7 +320,6 @@ public enum SourceReferenceParser {
         guard !candidates.isEmpty else {
             return ParsedFile(sanitizedLines: lines, declarations: [])
         }
-        let patterns = declarationPatterns(for: style)
         var declarations: [Declaration] = []
         declarations.reserveCapacity(candidates.count)
         for candidate in candidates {
@@ -181,8 +330,7 @@ public enum SourceReferenceParser {
             case .python, .ruby:
                 end = indentationBlockEnd(
                     startLine: start,
-                    lines: lines,
-                    declarationPatterns: patterns
+                    lines: lines
                 )
             case .unparsed:
                 end = start
@@ -193,12 +341,16 @@ public enum SourceReferenceParser {
                     style: style
                 )
             }
+            let signature = candidate.kind == .method
+                ? signatureFragment(line: lines[start - 1], name: candidate.name)
+                : ""
             declarations.append(
                 Declaration(
                     name: candidate.name,
                     kind: candidate.kind,
                     startLine: start,
-                    endLine: max(start, end)
+                    endLine: max(start, end),
+                    signature: signature
                 )
             )
         }
@@ -206,19 +358,83 @@ public enum SourceReferenceParser {
     }
 
     /// Returns the innermost declaration covering `line` (smallest range, then
-    /// highest specificity: method before type).
+    /// highest specificity: method before type). Allocation-free single pass;
+    /// `ParsedFile.enclosingDeclaration(line:)` uses a precomputed O(1) index.
     public static func enclosingDeclaration(
         line: Int,
         declarations: [Declaration]
     ) -> Declaration? {
-        declarations
-            .filter { $0.startLine <= line && line <= $0.endLine }
-            .min { lhs, rhs in
-                let lhsSpan = lhs.endLine - lhs.startLine
-                let rhsSpan = rhs.endLine - rhs.startLine
-                if lhsSpan != rhsSpan { return lhsSpan < rhsSpan }
-                return lhs.kind.specificity > rhs.kind.specificity
+        var best: Declaration?
+        var bestSpan = Int.max
+        for declaration in declarations
+        where declaration.startLine <= line && line <= declaration.endLine {
+            let span = declaration.endLine - declaration.startLine
+            if span < bestSpan
+                || (span == bestSpan
+                    && declaration.kind.specificity > (best?.kind.specificity ?? -1)) {
+                best = declaration
+                bestSpan = span
             }
+        }
+        return best
+    }
+
+    private static func makeEnclosingIndex(
+        lineCount: Int,
+        declarations: [Declaration]
+    ) -> [Int32] {
+        guard lineCount > 0, !declarations.isEmpty else { return [] }
+        var index = [Int32](repeating: -1, count: lineCount)
+        for (declarationIndex, declaration) in declarations.enumerated() {
+            let start = max(declaration.startLine - 1, 0)
+            let end = min(declaration.endLine - 1, lineCount - 1)
+            guard start <= end else { continue }
+            for line in start...end {
+                let existing = Int(index[line])
+                if existing < 0 {
+                    index[line] = Int32(declarationIndex)
+                    continue
+                }
+                let current = declarations[existing]
+                let span = declaration.endLine - declaration.startLine
+                let currentSpan = current.endLine - current.startLine
+                if span < currentSpan
+                    || (span == currentSpan
+                        && declaration.kind.specificity > current.kind.specificity) {
+                    index[line] = Int32(declarationIndex)
+                }
+            }
+        }
+        return index
+    }
+
+    private static func signatureFragment(line: String, name: String) -> String {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard let nameRange = trimmed.range(of: name) else { return "" }
+        var cursor = nameRange.upperBound
+        while cursor < trimmed.endIndex {
+            let character = trimmed[cursor]
+            if character == "(" { break }
+            if character == "{" || character == "=" || character == ":" { return "" }
+            cursor = trimmed.index(after: cursor)
+        }
+        guard cursor < trimmed.endIndex, trimmed[cursor] == "(" else { return "" }
+        var depth = 0
+        var fragment = ""
+        var current = cursor
+        while current < trimmed.endIndex {
+            let character = trimmed[current]
+            fragment.append(character)
+            if character == "(" {
+                depth += 1
+            } else if character == ")" {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            current = trimmed.index(after: current)
+        }
+        guard depth == 0 else { return "" }
+        return fragment.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Identifier tokens on a sanitized source line (`$` is valid in JS/TS).
@@ -259,57 +475,52 @@ public enum SourceReferenceParser {
     ]
 
     private static func declarationPatterns(for style: LanguageStyle) -> [CandidatePattern] {
-        switch style {
-        case .swift:
-            return compile([
-                (#"(?:^|\s)func\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
-                (#"^\s*(?:(?:public|private|fileprivate|internal|open|convenience|required|override|static|class|final|mutating|nonmutating)\s+)*init[?!]?\s*\("#, .method),
-                (#"^\s*(?:(?:public|private|fileprivate|internal|open|override|static|class|final)\s+)*deinit\s*\{"#, .method),
-                (#"(?:^|\s)(?:class|struct|enum|protocol|extension|actor)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
-            ])
-        case .kotlin:
-            return compile([
-                (#"(?:^|\s)fun\s+(?:<[^>]*>\s*)?(?:[A-Za-z_][\w.]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
-                (#"(?:^|\s)(?:class|interface|object|enum|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
-            ])
-        case .javascript:
-            return compile([
-                (#"(?:^|\s)(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("#, .method),
-                (#"(?:^|\s)(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>"#, .method),
-                (#"^\s*(?:(?:public|private|protected|static|async|get|set|readonly|override)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*(?::\s*[^{]+)?\{\s*$"#, .method),
-                (#"(?:^|\s)(?:class|interface|type|enum|namespace)\s+([A-Za-z_$][A-Za-z0-9_$]*)"#, .type),
-            ])
-        case .go:
-            return compile([
-                (#"(?:^|\s)func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
-                (#"(?:^|\s)type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface|[A-Za-z_])"#, .type),
-            ])
-        case .rust:
-            return compile([
-                (#"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
-                (#"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|union|impl)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
-            ])
-        case .python:
-            return compile([
-                (#"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("#, .method),
-                (#"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
-            ])
-        case .ruby:
-            return compile([
-                (#"^\s*def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)\b"#, .method),
-                (#"^\s*(?:class|module)\s+(?:[A-Za-z_][A-Za-z0-9_]*::)?([A-Za-z_][A-Za-z0-9_]*)"#, .type),
-            ])
-        case .javaLike:
-            return compile([
-                (#"^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|override|async|open|sealed|virtual|extern|inline|const|unsafe|explicit)\s+)*(?:<[^>]+>\s*)?(?:[A-Za-z_][\w<>\[\],.?]*(?:\s*<[^>]*>)?\s+)+([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?:const\s*)?(?:throws\s+[^{]+)?(?::\s*[^{]+)?\{\s*$"#, .method),
-                (#"^\s*(?:(?:public|private|protected|internal)\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;]*\)\s*(?:throws\s+[^{]+)?\{\s*$"#, .method),
-                (#"^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|override|async|open|sealed|virtual|extern|inline|const|unsafe)\s+)+(?:<[^>]+>\s*)?(?:[A-Za-z_][\w<>\[\],.?]*(?:\s*<[^>]*>)?\s+)*([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?:const\s*)?(?:throws\s+[^{]+)?(?::\s*[^{]+)?\s*$"#, .method),
-                (#"(?:^|\s)(?:class|interface|enum|record|struct|protocol|trait|union|object|extension)\s+([A-Za-z_$][A-Za-z0-9_$]*)"#, .type),
-            ])
-        case .unparsed:
-            return []
-        }
+        patternCache[style] ?? []
     }
+
+    private static let patternCache: [LanguageStyle: [CandidatePattern]] = {
+        var cache: [LanguageStyle: [CandidatePattern]] = [:]
+        cache[.swift] = compile([
+            (#"(?:^|\s)func\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
+            (#"^\s*(?:(?:public|private|fileprivate|internal|open|convenience|required|override|static|class|final|mutating|nonmutating)\s+)*(init)[?!]?\s*\("#, .method),
+            (#"^\s*(?:(?:public|private|fileprivate|internal|open|override|static|class|final)\s+)*(deinit)\s*\{"#, .method),
+            (#"(?:^|\s)(?:class|struct|enum|protocol|extension|actor)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
+        ])
+        cache[.kotlin] = compile([
+            (#"(?:^|\s)fun\s+(?:<[^>]*>\s*)?(?:[A-Za-z_][\w.]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
+            (#"(?:^|\s)(?:class|interface|object|enum|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
+        ])
+        cache[.javascript] = compile([
+            (#"(?:^|\s)(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("#, .method),
+            (#"(?:^|\s)(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>"#, .method),
+            (#"^\s*(?:(?:public|private|protected|static|async|get|set|readonly|override)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*(?::\s*[^{]+)?\{\s*$"#, .method),
+            (#"(?:^|\s)(?:class|interface|type|enum|namespace)\s+([A-Za-z_$][A-Za-z0-9_$]*)"#, .type),
+        ])
+        cache[.go] = compile([
+            (#"(?:^|\s)func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
+            (#"(?:^|\s)type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface|[A-Za-z_])"#, .type),
+        ])
+        cache[.rust] = compile([
+            (#"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"#, .method),
+            (#"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|union|impl)\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
+        ])
+        cache[.python] = compile([
+            (#"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("#, .method),
+            (#"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)"#, .type),
+        ])
+        cache[.ruby] = compile([
+            (#"^\s*def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)\b"#, .method),
+            (#"^\s*(?:class|module)\s+(?:[A-Za-z_][A-Za-z0-9_]*::)?([A-Za-z_][A-Za-z0-9_]*)"#, .type),
+        ])
+        cache[.javaLike] = compile([
+            (#"^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|override|async|open|sealed|virtual|extern|inline|const|unsafe|explicit)\s+)*(?:<[^>]+>\s*)?(?:[A-Za-z_][\w<>\[\],.?]*(?:\s*<[^>]*>)?\s+)+([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?:const\s*)?(?:throws\s+[^{]+)?(?::\s*[^{]+)?\{\s*$"#, .method),
+            (#"^\s*(?:(?:public|private|protected|internal)\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;]*\)\s*(?:throws\s+[^{]+)?\{\s*$"#, .method),
+            (#"^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|override|async|open|sealed|virtual|extern|inline|const|unsafe)\s+)+(?:<[^>]+>\s*)?(?:[A-Za-z_][\w<>\[\],.?]*(?:\s*<[^>]*>)?\s+)*([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?:const\s*)?(?:throws\s+[^{]+)?(?::\s*[^{]+)?\s*$"#, .method),
+            (#"(?:^|\s)(?:class|interface|enum|record|struct|protocol|trait|union|object|extension)\s+([A-Za-z_$][A-Za-z0-9_$]*)"#, .type),
+        ])
+        cache[.unparsed] = []
+        return cache
+    }()
 
     private static func compile(
         _ entries: [(String, MergeReferenceSymbol.Kind)]
@@ -369,8 +580,7 @@ public enum SourceReferenceParser {
 
     private static func indentationBlockEnd(
         startLine: Int,
-        lines: [String],
-        declarationPatterns: [CandidatePattern]
+        lines: [String]
     ) -> Int {
         let startIndex = startLine - 1
         guard startIndex < lines.count else { return startLine }

@@ -60,6 +60,61 @@ public enum MergeReferenceChecks {
 
             c.check("only code extensions are analyzable", SourceReferenceParser.isAnalyzableFile(path: "Sources/A.swift"))
             c.check("markdown is not analyzable", !SourceReferenceParser.isAnalyzableFile(path: "README.md"))
+
+            let initText = """
+            final class Sample {
+                init(value: Int) {
+                    print(value)
+                }
+
+                deinit {
+                    print("done")
+                }
+            }
+            """
+            let initParsed = SourceReferenceParser.parseFile(text: initText, path: "Sample.swift")
+            c.check(
+                "Swift init and deinit are detected as methods",
+                initParsed.declarations.contains { $0.name == "init" && $0.kind == .method }
+                    && initParsed.declarations.contains { $0.name == "deinit" && $0.kind == .method }
+            )
+            let multilineText = """
+            let text = \"\"\"
+            func insideString() {
+                print(\"}\")
+            }
+            \"\"\"
+            /* outer
+            /* nested */
+            func hiddenInComment() {
+            }
+            */
+            func visibleAfterMultiline() {
+                print(\"ok\")
+            }
+            """
+            let multilineParsed = SourceReferenceParser.parseFile(text: multilineText, path: "Multiline.swift")
+            c.check(
+                "Swift multiline strings and nested comments do not hide real declarations",
+                multilineParsed.declarations.contains { $0.name == "visibleAfterMultiline" }
+                    && !multilineParsed.declarations.contains { $0.name == "insideString" }
+                    && !multilineParsed.declarations.contains { $0.name == "hiddenInComment" }
+            )
+            let overloadText = """
+            func parse(_ value: Int) -> Int {
+                return value
+            }
+            func parse(_ value: String) -> String {
+                return value
+            }
+            """
+            let overloadParsed = SourceReferenceParser.parseFile(text: overloadText, path: "Overload.swift")
+            let overloadDeclarations = overloadParsed.declarations.filter { $0.name == "parse" }
+            c.equal("Overloaded methods keep separate declarations", overloadDeclarations.count, 2)
+            c.check(
+                "Overloaded method signatures differ",
+                Set(overloadDeclarations.map(\.signature)).count == 2
+            )
             c.equal(
                 "identifier tokenizer handles $ and underscore",
                 SourceReferenceParser.identifiers(in: "let total = $foo_bar + other_1"),
@@ -79,6 +134,10 @@ public enum MergeReferenceChecks {
             try fixture.write(
                 "Sources/Caller.swift",
                 "func directCaller() {\n    target()\n}\n"
+            )
+            try fixture.write(
+                "Sources/中文调用.swift",
+                "func chineseCaller() {\n    target()\n}\n"
             )
             for level in 2...11 {
                 let previous = level == 2 ? "directCaller" : "level\(level - 1)"
@@ -116,6 +175,10 @@ public enum MergeReferenceChecks {
             let rootNames = Set(analysis.tree.nodes.filter { $0.depth == 0 }.map(\.symbol.name))
             c.check("target root detected", rootNames.contains("target"))
             c.check("caller root detected", rootNames.contains("directCaller"))
+            c.check(
+                "non-ASCII caller path is discovered through git grep",
+                analysis.tree.nodes.contains { $0.symbol.name == "chineseCaller" }
+            )
             c.check("level2 root detected", rootNames.contains("level2"))
 
             c.check("reference tree supports at least 10 levels", analysis.tree.maxDepth >= 10)

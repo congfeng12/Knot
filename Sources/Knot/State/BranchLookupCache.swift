@@ -78,6 +78,8 @@ final class BranchLookupCache: ObservableObject {
 final class BranchTreeMemo: ObservableObject {
     private var treeKey = ""
     private var tree: [BranchTreeNode] = []
+    private var folderTreeKey = ""
+    private var folderTree: [BranchTreeNode] = []
     private var folderKey = ""
     private var folders: Set<String> = []
 
@@ -95,15 +97,45 @@ final class BranchTreeMemo: ObservableObject {
     }
 
     func folderIDs(key: String, branches: [RefInfo]) -> Set<String> {
-        if treeKey != key {
-            tree = BranchTreeBuilder.build(from: branches)
-            treeKey = key
+        if folderTreeKey != key {
+            folderTree = BranchTreeBuilder.build(from: branches)
+            folderTreeKey = key
             folderKey = ""
         }
         if folderKey != key {
-            folders = BranchTreeBuilder.folderIDs(from: tree)
+            folders = BranchTreeBuilder.folderIDs(from: folderTree)
             folderKey = key
         }
         return folders
+    }
+}
+
+/// Memoizes sidebar branch/tag filtering until refs or the search query
+/// change, so unrelated model publishes do not rescan every ref.
+@MainActor
+final class SidebarFilterMemo: ObservableObject {
+    private var branchKey = ""
+    private var branchResult: [RefInfo] = []
+    private var tagKey = ""
+    private var tagResult: [RefInfo] = []
+
+    func filteredBranches(key: String, source: [RefInfo], query: String) -> [RefInfo] {
+        if branchKey != key {
+            branchResult = query.isEmpty
+                ? source
+                : source.filter { $0.shortName.localizedCaseInsensitiveContains(query) }
+            branchKey = key
+        }
+        return branchResult
+    }
+
+    func filteredTags(key: String, source: [RefInfo], query: String) -> [RefInfo] {
+        if tagKey != key {
+            tagResult = query.isEmpty
+                ? source
+                : source.filter { $0.shortName.localizedCaseInsensitiveContains(query) }
+            tagKey = key
+        }
+        return tagResult
     }
 }

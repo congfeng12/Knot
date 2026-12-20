@@ -25,6 +25,7 @@ struct SidebarView: View {
     /// and “Load more” bypass this small window.
     @State private var tagDisplayLimit = 10
     @StateObject private var branchMemo = BranchTreeMemo()
+    @StateObject private var filterMemo = SidebarFilterMemo()
 
     /// Branch tree folders the user collapsed. Persisted per repository so
     /// switching project tabs restores the folders that were open before.
@@ -52,10 +53,12 @@ struct SidebarView: View {
     }
 
     private var filteredBranches: [RefInfo] {
-        guard !query.isEmpty else { return localBranches }
-        return model.sidebarPresentation.searchableBranches.filter {
-            $0.shortName.localizedCaseInsensitiveContains(query)
-        }
+        let source = query.isEmpty ? localBranches : model.sidebarPresentation.searchableBranches
+        return filterMemo.filteredBranches(
+            key: "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(source.count)|\(query)",
+            source: source,
+            query: query
+        )
     }
 
     /// Tags arrive newest-first from Git; keep that order so the first ten are
@@ -65,17 +68,42 @@ struct SidebarView: View {
     }
 
     private var filteredTags: [RefInfo] {
-        guard !query.isEmpty else { return tags }
-        return tags.filter {
-            $0.shortName.localizedCaseInsensitiveContains(query)
-        }
+        filterMemo.filteredTags(
+            key: "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(tags.count)|\(query)",
+            source: tags,
+            query: query
+        )
     }
 
     /// Ten tags by default; all matching tags while searching, so a tag outside
-    /// the newest-ten window is still findable.
-    private var visibleTags: [RefInfo] {
-        guard query.isEmpty else { return filteredTags }
-        return Array(tags.prefix(tagDisplayLimit))
+    /// the newest-ten window is still findable. Uses a slice to avoid copying
+    /// the entire tag list when “Load more” sets the limit to `Int.max`.
+    private var visibleTags: ArraySlice<RefInfo> {
+        guard query.isEmpty else { return filteredTags[...] }
+        return tags.prefix(tagDisplayLimit)
+    }
+
+    private var treeRowsKey: String {
+        "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(filteredBranches.count)|\(query)"
+    }
+
+    private var treeRows: [BranchTreeNode] {
+        branchMemo.rows(
+            key: treeRowsKey,
+            branches: filteredBranches,
+            collapsed: collapsedFolders,
+            forceExpanded: !query.isEmpty
+        )
+    }
+
+    private func toggleBranchFolder(_ folderID: String) {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if collapsedFolders.contains(folderID) {
+                collapsedFolders.remove(folderID)
+            } else {
+                collapsedFolders.insert(folderID)
+            }
+        }
     }
 
     private var tagSectionCount: Int {
@@ -122,14 +150,27 @@ struct SidebarView: View {
                             if filteredBranches.isEmpty {
                                 emptyBranchState
                             } else {
-                                BranchTreeView(
-                                    model: model,
-                                    collapsedFolders: $collapsedFolders,
-                                    branches: filteredBranches,
-                                    forceExpanded: !query.isEmpty,
-                                    depthOffset: 1,
-                                    cacheKey: "\(model.repositoryURL.path)|\(model.snapshot.refsRevision)|\(query)"
-                                )
+                                ForEach(treeRows) { node in
+                                    if let branch = node.branch {
+                                        SidebarBranchRow(
+                                            model: model,
+                                            branch: branch,
+                                            displayName: node.name,
+                                            depth: node.depth + 1
+                                        )
+                                    } else {
+                                        SidebarFolderRow(
+                                            node: node,
+                                            depth: node.depth + 1,
+                                            isCollapsed: query.isEmpty
+                                                ? collapsedFolders.contains(node.id)
+                                                : false,
+                                            onToggle: {
+                                                if query.isEmpty { toggleBranchFolder(node.id) }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
 

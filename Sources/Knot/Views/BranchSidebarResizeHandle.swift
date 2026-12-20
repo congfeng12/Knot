@@ -29,7 +29,7 @@ final class BranchSidebarResizeHandleView: NSView {
     private var isDragging = false
     private var dragStartWindowX: CGFloat?
     private var dragStartWidth: CGFloat = 0
-    private var hasHiddenNativeDivider = false
+    private var hiddenNativeDividers: [ObjectIdentifier: (view: NSView, wasHidden: Bool)] = [:]
 
     private let minimumSidebarWidth: CGFloat = 220
     private let maximumSidebarWidth: CGFloat = 360
@@ -46,6 +46,14 @@ final class BranchSidebarResizeHandleView: NSView {
         if let resizeObserver {
             NotificationCenter.default.removeObserver(resizeObserver)
         }
+        restoreNativeDividers()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            restoreNativeDividers()
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override var isOpaque: Bool { false }
@@ -311,6 +319,9 @@ final class BranchSidebarResizeHandleView: NSView {
     private func attachToSplitViewIfNeeded() {
         guard let current = splitView ?? findSplitView(in: window?.contentView) else { return }
         guard current !== splitView else { return }
+        if splitView != nil {
+            restoreNativeDividers()
+        }
         if let resizeObserver {
             NotificationCenter.default.removeObserver(resizeObserver)
         }
@@ -329,17 +340,37 @@ final class BranchSidebarResizeHandleView: NSView {
     private func hideNativeDivider(in splitView: NSSplitView) {
         for subview in splitView.subviews
         where String(describing: type(of: subview)).contains("NSSplitDividerView") {
+            let key = ObjectIdentifier(subview)
+            if hiddenNativeDividers[key] == nil {
+                hiddenNativeDividers[key] = (subview, subview.isHidden)
+            }
             if !subview.isHidden {
                 subview.isHidden = true
             }
         }
     }
 
+    /// Restores the original hidden state of AppKit's private divider views
+    /// when the overlay is detached or deallocated.
+    private func restoreNativeDividers() {
+        for entry in hiddenNativeDividers.values {
+            entry.view.isHidden = entry.wasHidden
+        }
+        hiddenNativeDividers.removeAll()
+    }
+
     private func findSplitView(in view: NSView?) -> NSSplitView? {
         guard let view else { return nil }
         if let split = view as? NSSplitView,
            split.bounds.width > 300,
-           split.bounds.height > 200 {
+           split.bounds.height > 200,
+           split.subviews.contains(where: { subview in
+               let frame = subview.frame
+               return frame.height > split.bounds.height * 0.5
+                   && frame.minX <= 0.5
+                   && frame.width > 80
+                   && frame.width < split.bounds.width - 80
+           }) {
             return split
         }
         for sub in view.subviews {

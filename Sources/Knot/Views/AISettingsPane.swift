@@ -207,7 +207,13 @@ struct AISettingsPane: View {
     }
 
     private func removeKey() {
-        AISettings.keyStore.remove(provider)
+        do {
+            try AISettings.keyStore.removeKey(for: provider)
+        } catch {
+            keyMessage = SecretRedactor.redact(error.localizedDescription)
+            keyMessageIsError = true
+            return
+        }
         keyDraft = ""
         hasStoredKey = false
         keyMessage = L10n.t("已移除 API Key。")

@@ -33,7 +33,13 @@ public enum GitError: Error, LocalizedError, Sendable, Equatable {
             return "git 命令失败（退出码 \(exitCode)）：\(command)\n\(trimmed)"
         case .timedOut(let arguments, let seconds):
             let command = SecretRedactor.redact((["git"] + arguments).joined(separator: " "))
-            return "git 操作超时（\(Int(seconds))s）：\(command)"
+            let secondsText: String
+            if seconds.isFinite {
+                secondsText = String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), max(seconds, 0))
+            } else {
+                secondsText = "∞"
+            }
+            return "git 操作超时（\(secondsText)s）：\(command)"
         case .cancelled:
             return "git 操作已取消"
         case .invalidOutput(let command, let detail):

@@ -87,6 +87,10 @@ public struct AIKeyStore: Sendable {
         keychain.remove(account: provider.keychainAccount)
     }
 
+    public func removeKey(for provider: AIProvider) throws {
+        try keychain.removeChecked(account: provider.keychainAccount)
+    }
+
     public func removeAll() {
         keychain.remove(account: Self.legacyAccount)
         for provider in AIProvider.allCases {

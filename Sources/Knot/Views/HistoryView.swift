@@ -25,10 +25,21 @@ struct HistoryView: View {
     @AppStorage("settings.hideCommitAuthor") private var hideCommitAuthor = false
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @AppStorage("settings.commitDetailPosition") private var commitDetailPosition = CommitDetailPosition.bottom.rawValue
-    @State private var commitDateFormatter = RelativeCommitDateFormatter()
+    private static let dateFormatterLock = NSLock()
+    private static var dateFormatters: [String: RelativeCommitDateFormatter] = [:]
 
-    /// Commit currently under the pointer (subtle hover tint).
-    @State private var hoveredOID: String?
+    private static func sharedDateFormatter() -> RelativeCommitDateFormatter {
+        let language = L10n.current.rawValue
+        dateFormatterLock.lock()
+        defer { dateFormatterLock.unlock() }
+        if let cached = dateFormatters[language] { return cached }
+        let formatter = RelativeCommitDateFormatter()
+        dateFormatters[language] = formatter
+        return formatter
+    }
+
+    @State private var commitDateFormatter = HistoryView.sharedDateFormatter()
+
     @State private var isLoadMoreHovered = false
     @State private var isAuthorFilterHovered = false
     @State private var isSearchHovered = false
@@ -94,6 +105,42 @@ struct HistoryView: View {
         }
     }
 
+    /// Keeps row hover local so moving the pointer between commits never
+    /// invalidates the whole history list/body.
+    private struct HistoryRowHoverContainer<Content: View>: View {
+        let isSelected: Bool
+        let statusTint: Color?
+        let content: Content
+        @State private var isHovered = false
+
+        init(isSelected: Bool, statusTint: Color?, @ViewBuilder content: () -> Content) {
+            self.isSelected = isSelected
+            self.statusTint = statusTint
+            self.content = content()
+        }
+
+        var body: some View {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: Metrics.highlightRadius, style: .continuous)
+                        .fill(rowFill)
+                        .padding(.horizontal, Metrics.highlightInset)
+                }
+                .onHover { isHovered = $0 }
+        }
+
+        private var rowFill: Color {
+            if isSelected { return KnotTheme.Colors.nimbleListHighlight }
+            if isHovered { return KnotTheme.Colors.nimbleListHighlight.opacity(0.45) }
+            if let statusTint {
+                // Soft row wash makes local-only / remote-only commits stand out
+                // without competing with the selection highlight.
+                return statusTint.opacity(0.065)
+            }
+            return .clear
+        }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -124,7 +171,7 @@ struct HistoryView: View {
             Text(resetMessage(for: pending))
         }
         .onChange(of: appLanguage) { _, _ in
-            commitDateFormatter = RelativeCommitDateFormatter()
+            commitDateFormatter = HistoryView.sharedDateFormatter()
         }
         .onAppear {
             messageSearchText = model.historyMessageQuery ?? ""
@@ -615,7 +662,6 @@ struct HistoryView: View {
     ) -> some View {
         let commit = row.commit
         let isSelected = model.selectedCommit?.oid == commit.oid
-        let isHovered = hoveredOID == commit.oid
         let isUnpulled = model.isUnpulled(commit)
         let isUnpushed = !isUnpulled && model.isUnpushed(commit)
         let nodeColor = KnotTheme.Colors.nimbleGraphColor(row.colorIndex)
@@ -623,20 +669,9 @@ struct HistoryView: View {
             ? KnotTheme.Colors.nimbleModified
             : (isUnpushed ? KnotTheme.Colors.nimbleGroupOrange : nil)
         let subjectColor = statusTint ?? KnotTheme.Colors.nimbleTextPrimary
-        let rowFill: Color
-        if isSelected {
-            rowFill = KnotTheme.Colors.nimbleListHighlight
-        } else if isHovered {
-            rowFill = KnotTheme.Colors.nimbleListHighlight.opacity(0.45)
-        } else if let statusTint {
-            // Soft row wash makes local-only / remote-only commits stand out
-            // without competing with the selection highlight.
-            rowFill = statusTint.opacity(0.065)
-        } else {
-            rowFill = .clear
-        }
 
-        return HStack(spacing: 0) {
+        return HistoryRowHoverContainer(isSelected: isSelected, statusTint: statusTint) {
+            HStack(spacing: 0) {
             CommitGraphGutter(
                 row: row,
                 width: Metrics.gutterWidth(laneCount: row.laneCount),
@@ -703,24 +738,17 @@ struct HistoryView: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-        .padding(.leading, Metrics.rowInset)
-        .padding(.trailing, Metrics.scrollerReserve)
-        .frame(height: Metrics.rowHeight)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: Metrics.highlightRadius, style: .continuous)
-                .fill(rowFill)
-                .padding(.horizontal, Metrics.highlightInset)
+            .padding(.leading, Metrics.rowInset)
+            .padding(.trailing, Metrics.scrollerReserve)
+            .frame(height: Metrics.rowHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                searchFieldFocused = false
+                Task { await model.selectCommit(commit) }
+            }
+            .knotContextMenu(commitMenuGroups(for: commit))
         }
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            hoveredOID = hovering ? commit.oid : (hoveredOID == commit.oid ? nil : hoveredOID)
-        }
-        .onTapGesture {
-            searchFieldFocused = false
-            Task { await model.selectCommit(commit) }
-        }
-        .knotContextMenu(commitMenuGroups(for: commit))
     }
 
     private func commitMenuGroups(for commit: Commit) -> [KnotContextMenuGroup] {

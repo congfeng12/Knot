@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import GitKit
+import PlatformKit
 
 /// Whether the configured remote repository is publicly readable.
 enum RepositoryVisibility: Equatable, Sendable {
@@ -86,7 +88,7 @@ enum RepositoryVisibilityService {
               let location = RemoteRepositoryLocation(remoteURL: remoteURL) else {
             return .unknown
         }
-        if isPrivateHost(location.host) {
+        if await isPrivateHostResolved(location.host) {
             return .unknown
         }
         let resolvedToken: String?
@@ -133,10 +135,10 @@ enum RepositoryVisibilityService {
         }
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                return await self.webFallback(location: location, apiNoteKey: nil)
-            }
+            let (data, http) = try await HTTPResponseReader.read(
+                request,
+                maxBytes: 512 * 1024
+            )
             switch http.statusCode {
             case 200..<300:
                 guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -269,28 +271,60 @@ enum RepositoryVisibilityService {
     }
 
     /// Avoid probing loopback, link-local and private network literals that a
-    /// repository's remote config could point at.
+    /// repository's remote config could point at. Normalizes trailing dots,
+    /// IPv4-mapped IPv6 and alternate IPv6 spellings; non-literal hostnames
+    /// are resolved asynchronously through `isPrivateHostResolved`.
     static func isPrivateHost(_ host: String) -> Bool {
-        let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if lower == "localhost" || lower.hasSuffix(".local") || lower.hasSuffix(".localdomain") {
+        let normalized = normalizedHost(host)
+        if normalized.isEmpty
+            || normalized == "localhost"
+            || normalized.hasSuffix(".localhost")
+            || normalized.hasSuffix(".local")
+            || normalized.hasSuffix(".localdomain") {
             return true
         }
-        if lower == "::1" || lower == "0.0.0.0" {
-            return true
+        if let octets = ipv4Octets(normalized) {
+            return isPrivateIPv4(octets)
         }
-        if lower.contains(":") {
-            if lower.hasPrefix("fc") || lower.hasPrefix("fd") || lower.hasPrefix("fe80:") {
-                return true
-            }
+        if let bytes = ipv6Bytes(normalized) {
+            return isPrivateIPv6(bytes)
+        }
+        return false
+    }
+
+    static func isPrivateHostResolved(_ host: String) async -> Bool {
+        if isPrivateHost(host) { return true }
+        let normalized = normalizedHost(host)
+        if ipv4Octets(normalized) != nil || ipv6Bytes(normalized) != nil {
             return false
         }
-        let parts = lower.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
+        return await Task.detached(priority: .utility) {
+            resolvesToPrivateAddress(normalized)
+        }.value
+    }
+
+    private static func normalizedHost(_ host: String) -> String {
+        var lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasPrefix("["), lower.hasSuffix("]") {
+            lower = String(lower.dropFirst().dropLast())
+        }
+        while lower.hasSuffix(".") { lower.removeLast() }
+        return lower
+    }
+
+    private static func ipv4Octets(_ host: String) -> [Int]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
         var octets: [Int] = []
         for part in parts {
-            guard let value = Int(part), (0...255).contains(value) else { return false }
+            guard let value = Int(part), (0...255).contains(value) else { return nil }
             octets.append(value)
         }
+        return octets
+    }
+
+    private static func isPrivateIPv4(_ octets: [Int]) -> Bool {
+        guard octets.count == 4 else { return true }
         switch octets[0] {
         case 0, 10, 127:
             return true
@@ -302,9 +336,79 @@ enum RepositoryVisibilityService {
             return (16...31).contains(octets[1])
         case 192:
             return octets[1] == 168
+        case 198:
+            return octets[1] == 18 || octets[1] == 19
         default:
             return octets[0] >= 224
         }
+    }
+
+    private static func ipv6Bytes(_ host: String) -> [UInt8]? {
+        guard host.contains(":") else { return nil }
+        var address = in6_addr()
+        let result = host.withCString { pointer in
+            inet_pton(AF_INET6, pointer, &address)
+        }
+        guard result == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { Array($0) }
+    }
+
+    private static func isPrivateIPv6(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 16 else { return true }
+        let allZero = bytes.allSatisfy { $0 == 0 }
+        if allZero { return true }
+        if bytes[0..<15].allSatisfy({ $0 == 0 }), bytes[15] == 1 { return true }
+        if (bytes[0] & 0xfe) == 0xfc { return true } // unique local fc00::/7
+        if bytes[0] == 0xfe, (bytes[1] & 0xc0) == 0x80 { return true } // link-local
+        if bytes[0] == 0xff { return true } // multicast
+        // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d)
+        let mappedPrefix = bytes[0..<10].allSatisfy { $0 == 0 }
+            && bytes[10] == 0xff && bytes[11] == 0xff
+        let compatiblePrefix = bytes[0..<12].allSatisfy { $0 == 0 }
+        if mappedPrefix || compatiblePrefix {
+            return isPrivateIPv4([
+                Int(bytes[12]), Int(bytes[13]), Int(bytes[14]), Int(bytes[15])
+            ])
+        }
+        return false
+    }
+
+    private static func resolvesToPrivateAddress(_ host: String) -> Bool {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else {
+            return false
+        }
+        defer { freeaddrinfo(first) }
+        var cursor: UnsafeMutablePointer<addrinfo>? = first
+        var visited = 0
+        while let info = cursor, visited < 32 {
+            visited += 1
+            let pointer = info.pointee.ai_addr
+            let length = Int(info.pointee.ai_addrlen)
+            if let pointer, length > 0 {
+                if Int32(info.pointee.ai_family) == AF_INET,
+                   let sockaddr = UnsafeRawPointer(pointer).bindMemory(
+                       to: sockaddr_in.self,
+                       capacity: 1
+                   ).pointee.sin_addr as in_addr? {
+                    var address = sockaddr
+                    let bytes = withUnsafeBytes(of: &address) { Array($0) }
+                    if bytes.count == 4, isPrivateIPv4(bytes.map(Int.init)) { return true }
+                } else if Int32(info.pointee.ai_family) == AF_INET6 {
+                    var address = UnsafeRawPointer(pointer).bindMemory(
+                        to: sockaddr_in6.self,
+                        capacity: 1
+                    ).pointee.sin6_addr
+                    let bytes = withUnsafeBytes(of: &address) { Array($0) }
+                    if isPrivateIPv6(bytes) { return true }
+                }
+            }
+            cursor = info.pointee.ai_next
+        }
+        return false
     }
 
     private static func encodedPath(_ path: String) -> String {

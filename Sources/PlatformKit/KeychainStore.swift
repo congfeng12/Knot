@@ -97,11 +97,27 @@ public struct KeychainStore: Sendable {
     }
 
     /// Removes the stored value. Missing items are ignored.
-    public func remove(account: String) {
+    @discardableResult
+    public func remove(account: String) -> Bool {
+        do {
+            try removeChecked(account: account)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Removes the stored value, surfacing real Keychain failures (locked or
+    /// denied access) so callers can avoid reporting a false success.
+    public func removeChecked(account: String) throws {
+        var lastError: KeychainError?
         for dataProtection in [true, false] {
             let query = baseQuery(account: account, dataProtection: dataProtection)
-            _ = SecItemDelete(query as CFDictionary)
+            let status = SecItemDelete(query as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound { continue }
+            lastError = KeychainError(status: status, operation: "删除")
         }
+        if let lastError { throw lastError }
     }
 
     // MARK: - Internals

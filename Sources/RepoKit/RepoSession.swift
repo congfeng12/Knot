@@ -107,6 +107,8 @@ public actor RepoSession {
 
     /// The most recent successfully loaded snapshot. `RepoSnapshot.empty` until
     /// the initial load / first refresh completes.
+    private var pendingCancellationRefresh: Task<Void, Never>?
+
     public private(set) var snapshot: RepoSnapshot
 
     /// Preferred History page size. Loading more pages grows only the visible
@@ -637,7 +639,7 @@ public actor RepoSession {
         let nextCommits = Array(page.prefix(pageSize))
         var fetchedTotal: Int?
         if rawCount > pageSize, let countTask {
-            fetchedTotal = await countTask.value
+            fetchedTotal = await Self.awaitCancellableResult(countTask)
         } else {
             countTask?.cancel()
         }
@@ -737,13 +739,20 @@ public actor RepoSession {
 
     private func refreshAfterCancellation() async {
         // The calling Task is cancelled; GitExecutor would immediately cancel
-        // any new child process it starts. Run the best-effort refresh in a
-        // detached task that does not inherit cancellation, after the gate has
-        // been released by withMutation.
+        // any new child process it starts. Coalesce concurrent cancel paths onto
+        // one detached best-effort refresh so rapid tab switches do not queue
+        // repeated metadata queries behind the mutation gate.
+        if let existing = pendingCancellationRefresh {
+            await existing.value
+            return
+        }
         let session = self
-        _ = try? await Task.detached(priority: .utility) {
-            try await session.refreshMetadata()
-        }.value
+        let task = Task.detached(priority: .utility) {
+            _ = try? await session.refreshMetadata()
+        }
+        pendingCancellationRefresh = task
+        await task.value
+        pendingCancellationRefresh = nil
     }
 
     private func withSyncMutation(
@@ -1619,6 +1628,16 @@ public actor RepoSession {
         return summary
     }
 
+    /// Awaits a child task while propagating parent cancellation to it, so a
+    /// cancelled refresh stops its git child processes instead of waiting for
+    /// them to finish naturally.
+    private static func awaitCancellableResult<T: Sendable>(_ task: Task<T, Never>) async -> T {
+        await withTaskCancellationHandler(
+            operation: { await task.value },
+            onCancel: { task.cancel() }
+        )
+    }
+
     // MARK: - Loading helpers
 
     private static func loadMetadata(
@@ -1782,13 +1801,13 @@ public actor RepoSession {
 
         let totalCommits: Int?
         if hasMoreCommits {
-            totalCommits = await countTask.value
+            totalCommits = await Self.awaitCancellableResult(countTask)
         } else {
             countTask.cancel()
             totalCommits = visibleCommits.count
         }
-        let unpushed = await unpushedTask.value
-        let unpulled = await unpulledTask.value
+        let unpushed = await Self.awaitCancellableResult(unpushedTask)
+        let unpulled = await Self.awaitCancellableResult(unpulledTask)
         try Task.checkCancellation()
 
         let layout = CommitGraphLayout.layoutWithState(commits: visibleCommits)

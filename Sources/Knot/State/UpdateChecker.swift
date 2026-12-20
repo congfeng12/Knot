@@ -35,6 +35,10 @@ struct AppUpdateInfo: Identifiable, Equatable, Sendable {
 
     var preferredDownloadURL: URL? { preferredDownloadAsset?.downloadURL }
     var downloadSize: Int? { preferredDownloadAsset?.size }
+    var checksumAsset: AppUpdateAsset? {
+        assets.first { $0.name == "SHA256SUMS.txt" }
+    }
+    var checksumURL: URL? { checksumAsset?.downloadURL }
 }
 
 /// Lightweight update check against the public GitHub Releases API.
