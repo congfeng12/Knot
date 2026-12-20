@@ -9,26 +9,6 @@ import SwiftUI
 ///
 /// Feature-level names aliasing the shared Nimble tokens in `DesignSystem`.
 /// Values are sampled from Nimble's `Assets.car`; keep new colors there.
-private enum NimblePalette {
-    /// Window / content background behind the diff.
-    static let background = KnotTheme.Colors.nimbleBackground
-    static let listBackground = KnotTheme.Colors.nimbleBackground
-    static let selection = KnotTheme.Colors.nimbleListHighlight
-    static let accent = KnotTheme.Colors.nimbleModified
-    static let buttonFill = KnotTheme.Colors.actionPrimary
-    static let positive = KnotTheme.Colors.nimblePositive
-    static let negative = KnotTheme.Colors.nimbleNegative
-    static let untracked = KnotTheme.Colors.nimbleUntracked
-    static let renamed = KnotTheme.Colors.nimbleRenamed
-    static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
-    static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
-    static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
-    static let divider = KnotTheme.Colors.nimbleDivider
-    static let checkboxFill = KnotTheme.Colors.nimbleNeutralFill
-    static let disabledFill = KnotTheme.Colors.nimbleNeutralFill
-}
-
-
 // MARK: - Changes list
 
 /// Nimble-style change list: `Unstaged` above `Staged` (a red `Conflicts`
@@ -45,13 +25,9 @@ struct ChangesListView: View {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
     }
 
-    /// Checkbox selections are separate from the diff selection: the checkbox
-    /// chooses files for the Stage / Unstage buttons, while clicking the row
-    /// opens the diff. Keeping one set per section avoids a path that has both
-    /// index and work-tree changes being acted on twice.
-    @State private var selectedUnstaged: Set<String> = []
-    @State private var selectedStaged: Set<String> = []
-    /// Paths waiting for the multi-file discard confirmation dialog.
+    /// Paths waiting for the multi-file discard confirmation dialog. The
+    /// checkbox selections themselves live on the per-repository model so
+    /// switching tabs/views neither leaks nor drops them.
     @State private var pendingDiscardPaths: [String] = []
     @State private var isConfirmingAbort = false
 
@@ -60,37 +36,41 @@ struct ChangesListView: View {
     }
 
     private var checkedUnstaged: Set<String> {
-        selectedUnstaged
+        model.selectedUnstagedPaths
     }
 
     private var checkedStaged: Set<String> {
-        selectedStaged
+        model.selectedStagedPaths
     }
 
     private var allUnstagedSelected: Bool {
         !model.unstagedEntries.isEmpty
-            && model.unstagedEntries.allSatisfy { selectedUnstaged.contains($0.path) }
+            && model.unstagedEntries.allSatisfy { model.selectedUnstagedPaths.contains($0.path) }
     }
 
     private var allStagedSelected: Bool {
         !model.stagedEntries.isEmpty
-            && model.stagedEntries.allSatisfy { selectedStaged.contains($0.path) }
+            && model.stagedEntries.allSatisfy { model.selectedStagedPaths.contains($0.path) }
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if !model.operation.isIdle {
+                    operationBanner
+                }
                 if !hasChanges {
-                    emptyState
-                } else {
-                    if !model.operation.isIdle {
-                        operationBanner
+                    if model.operation.isIdle {
+                        emptyState
+                    } else {
+                        Spacer(minLength: 80)
                     }
+                } else {
                     if !model.conflicts.isEmpty {
                         sectionHeader(
                             title: "Conflicts",
                             count: model.conflicts.count,
-                            titleColor: NimblePalette.negative
+                            titleColor: KnotTheme.Colors.nimbleNegative
                         ) {
                             EmptyView()
                         }
@@ -101,7 +81,7 @@ struct ChangesListView: View {
                     sectionHeader(
                         title: "Unstaged",
                         count: model.unstagedEntries.count,
-                        titleColor: NimblePalette.textPrimary
+                        titleColor: KnotTheme.Colors.nimbleTextPrimary
                     ) {
                         selectionControls(
                             isStaged: false,
@@ -110,13 +90,13 @@ struct ChangesListView: View {
                             allSelected: allUnstagedSelected
                         )
                     }
-                    rows(model.unstagedEntries, isStaged: false, selection: $selectedUnstaged)
+                    rows(model.unstagedEntries, isStaged: false, selection: $model.selectedUnstagedPaths)
 
                     if !model.stagedEntries.isEmpty {
                         sectionHeader(
                             title: "Staged",
                             count: model.stagedEntries.count,
-                            titleColor: NimblePalette.textPrimary
+                            titleColor: KnotTheme.Colors.nimbleTextPrimary
                         ) {
                             selectionControls(
                                 isStaged: true,
@@ -125,21 +105,29 @@ struct ChangesListView: View {
                                 allSelected: allStagedSelected
                             )
                         }
-                        rows(model.stagedEntries, isStaged: true, selection: $selectedStaged)
+                        rows(model.stagedEntries, isStaged: true, selection: $model.selectedStagedPaths)
                     }
                 }
             }
             .padding(.bottom, 8)
         }
-        .background(NimblePalette.listBackground)
+        .background(KnotTheme.Colors.nimbleBackground)
         .environment(\.locale, appLocale)
+        .onAppear {
+            pendingDiscardPaths = []
+            isConfirmingAbort = false
+        }
         .onChange(of: model.branch.displayName) { _, _ in
-            selectedUnstaged.removeAll()
-            selectedStaged.removeAll()
+            model.selectedUnstagedPaths.removeAll()
+            model.selectedStagedPaths.removeAll()
+        }
+        .onChange(of: model.repositoryURL) { _, _ in
+            pendingDiscardPaths = []
+            isConfirmingAbort = false
         }
         .onChange(of: model.snapshot.statusRevision) { _, _ in
-            selectedUnstaged.formIntersection(Set(model.unstagedEntries.map(\.path)))
-            selectedStaged.formIntersection(Set(model.stagedEntries.map(\.path)))
+            model.selectedUnstagedPaths.formIntersection(Set(model.unstagedEntries.map(\.path)))
+            model.selectedStagedPaths.formIntersection(Set(model.stagedEntries.map(\.path)))
         }
         .confirmationDialog(
             Text(L10n.tFormat("放弃对 %d 个文件的更改？", pendingDiscardPaths.count)),
@@ -194,20 +182,20 @@ struct ChangesListView: View {
     private var operationBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(NimblePalette.negative)
+                .font(KnotTheme.Fonts.callout)
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
             VStack(alignment: .leading, spacing: 1) {
                 Text(operationTitle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(NimblePalette.textPrimary)
+                    .font(KnotTheme.Fonts.calloutSemibold)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 if !model.conflicts.isEmpty {
                     Text(L10n.tFormat("剩余 %d 个冲突文件", model.conflicts.count))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(NimblePalette.textSecondary)
+                        .font(KnotTheme.Fonts.small)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 } else {
                     Text(L10n.t("所有冲突已解决，可以继续"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(NimblePalette.textSecondary)
+                        .font(KnotTheme.Fonts.small)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 }
             }
             Spacer(minLength: 4)
@@ -225,8 +213,8 @@ struct ChangesListView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(
-            NimblePalette.negative.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            KnotTheme.Colors.nimbleNegative.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
         .padding(.horizontal, 10)
         .padding(.top, 8)
@@ -283,11 +271,11 @@ struct ChangesListView: View {
     ) -> some View {
         HStack(spacing: 7) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
                 .foregroundStyle(titleColor)
             Text("\(count)")
-                .font(.system(size: 11))
-                .foregroundStyle(NimblePalette.textTertiary)
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             Spacer(minLength: 0)
             trailing()
         }
@@ -303,8 +291,8 @@ struct ChangesListView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Text("All")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(NimblePalette.textSecondary)
+                .font(KnotTheme.Fonts.bodyMedium)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
 
             Button {
                 toggleAll(entries: entries, isStaged: isStaged)
@@ -362,7 +350,7 @@ struct ChangesListView: View {
         guard !paths.isEmpty else { return }
         Task { @MainActor in
             if await model.discard(paths: paths) {
-                selectedUnstaged.subtract(paths)
+                model.selectedUnstagedPaths.subtract(paths)
             }
         }
     }
@@ -370,13 +358,13 @@ struct ChangesListView: View {
     private func toggleAll(entries: [StatusEntry], isStaged: Bool) {
         let paths = Set(entries.map(\.path))
         if isStaged {
-            selectedStaged = selectedStaged.isSuperset(of: paths)
-                ? selectedStaged.subtracting(paths)
-                : selectedStaged.union(paths)
+            model.selectedStagedPaths = model.selectedStagedPaths.isSuperset(of: paths)
+                ? model.selectedStagedPaths.subtracting(paths)
+                : model.selectedStagedPaths.union(paths)
         } else {
-            selectedUnstaged = selectedUnstaged.isSuperset(of: paths)
-                ? selectedUnstaged.subtracting(paths)
-                : selectedUnstaged.union(paths)
+            model.selectedUnstagedPaths = model.selectedUnstagedPaths.isSuperset(of: paths)
+                ? model.selectedUnstagedPaths.subtracting(paths)
+                : model.selectedUnstagedPaths.union(paths)
         }
     }
 
@@ -386,10 +374,10 @@ struct ChangesListView: View {
         Task { @MainActor in
             if isStaged {
                 if await model.unstage(paths: paths) {
-                    selectedStaged.subtract(paths)
+                    model.selectedStagedPaths.subtract(paths)
                 }
             } else if await model.stage(paths: paths) {
-                selectedUnstaged.subtract(paths)
+                model.selectedUnstagedPaths.subtract(paths)
             }
         }
     }
@@ -476,6 +464,7 @@ struct ChangeRow: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .disabled(model.isBusy)
                 .help(Text(L10n.t(entry.isConflict ? "Mark as resolved" : "Select file")))
                 .accessibilityLabel(Text(L10n.t(entry.isConflict ? "Mark as resolved" : "Select file")))
                 .accessibilityValue(Text(L10n.t(
@@ -491,8 +480,8 @@ struct ChangeRow: View {
                     FileTypeIcon(path: entry.path)
 
                     Text(fileName)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(NimblePalette.textPrimary)
+                        .font(KnotTheme.Fonts.calloutLargeMedium)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .padding(.leading, 8)
@@ -506,6 +495,7 @@ struct ChangeRow: View {
                     rowMenu
                         .opacity(isHovered ? 1 : 0)
                         .allowsHitTesting(isHovered)
+                        .disabled(model.isBusy)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -516,13 +506,14 @@ struct ChangeRow: View {
                 .accessibilityValue(Text(L10n.t(isSelected ? "Selected" : "Not selected")))
                 .padding(.trailing, 12)
             }
-            .frame(height: 36)
+            .frame(height: KnotTheme.Metrics.changeRowHeight)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? NimblePalette.selection : Color.clear)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                    .fill(isSelected ? KnotTheme.Colors.nimbleSelection : Color.clear)
                     .padding(.horizontal, 6)
             }
             .onHover { isHovered = $0 }
+            .knotHoverAnimation(isHovered)
 
             if showsSeparator {
                 DashedSeparator()
@@ -579,8 +570,8 @@ struct ChangeRow: View {
             }
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(.system(size: 12.5))
-                .foregroundStyle(NimblePalette.textSecondary)
+                .font(KnotTheme.Fonts.calloutLarge)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -609,7 +600,7 @@ struct StageCheckbox: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
-                .fill(isOn ? NimblePalette.accent : NimblePalette.checkboxFill)
+                .fill(isOn ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleNeutralFill)
             if isOn {
                 CheckGlyph(color: .white)
                     .frame(width: size * 0.86, height: size * 0.86)
@@ -630,10 +621,10 @@ struct SelectionCheckbox: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(isOn ? NimblePalette.accent : Color.clear)
+                .fill(isOn ? KnotTheme.Colors.nimbleModified : Color.clear)
             Circle()
                 .strokeBorder(
-                    isOn ? NimblePalette.accent : NimblePalette.textTertiary.opacity(0.55),
+                    isOn ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary.opacity(0.55),
                     lineWidth: 1
                 )
             if isOn {
@@ -643,7 +634,7 @@ struct SelectionCheckbox: View {
         }
         .frame(width: size, height: size)
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.10), value: isOn)
+        .knotAnimation(KnotMotion.quick, value: isOn)
     }
 }
 
@@ -656,7 +647,7 @@ struct DashedSeparator: View {
                 path.addLine(to: CGPoint(x: max(proxy.size.width, 0), y: 0.5))
             }
             .stroke(
-                NimblePalette.divider,
+                KnotTheme.Colors.nimbleDivider,
                 style: StrokeStyle(lineWidth: 1, dash: [2, 3])
             )
         }
@@ -671,9 +662,6 @@ struct DashedSeparator: View {
 struct CommitBar: View {
     @ObservedObject var model: RepoViewModel
 
-    @State private var pushAfterCommit = false
-    @State private var isCommitHovered = false
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             messageEditor
@@ -684,13 +672,13 @@ struct CommitBar: View {
                 Spacer(minLength: 8)
 
                 Button {
-                    pushAfterCommit.toggle()
+                    model.pushAfterCommit.toggle()
                 } label: {
                     HStack(spacing: 6) {
-                        StageCheckbox(isOn: pushAfterCommit)
+                        StageCheckbox(isOn: model.pushAfterCommit)
                         Text("Push changes")
-                            .font(.system(size: 12))
-                            .foregroundStyle(NimblePalette.textSecondary)
+                            .font(KnotTheme.Fonts.callout)
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                     }
                     .contentShape(Rectangle())
                 }
@@ -702,8 +690,8 @@ struct CommitBar: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 16)
-        .frame(height: 100)
-        .background(NimblePalette.listBackground)
+        .frame(height: KnotTheme.Metrics.commitBarHeight)
+        .background(KnotTheme.Colors.nimbleBackground)
     }
 
     // MARK: Message
@@ -711,16 +699,16 @@ struct CommitBar: View {
     private var messageEditor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $model.commitMessage)
-                .font(.system(size: 12))
-                .foregroundStyle(NimblePalette.textPrimary)
+                .font(KnotTheme.Fonts.callout)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.never)
                 .background(Color.clear)
 
             if model.commitMessage.isEmpty {
                 Text("Commit message")
-                    .font(.system(size: 12))
-                    .foregroundStyle(NimblePalette.textTertiary)
+                    .font(KnotTheme.Fonts.callout)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .padding(.leading, 5)
                     .padding(.top, 5)
                     .allowsHitTesting(false)
@@ -734,7 +722,7 @@ struct CommitBar: View {
     private var commitButton: some View {
         Button {
             Task {
-                if pushAfterCommit {
+                if model.pushAfterCommit {
                     await model.commitAndPush()
                 } else {
                     await model.commit()
@@ -742,34 +730,9 @@ struct CommitBar: View {
             }
         } label: {
             Text("Commit")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(model.canCommit ? Color.white : NimblePalette.textTertiary)
-                .frame(width: 64, height: 28)
-                .background(
-                    Capsule()
-                        .fill(
-                            model.canCommit
-                                ? (isCommitHovered ? NimblePalette.buttonFill.opacity(0.88) : NimblePalette.buttonFill)
-                                : NimblePalette.disabledFill
-                        )
-                )
-                .contentShape(Capsule())
         }
-        .buttonStyle(NimbleCommitPressStyle())
-        .onHover { isCommitHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: isCommitHovered)
+        .buttonStyle(KnotCapsuleButtonStyle(.primary, fixedWidth: 64))
         .disabled(!model.canCommit)
-        .help(pushAfterCommit ? "Commit and push" : "Commit")
-    }
-}
-
-
-/// Small press/scale effect for the primary commit capsule.
-private struct NimbleCommitPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+        .help(L10n.t(model.pushAfterCommit ? "Commit and push" : "Commit"))
     }
 }

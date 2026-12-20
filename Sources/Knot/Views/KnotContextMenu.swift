@@ -389,7 +389,7 @@ private struct KnotContextMenuView: View {
             )
             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
         )
-        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 5)
+        .shadow(color: KnotTheme.Elevation.popupShadow, radius: KnotTheme.Elevation.menuRadius, x: 0, y: KnotTheme.Elevation.menuY)
         .padding(KnotContextMenuMetrics.shadowMargin)
     }
 
@@ -464,7 +464,7 @@ private struct KnotContextMenuItemView: View {
             guard item.isEnabled else { return }
             isHovered = hovering
         }
-        .animation(.easeInOut(duration: 0.08), value: isHovered)
+        .knotHoverAnimation(isHovered)
     }
 
     private var foregroundStyle: Color {

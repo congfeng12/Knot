@@ -103,23 +103,20 @@ struct NewTabSheet: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.t("新建标签页"))
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(KnotTheme.Fonts.sheetTitle)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Text(L10n.t("选择一个已打开或最近使用过的项目，也可以打开新的项目。"))
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            Button {
+            KnotCloseButton(
+                diameter: 24,
+                accessibilityLabel: L10n.t("Close")
+            ) {
                 appModel.showNewTabSheet = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 22))
-            .accessibilityLabel(Text(L10n.t("Close")))
         }
         .padding(.horizontal, 18)
         .padding(.top, 18)
@@ -132,7 +129,7 @@ struct NewTabSheet: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.t(title))
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 2)
             VStack(spacing: 4) {
@@ -153,19 +150,19 @@ struct NewTabSheet: View {
         return Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: "folder")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(KnotTheme.Fonts.titleMedium)
                     .foregroundStyle(isHovered ? KnotTheme.Colors.actionPrimary : .secondary)
                     .frame(width: 20)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(url.lastPathComponent)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(KnotTheme.Fonts.calloutLargeMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                             .lineLimit(1)
                         if isOpen {
                             Text(L10n.t("已打开"))
-                                .font(.system(size: 9, weight: .medium))
+                                .font(KnotTheme.Fonts.microMedium)
                                 .foregroundStyle(KnotTheme.Colors.nimblePositive)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -175,7 +172,7 @@ struct NewTabSheet: View {
                         }
                     }
                     Text(subtitle)
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -185,26 +182,27 @@ struct NewTabSheet: View {
 
                 if isHovered {
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.captionSemibold)
                         .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: 46)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                     .fill(isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                     .strokeBorder(isHovered ? KnotTheme.Colors.nimbleTextTertiary.opacity(0.5) : KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
             hoveredPath = hovering ? path : (hoveredPath == path ? nil : hoveredPath)
         }
+        .knotHoverAnimation(isHovered)
     }
 
     private var emptyState: some View {
@@ -213,10 +211,10 @@ struct NewTabSheet: View {
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(.tertiary)
             Text(L10n.t("还没有最近打开的项目"))
-                .font(.system(size: 12, weight: .medium))
+                .font(KnotTheme.Fonts.calloutMedium)
                 .foregroundStyle(.secondary)
             Text(L10n.t("打开一个新项目后，它会出现在这里。"))
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity)

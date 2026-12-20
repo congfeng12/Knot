@@ -42,10 +42,10 @@ struct BatchOpenOverlay: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: L10n.t("正在加载项目"))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(KnotTheme.Fonts.title)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         Text(verbatim: progress.sourceName)
-                            .font(.system(size: 10.5))
+                            .font(KnotTheme.Fonts.small)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -63,7 +63,7 @@ struct BatchOpenOverlay: View {
 
                 HStack(spacing: 6) {
                     Text(verbatim: statusText)
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -73,14 +73,14 @@ struct BatchOpenOverlay: View {
 
                     if progress.failures > 0 {
                         Text(verbatim: L10n.tFormat("%d 个失败", progress.failures))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(KnotTheme.Fonts.smallMedium)
                             .foregroundStyle(KnotTheme.Colors.actionDestructive)
                     }
                 }
 
                 if progress.failures > 0 {
                     Text(verbatim: L10n.tFormat("%d 个项目加载失败，完成后可在主窗口重试。", progress.failures))
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -88,14 +88,14 @@ struct BatchOpenOverlay: View {
             .padding(18)
             .frame(width: 390)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.overlay, style: .continuous)
                     .fill(KnotTheme.Colors.nimbleBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.overlay, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
             )
-            .shadow(color: .black.opacity(0.24), radius: 28, y: 12)
+            .shadow(color: KnotTheme.Elevation.overlayShadow, radius: KnotTheme.Elevation.overlayRadius, y: KnotTheme.Elevation.overlayY)
         }
         .accessibilityAddTraits(.isModal)
         .accessibilityLabel(Text(verbatim: L10n.t("正在加载项目")))

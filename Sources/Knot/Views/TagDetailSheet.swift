@@ -20,7 +20,7 @@ struct TagDetailSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            Divider()
+            KnotDivider()
 
             Group {
                 if let state = model.tagDetailState {
@@ -41,7 +41,7 @@ struct TagDetailSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            Divider()
+            KnotDivider()
             footer
         }
         .padding(20)
@@ -58,19 +58,19 @@ struct TagDetailSheet: View {
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
                     .frame(width: 32, height: 32)
                 Image(systemName: "tag.fill")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(KnotTheme.Fonts.titleMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     Text(verbatim: model.tagDetailState?.tagName ?? L10n.t("标签详情"))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(KnotTheme.Fonts.sheetTitle)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let details = model.tagDetailState?.details {
                         Text(L10n.t(details.isAnnotated ? "附注标签" : "轻量标签"))
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(KnotTheme.Fonts.captionMedium)
                             .foregroundStyle(
                                 details.isAnnotated
                                     ? KnotTheme.Colors.nimbleModified
@@ -101,17 +101,17 @@ struct TagDetailSheet: View {
             Text(verbatim: subject.isEmpty
                 ? shortOID(details.targetOID)
                 : "\(shortOID(details.targetOID)) · \(subject)")
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(KnotTheme.Fonts.smallMono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         } else if model.tagDetailState?.error != nil {
             Text(L10n.t("无法读取标签详情"))
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.secondary)
         } else {
             Text(L10n.t("正在读取标签详情…"))
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.secondary)
         }
     }
@@ -130,27 +130,14 @@ struct TagDetailSheet: View {
     }
 
     private func errorView(_ error: String, tagName: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.t("无法读取标签详情"))
-                .font(.system(size: 12.5, weight: .semibold))
-            Text(verbatim: error)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                model.loadTagDetail(tag: tagName)
-            } label: {
-                Text(L10n.t("Retry"))
-            }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+        KnotErrorCard(
+            title: L10n.t("无法读取标签详情"),
+            message: error,
+            retryTitle: L10n.t("Retry")
+        ) {
+            model.loadTagDetail(tag: tagName)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(
-            Color.red.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
     }
 
     // MARK: - Details
@@ -174,7 +161,7 @@ struct TagDetailSheet: View {
             VStack(alignment: .leading, spacing: 9) {
                 infoRow(label: L10n.t("标签类型")) {
                     Text(L10n.t(details.isAnnotated ? "附注标签" : "轻量标签"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(KnotTheme.Fonts.bodyMedium)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 }
 
@@ -185,12 +172,12 @@ struct TagDetailSheet: View {
                         HStack(spacing: 6) {
                             AuthorTag(author: targetAuthor)
                             Text(L10n.t("取自提交作者"))
-                                .font(.system(size: 9.5))
+                                .font(KnotTheme.Fonts.caption)
                                 .foregroundStyle(.tertiary)
                         }
                     } else {
                         Text(L10n.t("未记录"))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -201,17 +188,17 @@ struct TagDetailSheet: View {
                             Text(date, format: .dateTime
                                 .year().month(.abbreviated).day()
                                 .hour().minute())
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(KnotTheme.Fonts.smallMono)
                                 .foregroundStyle(.secondary)
                             if details.taggedAt == nil {
                                 Text(L10n.t("取自提交时间"))
-                                    .font(.system(size: 9.5))
+                                    .font(KnotTheme.Fonts.caption)
                                     .foregroundStyle(.tertiary)
                             }
                         }
                     } else {
                         Text(L10n.t("未记录"))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -222,7 +209,7 @@ struct TagDetailSheet: View {
                             BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
                                 .frame(width: 12, height: 12)
                             Text(verbatim: branchName)
-                                .font(.system(size: 11.5))
+                                .font(KnotTheme.Fonts.bodyLarge)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .help(branchName)
@@ -231,21 +218,21 @@ struct TagDetailSheet: View {
                         }
                     } else {
                         Text(L10n.t("无法确定"))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if details.branchName != nil {
                     Text(L10n.t("根据标签指向提交推断"))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 66)
                 }
 
                 if !details.isAnnotated || details.tagger == nil || details.taggedAt == nil {
                     Text(L10n.t("轻量标签没有独立的打标签记录，人员与时间取自标签指向提交。"))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -256,7 +243,7 @@ struct TagDetailSheet: View {
     private func messageSection(_ message: String) -> some View {
         detailCard(icon: "text.quote", title: L10n.t("标签说明")) {
             Text(verbatim: message)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -269,12 +256,12 @@ struct TagDetailSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Text(verbatim: shortOID(details.targetOID))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(KnotTheme.Fonts.smallMono)
                         .foregroundStyle(.secondary)
                     if let subject = details.targetSubject,
                        !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(verbatim: subject)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(KnotTheme.Fonts.bodyLargeMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                             .lineLimit(2)
                     }
@@ -288,7 +275,7 @@ struct TagDetailSheet: View {
                         Text(date, format: .dateTime
                             .year().month(.abbreviated).day()
                             .hour().minute())
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(KnotTheme.Fonts.footnoteMono)
                             .foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)
@@ -300,7 +287,7 @@ struct TagDetailSheet: View {
     private var footer: some View {
         HStack {
             Text(L10n.t("根据 Git 标签记录读取"))
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             Spacer()
             Button(action: onClose) {
@@ -319,7 +306,7 @@ struct TagDetailSheet: View {
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: label)
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .frame(width: 58, alignment: .leading)
             content()
@@ -335,11 +322,11 @@ struct TagDetailSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     .frame(width: 14)
                 Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
             }
             content()
         }
@@ -366,7 +353,7 @@ struct TagDetailSheet: View {
             }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(KnotTheme.Fonts.captionMedium)
                 .foregroundStyle(
                     copied ? KnotTheme.Colors.nimblePositive : KnotTheme.Colors.nimbleTextTertiary
                 )

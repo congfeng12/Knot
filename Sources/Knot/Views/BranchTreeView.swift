@@ -214,7 +214,7 @@ struct BranchTreeView: View {
     }
 
     private func toggle(_ folderID: String) {
-        withAnimation(.easeInOut(duration: 0.16)) {
+        KnotMotion.withMotion(KnotMotion.quick) {
             if collapsedFolders.contains(folderID) {
                 collapsedFolders.remove(folderID)
             } else {
@@ -247,19 +247,19 @@ struct SidebarFolderRow: View {
                         .scaleEffect(isCollapsed ? 0.82 : 1)
                 }
                 .frame(width: 16, height: 16)
-                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isCollapsed)
+                .knotAnimation(KnotMotion.quick, value: isCollapsed)
 
                 Text(node.name)
-                    .font(.system(size: 12.5))
+                    .font(KnotTheme.Fonts.calloutLarge)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if hovered {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                         .transition(.opacity)
-                        .animation(.easeInOut(duration: 0.16), value: isCollapsed)
+                        .knotAnimation(KnotMotion.quick, value: isCollapsed)
                 }
             }
             .sidebarRowHighlight(depth: depth, height: 32, isHovered: hovered)
@@ -267,7 +267,7 @@ struct SidebarFolderRow: View {
         }
         .buttonStyle(SidebarFolderButtonStyle())
         .onHover { hovered = $0 }
-        .animation(.easeInOut(duration: 0.12), value: hovered)
+        .knotHoverAnimation(hovered)
         .help(Text(L10n.tFormat(isCollapsed ? "展开 %@" : "收起 %@", node.name)))
         .accessibilityLabel(Text(L10n.tFormat("文件夹 %@", node.name)))
         .accessibilityValue(Text(L10n.t(isCollapsed ? "已收起" : "已展开")))
@@ -281,7 +281,7 @@ private struct SidebarFolderButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .opacity(configuration.isPressed ? 0.90 : 1)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+            .knotPressAnimation(configuration.isPressed)
     }
 }
 
@@ -383,7 +383,7 @@ struct SidebarBranchRow: View {
 
     private func trackingBadge(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .font(KnotTheme.Fonts.microSemibold)
             .foregroundStyle(color)
             .padding(.horizontal, 4)
             .frame(height: 16)
@@ -423,7 +423,7 @@ struct SidebarBranchRow: View {
 
     private var remoteBadge: some View {
         Text(L10n.t("远端"))
-            .font(.system(size: 9, weight: .medium, design: .rounded))
+            .font(KnotTheme.Fonts.microMedium)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .frame(height: 16)
@@ -466,6 +466,7 @@ struct SidebarBranchRow: View {
         }
         .sidebarRowHighlight(depth: depth, height: 32, isSelected: isRowSelected, isHovered: hovered)
         .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
         .onTapGesture(count: 2) {
             guard !isCurrent, !NSEvent.modifierFlags.contains(.command) else { return }
             showCheckoutConfirmation = true
@@ -506,7 +507,7 @@ struct SidebarBranchRow: View {
             BranchMenuContent(groups: branchMenuGroups)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(.secondary)
                 .frame(width: 16, height: 16)
                 .contentShape(Rectangle())

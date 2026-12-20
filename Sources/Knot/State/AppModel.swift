@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import Combine
 import Foundation
 import GitKit
@@ -82,10 +83,13 @@ final class AppModel: ObservableObject {
     @Published var cloneError: String?
     @Published private(set) var tabs: [RepoTab] = []
     @Published private(set) var activeTabID: UUID?
-    /// Monotonic token for repository-open requests. A slow `git rev-parse`
-    /// must not steal focus from a newer open request that already finished.
-    private var openGeneration = 0
+    /// Monotonic token only used to stop a slow startup restore when the user
+    /// explicitly opens/clones/creates another repository. Explicit opens do
+    /// not preempt each other (they all complete into their own tabs).
+    private var restoreEpoch = 0
     private var batchOpenGeneration = 0
+    /// Tabs that already had their one-shot fetch-on-open opportunity.
+    private var fetchOnOpenTriggeredTabs: Set<UUID> = []
     private var locationKeyCache: [String: String] = [:]
     private var normalizedPathCache: [String: String] = [:]
     private var workingOperationCount = 0
@@ -557,7 +561,7 @@ final class AppModel: ObservableObject {
         batchOpenGeneration &+= 1
         let batchGeneration = batchOpenGeneration
         let startedAt = Date()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+        KnotMotion.perform(KnotMotion.modalSpring) {
             batchOpenProgress = BatchOpenProgress(
                 sourceName: sourceName,
                 total: pending.count,
@@ -585,7 +589,7 @@ final class AppModel: ObservableObject {
             } else if let failure {
                 failures.append("\(child.lastPathComponent)：\(failure)")
             }
-            withAnimation(.easeOut(duration: 0.22)) {
+            KnotMotion.perform(KnotMotion.panel) {
                 batchOpenProgress?.completed = index + 1
                 batchOpenProgress?.currentName = index + 1 < pending.count
                     ? pending[index + 1].lastPathComponent
@@ -604,7 +608,7 @@ final class AppModel: ObservableObject {
             )
         }
         guard batchGeneration == batchOpenGeneration, !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.22)) {
+        KnotMotion.perform(KnotMotion.panel) {
             batchOpenProgress = nil
         }
 
@@ -677,8 +681,9 @@ final class AppModel: ObservableObject {
         guard let executor = await resolvedExecutor() else {
             return reportsError ? errorMessage : L10n.t("GitNotAvailable")
         }
-        openGeneration += 1
-        let generation = openGeneration
+        // Any explicit user open cancels a slow startup restore without
+        // dropping concurrent explicit opens into other repositories.
+        restoreEpoch &+= 1
         self.beginWorking()
         defer { self.endWorking() }
         do {
@@ -688,7 +693,6 @@ final class AppModel: ObservableObject {
             } else {
                 repository = try await GitRepository.open(at: url, executor: executor)
             }
-            guard generation == openGeneration else { return nil }
             // A concurrent open may have won while this one was resolving.
             if let existing = tabs.first(where: { self.sameLocation($0.url, repository.rootURL) }) {
                 if selectAfterOpen { selectTab(existing.id) }
@@ -696,8 +700,7 @@ final class AppModel: ObservableObject {
             }
             try await activate(
                 repository: repository,
-                selectAfterOpen: selectAfterOpen,
-                generation: generation
+                selectAfterOpen: selectAfterOpen
             )
             trace("opened repository: \(repository.rootURL.path)")
             KnotLog.info(.app, "repository opened: \(repository.rootURL.path)")
@@ -730,7 +733,7 @@ final class AppModel: ObservableObject {
             return nil
         } catch {
             let message = self.describe(error)
-            if reportsError, generation == openGeneration {
+            if reportsError {
                 errorMessage = message
             }
             trace("open failed: \(message)")
@@ -741,14 +744,12 @@ final class AppModel: ObservableObject {
 
     func createRepository(at url: URL) async {
         guard let executor = await resolvedExecutor() else { return }
-        openGeneration += 1
-        let generation = openGeneration
+        restoreEpoch &+= 1
         self.beginWorking()
         defer { self.endWorking() }
         do {
             let repository = try await GitRepository.initialize(at: url, executor: executor)
-            guard generation == openGeneration else { return }
-            try await activate(repository: repository, generation: generation)
+            try await activate(repository: repository)
         } catch {
             errorMessage = describe(error)
         }
@@ -773,8 +774,7 @@ final class AppModel: ObservableObject {
             cloneError = L10n.t("未找到可用的 git")
             return false
         }
-        openGeneration += 1
-        let generation = openGeneration
+        restoreEpoch &+= 1
         self.beginWorking()
         defer { self.endWorking() }
         let repository: GitRepository
@@ -799,8 +799,7 @@ final class AppModel: ObservableObject {
         // missing work tree, a stale repository lock), say so explicitly
         // instead of reporting it as a failed clone.
         do {
-            guard generation == openGeneration else { return false }
-            try await activate(repository: repository, generation: generation)
+            try await activate(repository: repository)
         } catch {
             let message = L10n.tFormat(
                 "已克隆到 %@，但打开失败：%@",
@@ -819,7 +818,17 @@ final class AppModel: ObservableObject {
     /// Settings are also read when a repository is opened, so changing this
     /// with no window open still takes effect next time.
     func applyHistoryPageSize(_ size: Int) async {
-        await viewModel?.setHistoryPageSize(size)
+        for tab in tabs {
+            await tab.model.setHistoryPageSize(size)
+        }
+    }
+
+    /// Applies Show whole file / side-by-side diff preferences to every open
+    /// repository tab, not just the currently active one.
+    func applyDiffPreferencesToAllTabs() async {
+        for tab in tabs {
+            await tab.model.applyDiffPreferences()
+        }
     }
 
     /// Menus observe `AppModel`, not the nested `RepoViewModel`. Only publish a
@@ -868,6 +877,7 @@ final class AppModel: ObservableObject {
     /// Returns to the welcome screen without discarding any open project tabs.
     func showHome() {
         viewModel?.dismissTransientSheets()
+        dismissRepositorySheets()
         stopActiveMonitoring()
         viewModel = nil
         isShowingHome = true
@@ -899,11 +909,14 @@ final class AppModel: ObservableObject {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let closedURL = tabs[index].url
         let wasActive = activeTabID == id
+        let wasShowingHome = isShowingHome
         tabs[index].model.dismissTransientSheets()
         tabs.remove(at: index)
+        fetchOnOpenTriggeredTabs.remove(id)
         KnotLog.info(.app, "repository tab closed: \(closedURL.path)")
         if wasActive {
             stopActiveMonitoring()
+            dismissRepositorySheets()
             if tabs.isEmpty {
                 activeTabID = nil
                 viewModel = nil
@@ -911,12 +924,25 @@ final class AppModel: ObservableObject {
                 if !isEphemeralWorkspace {
                     UserDefaults.standard.removeObject(forKey: "settings.lastRepositoryPath")
                 }
+            } else if wasShowingHome {
+                // Closing the remembered active tab while Home is visible must
+                // keep the user on Home instead of jumping into a repository.
+                activeTabID = tabs[min(index, tabs.count - 1)].id
+                viewModel = nil
+                isShowingHome = true
             } else {
                 let next = tabs[min(index, tabs.count - 1)]
                 selectTab(next.id)
             }
         }
         persistTabState()
+    }
+
+    /// App-level repository sheets follow `viewModel`, so a tab switch or
+    /// returning Home must dismiss them instead of silently retargeting.
+    private func dismissRepositorySheets() {
+        showNewBranchSheet = false
+        showMergeSheet = false
     }
 
     func selectTab(_ id: UUID) {
@@ -933,6 +959,7 @@ final class AppModel: ObservableObject {
             current.dismissTransientSheets()
         }
         if activeTabID != id || viewModel !== tab.model || isShowingHome {
+            dismissRepositorySheets()
             stopActiveMonitoring()
         }
         activeTabID = id
@@ -1035,11 +1062,11 @@ final class AppModel: ObservableObject {
             // missing): stay on Home without erasing the saved paths.
             guard !existingPaths.isEmpty else { return }
 
-            let baseline = openGeneration
+            let baseline = restoreEpoch
             isRestoringTabs = true
             defer { isRestoringTabs = false }
             for path in existingPaths {
-                guard !Task.isCancelled, baseline == openGeneration else { break }
+                guard !Task.isCancelled, baseline == restoreEpoch else { break }
                 _ = await openRepositoryForRestore(
                     at: URL(fileURLWithPath: path),
                     baseline: baseline
@@ -1140,11 +1167,11 @@ final class AppModel: ObservableObject {
         guard let executor = await resolvedExecutor() else { return false }
         do {
             let repository = try await GitRepository.open(at: url, executor: executor)
-            guard baseline == openGeneration else { return false }
+            guard baseline == restoreEpoch else { return false }
             try await activate(
                 repository: repository,
                 selectAfterOpen: false,
-                generation: baseline
+                restoreBaseline: baseline
             )
             return true
         } catch {
@@ -1157,7 +1184,7 @@ final class AppModel: ObservableObject {
     private func activate(
         repository: GitRepository,
         selectAfterOpen: Bool = true,
-        generation: Int? = nil
+        restoreBaseline: Int? = nil
     ) async throws {
         guard !repository.isBare else {
             throw GitError.invalidOutput(
@@ -1183,7 +1210,7 @@ final class AppModel: ObservableObject {
             historyCurrentBranchOnly: currentBranchOnly
         )
         let initialSnapshot = await session.snapshot
-        if let generation, generation != openGeneration { return }
+        if let restoreBaseline, restoreBaseline != restoreEpoch { return }
         if Task.isCancelled { throw CancellationError() }
         let model = RepoViewModel(
             session: session,
@@ -1251,7 +1278,9 @@ final class AppModel: ObservableObject {
         watcher.start()
         startPeriodicRefresh()
 
-        if UserDefaults.standard.object(forKey: "settings.fetchOnOpen") as? Bool ?? true {
+        let firstOpenOpportunity = fetchOnOpenTriggeredTabs.insert(tab.id).inserted
+        if firstOpenOpportunity,
+           UserDefaults.standard.object(forKey: "settings.fetchOnOpen") as? Bool ?? true {
             fetchOnOpenTask?.cancel()
             let model = tab.model
             fetchOnOpenTask = Task { [weak model] in

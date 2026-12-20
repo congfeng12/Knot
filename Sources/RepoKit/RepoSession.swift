@@ -866,7 +866,9 @@ public actor RepoSession {
 
     public func discard(hunk: DiffHunk, in file: FileDiff) async throws -> RepoSnapshot {
         try await withMutation {
-            let targetPath = file.newPath == "/dev/null" ? file.oldPath : file.newPath
+            let targetPath = (file.newPath.isEmpty || file.newPath == "/dev/null")
+                ? file.oldPath
+                : file.newPath
             let entryDirectory = try await self.undoStore.beginEntry(
                 repoPath: self.repository.rootURL.path,
                 preserving: Set(self.undoStack.map(\.entryDirectory))

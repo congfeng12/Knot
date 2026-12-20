@@ -18,51 +18,55 @@ struct FileTypeIcon: View {
     }
 
     private var style: (symbol: String, color: Color) {
+        let color = KnotTheme.Colors.fileTypeColor(
+            forExtension: extensionName,
+            fileName: fileName
+        )
         switch extensionName {
         case "swift":
-            return ("swift", Color(red: 0.93, green: 0.42, blue: 0.20))
+            return ("swift", color)
         case "java", "kt", "kts", "groovy", "scala":
-            return ("cup.and.saucer.fill", Color(red: 0.72, green: 0.42, blue: 0.20))
+            return ("cup.and.saucer.fill", color)
         case "js", "jsx", "mjs", "cjs":
-            return ("curlybraces", Color(red: 0.82, green: 0.62, blue: 0.08))
+            return ("curlybraces", color)
         case "ts", "tsx":
-            return ("curlybraces.square", Color(red: 0.16, green: 0.46, blue: 0.80))
+            return ("curlybraces.square", color)
         case "json":
-            return ("curlybraces.square", Color(red: 0.16, green: 0.52, blue: 0.36))
+            return ("curlybraces.square", color)
         case "md", "markdown", "rst":
-            return ("doc.text", Color(red: 0.18, green: 0.46, blue: 0.78))
+            return ("doc.text", color)
         case "txt", "text", "log":
-            return ("text.alignleft", Color(nsColor: .secondaryLabelColor))
+            return ("text.alignleft", color)
         case "strings", "xml", "plist", "yaml", "yml", "toml", "ini", "cfg",
              "conf", "properties", "env":
-            return ("list.bullet.indent", Color(red: 0.48, green: 0.50, blue: 0.56))
+            return ("list.bullet.indent", color)
         case "html", "htm", "css", "scss", "sass", "less", "vue", "svelte":
-            return ("globe", Color(red: 0.84, green: 0.34, blue: 0.20))
+            return ("globe", color)
         case "py", "rb", "php", "go", "rs", "c", "cc", "cpp", "cxx", "h",
              "hpp", "m", "mm", "cs", "dart", "lua", "pl":
-            return ("chevron.left.forwardslash.chevron.right", Color(red: 0.50, green: 0.32, blue: 0.72))
+            return ("chevron.left.forwardslash.chevron.right", color)
         case "sh", "bash", "zsh", "fish", "ps1":
-            return ("terminal", Color(red: 0.16, green: 0.52, blue: 0.30))
+            return ("terminal", color)
         case "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif",
              "heic", "ico", "icns", "svg":
-            return ("photo", Color(red: 0.10, green: 0.56, blue: 0.62))
+            return ("photo", color)
         case "pdf":
-            return ("doc.richtext", Color(red: 0.78, green: 0.22, blue: 0.22))
+            return ("doc.richtext", color)
         case "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar":
-            return ("archivebox", Color(red: 0.64, green: 0.42, blue: 0.18))
+            return ("archivebox", color)
         case "lock":
-            return ("lock", Color(nsColor: .secondaryLabelColor))
+            return ("lock", color)
         case "xcodeproj", "xcworkspace", "pbxproj", "xcconfig", "entitlements":
-            return ("hammer", Color(red: 0.22, green: 0.44, blue: 0.80))
+            return ("hammer", color)
         case "gradle", "mvn":
-            return ("shippingbox.fill", Color(red: 0.36, green: 0.46, blue: 0.26))
+            return ("shippingbox.fill", color)
         case "mp3", "wav", "flac", "aac", "m4a":
-            return ("play.rectangle", Color(red: 0.55, green: 0.30, blue: 0.66))
+            return ("play.rectangle", color)
         default:
             if fileName == "dockerfile" || fileName == "makefile" || fileName.hasPrefix(".git") {
-                return ("wrench.and.screwdriver", Color(nsColor: .secondaryLabelColor))
+                return ("wrench.and.screwdriver", color)
             }
-            return ("doc", Color(nsColor: .secondaryLabelColor))
+            return ("doc", color)
         }
     }
 
@@ -125,7 +129,7 @@ struct FileChangeTag: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 9, weight: .semibold))
+            .font(KnotTheme.Fonts.microSemibold)
             .foregroundStyle(color)
             .lineLimit(1)
             .padding(.horizontal, 5)

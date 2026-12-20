@@ -181,7 +181,7 @@
 # 构建调试产物
 make build
 
-# 运行 907 项自检（无 XCTest 依赖）
+# 运行 909 项自检（无 XCTest 依赖）
 make test
 
 # 组装 build/Knot.app
@@ -213,7 +213,7 @@ Knot/
 │   ├── GitKit/            # git 子进程、状态/日志/Diff/Ref 解析、写操作、分支详情、合并评审重排、仓库摘要
 │   ├── RepoKit/           # RepoSession actor、快照、FSEvents 监听、提交图、提交说明推断与分页
 │   ├── PlatformKit/       # Keychain、敏感信息脱敏、AI HTTP 客户端与响应限额读取
-│   ├── DesignSystem/      # 颜色、字体、度量与胶囊按钮等设计令牌
+│   ├── DesignSystem/      # 颜色、字体、动效、圆角、阴影与胶囊按钮等设计令牌
 │   ├── Knot/
 │   │   ├── State/         # AppModel、RepoViewModel、AI 协助、项目会话备份、最近项目、更新检查
 │   │   └── Views/         # 侧栏、Changes、History、合并评审与各类详情弹窗、AI 设置与浮层
@@ -254,9 +254,9 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 907 项自测：Git / 会话 / 解析器 / 合并评审 / AI 协议与溢出安全
+make test                              # 909 项自测：Git / 会话 / 解析器 / 合并评审 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
-python3 scripts/check-localization.py  # 692 个用户文案键的中英文覆盖检查
+python3 scripts/check-localization.py  # 709 个用户文案键的中英文覆盖检查
 ```
 
 - 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查。

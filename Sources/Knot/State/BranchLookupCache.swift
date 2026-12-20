@@ -42,6 +42,7 @@ final class BranchLookupCache: ObservableObject {
                 if byName[ref.shortName] == nil { byName[ref.shortName] = ref }
             case .tag where includeTags:
                 extra.append(ref)
+                byID[ref.id] = ref
                 if byName[ref.shortName] == nil { byName[ref.shortName] = ref }
             default:
                 break

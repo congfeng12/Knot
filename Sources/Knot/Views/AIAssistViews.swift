@@ -8,8 +8,8 @@ struct AIStatusBadge: View {
     let isEnabled: Bool
     var compact = false
 
-    private static let accentStart = Color(red: 0.45, green: 0.31, blue: 0.95)
-    private static let accentEnd = Color(red: 0.22, green: 0.55, blue: 0.98)
+    private static let accentStart = KnotTheme.Colors.aiAccentStart
+    private static let accentEnd = KnotTheme.Colors.aiAccentEnd
 
     var body: some View {
         HStack(spacing: 4) {
@@ -78,7 +78,7 @@ struct AIAssistSection: View {
     let idleHint: String
     let onRun: () -> Void
 
-    private static let accent = Color(red: 0.45, green: 0.31, blue: 0.95)
+    private static let accent = KnotTheme.Colors.aiAccentStart
 
     var body: some View {
         if isEnabled {
@@ -90,10 +90,10 @@ struct AIAssistSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(Self.accent)
                 Text(L10n.t("智能协助"))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                 Spacer(minLength: 8)
                 if case .success(let text) = controller.phase {
                     CopyIconButton(text: text, help: "复制 AI 结果", fontSize: 10)
@@ -110,7 +110,7 @@ struct AIAssistSection: View {
             switch controller.phase {
             case .idle:
                 Text(L10n.t(idleHint))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .loading:
@@ -118,14 +118,14 @@ struct AIAssistSection: View {
                     ProgressView()
                         .controlSize(.small)
                     Text(L10n.t("AI 正在分析…"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
             case .success(let text):
                 ScrollView(.vertical, showsIndicators: true) {
                     Text(verbatim: text)
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -134,7 +134,7 @@ struct AIAssistSection: View {
                 .frame(maxHeight: 160)
             case .failure(let message):
                 Text(verbatim: message)
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -144,7 +144,7 @@ struct AIAssistSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             LinearGradient(
-                colors: [Self.accent.opacity(0.055), Color(red: 0.22, green: 0.55, blue: 0.98).opacity(0.04)],
+                colors: [Self.accent.opacity(0.055), KnotTheme.Colors.aiAccentEnd.opacity(0.04)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),

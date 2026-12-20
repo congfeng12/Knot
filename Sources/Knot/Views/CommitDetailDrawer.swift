@@ -81,13 +81,13 @@ struct CommitDetailDrawer: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(commit.subject.isEmpty ? L10n.t("(无提交信息)") : commit.subject)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(KnotTheme.Fonts.title)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(2)
 
                     if commit.isMerge {
                         Text("Merge")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(KnotTheme.Fonts.microSemibold)
                             .foregroundStyle(KnotTheme.Colors.nimbleGroupPurple)
                             .padding(.horizontal, 5)
                             .frame(height: 15)
@@ -122,23 +122,23 @@ struct CommitDetailDrawer: View {
                             .help(L10n.t("删除行"))
                     }
                 }
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
 
                 HStack(spacing: 6) {
                     Text(L10n.t("提交 SHA"))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     CommitSHAField(oid: commit.oid, fontSize: 10)
 
                     if !commit.parents.isEmpty {
                         Spacer(minLength: 8)
                         Text(L10n.t("父提交"))
-                            .font(.system(size: 9.5))
+                            .font(KnotTheme.Fonts.caption)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                         ForEach(commit.parents, id: \.self) { parent in
                             Text(verbatim: String(parent.prefix(7)))
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(KnotTheme.Fonts.captionMono)
                                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                                 .padding(.horizontal, 4)
                                 .frame(height: 15)
@@ -151,7 +151,7 @@ struct CommitDetailDrawer: View {
                 let body = commit.body.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !body.isEmpty {
                     Text(body)
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                         .lineLimit(3)
                         .textSelection(.enabled)
@@ -161,20 +161,13 @@ struct CommitDetailDrawer: View {
 
             Spacer(minLength: 8)
 
-            Button {
+            KnotCloseButton(
+                diameter: 24,
+                accessibilityLabel: L10n.t("关闭提交详情")
+            ) {
                 model.clearCommitSelection()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(KnotTheme.Colors.nimbleControlFill)
-                    )
             }
-            .buttonStyle(.plain)
-            .help("关闭提交详情")
+            .help(L10n.t("关闭提交详情"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -187,10 +180,10 @@ struct CommitDetailDrawer: View {
         VStack(spacing: 0) {
             HStack {
                 Text("文件")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Text("\(files.count)")
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 Spacer()
             }
@@ -201,7 +194,7 @@ struct CommitDetailDrawer: View {
                 if model.isLoadingCommit {
                     VStack(spacing: 8) {
                         Text(L10n.t("正在加载提交…"))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                         DetailLoadingProgressBar()
                             .frame(width: 120)
@@ -210,7 +203,7 @@ struct CommitDetailDrawer: View {
                     .padding(.horizontal, 12)
                 } else {
                     Text(model.commitDetailError ?? L10n.t("此提交没有可显示的文本修改"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                         .padding(.horizontal, 12)
@@ -314,7 +307,7 @@ private struct CommitFileRow: View {
             FileTypeIcon(path: pathForDisplay, size: 17)
 
             Text(fileName)
-                .font(.system(size: 12))
+                .font(KnotTheme.Fonts.callout)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -338,16 +331,17 @@ private struct CommitFileRow: View {
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 .fill(
                     isSelected
-                        ? KnotTheme.Colors.nimbleListHighlight
+                        ? KnotTheme.Colors.nimbleSelection
                         : (isHovered ? KnotTheme.Colors.nimbleHoverFill : .clear)
                 )
                 .padding(.horizontal, 6)
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
         .onTapGesture(perform: action)
     }
 }
@@ -381,7 +375,7 @@ struct CommitSHAField: View {
                 }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(
                         copied
                             ? KnotTheme.Colors.nimblePositive

@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import Foundation
 import GitKit
 import PlatformKit
@@ -275,7 +276,13 @@ final class RepoViewModel: ObservableObject {
             if oldValue.statusRevision != snapshot.statusRevision {
                 changePresentation = ChangePresentation(status: snapshot.status)
             }
+            if oldValue.status.branch.headline != snapshot.status.branch.headline {
+                // Branch switch invalidates checkbox selections of the old branch.
+                selectedUnstagedPaths.removeAll()
+                selectedStagedPaths.removeAll()
+            }
             if oldValue.refsRevision != snapshot.refsRevision
+                || oldValue.remotes != snapshot.remotes
                 || oldValue.status.branch.headline != snapshot.status.branch.headline {
                 sidebarPresentation = SidebarPresentation(snapshot: snapshot)
                 historyReferences = HistoryReferencePresentation(snapshot: snapshot)
@@ -293,6 +300,12 @@ final class RepoViewModel: ObservableObject {
     @Published var selectedDiff: FileDiff?
     @Published private(set) var selectedDiffVersion: UInt64 = 0
     @Published var selectedDiffIsStaged = false
+    /// Multi-file checkbox selection / push-after-commit live on the
+    /// per-repository model so switching Changes<->History and tabs neither
+    /// leaks state across repos nor drops the current repo's selection.
+    @Published var selectedUnstagedPaths: Set<String> = []
+    @Published var selectedStagedPaths: Set<String> = []
+    @Published var pushAfterCommit = false
     @Published var selectedCommit: Commit?
     @Published var commitDetailDiffs: [FileDiff] = []
     @Published private(set) var commitDiffSummary: CommitDiffSummary = .empty
@@ -312,6 +325,23 @@ final class RepoViewModel: ObservableObject {
     private var suggestionRequestID = 0
     @Published var amendLastCommit = false
     @Published var isBusy = false
+    private var busyCount = 0
+    private var stageOperationsInFlight: Set<String> = []
+
+    private func beginBusy() {
+        busyCount += 1
+        if !isBusy { isBusy = true }
+    }
+
+    private func endBusy() {
+        busyCount = max(0, busyCount - 1)
+        if busyCount == 0 { isBusy = false }
+    }
+    /// 缓存键包含仓库路径、选中内容身份与版本号，避免全局 DiffPresentationStore 跨标签页冲突。
+    var diffPresentationKey: String {
+        "\(repositoryURL.path)|\(selectedDiffIdentity)|\(selectedDiffVersion)"
+    }
+
     /// Read-only diff loading. Kept separate from `isBusy` so inspecting a
     /// file never disables staging, commit, fetch or branch actions.
     @Published private(set) var isLoadingDiff = false
@@ -517,11 +547,15 @@ final class RepoViewModel: ObservableObject {
             let refreshed = try await session.setHistoryAuthorFilter(author?.email)
             guard generation == historyGeneration else { return }
             snapshot = refreshed
-            if author == nil {
-                knownHistoryAuthors = Self.authors(in: snapshot.commits)
-            }
             reconcileHistorySelection()
         } catch {
+            if self.isCancellation(error) {
+                if generation == historyGeneration {
+                    historyAuthorEmail = previousEmail
+                    historyAuthorName = previousName
+                }
+                return
+            }
             guard generation == historyGeneration else { return }
             historyAuthorEmail = previousEmail
             historyAuthorName = previousName
@@ -546,6 +580,12 @@ final class RepoViewModel: ObservableObject {
             snapshot = refreshed
             reconcileHistorySelection()
         } catch {
+            if self.isCancellation(error) {
+                if generation == historyGeneration {
+                    historyMessageQuery = previous
+                }
+                return
+            }
             guard generation == historyGeneration else { return }
             historyMessageQuery = previous
             _ = try? await session.setHistoryMessageQuery(previous)
@@ -572,6 +612,12 @@ final class RepoViewModel: ObservableObject {
                 await loadCommit(commit)
             }
         } catch {
+            if self.isCancellation(error) {
+                if generation == historyGeneration {
+                    historyPageSize = previous
+                }
+                return
+            }
             guard generation == historyGeneration else { return }
             historyPageSize = previous
             errorMessage = describe(error)
@@ -614,6 +660,13 @@ final class RepoViewModel: ObservableObject {
             snapshot = refreshed
             reconcileHistorySelection()
         } catch {
+            if self.isCancellation(error) {
+                if generation == historyGeneration {
+                    historyCurrentBranchOnly = previous
+                    UserDefaults.standard.set(previous, forKey: "settings.historyCurrentBranchOnly")
+                }
+                return
+            }
             guard generation == historyGeneration else { return }
             historyCurrentBranchOnly = previous
             UserDefaults.standard.set(previous, forKey: "settings.historyCurrentBranchOnly")
@@ -629,6 +682,39 @@ final class RepoViewModel: ObservableObject {
         if !historyCommitOIDs.contains(commit.oid) {
             clearCommitSelection()
         }
+    }
+
+    /// Drops the selected diff and resets its side/version bookkeeping. Also
+    /// cancels an in-flight diff read so it cannot restore the stale content.
+    private func clearSelectedDiffSelection() {
+        diffRequestID &+= 1
+        diffLoadTask?.cancel()
+        diffLoadTask = nil
+        isLoadingDiff = false
+        selectedDiff = nil
+        selectedPath = nil
+        selectedDiffIsStaged = false
+        selectedDiffIdentity = ""
+        selectedDiffStamp = nil
+    }
+
+    /// Shared post-mutation coordinator: keeps branch/history selections valid,
+    /// drops a vanished selected path, flips the visible side if its side no
+    /// longer exists, and reloads the diff when the file remains.
+    private func reconcileSelectionAfterMutation() async {
+        reconcileBranchSelection()
+        reconcileHistorySelection()
+        guard let path = selectedPath else { return }
+        guard let entry = snapshot.status.entries.first(where: { $0.path == path }) else {
+            clearSelectedDiffSelection()
+            return
+        }
+        if selectedDiffIsStaged && !entry.isStaged && entry.isUnstaged {
+            selectedDiffIsStaged = false
+        } else if !selectedDiffIsStaged && !entry.isUnstaged && entry.isStaged {
+            selectedDiffIsStaged = true
+        }
+        await loadDiff(path: path, isStaged: selectedDiffIsStaged)
     }
 
     // MARK: - Refresh
@@ -730,16 +816,20 @@ final class RepoViewModel: ObservableObject {
 
         let refreshed: RepoSnapshot
         if snapshot.remotes.isEmpty {
-            guard let local = try? await session.refresh() else { return }
+            guard let local = try? await session.refreshMetadata() else { return }
             refreshed = local
         } else {
             do {
                 refreshed = try await session.fetch()
             } catch {
-                guard !Task.isCancelled, let local = try? await session.refresh() else {
+                guard !Task.isCancelled else { return }
+                if let local = try? await session.refreshMetadata() {
+                    refreshed = local
+                } else if let statusOnly = try? await session.refreshStatus() {
+                    refreshed = statusOnly.snapshot
+                } else {
                     return
                 }
-                refreshed = local
             }
         }
         guard !Task.isCancelled else { return }
@@ -788,6 +878,7 @@ final class RepoViewModel: ObservableObject {
         commitRequestID &+= 1
         commitLoadTask?.cancel()
         commitLoadTask = nil
+        isLoadingCommit = false
     }
 
     private func clearCommitDetailDiff() {
@@ -859,12 +950,18 @@ final class RepoViewModel: ObservableObject {
     /// Cheap change stamp for the selected change. Used to avoid re-running
     /// git diff on watcher events for unrelated files.
     private func currentSelectedDiffStamp(path: String, isStaged: Bool) async -> String {
-        let revision = snapshot.statusRevision
+        let entry = snapshot.status.entries.first { $0.path == path }
+        let statusPart: String
+        if let entry {
+            statusPart = "\(entry.kind.rawValue):\(entry.indexStatus):\(entry.workTreeStatus):\(entry.isConflict):\(isStaged)"
+        } else {
+            statusPart = "missing:\(isStaged)"
+        }
         let repository = session.repository
         let indexURL = repository.gitDirectoryURL.appendingPathComponent("index")
         let workingURL = repository.rootURL.appendingPathComponent(path)
         return await Task.detached(priority: .utility) {
-            "\(revision)|idx:\(Self.fileStamp(indexURL))|wt:\(Self.fileStamp(workingURL))"
+            "\(statusPart)|idx:\(Self.fileStamp(indexURL))|wt:\(Self.fileStamp(workingURL))"
         }.value
     }
 
@@ -999,6 +1096,13 @@ final class RepoViewModel: ObservableObject {
     }
 
     func toggleStage(_ entry: StatusEntry) async {
+        guard !isBusy, !stageOperationsInFlight.contains(entry.path) else { return }
+        stageOperationsInFlight.insert(entry.path)
+        self.beginBusy()
+        defer {
+            stageOperationsInFlight.remove(entry.path)
+            self.endBusy()
+        }
         if entry.kind == .unmerged && !entry.isStaged {
             let url = repositoryURL.appendingPathComponent(entry.path)
             // Conflict files can be several megabytes; scan off the main actor
@@ -1023,33 +1127,33 @@ final class RepoViewModel: ObservableObject {
                 break
             }
         }
-        await toggleStageBypassingConflictScan(entry)
+        await applyStageToggle(entry)
     }
 
     func confirmMarkConflictResolved() async {
         guard let prompt = conflictMarkerPrompt else { return }
         conflictMarkerPrompt = nil
-        await toggleStageBypassingConflictScan(prompt.entry)
+        guard !isBusy, !stageOperationsInFlight.contains(prompt.entry.path) else { return }
+        stageOperationsInFlight.insert(prompt.entry.path)
+        self.beginBusy()
+        defer {
+            stageOperationsInFlight.remove(prompt.entry.path)
+            self.endBusy()
+        }
+        await applyStageToggle(prompt.entry)
     }
 
     func dismissConflictMarkerPrompt() {
         conflictMarkerPrompt = nil
     }
 
-    private func toggleStageBypassingConflictScan(_ entry: StatusEntry) async {
-        isBusy = true
-        defer { isBusy = false }
+    private func applyStageToggle(_ entry: StatusEntry) async {
         do {
             let refreshed = entry.isStaged
                 ? try await session.unstage(paths: [entry.path])
                 : try await session.stage(paths: [entry.path])
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
-            if selectedPath == entry.path {
-                selectedDiffIsStaged = !entry.isStaged
-                await loadDiff(path: entry.path, isStaged: !entry.isStaged)
-            }
+            await reconcileSelectionAfterMutation()
             await refreshSuggestedCommitMessage()
         } catch {
             await adoptConflictFailure()
@@ -1089,19 +1193,16 @@ final class RepoViewModel: ObservableObject {
         clearSelection: Bool,
         _ operation: () async throws -> RepoSnapshot
     ) async {
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let refreshed = try await operation()
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
-            errorMessage = nil
             if clearSelection || (selectedPath.map { paths?.contains($0) ?? false } ?? false) {
-                selectedDiff = nil
-                selectedPath = nil
-                selectedDiffIsStaged = false
+                clearSelectedDiffSelection()
             }
+            await reconcileSelectionAfterMutation()
+            errorMessage = nil
         } catch {
             await adoptConflictFailure()
             errorMessage = describe(error)
@@ -1112,16 +1213,7 @@ final class RepoViewModel: ObservableObject {
         let latest = await session.currentSnapshot()
         guard latest.snapshotRevision >= snapshot.snapshotRevision else { return }
         snapshot = latest
-        reconcileBranchSelection()
-        reconcileHistorySelection()
-        if let path = selectedPath {
-            if let entry = latest.status.entries.first(where: { $0.path == path }), entry.isConflict {
-                await loadDiff(path: path, isStaged: false)
-            } else {
-                selectedDiff = nil
-                selectedPath = nil
-            }
-        }
+        await reconcileSelectionAfterMutation()
     }
 
     func discardAllChanges() async {
@@ -1129,8 +1221,7 @@ final class RepoViewModel: ObservableObject {
         guard !paths.isEmpty else { return }
         let ok = await perform { try await session.discard(paths: paths) }
         guard ok else { return }
-        selectedDiff = nil
-        selectedPath = nil
+        clearSelectedDiffSelection()
         await refreshUndoNotice()
     }
 
@@ -1143,15 +1234,13 @@ final class RepoViewModel: ObservableObject {
     }
 
     func discard(entry: StatusEntry) async {
-        isBusy = true
-        defer { isBusy = false }
+        guard !isBusy else { return }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             snapshot = try await session.discard(paths: [entry.path])
-            reconcileBranchSelection()
-            if selectedPath == entry.path {
-                selectedDiff = nil
-                selectedPath = nil
-            }
+            if selectedPath == entry.path { clearSelectedDiffSelection() }
+            await reconcileSelectionAfterMutation()
             await refreshUndoNotice()
         } catch {
             errorMessage = describe(error)
@@ -1167,8 +1256,7 @@ final class RepoViewModel: ObservableObject {
         let ok = await perform { try await session.discard(paths: paths) }
         guard ok else { return false }
         if selectedDiscarded {
-            selectedDiff = nil
-            selectedPath = nil
+            clearSelectedDiffSelection()
         }
         await refreshUndoNotice()
         return true
@@ -1210,14 +1298,12 @@ final class RepoViewModel: ObservableObject {
     func stageSelected() async {
         guard let path = selectedPath else { return }
         guard await perform({ try await session.stage(paths: [path]) }) else { return }
-        await select(path: path, isStaged: true)
         await refreshSuggestedCommitMessage()
     }
 
     func unstageSelected() async {
         guard let path = selectedPath else { return }
         guard await perform({ try await session.unstage(paths: [path]) }) else { return }
-        await select(path: path, isStaged: false)
         await refreshSuggestedCommitMessage()
     }
 
@@ -1225,8 +1311,7 @@ final class RepoViewModel: ObservableObject {
         guard let path = selectedPath else { return }
         let ok = await perform { try await session.discard(paths: [path]) }
         guard ok else { return }
-        selectedDiff = nil
-        selectedPath = nil
+        clearSelectedDiffSelection()
         await refreshUndoNotice()
     }
 
@@ -1250,12 +1335,7 @@ final class RepoViewModel: ObservableObject {
     @discardableResult
     func stage(paths: [String]) async -> Bool {
         guard !paths.isEmpty else { return false }
-        let reloadPath = selectedPath.flatMap { paths.contains($0) ? $0 : nil }
         let ok = await perform { try await session.stage(paths: paths) }
-        if ok, let reloadPath {
-            selectedDiffIsStaged = true
-            await loadDiff(path: reloadPath, isStaged: true)
-        }
         if ok { await refreshSuggestedCommitMessage() }
         return ok
     }
@@ -1263,12 +1343,7 @@ final class RepoViewModel: ObservableObject {
     @discardableResult
     func unstage(paths: [String]) async -> Bool {
         guard !paths.isEmpty else { return false }
-        let reloadPath = selectedPath.flatMap { paths.contains($0) ? $0 : nil }
         let ok = await perform { try await session.unstage(paths: paths) }
-        if ok, let reloadPath {
-            selectedDiffIsStaged = false
-            await loadDiff(path: reloadPath, isStaged: false)
-        }
         if ok { await refreshSuggestedCommitMessage() }
         return ok
     }
@@ -1276,26 +1351,22 @@ final class RepoViewModel: ObservableObject {
     func stage(hunk: DiffHunk, in file: FileDiff) async {
         guard !selectedDiffIsStaged else { return }
         guard await perform({ try await session.stage(hunk: hunk, in: file) }) else { return }
-        if let path = selectedPath { await loadDiff(path: path, isStaged: false) }
         await refreshSuggestedCommitMessage()
     }
 
     func unstage(hunk: DiffHunk, in file: FileDiff) async {
         guard selectedDiffIsStaged else { return }
         guard await perform({ try await session.unstage(hunk: hunk, in: file) }) else { return }
-        if let path = selectedPath { await loadDiff(path: path, isStaged: true) }
         await refreshSuggestedCommitMessage()
     }
 
     func discard(hunk: DiffHunk, in file: FileDiff) async {
-        guard !selectedDiffIsStaged else { return }
-        isBusy = true
-        defer { isBusy = false }
+        guard !selectedDiffIsStaged, !isBusy else { return }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             snapshot = try await session.discard(hunk: hunk, in: file)
-            if let path = selectedPath {
-                await loadDiff(path: path, isStaged: false)
-            }
+            await reconcileSelectionAfterMutation()
             await refreshUndoNotice()
         } catch {
             errorMessage = describe(error)
@@ -1312,8 +1383,8 @@ final class RepoViewModel: ObservableObject {
             errorMessage = L10n.t("请先解决所有冲突文件再提交。")
             return false
         }
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let outcome = try await session.commitOutcome(
                 message: message,
@@ -1332,8 +1403,8 @@ final class RepoViewModel: ObservableObject {
             commitMessage = ""
             suggestedCommitMessage = nil
             amendLastCommit = false
-            selectedDiff = nil
-            selectedPath = nil
+            clearSelectedDiffSelection()
+            reconcileHistorySelection()
             if let refreshError = outcome.refreshError {
                 errorMessage = L10n.tFormat(
                     "提交已创建，但界面刷新失败：%@",
@@ -1416,9 +1487,10 @@ final class RepoViewModel: ObservableObject {
     }
 
     func checkout(branch name: String) async {
-        await perform { try await session.checkout(branch: name) }
-        selectedDiff = nil
-        selectedPath = nil
+        let ok = await perform { try await session.checkout(branch: name) }
+        if ok {
+            clearSelectedDiffSelection()
+        }
     }
 
     /// Strips the remote prefix from a remote-tracking ref. The configured
@@ -1537,20 +1609,18 @@ final class RepoViewModel: ObservableObject {
                 detail: L10n.t("当前有操作正在进行，请稍后再试。")
             )
         }
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let refreshed = try await session.pull(branch: name, strategy: pullStrategy)
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
+            await reconcileSelectionAfterMutation()
             return refreshed
         } catch {
             let latest = await session.currentSnapshot()
             if latest.snapshotRevision >= snapshot.snapshotRevision {
                 snapshot = latest
-                reconcileBranchSelection()
-                reconcileHistorySelection()
+                await reconcileSelectionAfterMutation()
             }
             throw error
         }
@@ -1569,27 +1639,23 @@ final class RepoViewModel: ObservableObject {
                 detail: L10n.t("当前有操作正在进行，请稍后再试。")
             )
         }
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let refreshed = try await session.merge(
                 branch: source,
                 expectedCurrentBranch: expectedCurrentBranch
             )
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
-            selectedDiff = nil
-            selectedPath = nil
-            selectedDiffIsStaged = false
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             return refreshed
         } catch {
             let latest = await session.currentSnapshot()
             if latest.snapshotRevision >= snapshot.snapshotRevision {
                 snapshot = latest
-                reconcileBranchSelection()
-                reconcileHistorySelection()
+                await reconcileSelectionAfterMutation()
             }
             throw error
         }
@@ -1612,24 +1678,22 @@ final class RepoViewModel: ObservableObject {
                 expectedCurrentBranch: target
             )
         }
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let refreshed = try await session.mergeIntoBranch(
                 source: source,
                 target: target
             )
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             return refreshed
         } catch {
             let latest = await session.currentSnapshot()
             if latest.snapshotRevision >= snapshot.snapshotRevision {
                 snapshot = latest
-                reconcileBranchSelection()
-                reconcileHistorySelection()
+                await reconcileSelectionAfterMutation()
             }
             throw error
         }
@@ -1646,14 +1710,15 @@ final class RepoViewModel: ObservableObject {
             await checkout(branch: localName)
             return
         }
-        await perform {
+        let ok = await perform {
             try await session.checkoutRemoteBranch(
                 localName: localName,
                 remoteRef: ref.shortName
             )
         }
-        selectedDiff = nil
-        selectedPath = nil
+        if ok {
+            clearSelectedDiffSelection()
+        }
     }
 
     func createBranch(name: String, startPoint: String? = nil) async {
@@ -1729,8 +1794,8 @@ final class RepoViewModel: ObservableObject {
             return
         }
         if request.isBatchLocal {
-            isBusy = true
-            defer { isBusy = false }
+            self.beginBusy()
+            defer { self.endBusy() }
             var failures: [String] = []
             for name in request.localBranchNames {
                 do {
@@ -1803,8 +1868,8 @@ final class RepoViewModel: ObservableObject {
         let targetExistsLocally = localBranchExists(named: targetLocalName)
         let sourceMergeRef = source.shortName
 
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
 
         var mergeStarted = false
         do {
@@ -1843,11 +1908,9 @@ final class RepoViewModel: ObservableObject {
             }
 
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = warning
-            selectedDiff = nil
-            selectedPath = nil
             return true
         } catch {
             // A conflicted merge refreshes the snapshot before throwing. Reload
@@ -1869,8 +1932,9 @@ final class RepoViewModel: ObservableObject {
                let originalCurrent, originalCurrent != targetLocalName {
                 do {
                     snapshot = try await session.checkout(branch: originalCurrent)
-                    reconcileBranchSelection()
+                    await reconcileSelectionAfterMutation()
                 } catch {
+                    await reconcileSelectionAfterMutation()
                     errorMessage = L10n.tFormat(
                         "%@；同时无法切回 %@：%@",
                         mergeFailure,
@@ -1879,6 +1943,8 @@ final class RepoViewModel: ObservableObject {
                     )
                     return false
                 }
+            } else {
+                await reconcileSelectionAfterMutation()
             }
 
             errorMessage = mergeFailure
@@ -1915,9 +1981,9 @@ final class RepoViewModel: ObservableObject {
             message: L10n.tFormat("Pushing %d branches…", branches.count)
         )
         activeSyncOperation = .push
-        isBusy = true
+        self.beginBusy()
         defer {
-            isBusy = false
+            self.endBusy()
             activeSyncOperation = nil
         }
 
@@ -2004,6 +2070,14 @@ final class RepoViewModel: ObservableObject {
         mergeReviewRequest = nil
         mainBranchSyncRequest = nil
         branchDeletionRequest = nil
+        pullConfirmation = nil
+        conflictMarkerPrompt = nil
+        syncAutoDismissTask?.cancel()
+        syncAutoDismissTask = nil
+        syncPanel = nil
+        dismissUndoNotice()
+        dismissCopyNotice()
+        showCommandPalette = false
         dismissBranchDetail()
         dismissTagDetail()
         dismissCommitDetail()
@@ -2019,7 +2093,7 @@ final class RepoViewModel: ObservableObject {
             $0.kind == .branch && $0.shortName == name && $0.isHead
         } != nil
         let request = BranchDetailState(branchName: name, isCurrent: isCurrent)
-        branchDetailState = request
+        KnotMotion.perform(KnotMotion.overlay) { self.branchDetailState = request }
         branchDetailTask?.cancel()
         branchDetailTask = Task { [weak self] in
             guard let self else { return }
@@ -2071,7 +2145,7 @@ final class RepoViewModel: ObservableObject {
     func dismissBranchDetail() {
         branchDetailTask?.cancel()
         branchDetailTask = nil
-        branchDetailState = nil
+        KnotMotion.perform(KnotMotion.overlay) { self.branchDetailState = nil }
     }
 
     // MARK: - Tag details
@@ -2079,7 +2153,7 @@ final class RepoViewModel: ObservableObject {
     /// Opens the read-only tag detail overlay for a tag name from the sidebar.
     func loadTagDetail(tag name: String) {
         let request = TagDetailState(tagName: name)
-        tagDetailState = request
+        KnotMotion.perform(KnotMotion.overlay) { self.tagDetailState = request }
         tagDetailTask?.cancel()
         tagDetailTask = Task { [weak self] in
             guard let self else { return }
@@ -2105,7 +2179,7 @@ final class RepoViewModel: ObservableObject {
     func dismissTagDetail() {
         tagDetailTask?.cancel()
         tagDetailTask = nil
-        tagDetailState = nil
+        KnotMotion.perform(KnotMotion.overlay) { self.tagDetailState = nil }
     }
 
     // MARK: - Commit summary
@@ -2113,7 +2187,7 @@ final class RepoViewModel: ObservableObject {
     /// Opens the read-only commit summary used by the History context menu.
     func loadCommitDetail(_ commit: Commit) {
         let request = CommitDetailState(commit: commit)
-        commitDetailState = request
+        KnotMotion.perform(KnotMotion.overlay) { self.commitDetailState = request }
         commitSummaryTask?.cancel()
         commitSummaryTask = Task { [weak self] in
             guard let self else { return }
@@ -2156,7 +2230,7 @@ final class RepoViewModel: ObservableObject {
     func dismissCommitDetail() {
         commitSummaryTask?.cancel()
         commitSummaryTask = nil
-        commitDetailState = nil
+        KnotMotion.perform(KnotMotion.overlay) { self.commitDetailState = nil }
     }
 
     // MARK: - Project summary
@@ -2173,7 +2247,7 @@ final class RepoViewModel: ObservableObject {
             remoteName: remote?.name,
             remoteURL: remoteURL.map { SecretRedactor.redact($0) }
         )
-        projectDetailState = request
+        KnotMotion.perform(KnotMotion.overlay) { self.projectDetailState = request }
         projectDetailSummaryTask?.cancel()
         projectDetailVisibilityTask?.cancel()
 
@@ -2220,7 +2294,7 @@ final class RepoViewModel: ObservableObject {
         projectDetailSummaryTask = nil
         projectDetailVisibilityTask?.cancel()
         projectDetailVisibilityTask = nil
-        projectDetailState = nil
+        KnotMotion.perform(KnotMotion.overlay) { self.projectDetailState = nil }
     }
 
     /// Runs one Git query while preserving its error instead of collapsing it
@@ -2293,14 +2367,12 @@ final class RepoViewModel: ObservableObject {
 
     func undoLastDestructiveAction() async {
         guard !isBusy else { return }
-        isBusy = true
-        defer { isBusy = false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             snapshot = try await session.undoLastDestructiveAction()
-            reconcileBranchSelection()
-            reconcileHistorySelection()
-            selectedDiff = nil
-            selectedPath = nil
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             await refreshUndoNotice()
         } catch {
@@ -2320,12 +2392,13 @@ final class RepoViewModel: ObservableObject {
 
     @discardableResult
     private func perform(_ operation: () async throws -> RepoSnapshot) async -> Bool {
-        isBusy = true
-        defer { isBusy = false }
+        guard !isBusy else { return false }
+        self.beginBusy()
+        defer { self.endBusy() }
         do {
             let refreshed = try await operation()
             snapshot = refreshed
-            reconcileBranchSelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             return true
         } catch {
@@ -2343,9 +2416,9 @@ final class RepoViewModel: ObservableObject {
     ) async {
         beginSyncPanel(sync, heading: heading ?? sync.title)
         activeSyncOperation = sync
-        isBusy = true
+        self.beginBusy()
         defer {
-            isBusy = false
+            self.endBusy()
             activeSyncOperation = nil
         }
         let panelID = syncPanel?.id
@@ -2362,8 +2435,7 @@ final class RepoViewModel: ObservableObject {
         do {
             let refreshed = try await operation(progress)
             snapshot = refreshed
-            reconcileBranchSelection()
-            reconcileHistorySelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             if syncGeneration == generation {
                 completeSyncPanel(L10n.tFormat("%@ complete", sync.title))
@@ -2383,9 +2455,9 @@ final class RepoViewModel: ObservableObject {
         let title = heading ?? L10n.t("Pull")
         beginSyncPanel(.pull, heading: title)
         activeSyncOperation = .pull
-        isBusy = true
+        self.beginBusy()
         defer {
-            isBusy = false
+            self.endBusy()
             activeSyncOperation = nil
         }
         let panelID = syncPanel?.id
@@ -2403,8 +2475,7 @@ final class RepoViewModel: ObservableObject {
                 progress: progress
             )
             snapshot = outcome.snapshot
-            reconcileBranchSelection()
-            reconcileHistorySelection()
+            await reconcileSelectionAfterMutation()
             errorMessage = nil
             if outcome.needsConfirmation {
                 if syncGeneration == generation { dismissSyncPanel() }
@@ -2434,11 +2505,7 @@ final class RepoViewModel: ObservableObject {
         let latest = await session.currentSnapshot()
         guard latest.snapshotRevision >= snapshot.snapshotRevision else { return }
         snapshot = latest
-        reconcileBranchSelection()
-        reconcileHistorySelection()
-        if let path = selectedPath {
-            await loadDiff(path: path, isStaged: selectedDiffIsStaged)
-        }
+        await reconcileSelectionAfterMutation()
     }
 
     // MARK: - Sync popup

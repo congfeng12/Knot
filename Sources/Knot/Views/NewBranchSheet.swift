@@ -7,10 +7,11 @@ struct NewBranchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
-    /// Explicit choice from the selector. Empty means “use the selected/current
-    /// branch”, which keeps the default correct if the sidebar changes while
-    /// the sheet is being opened.
-    @State private var baseBranch = ""
+    /// Explicit choice from the selector stored as the ref's full name so a
+    /// tag and a local/remote branch sharing a short name never collide.
+    /// Empty means “use the selected/current branch”.
+    @State private var baseBranchID = ""
+    @State private var isCreating = false
     @State private var baseSearch = ""
     @State private var isBasePickerPresented = false
     @StateObject private var cache = BranchLookupCache()
@@ -43,38 +44,39 @@ struct NewBranchSheet: View {
         return !cache.startPointRefs.isEmpty
     }
 
-    private func startPoint(named branchName: String) -> RefInfo? {
-        guard !branchName.isEmpty, model != nil else { return nil }
-        ensureCache()
-        return cache.ref(named: branchName)
-    }
-
     /// The primary branch selected in the sidebar, falling back to the
     /// checked-out branch and finally the first local branch.
-    private var defaultBaseBranch: String? {
+    private var defaultBaseRef: RefInfo? {
         if let selected = model?.selectedBranchName,
-           startPoint(named: selected) != nil {
-            return selected
+           let ref = localBranches.first(where: { $0.shortName == selected }) {
+            return ref
         }
-        return currentBranchName ?? localBranches.first?.shortName
+        return localBranches.first(where: \.isHead) ?? localBranches.first
+    }
+
+    private var resolvedBaseRef: RefInfo? {
+        if !baseBranchID.isEmpty {
+            ensureCache()
+            if let ref = cache.branch(forID: baseBranchID) {
+                return ref
+            }
+        }
+        return defaultBaseRef
     }
 
     private var resolvedBaseBranch: String {
-        if startPoint(named: baseBranch) != nil {
-            return baseBranch
-        }
-        return defaultBaseBranch ?? ""
+        resolvedBaseRef?.shortName ?? ""
     }
 
     private var isBaseCurrent: Bool {
-        !resolvedBaseBranch.isEmpty && resolvedBaseBranch == currentBranchName
+        resolvedBaseRef?.isHead == true
     }
 
     private var filteredStartPoints: (items: [RefInfo], total: Int) {
         let query = baseSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             var result = localBranches
-            if let selected = startPoint(named: resolvedBaseBranch),
+            if let selected = resolvedBaseRef,
                !result.contains(where: { $0.id == selected.id }) {
                 result.insert(selected, at: 0)
             }
@@ -91,29 +93,29 @@ struct NewBranchSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.t("新建分支"))
-                .font(.system(size: 16, weight: .semibold))
+                .font(KnotTheme.Fonts.largeTitle)
 
             Text(L10n.t("基于所选分支创建并切换到新分支。"))
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.t("分支名称"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KnotTheme.Fonts.bodyMedium)
                     .foregroundStyle(.secondary)
                 TextField("feature/my-change", text: $name)
-                    .textFieldStyle(.roundedBorder)
+                    .knotFieldSurface()
                     .onSubmit { create() }
             }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.t("创建来源"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KnotTheme.Fonts.bodyMedium)
                     .foregroundStyle(.secondary)
 
                 if !hasStartPoints {
                     Text(L10n.t("没有本地分支，将基于 HEAD 创建。"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 5)
                 } else {
@@ -129,13 +131,13 @@ struct NewBranchSheet: View {
                                 Text(verbatim: resolvedBaseBranch.isEmpty
                                     ? L10n.t("选择分支")
                                     : resolvedBaseBranch)
-                                    .font(.system(size: 12))
+                                    .font(KnotTheme.Fonts.callout)
                                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(KnotTheme.Fonts.microSemibold)
                                     .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
@@ -148,7 +150,7 @@ struct NewBranchSheet: View {
 
                         if isBaseCurrent {
                             Text(L10n.t("当前分支"))
-                                .font(.system(size: 9.5, weight: .medium))
+                                .font(KnotTheme.Fonts.captionMedium)
                                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
                                 .padding(.horizontal, 6)
                                 .frame(height: 17)
@@ -162,10 +164,10 @@ struct NewBranchSheet: View {
                     .frame(height: 30)
                     .background(
                         KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                     )
                 }
@@ -184,9 +186,10 @@ struct NewBranchSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .knotSheetSurface()
         .onAppear {
-            if baseBranch.isEmpty {
-                baseBranch = defaultBaseBranch ?? ""
+            if baseBranchID.isEmpty {
+                baseBranchID = defaultBaseRef?.id ?? ""
             }
         }
     }
@@ -197,20 +200,20 @@ struct NewBranchSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(KnotTheme.Fonts.smallMedium)
                     .foregroundStyle(.tertiary)
                 TextField(L10n.t("Search branches and tags"), text: $baseSearch)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
             }
             .padding(.horizontal, 8)
             .frame(height: 27)
             .background(
                 KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
             )
 
@@ -223,7 +226,7 @@ struct NewBranchSheet: View {
                                 ? "No local branches"
                                 : "No matching branches"
                         ))
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
@@ -238,7 +241,7 @@ struct NewBranchSheet: View {
                                 result.items.count,
                                 result.total
                             ))
-                            .font(.system(size: 9.5))
+                            .font(KnotTheme.Fonts.caption)
                             .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 8)
@@ -262,9 +265,9 @@ struct NewBranchSheet: View {
     }
 
     private func basePickerRow(_ ref: RefInfo) -> some View {
-        let isSelected = ref.shortName == resolvedBaseBranch
+        let isSelected = ref.id == resolvedBaseRef?.id
         return Button {
-            baseBranch = ref.shortName
+            baseBranchID = ref.id
             isBasePickerPresented = false
             baseSearch = ""
         } label: {
@@ -272,7 +275,7 @@ struct NewBranchSheet: View {
                 BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
                     .frame(width: 12, height: 12)
                 Text(verbatim: ref.shortName)
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -286,7 +289,7 @@ struct NewBranchSheet: View {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .fill(isSelected ? KnotTheme.Colors.nimbleSelection : Color.clear)
             )
             .contentShape(Rectangle())
@@ -296,7 +299,7 @@ struct NewBranchSheet: View {
 
     private func pickerBadge(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.system(size: 9, weight: .medium, design: .rounded))
+            .font(KnotTheme.Fonts.microMedium)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .frame(height: 16)
@@ -306,21 +309,24 @@ struct NewBranchSheet: View {
     // MARK: - Actions
 
     private var canCreate: Bool {
+        guard !isCreating else { return false }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
         }
         if (try? BranchName.validate(name.trimmingCharacters(in: .whitespacesAndNewlines))) == nil {
             return false
         }
-        return !hasStartPoints || !resolvedBaseBranch.isEmpty
+        return !hasStartPoints || resolvedBaseRef != nil
     }
 
     private func create() {
         let branchName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard branchName.isEmpty == false, let model, canCreate else { return }
-        let base = resolvedBaseBranch.isEmpty ? nil : resolvedBaseBranch
-        Task {
+        guard !isCreating, branchName.isEmpty == false, let model, canCreate else { return }
+        let base = resolvedBaseRef?.fullName
+        isCreating = true
+        Task { @MainActor in
             await model.createBranch(name: branchName, startPoint: base)
+            isCreating = false
             if model.errorMessage == nil { dismiss() }
         }
     }

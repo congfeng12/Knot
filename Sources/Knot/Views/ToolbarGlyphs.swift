@@ -574,7 +574,7 @@ struct PressReportingButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? pressedOpacity : 1)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+            .knotPressAnimation(configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 onPressChange(pressed)
             }
@@ -602,12 +602,12 @@ struct ToolbarGroupCapsule<Content: View>: View {
                 )
         )
         .shadow(
-            color: .black.opacity(press.isPressed ? 0.015 : 0.035),
+            color: press.isPressed ? KnotTheme.Elevation.toolbarPressedShadow : KnotTheme.Elevation.toolbarShadow,
             radius: press.isPressed ? 0.5 : 1,
             y: 0.5
         )
         .scaleEffect(press.isPressed ? 0.985 : 1)
-        .animation(.easeOut(duration: 0.12), value: press.isPressed)
+        .knotAnimation(KnotMotion.press, value: press.isPressed)
         .environment(\.toolbarGroupPress, press)
         #if DEBUG
         .onAppear {

@@ -3,25 +3,6 @@ import DesignSystem
 import GitKit
 import SwiftUI
 
-// MARK: - Palette
-
-/// Nimble 0.0.49 light palette for the diff pane. File-local copy of the
-/// Changes-mode tokens so the pane stays self-contained.
-private enum NimblePalette {
-    static let background = KnotTheme.Colors.nimbleBackground
-    static let accent = KnotTheme.Colors.nimbleModified
-    static let positive = KnotTheme.Colors.nimblePositive
-    static let negative = KnotTheme.Colors.nimbleNegative
-    static let textPrimary = KnotTheme.Colors.nimbleTextPrimary
-    static let textSecondary = KnotTheme.Colors.nimbleTextSecondary
-    static let textTertiary = KnotTheme.Colors.nimbleTextTertiary
-    static let divider = KnotTheme.Colors.nimbleDivider
-    static let additionHighlight = KnotTheme.Colors.nimbleAdditionHighlight
-    static let deletionHighlight = KnotTheme.Colors.nimbleDeletionHighlight
-    static let badgeFill = KnotTheme.Colors.nimbleListHighlight
-}
-
-
 // MARK: - Diff detail
 
 /// Right-hand pane of the Changes mode on Nimble's #FAFAFA background.
@@ -40,7 +21,7 @@ struct DiffDetailView: View {
                     forceSideBySide: isConflict,
                     showsConflictLabels: isConflict,
                     markdownSource: isConflict ? nil : previewSource(for: file),
-                    presentationKey: "selected-\(model.selectedDiffVersion)"
+                    presentationKey: model.diffPresentationKey
                 )
             } else {
                 ContentUnavailableView(
@@ -51,7 +32,7 @@ struct DiffDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(NimblePalette.background)
+        .background(KnotTheme.Colors.nimbleBackground)
     }
 
     /// Working-tree changes preview the file on disk; staged changes preview
@@ -136,9 +117,9 @@ struct FileDiffView: View {
             if file.isTruncated {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                     Text(L10n.t("Diff 过大，仅显示前一部分内容"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(KnotTheme.Fonts.bodyMedium)
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
@@ -179,6 +160,12 @@ struct FileDiffView: View {
         }
         .onChange(of: file.id) { _, _ in viewMode = .diff }
         .onChange(of: markdownSource) { _, _ in viewMode = .diff }
+        .onChange(of: model.repositoryURL) { _, _ in
+            presentation = nil
+            presentationKeyValue = nil
+            hunkToDiscard = nil
+            viewMode = .diff
+        }
         .confirmationDialog(
             Text(L10n.t("放弃此代码块？")),
             isPresented: Binding(
@@ -216,10 +203,10 @@ struct FileDiffView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(NimblePalette.background)
+        .background(KnotTheme.Colors.nimbleBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(NimblePalette.divider)
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 1)
         }
     }
@@ -237,15 +224,15 @@ struct FileDiffView: View {
             )
         } else if file.kind == .binary {
             unavailable(
-                "Binary file",
+                "二进制文件",
                 systemImage: "doc.zipper",
-                description: file.notice ?? "No text diff is available for this file."
+                description: Text(verbatim: file.notice ?? L10n.t("该文件没有可显示的文本差异。"))
             )
         } else if file.hunks.isEmpty {
             unavailable(
-                "No differences",
+                "没有差异",
                 systemImage: "equal.circle",
-                description: file.notice ?? "The file matches the repository version."
+                description: Text(verbatim: file.notice ?? L10n.t("文件与仓库版本一致。"))
             )
         } else if let presentation {
             if forceSideBySide || (layoutOverride ?? model.diffLayout) == .sideBySide {
@@ -260,8 +247,12 @@ struct FileDiffView: View {
         }
     }
 
-    private func unavailable(_ title: String, systemImage: String, description: String) -> some View {
-        ContentUnavailableView(title, systemImage: systemImage, description: Text(description))
+    private func unavailable(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        description: Text
+    ) -> some View {
+        ContentUnavailableView(title, systemImage: systemImage, description: description)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -321,7 +312,7 @@ struct FileDiffView: View {
                                         language: language
                                     )
                                     Rectangle()
-                                        .fill(NimblePalette.divider)
+                                        .fill(KnotTheme.Colors.nimbleDivider)
                                         .frame(width: 1)
                                     SideBySideCell(
                                         line: row.right,
@@ -350,24 +341,24 @@ struct FileDiffView: View {
     private var conflictLabels: some View {
         HStack(spacing: 0) {
             Text(L10n.t("当前分支版本（Ours）"))
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(NimblePalette.textSecondary)
+                .font(KnotTheme.Fonts.smallSemibold)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 12)
             Rectangle()
-                .fill(NimblePalette.divider)
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(width: 1)
             Text(L10n.t("传入分支版本（Theirs）"))
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(NimblePalette.textSecondary)
+                .font(KnotTheme.Fonts.smallSemibold)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 12)
         }
         .frame(height: 26)
-        .background(NimblePalette.background)
+        .background(KnotTheme.Colors.nimbleBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(NimblePalette.divider)
+                .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 1)
         }
     }
@@ -383,7 +374,7 @@ struct FileDiffView: View {
         let (rawEnd, overflow) = start.addingReportingOverflow(offset)
         let endText = overflow ? "\(start)" : "\(rawEnd)"
         return HunkHeaderView(
-            title: "Chunk \(index + 1): Lines \(start) - \(endText)",
+            title: L10n.tFormat("Chunk %d: Lines %d - %@", index + 1, start, endText),
             isStaged: model.selectedDiffIsStaged,
             showsActions: showsHunkActions && !isUntracked,
             onStage: { Task { await model.stage(hunk: hunk, in: file) } },
@@ -405,19 +396,19 @@ private struct HunkHeaderView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(NimblePalette.textTertiary)
+            Text(verbatim: title)
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
 
             if showsActions {
                 if isStaged {
-                    HunkActionButton(title: "Unstage chunk", action: onUnstage)
+                    HunkActionButton(title: L10n.t("Unstage chunk"), action: onUnstage)
                 } else {
-                    HunkActionButton(title: "Stage chunk", action: onStage)
-                    HunkActionButton(title: "Discard chunk", action: onDiscard)
+                    HunkActionButton(title: L10n.t("Stage chunk"), action: onStage)
+                    HunkActionButton(title: L10n.t("Discard chunk"), action: onDiscard)
                 }
             }
         }
@@ -435,12 +426,13 @@ private struct HunkActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(isHovered ? NimblePalette.accent : NimblePalette.textTertiary)
+            Text(verbatim: title)
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(isHovered ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
     }
 }
 
@@ -475,7 +467,7 @@ struct UnifiedDiffLineRow: View {
             lineNumber(line.newLineNumber)
 
             Text(DiffLineStyle.marker(for: line))
-                .font(.system(size: 12, design: .monospaced))
+                .font(KnotTheme.Fonts.calloutMono)
                 .foregroundStyle(DiffLineStyle.markerColor(for: line))
                 .frame(width: DiffMetrics.markerWidth)
                 .padding(.leading, DiffMetrics.markerGap)
@@ -486,7 +478,7 @@ struct UnifiedDiffLineRow: View {
                 enabled: syntaxHighlighting,
                 appearance: colorScheme == .dark ? "dark" : "light"
             ))
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(KnotTheme.Fonts.bodyLargeMono)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, DiffMetrics.textGap)
@@ -498,7 +490,7 @@ struct UnifiedDiffLineRow: View {
         .frame(height: DiffMetrics.rowHeight)
         .background {
             if let tint = DiffLineStyle.highlightColor(for: line) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .fill(tint)
                     .padding(.horizontal, DiffMetrics.highlightInset)
             }
@@ -507,8 +499,8 @@ struct UnifiedDiffLineRow: View {
 
     private func lineNumber(_ number: Int?) -> some View {
         Text(number.map(String.init) ?? "")
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(NimblePalette.textTertiary)
+            .font(KnotTheme.Fonts.bodyMono)
+            .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             .frame(width: DiffMetrics.lineNumberWidth, alignment: .trailing)
     }
 }
@@ -532,12 +524,12 @@ struct SideBySideCell: View {
         HStack(spacing: 0) {
             if let line {
                 Text(numberText(for: line))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(NimblePalette.textTertiary)
+                    .font(KnotTheme.Fonts.bodyMono)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .frame(width: DiffMetrics.lineNumberWidth, alignment: .trailing)
 
                 Text(DiffLineStyle.marker(for: line))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(KnotTheme.Fonts.calloutMono)
                     .foregroundStyle(DiffLineStyle.markerColor(for: line))
                     .frame(width: DiffMetrics.markerWidth)
                     .padding(.leading, 6)
@@ -548,7 +540,7 @@ struct SideBySideCell: View {
                     enabled: syntaxHighlighting,
                     appearance: colorScheme == .dark ? "dark" : "light"
                 ))
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyLargeMono)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.leading, DiffMetrics.textGap)
@@ -562,7 +554,7 @@ struct SideBySideCell: View {
         .frame(width: width, height: DiffMetrics.rowHeight, alignment: .leading)
         .background {
             if let line, let tint = DiffLineStyle.highlightColor(for: line) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .fill(tint)
                     .padding(.horizontal, 4)
             }
@@ -590,16 +582,16 @@ private enum DiffLineStyle {
     static func markerColor(for line: DiffLine) -> Color {
         switch line.kind {
         case .context: return .clear
-        case .addition: return NimblePalette.positive
-        case .deletion: return NimblePalette.negative
+        case .addition: return KnotTheme.Colors.nimblePositive
+        case .deletion: return KnotTheme.Colors.nimbleNegative
         }
     }
 
     static func highlightColor(for line: DiffLine) -> Color? {
         switch line.kind {
         case .context: return nil
-        case .addition: return NimblePalette.additionHighlight
-        case .deletion: return NimblePalette.deletionHighlight
+        case .addition: return KnotTheme.Colors.nimbleAdditionHighlight
+        case .deletion: return KnotTheme.Colors.nimbleDeletionHighlight
         }
     }
 

@@ -66,10 +66,10 @@ struct SettingsView: View {
             Task { await appModel.applyHistoryPageSize(newValue) }
         }
         .onChange(of: sideBySideDefault) { _, _ in
-            Task { await appModel.viewModel?.applyDiffPreferences() }
+            Task { await appModel.applyDiffPreferencesToAllTabs() }
         }
         .onChange(of: showWholeFileDefault) { _, _ in
-            Task { await appModel.viewModel?.applyDiffPreferences() }
+            Task { await appModel.applyDiffPreferencesToAllTabs() }
         }
         .onAppear {
             applyLoggingSettings()
@@ -117,7 +117,7 @@ struct SettingsView: View {
                         item: item,
                         isSelected: pane == item
                     ) {
-                        withAnimation(.easeInOut(duration: 0.14)) { pane = item }
+                        KnotMotion.withMotion(KnotMotion.quick) { pane = item }
                     }
                 }
             }
@@ -252,12 +252,12 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.t("点击右侧快捷键按钮后按下新的组合键；按 Esc 取消，按 Delete 清除。默认不设置快捷键。"))
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let message = shortcutRecorder.message {
                     Text(verbatim: message)
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 }
             }
@@ -320,7 +320,7 @@ struct SettingsView: View {
                         || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty)
                     if !identityMessage.isEmpty {
                         Text(LocalizedStringKey(identityMessage))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -356,7 +356,7 @@ struct SettingsView: View {
 
                         if !projectIdentityMessage.isEmpty {
                             Text(LocalizedStringKey(projectIdentityMessage))
-                                .font(.system(size: 11))
+                                .font(KnotTheme.Fonts.body)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -372,16 +372,16 @@ struct SettingsView: View {
     private func projectIdentityRow(_ entry: ProjectGitIdentity) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "folder")
-                .font(.system(size: 12))
+                .font(KnotTheme.Fonts.callout)
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: (entry.path as NSString).lastPathComponent)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .lineLimit(1)
                 Text(verbatim: entry.displayPath)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(KnotTheme.Fonts.footnoteMono)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -391,10 +391,10 @@ struct SettingsView: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: entry.name)
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .lineLimit(1)
                 Text(verbatim: entry.email)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(KnotTheme.Fonts.footnoteMono)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -409,7 +409,7 @@ struct SettingsView: View {
                 Task { await removeProjectIdentity(entry) }
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -420,7 +420,7 @@ struct SettingsView: View {
         .padding(12)
         .background(
             KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
     }
 
@@ -429,14 +429,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(verbatim: draftProjectURL?.lastPathComponent ?? L10n.t("未选择项目"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .lineLimit(1)
                 if let url = draftProjectURL {
                     Text(verbatim: (url.path as NSString).abbreviatingWithTildeInPath)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(KnotTheme.Fonts.footnoteMono)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -468,7 +468,7 @@ struct SettingsView: View {
 
                 if !projectIdentityMessage.isEmpty {
                     Text(LocalizedStringKey(projectIdentityMessage))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -478,7 +478,7 @@ struct SettingsView: View {
         .padding(.vertical, 10)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
     }
 
@@ -533,7 +533,7 @@ struct SettingsView: View {
 
                 if !githubMessage.isEmpty {
                     Text(LocalizedStringKey(githubMessage))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
                         .fixedSize(horizontal: false, vertical: true)
@@ -571,8 +571,8 @@ struct SettingsView: View {
                 )
                 if let logConfigurationError {
                     Text(verbatim: logConfigurationError)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.red.opacity(0.85))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative.opacity(0.85))
                         .padding(.horizontal, 14)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -581,7 +581,7 @@ struct SettingsView: View {
                         KnotLog.filePrefix,
                         localLogRetentionDays
                     ))
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                     .fixedSize(horizontal: false, vertical: true)
@@ -607,9 +607,9 @@ struct SettingsView: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.overlay, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: KnotTheme.Radii.overlay, style: .continuous)
                             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                     )
 
@@ -617,13 +617,13 @@ struct SettingsView: View {
                     Text("Knot")
                         .font(.system(size: 22, weight: .semibold))
                     Text("Native, fast, open-source Git for macOS")
-                        .font(.system(size: 12))
+                        .font(KnotTheme.Fonts.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding(16)
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
 
             settingsSection("App info") {
                 SettingsInfoRow(title: "Version", value: Self.appVersion)
@@ -662,7 +662,7 @@ struct SettingsView: View {
                             .controlSize(.small)
                     } else if let status = appModel.updateStatus {
                         Text(status)
-                            .font(.system(size: 11.5))
+                            .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -672,16 +672,16 @@ struct SettingsView: View {
                 if let update = appModel.availableUpdate {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L10n.tFormat("新版本 %@ 可用", update.version))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(KnotTheme.Fonts.calloutSemibold)
                         Text(L10n.t("点击更新将自动下载安装包，并在完成后重启 Knot。"))
-                            .font(.system(size: 11.5))
+                            .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         updateProgressCard(update)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
                 }
             }
 
@@ -706,7 +706,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(L10n.t("正在下载更新…"))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
                     Spacer(minLength: 8)
                     if total > 0 {
                         Text(verbatim: "\(Int((progress * 100).rounded()))%")
@@ -722,7 +722,7 @@ struct SettingsView: View {
                         totalBytes: total
                     ).formattedByteProgress {
                         Text(verbatim: bytes)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(KnotTheme.Fonts.footnoteMono)
                             .foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)
@@ -736,7 +736,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 KnotTheme.Colors.nimbleBackground.opacity(0.7),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
             )
         case .extracting:
             DetailLoadingCard(title: L10n.t("正在解压更新包…"))
@@ -750,7 +750,7 @@ struct SettingsView: View {
         case .failed(let message):
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: message)
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -770,7 +770,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 KnotTheme.Colors.nimbleNegative.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
             )
         }
     }
@@ -783,7 +783,7 @@ struct SettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
             VStack(spacing: 8) {
@@ -874,6 +874,7 @@ struct SettingsView: View {
 
     @State private var githubToken = ""
     @State private var hasStoredGitHubToken = false
+    @State private var storedGitHubRefreshGeneration = 0
     @State private var githubLogin = GitHubCredentialStore.login ?? ""
     @State private var githubMessage = ""
     @State private var isVerifyingGitHub = false
@@ -1106,11 +1107,15 @@ struct SettingsView: View {
     }
 
     private func refreshStoredGitHubState() async {
+        storedGitHubRefreshGeneration &+= 1
+        let generation = storedGitHubRefreshGeneration
         let hasToken = await Task.detached(priority: .utility) {
             GitHubCredentialStore.token() != nil
         }.value
+        let login = GitHubCredentialStore.login ?? ""
+        guard generation == storedGitHubRefreshGeneration else { return }
         hasStoredGitHubToken = hasToken
-        githubLogin = GitHubCredentialStore.login ?? ""
+        githubLogin = login
     }
 
     private func saveGitHubToken() async {
@@ -1241,10 +1246,10 @@ struct SettingsCard: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                     .foregroundStyle(isOn == nil ? .secondary : .primary)
                 Text(description)
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1252,7 +1257,7 @@ struct SettingsCard: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1290,9 +1295,9 @@ private struct SettingsAppearanceRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Appearance mode")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("Use a light or dark palette, or follow the system appearance.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
             }
 
@@ -1307,7 +1312,7 @@ private struct SettingsAppearanceRow: View {
             .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 
     private func segment(_ option: AppearanceMode) -> some View {
@@ -1341,9 +1346,9 @@ private struct SettingsCommitDetailRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Commit details")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("Show commit details below the history or beside it.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
             }
 
@@ -1358,7 +1363,7 @@ private struct SettingsCommitDetailRow: View {
             .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 
     private func segment(_ option: CommitDetailPosition) -> some View {
@@ -1392,9 +1397,9 @@ private struct SettingsLanguageRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Interface language")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("Applies to the whole app immediately.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
             }
 
@@ -1408,7 +1413,7 @@ private struct SettingsLanguageRow: View {
             .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 
     private func segment(_ title: String, _ value: String) -> some View {
@@ -1443,15 +1448,15 @@ struct SettingsInfoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutLargeSemibold)
             Text(description)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1462,15 +1467,15 @@ struct SettingsInfoRow: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 12))
+                .font(KnotTheme.Fonts.callout)
             Spacer()
             Text(value)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1485,13 +1490,13 @@ struct SettingsFieldRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
                 .frame(width: 70, alignment: .leading)
 
             ZStack(alignment: .leading) {
                 if text.isEmpty {
                     Text(verbatim: placeholder)
-                        .font(.system(size: 12))
+                        .font(KnotTheme.Fonts.callout)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 }
                 if secure {
@@ -1500,22 +1505,14 @@ struct SettingsFieldRow: View {
                     TextField("", text: $text)
                 }
             }
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(
-                KnotTheme.Colors.nimbleHoverFill,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+            .knotFieldSurface()
             .frame(maxWidth: 320)
 
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1530,9 +1527,9 @@ private struct SettingsTooltipDelayRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Tooltip delay")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("How long the pointer rests on a control before its hint appears.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1543,7 +1540,7 @@ private struct SettingsTooltipDelayRow: View {
                 TextField("", text: $text)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyLargeMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .frame(width: 52)
                     .focused($focused)
@@ -1563,15 +1560,13 @@ private struct SettingsTooltipDelayRow: View {
                         if value != clamped { value = clamped }
                     }
                 Text(verbatim: "ms")
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(KnotTheme.Colors.nimbleHoverFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .knotFieldSurface()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         .opacity(enabled ? 1 : 0.45)
         .disabled(!enabled)
         .onAppear { text = String(value) }
@@ -1618,9 +1613,9 @@ private struct SettingsHistoryPageSizeRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("History page size")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("Commits loaded when History opens, and how many each Load more adds.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1646,19 +1641,20 @@ private struct SettingsHistoryPageSizeRow: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(verbatim: "\(value)")
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.secondary)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .medium))
+                        .font(KnotTheme.Fonts.microMedium)
                         .foregroundStyle(.tertiary)
                 }
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .knotMenuControl()
             .fixedSize()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1676,7 +1672,7 @@ struct SettingsPickerRow: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
             Spacer()
             Menu {
                 ForEach(options, id: \.self) { option in
@@ -1697,7 +1693,7 @@ struct SettingsPickerRow: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: display(value))
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 8.5, weight: .medium))
@@ -1706,17 +1702,12 @@ struct SettingsPickerRow: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(
-                KnotTheme.Colors.nimbleHoverFill,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+            .knotMenuControl()
             .fixedSize()
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1734,9 +1725,9 @@ private struct SettingsLogPathRow: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Log folder")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
                     Text("The folder is created automatically. Existing files older than the retention period are removed.")
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1750,15 +1741,8 @@ private struct SettingsLogPathRow: View {
             }
 
             TextField("", text: $draft)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                .padding(.horizontal, 9)
-                .frame(height: 27)
-                .background(
-                    KnotTheme.Colors.nimbleHoverFill,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+                .knotFieldSurface()
+                .font(KnotTheme.Fonts.bodyLargeMono)
                 .focused($focused)
                 .onSubmit { commit() }
                 .onChange(of: focused) { _, isFocused in
@@ -1766,7 +1750,7 @@ private struct SettingsLogPathRow: View {
                 }
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         .onAppear { draft = path }
         .onChange(of: path) { _, newValue in
             if !focused, draft != newValue { draft = newValue }
@@ -1790,16 +1774,16 @@ private struct SettingsLogRetentionRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Keep log files")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("Older daily files are deleted automatically. Maximum: 30 days.")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Stepper(value: $value, in: 1...KnotLog.maximumRetentionDays) {
                 Text(L10n.tFormat("%d 天", value))
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyLargeMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .frame(minWidth: 46, alignment: .trailing)
             }
@@ -1807,7 +1791,7 @@ private struct SettingsLogRetentionRow: View {
             .fixedSize()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1820,19 +1804,19 @@ private struct SettingsActionRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(KnotTheme.Fonts.microSemibold)
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 14)
             .frame(height: 40)
             .contentShape(Rectangle())
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1848,12 +1832,12 @@ private struct SettingsShortcutRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 12))
+                .font(KnotTheme.Fonts.callout)
             Spacer(minLength: 8)
 
             Button(action: onClear) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.tertiary)
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
@@ -1868,35 +1852,35 @@ private struct SettingsShortcutRow: View {
                 Group {
                     if isRecording {
                         Text(L10n.t("按下快捷键…"))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(KnotTheme.Fonts.smallMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     } else if let shortcut {
                         HStack(spacing: 3) {
                             ForEach(Array(shortcut.displayTokens.enumerated()), id: \.offset) { _, key in
                                 Text(key)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(KnotTheme.Fonts.footnoteMedium)
                                     .frame(minWidth: 18, minHeight: 18)
                                     .padding(.horizontal, 3)
                                     .background(
                                         KnotTheme.Colors.nimbleControlFill,
-                                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.micro, style: .continuous)
                                     )
                             }
                         }
                     } else {
                         Text(L10n.t("未设置"))
-                            .font(.system(size: 10.5))
+                            .font(KnotTheme.Fonts.small)
                             .foregroundStyle(.tertiary)
                     }
                 }
                 .padding(.horizontal, 6)
                 .frame(minHeight: 22)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                         .fill(isRecording ? KnotTheme.Colors.nimbleModified.opacity(0.10) : Color.clear)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                         .strokeBorder(
                             isRecording
                                 ? KnotTheme.Colors.nimbleModified.opacity(0.45)
@@ -1911,7 +1895,7 @@ private struct SettingsShortcutRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1927,57 +1911,15 @@ struct SettingsStatusRow: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text(detail)
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
             }
             Spacer()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-private struct IntegrationRow: View {
-    let monogram: String
-    let tint: Color
-    let name: LocalizedStringKey
-    let detail: LocalizedStringKey
-    let connected: Bool
-    @State private var isConnected: Bool
-
-    init(monogram: String, tint: Color, name: LocalizedStringKey, detail: LocalizedStringKey, connected: Bool) {
-        self.monogram = monogram
-        self.tint = tint
-        self.name = name
-        self.detail = detail
-        self.connected = connected
-        _isConnected = State(initialValue: connected)
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(monogram)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(isConnected ? LocalizedStringKey("Connected") : LocalizedStringKey("Connect")) {
-                withAnimation(.easeInOut(duration: 0.15)) { isConnected.toggle() }
-            }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-        }
-        .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1993,7 +1935,7 @@ private struct SettingsSidebarRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(KnotTheme.Fonts.callout)
                     .frame(width: 16)
                 Text(item.title)
                     .font(.system(size: 12, weight: isSelected ? .medium : .regular))
@@ -2004,7 +1946,7 @@ private struct SettingsSidebarRow: View {
             .frame(height: 28)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .fill(isSelected
                         ? KnotTheme.Colors.nimbleSelection
                         : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear))
@@ -2015,6 +1957,7 @@ private struct SettingsSidebarRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
     }
 }
 

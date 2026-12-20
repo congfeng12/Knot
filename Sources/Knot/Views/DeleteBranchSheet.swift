@@ -59,15 +59,15 @@ struct DeleteBranchSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(KnotTheme.Fonts.largeTitle)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
 
                 Text(title)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(KnotTheme.Fonts.largeTitle)
             }
 
             Text(explanation)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -77,11 +77,11 @@ struct DeleteBranchSheet: View {
                         ForEach(request.localBranchNames, id: \.self) { name in
                             HStack(spacing: 7) {
                                 Image(systemName: "arrow.triangle.branch")
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(KnotTheme.Fonts.footnoteMedium)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 14)
                                 Text(verbatim: name)
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .font(KnotTheme.Fonts.bodyLargeSemiboldMono)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .textSelection(.enabled)
@@ -95,10 +95,10 @@ struct DeleteBranchSheet: View {
                 .frame(maxHeight: 180)
                 .background(
                     KnotTheme.Colors.nimbleCardBackground.opacity(0.78),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                         .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                 )
             } else {
@@ -110,10 +110,10 @@ struct DeleteBranchSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         KnotTheme.Colors.nimbleCardBackground.opacity(0.78),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                     )
             }
@@ -121,11 +121,11 @@ struct DeleteBranchSheet: View {
             if isRemote {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.t("请输入完整分支名以确认："))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(KnotTheme.Fonts.bodyMedium)
                         .foregroundStyle(.secondary)
 
                     TextField(request.targetName, text: $typedName)
-                        .textFieldStyle(.roundedBorder)
+                        .knotFieldSurface()
                         .focused($isNameFocused)
                         .onSubmit { deleteIfConfirmed() }
                 }
@@ -133,7 +133,7 @@ struct DeleteBranchSheet: View {
 
             if !errorText.isEmpty {
                 Text(errorText)
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -160,6 +160,7 @@ struct DeleteBranchSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+        .knotSheetSurface()
         .onAppear {
             errorText = ""
             if isRemote {

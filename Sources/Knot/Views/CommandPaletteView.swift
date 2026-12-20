@@ -23,10 +23,10 @@ struct CommandPaletteView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .all: return "All"
-            case .commands: return "Commands"
-            case .branches: return "Branches"
-            case .files: return "Files"
+            case .all: return L10n.t("All")
+            case .commands: return L10n.t("Commands")
+            case .branches: return L10n.t("Branches")
+            case .files: return L10n.t("Files")
             }
         }
     }
@@ -63,43 +63,43 @@ struct CommandPaletteView: View {
 
     private var commands: [PaletteItem] {
         var items: [PaletteItem] = [
-            PaletteItem(title: "Refresh repository", detail: "Re-read status, refs and History", shortcut: shortcutLabel(.refreshRepository), icon: .command) {
+            PaletteItem(title: L10n.t("Refresh repository"), detail: L10n.t("Re-read status, refs and History"), shortcut: shortcutLabel(.refreshRepository), icon: .command) {
                 Task { await model.refresh() }
             },
-            PaletteItem(title: "Fetch all remotes", detail: "git fetch --all --prune", shortcut: shortcutLabel(.fetch), icon: .fetch) {
+            PaletteItem(title: L10n.t("Fetch all remotes"), detail: "git fetch --all --prune", shortcut: shortcutLabel(.fetch), icon: .fetch) {
                 model.startFetch()
             },
-            PaletteItem(title: "Pull", detail: "git pull", shortcut: shortcutLabel(.pull), icon: .pull) {
+            PaletteItem(title: L10n.t("Pull"), detail: "git pull", shortcut: shortcutLabel(.pull), icon: .pull) {
                 model.startPull()
             },
-            PaletteItem(title: "Push", detail: "git push", shortcut: shortcutLabel(.push), icon: .push) {
+            PaletteItem(title: L10n.t("Push"), detail: "git push", shortcut: shortcutLabel(.push), icon: .push) {
                 model.startPush()
             },
-            PaletteItem(title: "Stage all changes", detail: "git add -A", shortcut: shortcutLabel(.stageAll), icon: .command) {
+            PaletteItem(title: L10n.t("Stage all changes"), detail: "git add -A", shortcut: shortcutLabel(.stageAll), icon: .command) {
                 Task { await model.stageAll() }
             },
-            PaletteItem(title: "Unstage all changes", detail: "git restore --staged", shortcut: shortcutLabel(.unstageAll), icon: .command) {
+            PaletteItem(title: L10n.t("Unstage all changes"), detail: "git restore --staged", shortcut: shortcutLabel(.unstageAll), icon: .command) {
                 Task { await model.unstageAll() }
             },
-            PaletteItem(title: "Stash all changes", detail: "git stash push", shortcut: shortcutLabel(.stash), icon: .folder) {
+            PaletteItem(title: L10n.t("Stash all changes"), detail: "git stash push", shortcut: shortcutLabel(.stash), icon: .folder) {
                 Task { await model.stashChanges() }
             },
-            PaletteItem(title: "New branch…", detail: "git switch -c", shortcut: shortcutLabel(.newBranch), icon: .branch) {
+            PaletteItem(title: L10n.t("New branch…"), detail: "git switch -c", shortcut: shortcutLabel(.newBranch), icon: .branch) {
                 appModel.showNewBranchSheet = true
             },
-            PaletteItem(title: "Open repository…", detail: "Choose a local folder", shortcut: shortcutLabel(.openRepository), icon: .folder) {
+            PaletteItem(title: L10n.t("Open repository…"), detail: L10n.t("Choose a local folder"), shortcut: shortcutLabel(.openRepository), icon: .folder) {
                 appModel.chooseRepository()
             },
-            PaletteItem(title: "Clone repository…", detail: "git clone", shortcut: nil, icon: .folder) {
+            PaletteItem(title: L10n.t("Clone repository…"), detail: "git clone", shortcut: nil, icon: .folder) {
                 appModel.showCloneSheet = true
             },
-            PaletteItem(title: "Reveal repository in Finder", detail: nil, shortcut: nil, icon: .folder) {
+            PaletteItem(title: L10n.t("Reveal repository in Finder"), detail: nil, shortcut: nil, icon: .folder) {
                 NSWorkspace.shared.activateFileViewerSelecting([model.repositoryURL])
             },
         ]
 
         if !model.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            items.insert(PaletteItem(title: "Commit", detail: "Commit the staged changes", shortcut: shortcutLabel(.commit), icon: .command) {
+            items.insert(PaletteItem(title: L10n.t("Commit"), detail: L10n.t("Commit the staged changes"), shortcut: shortcutLabel(.commit), icon: .command) {
                 Task { await model.commit() }
             }, at: 0)
         }
@@ -114,7 +114,7 @@ struct CommandPaletteView: View {
         return branchCache.localBranches.map { ref in
             PaletteItem(
                 title: ref.shortName,
-                detail: ref.isHead ? "Current branch" : "Switch to this branch",
+                detail: ref.isHead ? L10n.t("Current branch") : L10n.t("Switch to this branch"),
                 shortcut: ref.isHead ? "●" : nil,
                 icon: .branch
             ) {
@@ -131,6 +131,7 @@ struct CommandPaletteView: View {
                 shortcut: entry.changeLabel,
                 icon: .file
             ) {
+                model.section = .changes
                 Task { await model.select(path: entry.path, isStaged: entry.isStaged) }
             }
         }
@@ -163,38 +164,42 @@ struct CommandPaletteView: View {
             if currentItems.isEmpty {
                 VStack(spacing: 6) {
                     Text("No matches")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(KnotTheme.Fonts.titleMedium)
                     Text("Try a command, branch name or path.")
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 34)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(currentItems) { item in
-                            PaletteRow(item: item, isSelected: selectedID == item.id) {
-                                dismiss()
-                                item.run()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(currentItems) { item in
+                                PaletteRow(item: item, isSelected: selectedID == item.id) {
+                                    dismiss()
+                                    item.run()
+                                }
+                                .id(item.id)
                             }
                         }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
+                    .frame(maxHeight: 340)
+                    .onChange(of: selectedID) { _, id in
+                        guard let id else { return }
+                        KnotMotion.withMotion(KnotMotion.quick) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
                 }
-                .frame(maxHeight: 340)
             }
 
             Rectangle().fill(KnotTheme.Colors.nimbleDivider).frame(height: 1)
             footer
         }
         .frame(width: 600)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleCardBorder)
-        )
-        .shadow(color: .black.opacity(0.24), radius: 34, y: 14)
+        .knotPopoverSurface()
         .onAppear {
             focused = true
             ensureSelection()
@@ -228,17 +233,17 @@ struct CommandPaletteView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
             }
             Text("esc")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(KnotTheme.Fonts.captionMedium)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(KnotTheme.Colors.nimbleControlFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(KnotTheme.Colors.nimbleControlFill, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.micro, style: .continuous))
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
@@ -248,15 +253,15 @@ struct CommandPaletteView: View {
         HStack(spacing: 6) {
             ForEach(PaletteScope.allCases) { item in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.12)) { scope = item }
+                    KnotMotion.withMotion(KnotMotion.quick) { scope = item }
                 } label: {
-                    Text(item.title)
+                    Text(verbatim: item.title)
                         .font(.system(size: 11, weight: scope == item ? .semibold : .regular))
                         .foregroundStyle(scope == item ? Color.primary : Color.secondary)
                         .padding(.horizontal, 9)
                         .frame(height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                                 .fill(scope == item ? KnotTheme.Colors.nimbleSelection : Color.clear)
                         )
                         .contentShape(Rectangle())
@@ -265,7 +270,7 @@ struct CommandPaletteView: View {
             }
             Spacer()
             Text("\(itemCount)")
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.trailing, 4)
         }
@@ -282,7 +287,7 @@ struct CommandPaletteView: View {
             Text("Knot Quick Action")
                 .foregroundStyle(.quaternary)
         }
-        .font(.system(size: 9.5))
+        .font(KnotTheme.Fonts.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .frame(height: 30)
@@ -325,15 +330,15 @@ private struct PaletteRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: item.icon.systemName)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(KnotTheme.Fonts.callout)
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                    Text(verbatim: item.title)
+                        .font(KnotTheme.Fonts.calloutLargeMedium)
                     if let detail = item.detail {
-                        Text(detail)
-                            .font(.system(size: 10.5))
+                        Text(verbatim: detail)
+                            .font(KnotTheme.Fonts.small)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -341,7 +346,7 @@ private struct PaletteRow: View {
                 Spacer(minLength: 8)
                 if let shortcut = item.shortcut {
                     Text(shortcut)
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(KnotTheme.Fonts.captionMono)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -349,12 +354,17 @@ private struct PaletteRow: View {
             .frame(height: item.detail == nil ? 30 : 38)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hovered || isSelected ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                    .fill(
+                        isSelected
+                            ? KnotTheme.Colors.nimbleSelection
+                            : (hovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                    )
                     .padding(.horizontal, 6)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
     }
 }

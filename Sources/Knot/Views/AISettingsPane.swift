@@ -15,6 +15,7 @@ struct AISettingsPane: View {
 
     @State private var keyDraft = ""
     @State private var hasStoredKey = false
+    @State private var keyStateGeneration = 0
     @State private var keyMessage = ""
     @State private var keyMessageIsError = false
     @State private var quotaPhase: QuotaPhase = .loading
@@ -72,9 +73,9 @@ struct AISettingsPane: View {
 
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 10.5))
+                                .font(KnotTheme.Fonts.small)
                             Text(L10n.t("已绑定"))
-                                .font(.system(size: 11, weight: .medium))
+                                .font(KnotTheme.Fonts.bodyMedium)
                         }
                         .foregroundStyle(KnotTheme.Colors.nimblePositive)
                     }
@@ -84,14 +85,14 @@ struct AISettingsPane: View {
                 .padding(.horizontal, 14)
 
                 Text(L10n.t(providerHintKey))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 14)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !keyMessage.isEmpty {
                     Text(verbatim: keyMessage)
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(
                             keyMessageIsError
                                 ? KnotTheme.Colors.nimbleNegative
@@ -157,7 +158,7 @@ struct AISettingsPane: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
             VStack(spacing: 8) {
@@ -179,16 +180,18 @@ struct AISettingsPane: View {
 
     private func loadStoredKeyState() async {
         let currentProvider = provider
+        keyStateGeneration &+= 1
+        let generation = keyStateGeneration
         keyMessage = ""
         keyMessageIsError = false
         do {
             let key = try await Task.detached(priority: .utility) {
                 try AISettings.keyStore.readKey(for: currentProvider)
             }.value
-            guard currentProvider == provider else { return }
+            guard currentProvider == provider, generation == keyStateGeneration else { return }
             hasStoredKey = key != nil
         } catch {
-            guard currentProvider == provider else { return }
+            guard currentProvider == provider, generation == keyStateGeneration else { return }
             hasStoredKey = false
             keyMessage = SecretRedactor.redact(error.localizedDescription)
             keyMessageIsError = true
@@ -204,6 +207,7 @@ struct AISettingsPane: View {
                 try AISettings.keyStore.save(value, for: currentProvider)
             }.value
             guard currentProvider == provider else { return }
+            keyStateGeneration &+= 1
             keyDraft = ""
             hasStoredKey = true
             keyMessage = L10n.t("已保存 API Key 到钥匙串。")
@@ -230,6 +234,7 @@ struct AISettingsPane: View {
             return
         }
         guard currentProvider == provider else { return }
+        keyStateGeneration &+= 1
         keyDraft = ""
         hasStoredKey = false
         keyMessage = L10n.t("已移除 API Key。")
@@ -313,9 +318,9 @@ private struct AIProviderPickerRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("AI 服务商")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                 Text("选择用于智能协助与额度查询的服务商。")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
             }
 
@@ -332,7 +337,7 @@ private struct AIProviderPickerRow: View {
         .padding(14)
         .background(
             KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
     }
 
@@ -374,23 +379,23 @@ private struct AIQuotaCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "gauge.with.needle")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
                         .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     Text(verbatim: provider.displayName)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
                     Text(L10n.t("每 5 分钟自动刷新"))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 8)
                     Button {
                         onRefresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(KnotTheme.Fonts.smallSemibold)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                             .frame(width: 22, height: 22)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                                     .fill(KnotTheme.Colors.nimbleControlFill)
                             )
                     }
@@ -404,7 +409,7 @@ private struct AIQuotaCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
             )
         }
     }
@@ -417,21 +422,21 @@ private struct AIQuotaCard: View {
                 ProgressView()
                     .controlSize(.small)
                 Text(L10n.t("正在查询额度…"))
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
         case .needsKey:
             Text(L10n.t("绑定 API Key 后显示额度信息"))
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
         case .failure(let message):
             VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.t("额度查询失败"))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                 Text(verbatim: message)
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -467,11 +472,11 @@ private struct AIQuotaCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(L10n.t("剩余费用"))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                 Spacer(minLength: 8)
                 if !balance.isAvailable {
                     Text(L10n.t("余额不足"))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                         .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                         .padding(.horizontal, 6)
                         .frame(height: 17)
@@ -492,7 +497,7 @@ private struct AIQuotaCard: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text(verbatim: info.currency)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(KnotTheme.Fonts.footnoteMedium)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Text(verbatim: L10n.tFormat(
@@ -500,7 +505,7 @@ private struct AIQuotaCard: View {
                             money(info.grantedBalance, currency: info.currency),
                             money(info.toppedUpBalance, currency: info.currency)
                         ))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                     }
@@ -521,7 +526,7 @@ private struct AIQuotaCard: View {
             }
 
             Text(L10n.t("仅统计 Knot 发起的 DeepSeek 请求；费用按高峰/空闲时段单价估算，未考虑法定节假日。"))
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -530,7 +535,7 @@ private struct AIQuotaCard: View {
     private func metricCard(title: String, value: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: title)
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.secondary)
             Text(verbatim: value)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -538,7 +543,7 @@ private struct AIQuotaCard: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(verbatim: subtitle)
-                .font(.system(size: 9))
+                .font(KnotTheme.Fonts.micro)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
         }
@@ -590,7 +595,7 @@ private struct AIQuotaMeterRow: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 if window.isRateLimited {
                     Text(L10n.t("已达上限"))
@@ -602,14 +607,14 @@ private struct AIQuotaMeterRow: View {
                 }
                 Spacer(minLength: 8)
                 Text(verbatim: L10n.tFormat("已消耗 %d%%", window.percent))
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyLargeSemiboldMono)
                     .foregroundStyle(tint)
             }
 
             AIQuotaProgressBar(fraction: window.consumedFraction, tint: tint)
 
             Text(verbatim: remainingText(window.resetsAt, now: now))
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.secondary)
         }
     }
@@ -652,7 +657,7 @@ private struct AIQuotaProgressBar: View {
             .frame(height: 6)
         }
         .frame(height: 6)
-        .animation(.easeOut(duration: 0.25), value: fraction)
+        .knotAnimation(KnotMotion.progress, value: fraction)
         .accessibilityHidden(true)
     }
 }

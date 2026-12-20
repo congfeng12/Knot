@@ -175,13 +175,13 @@ struct KnotCommands: Commands {
         // MARK: Repository
 
         CommandMenu(L10n.t("Repository")) {
-            Button(L10n.t("Fetch")) { Task { await model?.fetch() } }
+            Button(L10n.t("Fetch")) { model?.startFetch() }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .fetch))
                 .disabled(!hasRepo)
-            Button(L10n.t("Pull")) { Task { await model?.pull() } }
+            Button(L10n.t("Pull")) { model?.startPull() }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .pull))
                 .disabled(!hasRepo)
-            Button(L10n.t("Push")) { Task { await model?.push() } }
+            Button(L10n.t("Push")) { model?.startPush() }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .push))
                 .disabled(!hasRepo)
 
@@ -285,13 +285,18 @@ struct KnotCommands: Commands {
 
     private func discardAllChanges() {
         guard let model, hasRepo else { return }
-        let alert = NSAlert()
-        alert.messageText = L10n.t("放弃全部未暂存更改？")
-        alert.informativeText = L10n.t("工作区中尚未暂存的改动会被丢弃，已暂存的内容会保留。")
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: L10n.t("放弃全部更改"))
-        alert.addButton(withTitle: L10n.t("取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let confirms = UserDefaults.standard.object(
+            forKey: "settings.confirmDiscard"
+        ) as? Bool ?? true
+        if confirms {
+            let alert = NSAlert()
+            alert.messageText = L10n.t("放弃全部未暂存更改？")
+            alert.informativeText = L10n.t("工作区中尚未暂存的改动会被丢弃，已暂存的内容会保留。")
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: L10n.t("放弃全部更改"))
+            alert.addButton(withTitle: L10n.t("取消"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         Task { await model.discardAllChanges() }
     }
 }

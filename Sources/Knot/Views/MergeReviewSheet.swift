@@ -187,7 +187,6 @@ struct MergeReviewSheet: View {
         )
         .background(KnotTheme.Colors.nimbleBackground)
         .background(MergeReviewWindowConfigurator(isPreview: phase == .preview))
-        .animation(.spring(response: 0.46, dampingFraction: 0.86), value: phase)
         .onAppear {
             reconcileSelections()
         }
@@ -261,9 +260,9 @@ struct MergeReviewSheet: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.t("合并代码评审"))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(KnotTheme.Fonts.largeTitle)
                     Text(L10n.t("选择合并来源与目标分支，确认后查看合并预览。预览不会执行合并或修改分支。"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -288,7 +287,7 @@ struct MergeReviewSheet: View {
                 VStack {
                     Spacer(minLength: 34)
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(KnotTheme.Fonts.sheetTitleMedium)
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     Spacer(minLength: 34)
                 }
@@ -310,7 +309,7 @@ struct MergeReviewSheet: View {
 
             if sameBranch {
                 Text(L10n.t("左右选择的是同一个分支，请更换一侧后再查看预览。"))
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
             }
 
@@ -318,7 +317,7 @@ struct MergeReviewSheet: View {
 
             HStack(spacing: 12) {
                 Text(L10n.t("仅生成代码对比预览"))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 Button(L10n.t("取消")) {
@@ -410,36 +409,36 @@ struct MergeReviewSheet: View {
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
                     .frame(width: 32, height: 32)
                 Image(systemName: "arrow.triangle.merge")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(KnotTheme.Fonts.title)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     Text(L10n.t("合并代码评审"))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(KnotTheme.Fonts.sheetTitle)
                     AIStatusBadge(isEnabled: aiAssistActive, compact: true)
                 }
 
                 HStack(spacing: 6) {
                     branchPill(previewSource?.shortName ?? "—")
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.captionSemibold)
                         .foregroundStyle(.tertiary)
                     branchPill(previewTarget?.shortName ?? "—")
                     if let diff = reviewDiff {
                         Text(verbatim: baseSummary(diff))
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(KnotTheme.Fonts.footnoteMono)
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                         Text(verbatim: L10n.tFormat("%d 文件", diff.files.count))
-                            .font(.system(size: 10))
+                            .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(.secondary)
                         Text(verbatim: "+\(diff.additions)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(KnotTheme.Fonts.footnoteSemiboldMono)
                             .foregroundStyle(KnotTheme.Colors.nimblePositive)
                         Text(verbatim: "-\(diff.removals)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(KnotTheme.Fonts.footnoteSemiboldMono)
                             .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     }
                 }
@@ -478,7 +477,7 @@ struct MergeReviewSheet: View {
 
                 Toggle(isOn: $organizeHunks) {
                     Text(L10n.t("按关联整理"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                 }
                 .toggleStyle(.checkbox)
                 .help(L10n.t("开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序"))
@@ -495,7 +494,7 @@ struct MergeReviewSheet: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 8.5, weight: .semibold))
             Text(verbatim: name)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.smallMediumMono)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -525,27 +524,13 @@ struct MergeReviewSheet: View {
     }
 
     private func errorView(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                Text(L10n.t("无法生成合并预览"))
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            Text(verbatim: message)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            HStack(spacing: 8) {
-                Button(L10n.t("Retry")) {
-                    if let source = previewSource, let target = previewTarget {
-                        loadReview(source: source, target: target)
-                    }
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                Spacer(minLength: 0)
+        KnotErrorCard(
+            title: L10n.t("无法生成合并预览"),
+            message: message,
+            retryTitle: L10n.t("Retry")
+        ) {
+            if let source = previewSource, let target = previewTarget {
+                loadReview(source: source, target: target)
             }
         }
         .padding(16)
@@ -560,7 +545,7 @@ struct MergeReviewSheet: View {
             HStack(spacing: 0) {
                 fileSidebar(files, currentSelectionID: selectedFileID) { file in
                     selectedFileID = file.id
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    KnotMotion.withMotion(KnotMotion.panel) {
                         proxy.scrollTo("file:\(file.id)", anchor: .topLeading)
                     }
                 }
@@ -577,7 +562,7 @@ struct MergeReviewSheet: View {
                             .font(.system(size: 24))
                             .foregroundStyle(.tertiary)
                         Text(L10n.t("两个分支没有差异"))
-                            .font(.system(size: 11.5))
+                            .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -588,7 +573,7 @@ struct MergeReviewSheet: View {
                         ProgressView()
                             .controlSize(.small)
                         Text(L10n.t(isOrganizing ? "正在按关联整理差异…" : "正在准备代码差异…"))
-                            .font(.system(size: 11))
+                            .font(KnotTheme.Fonts.body)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -615,7 +600,7 @@ struct MergeReviewSheet: View {
             }
             .onChange(of: scrollRequestID) { _, _ in
                 guard let fileID = scrollRequestFileID else { return }
-                withAnimation(.easeInOut(duration: 0.18)) {
+                KnotMotion.withMotion(KnotMotion.panel) {
                     proxy.scrollTo("file:\(fileID)", anchor: .topLeading)
                 }
             }
@@ -679,7 +664,7 @@ struct MergeReviewSheet: View {
             selectedFileID = file.id
             pendingDiffScrollFileID = file.id
         }
-        withAnimation(.easeInOut(duration: 0.16)) {
+        KnotMotion.withMotion(KnotMotion.quick) {
             previewMode = .diff
         }
     }
@@ -690,7 +675,7 @@ struct MergeReviewSheet: View {
         guard let fileID = pendingDiffScrollFileID, !flatRows.isEmpty else { return }
         pendingDiffScrollFileID = nil
         DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            KnotMotion.withMotion(KnotMotion.panel) {
                 proxy.scrollTo("file:\(fileID)", anchor: .topLeading)
             }
         }
@@ -700,13 +685,13 @@ struct MergeReviewSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                 Text(L10n.t("无法分析修改方法与引用关系"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
             }
             Text(verbatim: message)
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -771,10 +756,10 @@ struct MergeReviewSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text(L10n.t("变更文件"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Text(verbatim: "\(files.count)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(KnotTheme.Fonts.captionMediumMono)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 5)
                     .frame(height: 15)
@@ -786,7 +771,7 @@ struct MergeReviewSheet: View {
                         .help(L10n.t("正在按关联整理…"))
                 } else if organizeHunks {
                     Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                         .foregroundStyle(.tertiary)
                         .help(L10n.t("已按关联整理：新增方法优先，相关修改紧随其后"))
                 }
@@ -800,7 +785,7 @@ struct MergeReviewSheet: View {
                         .font(.system(size: 20))
                         .foregroundStyle(.tertiary)
                     Text(L10n.t("两个分支没有差异"))
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -995,9 +980,9 @@ struct MergeReviewSheet: View {
         case .truncated:
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                 Text(L10n.t("Diff 过大，仅显示前一部分内容"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KnotTheme.Fonts.bodyMedium)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
@@ -1012,9 +997,9 @@ struct MergeReviewSheet: View {
                     .foregroundStyle(.tertiary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(KnotTheme.Fonts.calloutSemibold)
                     Text(verbatim: description)
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1025,7 +1010,7 @@ struct MergeReviewSheet: View {
             .frame(width: contentWidth, alignment: .leading)
         case .hunkHeader(let title, let topPadding):
             Text(verbatim: title)
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 .padding(.leading, 16)
                 .padding(.top, topPadding)
@@ -1059,27 +1044,27 @@ struct MergeReviewSheet: View {
     private func fileHeaderRow(_ file: FileDiff, index: Int) -> some View {
         HStack(spacing: 8) {
             Text(verbatim: "\(index + 1)")
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.captionMediumMono)
                 .foregroundStyle(.tertiary)
                 .frame(width: 22, alignment: .trailing)
             FileTypeIcon(path: displayPath(file), size: 14)
             Text(verbatim: file.displayPath)
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .font(KnotTheme.Fonts.bodyLargeSemiboldMono)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(file.displayPath)
             changeBadge(file)
             if !file.hunks.isEmpty {
                 Text(verbatim: L10n.tFormat("%d 块", file.hunks.count))
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(KnotTheme.Fonts.captionMediumMono)
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 8)
             Text(verbatim: "+\(file.additions)")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .font(KnotTheme.Fonts.smallSemiboldMono)
                 .foregroundStyle(KnotTheme.Colors.nimblePositive)
             Text(verbatim: "-\(file.removals)")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .font(KnotTheme.Fonts.smallSemiboldMono)
                 .foregroundStyle(KnotTheme.Colors.nimbleNegative)
         }
         .padding(.horizontal, 12)
@@ -1128,9 +1113,9 @@ struct MergeReviewSheet: View {
             if organizeHunks, reviewDiff != nil, !isLoading, !organizedFiles.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                     Text(L10n.t("已按关联整理：新增方法优先，相关修改紧随其后"))
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                 }
                 .foregroundStyle(.tertiary)
             }
@@ -1154,7 +1139,7 @@ struct MergeReviewSheet: View {
         guard canConfirm, let source, let target else { return }
         previewSource = source
         previewTarget = target
-        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
+        KnotMotion.withMotion(KnotMotion.modalSpring) {
             phase = .preview
         }
         loadReview(source: source, target: target)
@@ -1173,7 +1158,7 @@ struct MergeReviewSheet: View {
         assistant.reset()
         isLoading = false
         loadError = nil
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+        KnotMotion.withMotion(KnotMotion.modalSpring) {
             phase = .confirm
         }
     }
@@ -1650,7 +1635,7 @@ private struct MergeReviewFileRow: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.captionMediumMono)
                 .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -1659,7 +1644,7 @@ private struct MergeReviewFileRow: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 .fill(
                     isSelected
                         ? KnotTheme.Colors.nimbleSelection
@@ -1668,5 +1653,6 @@ private struct MergeReviewFileRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
     }
 }

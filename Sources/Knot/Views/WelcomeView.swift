@@ -36,7 +36,7 @@ struct WelcomeView: View {
         .opacity(appeared ? 1 : 0)
         .environment(\.locale, appLocale)
         .onAppear {
-            withAnimation(.easeOut(duration: 0.22)) { appeared = true }
+            KnotMotion.withMotion(KnotMotion.panel) { appeared = true }
         }
         .onChange(of: appModel.recentRepositories) { _, newValue in
             selectedURLs.formIntersection(Set(newValue))
@@ -66,6 +66,7 @@ struct WelcomeView: View {
 
         var body: some View {
             content(isHovered).onHover { isHovered = $0 }
+                .knotHoverAnimation(isHovered)
         }
     }
 
@@ -75,7 +76,7 @@ struct WelcomeView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Text("Repositories")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !appModel.recentRepositories.isEmpty {
@@ -84,7 +85,7 @@ struct WelcomeView: View {
                             deleteSelected()
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(KnotTheme.Fonts.footnoteSemibold)
                                 .foregroundStyle(KnotTheme.Colors.actionDestructive)
                                 .frame(width: 20, height: 18)
                                 .contentShape(Rectangle())
@@ -96,7 +97,7 @@ struct WelcomeView: View {
                         toggleSelectionMode()
                     } label: {
                         Text(L10n.t(isSelecting ? "Done" : "多选"))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(KnotTheme.Fonts.smallMedium)
                             .foregroundStyle(
                                 isSelecting ? KnotTheme.Colors.nimbleModified : .secondary
                             )
@@ -118,7 +119,7 @@ struct WelcomeView: View {
                     appModel.chooseRepository()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(KnotTheme.Fonts.footnoteSemibold)
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
@@ -132,7 +133,7 @@ struct WelcomeView: View {
 
             if appModel.recentRepositories.isEmpty {
                 Text("No repositories yet")
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -155,9 +156,9 @@ struct WelcomeView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                     Text("New repository")
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                     Spacer()
                 }
                 .foregroundStyle(.secondary)
@@ -215,12 +216,12 @@ struct WelcomeView: View {
                         .frame(width: 16, height: 16)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(url.lastPathComponent)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(KnotTheme.Fonts.calloutLargeMedium)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(repoSubtitle(url))
-                            .font(.system(size: 10))
-                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                            .font(KnotTheme.Fonts.footnote)
+                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(KnotTheme.Colors.nimbleNegative.opacity(0.8)) : AnyShapeStyle(.tertiary))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -251,11 +252,11 @@ struct WelcomeView: View {
 
             HStack(spacing: 8) {
                 Text("Recent")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .foregroundStyle(.secondary)
                 if isSelecting {
                     Text(L10n.tFormat("已选择 %d 个", selectedURLs.count))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(KnotTheme.Fonts.smallMedium)
                         .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 }
                 Spacer()
@@ -266,9 +267,9 @@ struct WelcomeView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(KnotTheme.Fonts.footnoteSemibold)
                                 Text(L10n.tFormat("移除所选 %d", selectedURLs.count))
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(KnotTheme.Fonts.bodyMedium)
                                     .lineLimit(1)
                             }
                             .foregroundStyle(
@@ -294,7 +295,7 @@ struct WelcomeView: View {
                             toggleSelectionMode()
                         } label: {
                             Text(L10n.t("Done"))
-                                .font(.system(size: 11, weight: .medium))
+                                .font(KnotTheme.Fonts.bodyMedium)
                                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                                 .padding(.horizontal, 9)
                                 .frame(height: 24)
@@ -307,9 +308,9 @@ struct WelcomeView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark.circle")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(KnotTheme.Fonts.footnoteSemibold)
                                 Text(L10n.t("多选"))
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(KnotTheme.Fonts.bodyMedium)
                             }
                             .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                             .padding(.horizontal, 9)
@@ -380,7 +381,7 @@ struct WelcomeView: View {
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     Text("Native, fast and open-source Git for macOS")
-                        .font(.system(size: 12.5))
+                        .font(KnotTheme.Fonts.calloutLarge)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 }
                 Spacer()
@@ -403,7 +404,7 @@ struct WelcomeView: View {
     /// raised, bordered pill for the selected option.
     private func toggleSegment(selected: Bool, systemImage: String, help: String, action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.15)) { action() }
+            KnotMotion.withMotion(KnotMotion.quick) { action() }
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
@@ -434,12 +435,12 @@ struct WelcomeView: View {
                     repoIcon(url)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(url.lastPathComponent)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(KnotTheme.Fonts.title)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(repoSubtitle(url))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                            .font(KnotTheme.Fonts.small)
+                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(KnotTheme.Colors.nimbleNegative.opacity(0.8)) : AnyShapeStyle(.tertiary))
                             .lineLimit(2)
                             .truncationMode(.middle)
                         Spacer(minLength: 0)
@@ -456,10 +457,10 @@ struct WelcomeView: View {
                     isSelected
                         ? KnotTheme.Colors.nimbleModified.opacity(0.08)
                         : KnotTheme.Colors.nimbleCardBackground,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                         .strokeBorder(
                             isSelected
                                 ? KnotTheme.Colors.nimbleModified.opacity(0.45)
@@ -469,10 +470,10 @@ struct WelcomeView: View {
                             lineWidth: isSelected ? 1.2 : 0.6
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
             }
             .buttonStyle(.plain)
-            .animation(.easeInOut(duration: 0.12), value: isHovered)
+            .knotHoverAnimation(isHovered)
             .knotContextMenu(recentContextMenu(for: url))
         }
     }
@@ -490,9 +491,9 @@ struct WelcomeView: View {
                     repoIcon(url)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(url.lastPathComponent)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(KnotTheme.Fonts.calloutLargeMedium)
                         Text(url.deletingLastPathComponent().path)
-                            .font(.system(size: 10.5))
+                            .font(KnotTheme.Fonts.small)
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -500,7 +501,7 @@ struct WelcomeView: View {
                     Spacer()
                     if !isSelecting {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(KnotTheme.Fonts.microSemibold)
                             .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
                     }
                 }
@@ -522,11 +523,11 @@ struct WelcomeView: View {
                                     : KnotTheme.Colors.nimbleCardBorder)
                         )
                 )
-                .shadow(color: .black.opacity(isHovered ? 0.05 : 0), radius: 5, y: 2)
+                .shadow(color: isHovered ? KnotTheme.Elevation.hoverCardShadow : .clear, radius: KnotTheme.Elevation.hoverCardRadius, y: KnotTheme.Elevation.hoverCardY)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .buttonStyle(.plain)
-            .animation(.easeInOut(duration: 0.12), value: isHovered)
+            .knotHoverAnimation(isHovered)
             .knotContextMenu(recentContextMenu(for: url))
         }
     }
@@ -571,22 +572,22 @@ struct WelcomeView: View {
         } label: {
             VStack(spacing: 8) {
                 Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(KnotTheme.Fonts.sheetTitleMedium)
                 Text("Open repository")
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
             }
             .foregroundStyle(.secondary)
             .frame(height: 94)
             .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                     .fill(KnotTheme.Colors.nimbleCardBackground.opacity(0.65))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleCardBorder, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -597,9 +598,9 @@ struct WelcomeView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KnotTheme.Fonts.bodyMedium)
                 Text("Open another repository")
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                 Spacer()
             }
             .foregroundStyle(.secondary)
@@ -625,10 +626,10 @@ struct WelcomeView: View {
     private var gitBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(KnotTheme.Colors.actionDestructive)
             Text(L10n.t("GitNotAvailable"))
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
@@ -692,7 +693,7 @@ struct WelcomeView: View {
                         Text("· \(appModel.gitVersion)")
                     }
                 }
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             }

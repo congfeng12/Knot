@@ -29,7 +29,7 @@ struct DetailLoadingProgressBar: View {
                     Capsule()
                         .fill(Self.gradient)
                         .frame(width: max(6, width * CGFloat(clamped)))
-                        .animation(.easeOut(duration: 0.30), value: clamped)
+                        .knotAnimation(KnotMotion.progress, value: clamped)
                 } else {
                     let segment = max(28, width * 0.32)
                     Capsule()
@@ -39,18 +39,26 @@ struct DetailLoadingProgressBar: View {
                 }
             }
             .frame(height: 6)
-            .onAppear {
-                guard progress == nil, !reduceMotion else { return }
-                phase = 0
-                DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
-                        phase = 1
-                    }
-                }
-            }
+            .onAppear { updateIndeterminateAnimation() }
+            .onChange(of: progress) { _, _ in updateIndeterminateAnimation() }
+            .onChange(of: reduceMotion) { _, _ in updateIndeterminateAnimation() }
         }
         .frame(height: 6)
         .accessibilityHidden(true)
+    }
+
+    private func updateIndeterminateAnimation() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            phase = 0
+        }
+        guard progress == nil, !reduceMotion else { return }
+        DispatchQueue.main.async {
+            KnotMotion.perform(KnotMotion.indeterminatePulse) {
+                phase = 1
+            }
+        }
     }
 }
 
@@ -64,7 +72,7 @@ struct DetailLoadingCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(verbatim: title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Spacer(minLength: 8)
                 if let progress {
@@ -77,7 +85,7 @@ struct DetailLoadingCard: View {
             DetailLoadingProgressBar(progress: progress)
             if let detail, !detail.isEmpty {
                 Text(verbatim: detail)
-                    .font(.system(size: 10))
+                    .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -86,10 +94,10 @@ struct DetailLoadingCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.7)
         )
     }

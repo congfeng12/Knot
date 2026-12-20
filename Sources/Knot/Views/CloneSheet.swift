@@ -13,26 +13,26 @@ struct CloneSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("克隆仓库")
-                .font(.system(size: 16, weight: .semibold))
+                .font(KnotTheme.Fonts.largeTitle)
             Text("支持 HTTPS / SSH 地址，凭据使用系统 credential helper 或 ssh-agent。")
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("仓库地址")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(KnotTheme.Fonts.smallMedium)
                     .foregroundStyle(.secondary)
                 TextField("https://github.com/owner/repo.git", text: $remoteURL)
-                    .textFieldStyle(.roundedBorder)
+                    .knotFieldSurface()
             }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("保存到")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(KnotTheme.Fonts.smallMedium)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     TextField("选择目录…", text: $destination)
-                        .textFieldStyle(.roundedBorder)
+                        .knotFieldSurface()
                     Button("选择…") { chooseDestination() }
                         .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
@@ -40,7 +40,7 @@ struct CloneSheet: View {
 
             if let error = appModel.cloneError, !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -50,7 +50,7 @@ struct CloneSheet: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在克隆…")
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -71,6 +71,7 @@ struct CloneSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .knotSheetSurface()
         .onAppear { appModel.cloneError = nil }
         .onDisappear { cloneTask?.cancel() }
     }

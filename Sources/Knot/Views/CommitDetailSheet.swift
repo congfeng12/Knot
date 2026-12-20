@@ -56,9 +56,7 @@ struct CommitDetailSheet: View {
             header
                 .padding(.bottom, 12)
 
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
+            KnotDivider()
 
             Group {
                 if state.isLoading {
@@ -72,14 +70,12 @@ struct CommitDetailSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, 12)
 
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
+            KnotDivider()
 
             footer
                 .padding(.top, 10)
         }
-        .padding(18)
+        .padding(20)
         .frame(width: Self.contentWidth, height: Self.contentHeight, alignment: .top)
         .background(KnotTheme.Colors.nimbleBackground)
         .onChange(of: state.id) { _, _ in
@@ -110,9 +106,9 @@ struct CommitDetailSheet: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                .frame(width: 28, height: 28)
+                .frame(width: 32, height: 32)
                 .background(
                     KnotTheme.Colors.nimbleModified.opacity(0.10),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -121,14 +117,14 @@ struct CommitDetailSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(commit.subject.isEmpty ? L10n.t("(无提交信息)") : commit.subject)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(KnotTheme.Fonts.sheetTitle)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(2)
                         .truncationMode(.tail)
 
                     if commit.isMerge {
                         Text("Merge")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(KnotTheme.Fonts.microSemibold)
                             .foregroundStyle(KnotTheme.Colors.nimbleGroupPurple)
                             .padding(.horizontal, 5)
                             .frame(height: 15)
@@ -140,7 +136,7 @@ struct CommitDetailSheet: View {
                 }
 
                 Text(commit.shortOID)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.smallMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             }
 
@@ -191,10 +187,10 @@ struct CommitDetailSheet: View {
     private func noticeCard(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(KnotTheme.Fonts.smallSemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
             Text(verbatim: message)
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -209,10 +205,10 @@ struct CommitDetailSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleGroupOrange.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleGroupOrange.opacity(0.22), lineWidth: 0.6)
         )
     }
@@ -226,13 +222,13 @@ struct CommitDetailSheet: View {
             infoRow(label: L10n.t("父提交")) {
                 if commit.parents.isEmpty {
                     Text(L10n.t("初始提交"))
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 } else {
                     HStack(spacing: 4) {
                         ForEach(commit.parents, id: \.self) { parent in
                             Text(verbatim: String(parent.prefix(7)))
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(KnotTheme.Fonts.smallMono)
                                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                                 .lineLimit(1)
                                 .padding(.horizontal, 6)
@@ -251,7 +247,7 @@ struct CommitDetailSheet: View {
                 if let branch = state.originBranch, !branch.isEmpty {
                     HStack(alignment: .top, spacing: 4) {
                         Text(verbatim: branch)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(KnotTheme.Fonts.smallMono)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                             .lineLimit(nil)
                             .multilineTextAlignment(.leading)
@@ -262,7 +258,7 @@ struct CommitDetailSheet: View {
                     }
                 } else {
                     Text(L10n.t("未找到提交所属的本地分支"))
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                         .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
@@ -274,7 +270,7 @@ struct CommitDetailSheet: View {
                 Text(commit.authorDate, format: .dateTime
                     .year().month(.abbreviated).day()
                     .hour().minute().second())
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.smallMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                     .lineLimit(1)
             }
@@ -286,7 +282,7 @@ struct CommitDetailSheet: View {
                     )
                     if !commit.authorEmail.isEmpty {
                         Text(verbatim: commit.authorEmail)
-                            .font(.system(size: 10))
+                            .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -296,9 +292,7 @@ struct CommitDetailSheet: View {
                 }
             }
 
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
+            KnotDivider()
 
             HStack(spacing: 8) {
                 metricButton(
@@ -357,10 +351,10 @@ struct CommitDetailSheet: View {
     private var bodyCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.t("提交说明"))
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             Text(verbatim: commitBody)
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -383,7 +377,7 @@ struct CommitDetailSheet: View {
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: label)
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 .frame(width: 62, alignment: .leading)
 
@@ -449,7 +443,7 @@ struct CommitDetailSheet: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(verbatim: title)
-                .font(.system(size: 9))
+                .font(KnotTheme.Fonts.micro)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -481,7 +475,7 @@ struct CommitDetailSheet: View {
                     .foregroundStyle(isSelected ? color : KnotTheme.Colors.nimbleTextTertiary)
             }
             Text(verbatim: title)
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -503,16 +497,12 @@ struct CommitDetailSheet: View {
     }
 
     private func errorMessageView(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(verbatim: message)
-                .font(.system(size: 11))
-                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button(L10n.t("Retry")) {
-                model.loadCommitDetail(commit)
-            }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+        KnotErrorCard(
+            title: L10n.t("无法读取提交详情。"),
+            message: message,
+            retryTitle: L10n.t("Retry")
+        ) {
+            model.loadCommitDetail(commit)
         }
         .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
     }
@@ -520,7 +510,7 @@ struct CommitDetailSheet: View {
     private var footer: some View {
         HStack {
             Text(L10n.t("根据 Git 提交记录计算"))
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             Spacer()
             Button(action: onClose) {
@@ -542,23 +532,21 @@ private struct CommitStatisticsFilePopover: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(verbatim: L10n.t(category.titleKey))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Text(verbatim: "\(paths.count)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(KnotTheme.Fonts.captionMediumMono)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 5)
                     .frame(height: 15)
                     .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
                 Spacer(minLength: 0)
             }
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
+            KnotDivider()
 
             if paths.isEmpty {
                 Text(L10n.t("无文件"))
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 4)
             } else {
@@ -569,7 +557,7 @@ private struct CommitStatisticsFilePopover: View {
                             HStack(spacing: 6) {
                                 FileTypeIcon(path: displayPath, size: 14)
                                 Text(verbatim: path)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(KnotTheme.Fonts.smallMono)
                                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)

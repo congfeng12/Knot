@@ -47,14 +47,14 @@ public enum KnotTheme {
         /// Resolves one semantic colour per appearance. `Color(nsColor:)`
         /// keeps the value dynamic, so switching the app appearance updates
         /// every existing window without rebuilding the view tree.
-        private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
             Color(nsColor: NSColor(name: nil) { appearance in
                 let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 return nsColor(isDark ? dark : light)
             })
         }
 
-        private static func adaptiveAlpha(_ light: CGFloat, _ dark: CGFloat) -> Color {
+        static func adaptiveAlpha(_ light: CGFloat, _ dark: CGFloat) -> Color {
             Color(nsColor: NSColor(name: nil) { appearance in
                 let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 return isDark
@@ -74,14 +74,53 @@ public enum KnotTheme {
     }
 
     public enum Fonts {
-        public static let body = Font.system(size: 12.5)
-        public static let small = Font.system(size: 11)
-        public static let listTitle = Font.system(size: 12.5, weight: .medium)
-        public static let listSubtitle = Font.system(size: 10.5)
+        // 语义字号档位：覆盖原有 9–16pt 常用组合，新增视图优先使用这些 token。
+        public static let micro = Font.system(size: 9)
+        public static let microMedium = Font.system(size: 9, weight: .medium)
+        public static let microSemibold = Font.system(size: 9, weight: .semibold)
+        public static let caption = Font.system(size: 9.5)
+        public static let captionMedium = Font.system(size: 9.5, weight: .medium)
+        public static let captionSemibold = Font.system(size: 9.5, weight: .semibold)
+        public static let captionMono = Font.system(size: 9.5, design: .monospaced)
+        public static let footnote = Font.system(size: 10)
+        public static let footnoteMedium = Font.system(size: 10, weight: .medium)
+        public static let footnoteSemibold = Font.system(size: 10, weight: .semibold)
+        public static let footnoteMono = Font.system(size: 10, design: .monospaced)
+        public static let small = Font.system(size: 10.5)
+        public static let smallMedium = Font.system(size: 10.5, weight: .medium)
+        public static let smallSemibold = Font.system(size: 10.5, weight: .semibold)
+        public static let smallMono = Font.system(size: 10.5, design: .monospaced)
+        public static let smallSemiboldMono = Font.system(size: 10.5, weight: .semibold, design: .monospaced)
+        public static let body = Font.system(size: 11)
+        public static let bodyMedium = Font.system(size: 11, weight: .medium)
+        public static let bodySemibold = Font.system(size: 11, weight: .semibold)
+        public static let bodyLarge = Font.system(size: 11.5)
+        public static let bodyLargeMedium = Font.system(size: 11.5, weight: .medium)
+        public static let bodyLargeSemibold = Font.system(size: 11.5, weight: .semibold)
+        public static let bodyLargeMono = Font.system(size: 11.5, design: .monospaced)
+        public static let callout = Font.system(size: 12)
+        public static let calloutMedium = Font.system(size: 12, weight: .medium)
+        public static let calloutSemibold = Font.system(size: 12, weight: .semibold)
+        public static let calloutLarge = Font.system(size: 12.5)
+        public static let calloutLargeMedium = Font.system(size: 12.5, weight: .medium)
+        public static let calloutLargeSemibold = Font.system(size: 12.5, weight: .semibold)
+        public static let listTitle = Font.system(size: 12.5, weight: .semibold)
+        public static let listSubtitle = Font.system(size: 11)
+        public static let title = Font.system(size: 13, weight: .semibold)
+        public static let titleMedium = Font.system(size: 13, weight: .medium)
+        public static let titleBold = Font.system(size: 13, weight: .bold)
+        public static let sectionHeader = Font.system(size: 12, weight: .semibold)
+        public static let sheetTitle = Font.system(size: 15, weight: .semibold)
+        public static let largeTitle = Font.system(size: 16, weight: .semibold)
+        public static let captionMediumMono = Font.system(size: 9.5, weight: .medium, design: .monospaced)
+        public static let footnoteSemiboldMono = Font.system(size: 10, weight: .semibold, design: .monospaced)
+        public static let smallMediumMono = Font.system(size: 10.5, weight: .medium, design: .monospaced)
+        public static let bodyMono = Font.system(size: 11, design: .monospaced)
+        public static let bodyLargeSemiboldMono = Font.system(size: 11.5, weight: .semibold, design: .monospaced)
+        public static let calloutMono = Font.system(size: 12, design: .monospaced)
+        public static let sheetTitleMedium = Font.system(size: 15, weight: .medium)
         public static let code = Font.system(size: 11.5, design: .monospaced)
         public static let codeSmall = Font.system(size: 10, design: .monospaced)
-        public static let title = Font.system(size: 20, weight: .semibold)
-        public static let sectionHeader = Font.system(size: 11.5, weight: .semibold)
     }
 
     public enum Metrics {
@@ -97,6 +136,7 @@ public enum KnotTheme {
         public static let historyRowHeight: CGFloat = 30
         public static let diffRowHeight: CGFloat = 17
         public static let graphLaneWidth: CGFloat = 16
+        public static let detailOverlayTopInset: CGFloat = 60
     }
 }
 

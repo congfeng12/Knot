@@ -40,7 +40,6 @@ struct HistoryView: View {
 
     @State private var commitDateFormatter = HistoryView.sharedDateFormatter()
 
-    @State private var isLoadMoreHovered = false
     @State private var isAuthorFilterHovered = false
     @State private var isSearchHovered = false
     @State private var messageSearchText = ""
@@ -58,9 +57,11 @@ struct HistoryView: View {
     }
 
     /// Resolves one palette slot per visible author so two people never share
-    /// a capsule colour by accident. Hashing gives a stable starting slot;
-    /// linear probing only resolves collisions within the current author set.
-    private var authorColors: [String: Color] {
+    /// a capsule colour by accident. Cached in state because rebuilding on
+    /// every body evaluation was wasted work for long histories.
+    @State private var authorColors: [String: Color] = [:]
+
+    private func rebuildAuthorColors() {
         var used: Set<Int> = []
         var result: [String: Color] = [:]
         for author in model.historyAuthors {
@@ -73,12 +74,12 @@ struct HistoryView: View {
             used.insert(index)
             result[key] = AuthorBadgeStyle.color(at: index, dark: colorScheme == .dark)
         }
-        return result
+        authorColors = result
     }
 
     private enum Metrics {
         /// Fixed Nimble row height.
-        static let rowHeight: CGFloat = 30
+        static let rowHeight: CGFloat = KnotTheme.Metrics.historyRowHeight
         /// 8pt of air above the first row.
         static let topPadding: CGFloat = 8
         /// Commit-graph lane pitch (measured: nodes are exactly 16pt apart).
@@ -127,11 +128,12 @@ struct HistoryView: View {
                         .padding(.horizontal, Metrics.highlightInset)
                 }
                 .onHover { isHovered = $0 }
+                .knotHoverAnimation(isHovered)
         }
 
         private var rowFill: Color {
-            if isSelected { return KnotTheme.Colors.nimbleListHighlight }
-            if isHovered { return KnotTheme.Colors.nimbleListHighlight.opacity(0.45) }
+            if isSelected { return KnotTheme.Colors.nimbleSelection }
+            if isHovered { return KnotTheme.Colors.nimbleHoverFill }
             if let statusTint {
                 // Soft row wash makes local-only / remote-only commits stand out
                 // without competing with the selection highlight.
@@ -175,16 +177,33 @@ struct HistoryView: View {
         }
         .onAppear {
             messageSearchText = model.historyMessageQuery ?? ""
+            rebuildAuthorColors()
         }
         .onDisappear {
             searchTask?.cancel()
+            searchTask = nil
             isSearchingHistory = false
+        }
+        .onChange(of: model.repositoryURL) { _, _ in
+            searchTask?.cancel()
+            searchTask = nil
+            searchGeneration += 1
+            pendingReset = nil
+            isSearchingHistory = false
+            messageSearchText = model.historyMessageQuery ?? ""
+            rebuildAuthorColors()
         }
         .onChange(of: model.historyMessageQuery) { _, query in
             let target = query ?? ""
             if messageSearchText.trimmingCharacters(in: .whitespacesAndNewlines) != target {
                 messageSearchText = target
             }
+        }
+        .onChange(of: model.historyAuthors) { _, _ in
+            rebuildAuthorColors()
+        }
+        .onChange(of: colorScheme) { _, _ in
+            rebuildAuthorColors()
         }
     }
 
@@ -198,7 +217,38 @@ struct HistoryView: View {
     private var historyContent: some View {
         VStack(spacing: 0) {
             historyFilterBar
+            if model.snapshot.historyStale {
+                historyStaleBanner
+            }
             historyList
+        }
+    }
+
+    /// Multi-page History keeps its loaded window while refs change in the
+    /// background. Tell the user instead of silently showing stale rows, and
+    /// offer an explicit reload of the first page in the active filter.
+    private var historyStaleBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(KnotTheme.Fonts.smallMedium)
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+            Text(L10n.t("历史有更新，当前列表尚未刷新"))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+            Spacer(minLength: 4)
+            Button {
+                Task { await model.refresh() }
+            } label: {
+                Text(L10n.t("刷新历史"))
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            .disabled(model.isBusy)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(KnotTheme.Colors.nimbleModified.opacity(0.07))
+        .overlay(alignment: .bottom) {
+            KnotDivider()
         }
     }
 
@@ -298,14 +348,14 @@ struct HistoryView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: isFiltered ? "person.crop.circle.fill" : "line.3.horizontal.decrease.circle")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
                         .foregroundStyle(
                             isFiltered
                                 ? KnotTheme.Colors.nimbleModified
                                 : KnotTheme.Colors.nimbleTextSecondary
                         )
                     Text(L10n.t("作者"))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(KnotTheme.Fonts.smallMedium)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     Text(model.historyAuthorName ?? L10n.t("全部作者"))
                         .font(.system(size: 11.5, weight: isFiltered ? .semibold : .medium))
@@ -350,6 +400,7 @@ struct HistoryView: View {
                 .onHover { hovering in
                     isAuthorFilterHovered = hovering
                 }
+                .knotHoverAnimation(isAuthorFilterHovered)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -366,7 +417,7 @@ struct HistoryView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 8, weight: .bold))
                         Text(L10n.t("清除筛选"))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(KnotTheme.Fonts.smallMedium)
                             .lineLimit(1)
                     }
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -394,7 +445,7 @@ struct HistoryView: View {
 
             if let total = model.snapshot.totalCommits, total > 0 {
                 Text(verbatim: commitProgress(loaded: model.snapshot.commits.count, total: total))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(KnotTheme.Fonts.smallMedium)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
                     .help(L10n.t("已加载提交数 / 历史总数"))
@@ -416,13 +467,13 @@ struct HistoryView: View {
         let isActive = searchFieldFocused
         return HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(KnotTheme.Fonts.smallMedium)
                 .foregroundStyle(
                     isActive ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary
                 )
             TextField(L10n.t("搜索提交说明…"), text: $messageSearchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .focused($searchFieldFocused)
                 .onSubmit {
                     scheduleMessageSearch(messageSearchText, immediate: true)
@@ -437,7 +488,7 @@ struct HistoryView: View {
                     messageSearchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.tertiary)
                         .contentShape(Rectangle())
                 }
@@ -470,6 +521,7 @@ struct HistoryView: View {
         )
         .contentShape(Capsule())
         .onHover { isSearchHovered = $0 }
+        .knotHoverAnimation(isSearchHovered)
         .onChange(of: messageSearchText) { _, newValue in
             let normalized = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             scheduleMessageSearch(newValue, immediate: normalized.isEmpty)
@@ -587,7 +639,7 @@ struct HistoryView: View {
             "已加载上限 %@ 条提交；更多历史请在仓库中按文件或分支筛选。",
             String(HistoryPagination.maxLoadedCommits)
         ))
-        .font(.system(size: 11.5))
+        .font(KnotTheme.Fonts.bodyLarge)
         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
@@ -603,43 +655,19 @@ struct HistoryView: View {
                         .controlSize(.mini)
                         .frame(width: 12, height: 12)
                     Text("Loading…")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
                 } else {
                     Text("Load more commits")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
                 if let total = model.snapshot.totalCommits, total > 0 {
                     Text(verbatim: "·")
-                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.tertiary)
                     Text(verbatim: commitProgress(loaded: model.snapshot.commits.count, total: total))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background {
-                Capsule()
-                    .fill(
-                        isLoadMoreHovered
-                            ? KnotTheme.Colors.nimbleListHighlight.opacity(0.55)
-                            : KnotTheme.Colors.nimbleCardBackground
-                    )
-            }
-            .overlay {
-                Capsule()
-                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
-            }
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
         .disabled(model.isLoadingMoreHistory)
-        .onHover { isLoadMoreHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: isLoadMoreHovered)
         .help(L10n.t("Load more commits"))
         .frame(maxWidth: .infinity)
         .padding(.top, 6)
@@ -714,7 +742,7 @@ struct HistoryView: View {
                 )
                 let tint = authorColors[authorKey] ?? AuthorBadgeStyle.color(for: authorKey, dark: colorScheme == .dark)
                 Text(commit.authorName)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(tint)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -799,7 +827,7 @@ struct HistoryView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 8, weight: .bold))
             Text(verbatim: title)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(KnotTheme.Fonts.captionSemibold)
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
@@ -902,65 +930,6 @@ private struct RefCapsule: View {
 }
 
 // MARK: - Author badge
-
-/// Stable per-person tint for the compact author capsule in History.
-///
-/// `Swift.Hashable` is seeded per process, so it must not be used here: the
-/// same author would change colour after relaunching Knot. FNV-1a over the
-/// author's e-mail (or name when the e-mail is empty) gives a deterministic
-/// index into a small, readable palette.
-enum AuthorBadgeStyle {
-    private static let palette: [Color] = [
-        Color(red: 0.16, green: 0.38, blue: 0.78),
-        Color(red: 0.12, green: 0.48, blue: 0.30),
-        Color(red: 0.68, green: 0.38, blue: 0.08),
-        Color(red: 0.49, green: 0.29, blue: 0.72),
-        Color(red: 0.68, green: 0.20, blue: 0.34),
-        Color(red: 0.08, green: 0.45, blue: 0.52),
-        Color(red: 0.34, green: 0.34, blue: 0.68),
-        Color(red: 0.55, green: 0.31, blue: 0.17),
-        Color(red: 0.72, green: 0.24, blue: 0.44),
-        Color(red: 0.58, green: 0.22, blue: 0.58),
-    ]
-
-    /// The same hues lifted for the dark history background.
-    private static let darkPalette: [Color] = [
-        Color(red: 0.45, green: 0.65, blue: 1.00),
-        Color(red: 0.35, green: 0.85, blue: 0.60),
-        Color(red: 1.00, green: 0.70, blue: 0.35),
-        Color(red: 0.75, green: 0.60, blue: 1.00),
-        Color(red: 1.00, green: 0.45, blue: 0.55),
-        Color(red: 0.35, green: 0.85, blue: 0.85),
-        Color(red: 0.60, green: 0.60, blue: 1.00),
-        Color(red: 0.85, green: 0.65, blue: 0.45),
-        Color(red: 1.00, green: 0.50, blue: 0.75),
-        Color(red: 0.85, green: 0.55, blue: 0.95),
-    ]
-
-    static let paletteCount = palette.count
-
-    static func key(_ identity: String) -> String {
-        identity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    static func index(for key: String) -> Int {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in key.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1_099_511_628_211
-        }
-        return Int(hash % UInt64(palette.count))
-    }
-
-    static func color(at index: Int, dark: Bool = false) -> Color {
-        let colors = dark ? darkPalette : palette
-        return colors[index % colors.count]
-    }
-
-    static func color(for identity: String, dark: Bool = false) -> Color {
-        color(at: index(for: key(identity)), dark: dark)
-    }
-}
 
 // MARK: - Graph gutter
 

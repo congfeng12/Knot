@@ -98,41 +98,41 @@ struct MergeReferenceAnalysisView: View {
     private var topologyHeader: some View {
         HStack(spacing: 7) {
             Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
             Text(L10n.t("修改文件引用拓扑"))
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(KnotTheme.Fonts.bodyLargeSemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
             Text(verbatim: L10n.tFormat("%d 个文件", analysis.fileTopology.nodes.count))
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.captionMediumMono)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 5)
                 .frame(height: 15)
                 .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
             Text(L10n.t("箭头：被引用修改 → 引用它的修改"))
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             if analysis.fileTopology.omittedFileCount > 0 {
                 Text(verbatim: L10n.tFormat("另 %d 个文件未绘制", analysis.fileTopology.omittedFileCount))
-                    .font(.system(size: 9.5))
+                    .font(KnotTheme.Fonts.caption)
                     .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
                     .lineLimit(1)
             }
             if selectedTopologyFile == nil {
                 Text(L10n.t("点击文件查看修改内容"))
-                    .font(.system(size: 9.5))
+                    .font(KnotTheme.Fonts.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
+                KnotMotion.withMotion(KnotMotion.quick) {
                     isTopologyExpanded.toggle()
                 }
             } label: {
                 Image(systemName: isTopologyExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(KnotTheme.Fonts.microSemibold)
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
@@ -279,27 +279,27 @@ struct MergeReferenceAnalysisView: View {
     private var treeHeader: some View {
         HStack(spacing: 7) {
             Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
             Text(L10n.t("修改方法引用树"))
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(KnotTheme.Fonts.bodyLargeSemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
             Text(verbatim: L10n.tFormat("%d 个修改方法", analysis.tree.modifiedRootCount))
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.captionMediumMono)
                 .foregroundStyle(.tertiary)
             Text(verbatim: L10n.tFormat("最多 %d 层引用", analysis.tree.maxDepth))
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(KnotTheme.Fonts.captionMediumMono)
                 .foregroundStyle(.tertiary)
             if analysis.tree.isTruncated {
                 Text(L10n.t("分析内容较大，已截断"))
-                    .font(.system(size: 9.5))
+                    .font(KnotTheme.Fonts.caption)
                     .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
             }
             Spacer(minLength: 8)
             if let selected = activeTreeID, let node = layoutCache.node(for: selected) {
                 let description = selectedDescription(node)
                 Text(verbatim: description)
-                    .font(.system(size: 9.5))
+                    .font(KnotTheme.Fonts.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -327,10 +327,10 @@ struct MergeReferenceAnalysisView: View {
                 .font(.system(size: 22))
                 .foregroundStyle(.tertiary)
             Text(L10n.t("没有检测到可分析的修改方法"))
-                .font(.system(size: 12, weight: .medium))
+                .font(KnotTheme.Fonts.calloutMedium)
                 .foregroundStyle(.secondary)
             Text(L10n.t("当前变更可能仅包含非代码文件或尚未识别的声明。"))
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -549,7 +549,7 @@ private struct MergeReferenceTreeCard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Image(systemName: symbolIcon(node.symbol.kind))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(KnotTheme.Fonts.footnoteSemibold)
                     .foregroundStyle(accent)
                     .frame(width: 13, height: 13)
                 Text(verbatim: symbolTitle(node.symbol))
@@ -569,7 +569,7 @@ private struct MergeReferenceTreeCard: View {
                     .font(.system(size: 8.5))
                     .foregroundStyle(.tertiary)
                 Text(verbatim: symbolSubtitle(node.symbol))
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.captionMono)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -595,7 +595,7 @@ private struct MergeReferenceTreeCard: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .fill(
                     isSelected
                         ? KnotTheme.Colors.nimbleModified.opacity(0.08)
@@ -603,12 +603,13 @@ private struct MergeReferenceTreeCard: View {
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: isSelected ? 1.4 : 0.7)
         )
-        .shadow(color: .black.opacity(isSelected ? 0.08 : 0), radius: 4, y: 1)
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .shadow(color: isSelected ? KnotTheme.Elevation.selectionShadow : .clear, radius: KnotTheme.Elevation.selectionRadius, y: KnotTheme.Elevation.selectionY)
+        .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous))
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
         .help(needsHelp)
     }
 
@@ -643,7 +644,7 @@ private struct MergeFileTopologyCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(verbatim: node.fileName)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(KnotTheme.Fonts.smallSemiboldMono)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -675,7 +676,7 @@ private struct MergeFileTopologyCard: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .fill(
                     isSelected
                         ? KnotTheme.Colors.nimbleModified.opacity(0.08)
@@ -683,11 +684,12 @@ private struct MergeFileTopologyCard: View {
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: isSelected ? 1.4 : 0.7)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous))
         .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
         .help(
             [
                 node.filePath,
@@ -755,7 +757,7 @@ private struct MergeFileModificationInspector: View {
             FileTypeIcon(path: filePath, size: 13)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: fileName)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(KnotTheme.Fonts.smallSemiboldMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -776,14 +778,11 @@ private struct MergeFileModificationInspector: View {
                 }
                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
             }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            KnotCloseButton(
+                diameter: 18,
+                accessibilityLabel: L10n.t("收起文件修改详情"),
+                action: onClose
+            )
             .help(L10n.t("收起文件修改详情"))
         }
         .padding(.horizontal, 8)
@@ -854,7 +853,7 @@ private struct MergeFileModificationInspector: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if file.isTruncated || preview.isTruncated {
                         Text(L10n.t("Diff 过大，仅显示前一部分内容"))
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(KnotTheme.Fonts.captionMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -900,7 +899,7 @@ private struct MergeFileModificationInspector: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.tertiary)
             Text(verbatim: message)
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -914,7 +913,7 @@ private struct MergeFileModificationInspector: View {
             if let file {
                 if let status = changeLabel(file) {
                     Text(L10n.t(status))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                         .foregroundStyle(changeColor(file))
                 }
                 if !file.hunks.isEmpty {
@@ -931,7 +930,7 @@ private struct MergeFileModificationInspector: View {
                         Image(systemName: "arrow.up.right.square")
                             .font(.system(size: 8.5, weight: .semibold))
                     }
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     .contentShape(Rectangle())
                 }
@@ -1007,11 +1006,11 @@ private struct MergeModificationDiffLine: View {
                 .foregroundStyle(.tertiary)
                 .frame(width: 26, alignment: .trailing)
             Text(verbatim: marker)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .font(KnotTheme.Fonts.footnoteSemiboldMono)
                 .foregroundStyle(markerColor)
                 .frame(width: 14, alignment: .center)
             Text(verbatim: line.text.isEmpty ? " " : line.text)
-                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                .font(KnotTheme.Fonts.footnoteMono)
                 .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

@@ -56,10 +56,10 @@ struct ToolbarHintCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(hint.title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(KnotTheme.Fonts.calloutSemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
             Text(hint.detail)
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -67,15 +67,7 @@ struct ToolbarHintCard: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(width: cardWidth, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
-        )
-        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        .knotPopoverSurface()
         .padding(12)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(hint.title))

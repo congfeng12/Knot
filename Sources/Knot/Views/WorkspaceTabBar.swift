@@ -16,6 +16,7 @@ struct WorkspaceTabBar: View {
     // discard toolbar identity and accessibility labels.)
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredTabID: UUID?
+    @State private var isHomeHovered = false
     @State private var draggingTabID: UUID?
     @State private var dropTarget: TabDropTarget?
     @State private var isAddHovered = false
@@ -58,22 +59,23 @@ struct WorkspaceTabBar: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.smallSemibold)
                     Text(L10n.t("新建标签页"))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(KnotTheme.Fonts.bodyLargeMedium)
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(isAddHovered ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                         .fill(isAddHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .onHover { isAddHovered = $0 }
+            .knotHoverAnimation(isAddHovered)
             .padding(.horizontal, 7)
             .padding(.bottom, 8)
             .help(L10n.t("新建标签页"))
@@ -88,7 +90,7 @@ struct WorkspaceTabBar: View {
     private var header: some View {
         HStack(spacing: 5) {
             Text(L10n.t("项目"))
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(KnotTheme.Fonts.bodyLargeSemibold)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
@@ -103,7 +105,7 @@ struct WorkspaceTabBar: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "house")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KnotTheme.Fonts.bodyMedium)
                     .frame(width: 16)
                 Text(L10n.t("首页"))
                     .font(.system(size: 11.5, weight: appModel.isShowingHome ? .semibold : .regular))
@@ -115,10 +117,12 @@ struct WorkspaceTabBar: View {
                 : .secondary)
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .background(rowBackground(isSelected: appModel.isShowingHome, isHovered: false))
+            .background(rowBackground(isSelected: appModel.isShowingHome, isHovered: isHomeHovered))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { isHomeHovered = $0 }
+        .knotHoverAnimation(isHomeHovered)
         .help(L10n.t("进入软件首页"))
     }
 
@@ -149,6 +153,7 @@ struct WorkspaceTabBar: View {
             .onHover { hovering in
                 hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
             }
+            .knotHoverAnimation(isHovered)
             .knotContextMenu(tabMenuGroups(for: tab))
             .help(tabHelpText(tab))
             .onDrag {
@@ -170,7 +175,7 @@ struct WorkspaceTabBar: View {
     ) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "folder")
-                .font(.system(size: 11, weight: .medium))
+                .font(KnotTheme.Fonts.bodyMedium)
                 .frame(width: 16)
             tabTitleBlock(
                 tab: tab,
@@ -204,7 +209,7 @@ struct WorkspaceTabBar: View {
 
     private func tabServiceText(_ service: String) -> some View {
         Text(verbatim: service)
-            .font(.system(size: 9.5))
+            .font(KnotTheme.Fonts.caption)
             .foregroundStyle(.tertiary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -213,16 +218,12 @@ struct WorkspaceTabBar: View {
     @ViewBuilder
     private func tabCloseOverlay(tab: AppModel.RepoTab, visible: Bool) -> some View {
         if visible {
-            Button {
+            KnotCloseButton(
+                diameter: 18,
+                accessibilityLabel: L10n.t("关闭标签页")
+            ) {
                 appModel.closeTab(tab.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .help(L10n.t("关闭标签页"))
             .padding(.trailing, 4)
         }
@@ -245,6 +246,7 @@ struct WorkspaceTabBar: View {
     private func tabDropDelegate(for tab: AppModel.RepoTab) -> TabDropDelegate {
         TabDropDelegate(
             tabID: tab.id,
+            rowHeight: tab.showsServiceName ? 42 : 30,
             onHover: { targetID, insertAfter in
                 guard targetID != draggingTabID else {
                     dropTarget = nil
@@ -297,14 +299,14 @@ struct WorkspaceTabBar: View {
     private func tabDragPreview(_ tab: AppModel.RepoTab) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "folder")
-                .font(.system(size: 11, weight: .medium))
+                .font(KnotTheme.Fonts.bodyMedium)
             Text(tab.title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(KnotTheme.Fonts.bodyLargeMedium)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .frame(height: 28)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous))
     }
 
     private func handleTabDrop(
@@ -331,10 +333,10 @@ struct WorkspaceTabBar: View {
     }
 
     private func rowBackground(isSelected: Bool, isHovered: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
+        RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
             .fill(
                 isSelected
-                    ? KnotTheme.Colors.nimbleListHighlight
+                    ? KnotTheme.Colors.nimbleSelection
                     : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
             )
     }
@@ -359,12 +361,13 @@ private struct TabInsertionIndicator: View {
 
 private struct TabDropDelegate: DropDelegate {
     let tabID: UUID
+    let rowHeight: CGFloat
     let onHover: (UUID, Bool) -> Void
     let onLeave: (UUID) -> Void
     let onDrop: (UUID, Bool, [NSItemProvider]) -> Bool
 
     private func insertsAfter(_ info: DropInfo) -> Bool {
-        info.location.y > 15
+        info.location.y > rowHeight / 2
     }
 
     func validateDrop(info: DropInfo) -> Bool {

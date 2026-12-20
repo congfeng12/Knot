@@ -106,10 +106,10 @@ struct MergeSheet: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.t("Merge branch"))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(KnotTheme.Fonts.largeTitle)
 
                     Text(L10n.t("把左侧分支合并到右侧分支。搜索时支持远端分支；冲突需要手动处理。"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -131,7 +131,7 @@ struct MergeSheet: View {
                 VStack {
                     Spacer(minLength: 34)
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(KnotTheme.Fonts.sheetTitleMedium)
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     Spacer(minLength: 34)
                 }
@@ -150,13 +150,13 @@ struct MergeSheet: View {
 
             if sameBranch {
                 Text(L10n.t("左右选择的是同一个分支，请更换一侧后再合并。"))
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
             }
 
             if let mergeError {
                 Text(mergeError)
-                    .font(.system(size: 11))
+                    .font(KnotTheme.Fonts.body)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
@@ -173,12 +173,12 @@ struct MergeSheet: View {
                 )
             }
 
-            Divider()
+            KnotDivider()
 
             HStack(spacing: 12) {
                 Toggle(L10n.t("停留在当前分支"), isOn: $stayOnCurrentBranch)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
+                    .font(KnotTheme.Fonts.callout)
                     .disabled(
                         model?.currentLocalBranchName == nil
                             || targetLocalName == model?.currentLocalBranchName
@@ -210,6 +210,7 @@ struct MergeSheet: View {
         }
         .padding(20)
         .frame(width: 700)
+        .knotSheetSurface()
         .interactiveDismissDisabled(isMerging)
         .onAppear(perform: prepareDefaults)
         .onChange(of: sourceID) { _, _ in
@@ -317,7 +318,7 @@ struct MergeBranchPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(KnotTheme.Fonts.bodyMedium)
                 .foregroundStyle(.secondary)
 
             searchField
@@ -330,7 +331,7 @@ struct MergeBranchPane: View {
                                 ? "No local branches"
                                 : "No matching branches"
                         ))
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -344,6 +345,7 @@ struct MergeBranchPane: View {
                             )
                             .onTapGesture { onSelect(branch) }
                             .onHover { hoveredID = $0 ? branch.id : nil }
+                            .knotHoverAnimation(hoveredID == branch.id)
 
                             if branch.id != branches.last?.id {
                                 Divider()
@@ -358,10 +360,10 @@ struct MergeBranchPane: View {
             .frame(height: 270)
             .background(
                 KnotTheme.Colors.nimbleCardBackground.opacity(0.7),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
             )
 
@@ -371,7 +373,7 @@ struct MergeBranchPane: View {
                     branches.count,
                     totalMatches
                 ))
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             }
@@ -381,12 +383,12 @@ struct MergeBranchPane: View {
     private var searchField: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10, weight: .medium))
+                .font(KnotTheme.Fonts.footnoteMedium)
                 .foregroundStyle(.tertiary)
 
             TextField(placeholder, text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .accessibilityLabel(Text(placeholder))
 
             if !query.isEmpty {
@@ -394,7 +396,7 @@ struct MergeBranchPane: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.tertiary)
                         .contentShape(Rectangle())
                 }
@@ -406,10 +408,10 @@ struct MergeBranchPane: View {
         .frame(maxWidth: .infinity)
         .background(
             KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
         )
     }
@@ -427,7 +429,7 @@ struct MergeBranchRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(branch.shortName)
-                .font(.system(size: 12.5))
+                .font(KnotTheme.Fonts.calloutLarge)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
@@ -435,7 +437,7 @@ struct MergeBranchRow: View {
 
             if isRemote {
                 Text(L10n.t("远端"))
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .font(KnotTheme.Fonts.microMedium)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
                     .frame(height: 16)

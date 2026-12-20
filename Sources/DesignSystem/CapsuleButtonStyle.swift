@@ -41,20 +41,28 @@ public struct KnotCapsuleButtonStyle: ButtonStyle {
 
     private let kind: Kind
     private let size: Size
+    private let fixedWidth: CGFloat?
 
-    public init(_ kind: Kind = .secondary, size: Size = .regular) {
+    public init(_ kind: Kind = .secondary, size: Size = .regular, fixedWidth: CGFloat? = nil) {
         self.kind = kind
         self.size = size
+        self.fixedWidth = fixedWidth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        CapsuleButtonBody(configuration: configuration, kind: kind, size: size)
+        CapsuleButtonBody(
+            configuration: configuration,
+            kind: kind,
+            size: size,
+            fixedWidth: fixedWidth
+        )
     }
 
     private struct CapsuleButtonBody: View {
         let configuration: ButtonStyle.Configuration
         let kind: Kind
         let size: Size
+        let fixedWidth: CGFloat?
 
         @Environment(\.isEnabled) private var isEnabled
         @State private var isHovered = false
@@ -65,7 +73,7 @@ public struct KnotCapsuleButtonStyle: ButtonStyle {
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .padding(.horizontal, size.horizontalPadding)
-                .frame(height: size.height)
+                .frame(width: fixedWidth, height: size.height)
                 .background(Capsule(style: .continuous).fill(fill))
                 .overlay(
                     Capsule(style: .continuous)
@@ -73,8 +81,8 @@ public struct KnotCapsuleButtonStyle: ButtonStyle {
                 )
                 .contentShape(Capsule(style: .continuous))
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .knotPressAnimation(configuration.isPressed)
+                .knotHoverAnimation(isHovered)
                 .onHover { isHovered = $0 }
         }
 
@@ -158,8 +166,8 @@ public struct KnotCircleButtonStyle: ButtonStyle {
                 .contentShape(Circle())
                 .scaleEffect(configuration.isPressed ? 0.95 : 1)
                 .opacity(isEnabled ? 1 : 0.38)
-                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .knotPressAnimation(configuration.isPressed)
+                .knotHoverAnimation(isHovered)
                 .onHover { isHovered = $0 }
         }
     }

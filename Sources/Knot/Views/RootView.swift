@@ -65,7 +65,7 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: appModel.batchOpenProgress != nil)
+        .knotAnimation(KnotMotion.modalSpring, value: appModel.batchOpenProgress != nil)
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.colorScheme, effectiveColorScheme)

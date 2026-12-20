@@ -79,11 +79,12 @@ struct MainBranchSyncSheet: View {
                 )
             }
 
-            Divider()
+            KnotDivider()
             footer
         }
         .padding(20)
         .frame(width: isBatch ? 540 : 500)
+        .knotSheetSurface()
         .onAppear {
             guard !started else { return }
             started = true
@@ -104,15 +105,15 @@ struct MainBranchSyncSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(KnotTheme.Fonts.sheetTitle)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(L10n.t(isBatch ? "更新主分支并合并到所选分支" : "更新主分支并合并"))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(KnotTheme.Fonts.largeTitle)
             }
             Text(L10n.t(isBatch
                 ? "先拉取主分支到最新，再依次合并到所选分支。"
                 : "先拉取主分支到最新，再将主分支合并到当前分支。"))
-                .font(.system(size: 11))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -123,7 +124,7 @@ struct MainBranchSyncSheet: View {
             HStack(spacing: 10) {
                 branchColumn(title: L10n.t("合并来源"), name: mainName)
                 Image(systemName: "arrow.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .foregroundStyle(.secondary)
                 branchColumn(
                     title: L10n.t("合并目标"),
@@ -131,7 +132,7 @@ struct MainBranchSyncSheet: View {
                 )
             }
             Text(L10n.tFormat("将 %@ 合并到 %@", mainName, targets.joined(separator: "、")))
-                .font(.system(size: 11.5, weight: .medium))
+                .font(KnotTheme.Fonts.bodyLargeMedium)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .lineLimit(isBatch ? 2 : 1)
                 .fixedSize(horizontal: false, vertical: true)
@@ -140,10 +141,10 @@ struct MainBranchSyncSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.78),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
         )
     }
@@ -151,7 +152,7 @@ struct MainBranchSyncSheet: View {
     private func branchColumn(title: String, name: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: title)
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.tertiary)
             Text(verbatim: name)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -215,15 +216,15 @@ struct MainBranchSyncSheet: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.merge")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(L10n.t("合并到所选分支"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Spacer(minLength: 8)
                 if mergeStarted {
                     Text(L10n.tFormat("已完成 %d / %d 个分支", completedCount, targets.count))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(KnotTheme.Fonts.smallMedium)
                         .foregroundStyle(
                             allSucceeded
                                 ? KnotTheme.Colors.nimblePositive
@@ -234,7 +235,7 @@ struct MainBranchSyncSheet: View {
             }
             if updateSucceeded && !mergeStarted {
                 Text(L10n.tFormat("确认后将把 %@ 依次合并到以下分支。", mainName))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 6) {
@@ -247,10 +248,10 @@ struct MainBranchSyncSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
         )
         .opacity(updateSucceeded ? 1 : 0.62)
@@ -268,13 +269,13 @@ struct MainBranchSyncSheet: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(verbatim: branchStateText(current, target: target))
-                    .font(.system(size: 10))
+                    .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(branchStateColor(current))
                     .lineLimit(1)
             }
             if case .failed(let message) = current {
                 Text(verbatim: message)
-                    .font(.system(size: 10))
+                    .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -349,19 +350,19 @@ struct MainBranchSyncSheet: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                     .foregroundStyle(
                         isDimmed ? Color.secondary : KnotTheme.Colors.nimbleTextPrimary
                     )
                 if let errorText {
                     Text(verbatim: errorText)
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } else {
                     Text(verbatim: description)
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -372,10 +373,10 @@ struct MainBranchSyncSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
         )
         .opacity(isDimmed ? 0.62 : 1)
@@ -397,7 +398,7 @@ struct MainBranchSyncSheet: View {
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
             case .pending:
                 Text(verbatim: "\(number)")
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .font(KnotTheme.Fonts.smallSemibold)
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .background(KnotTheme.Colors.nimbleControlFill, in: Circle())

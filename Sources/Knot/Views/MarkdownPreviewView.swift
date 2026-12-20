@@ -98,7 +98,7 @@ struct MarkdownPreviewView: View {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("正在加载预览…"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,7 +116,7 @@ struct MarkdownPreviewView: View {
                         .font(.system(size: 18))
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     Text(verbatim: message)
-                        .font(.system(size: 11.5))
+                        .font(KnotTheme.Fonts.bodyLarge)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -142,7 +142,7 @@ struct MarkdownPreviewView: View {
                 .font(.system(size: 20))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             Text(verbatim: message)
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -246,7 +246,7 @@ private struct MarkdownDocumentView: View {
                 .padding(.top, level <= 2 ? 8 : 4)
         case .paragraph(let text):
             Text(text)
-                .font(.system(size: 12.5))
+                .font(KnotTheme.Fonts.calloutLarge)
                 .lineSpacing(3)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 .textSelection(.enabled)
@@ -258,7 +258,7 @@ private struct MarkdownDocumentView: View {
                     .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                     .frame(minWidth: 16, alignment: .trailing)
                 Text(text)
-                    .font(.system(size: 12.5))
+                    .font(KnotTheme.Fonts.calloutLarge)
                     .lineSpacing(3)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .textSelection(.enabled)
@@ -274,7 +274,7 @@ private struct MarkdownDocumentView: View {
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 }
                 Text(verbatim: code)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyLargeMono)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -284,7 +284,7 @@ private struct MarkdownDocumentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 KnotTheme.Colors.nimbleControlFill,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
             )
         case .quote(let text):
             HStack(alignment: .top, spacing: 9) {
@@ -292,7 +292,7 @@ private struct MarkdownDocumentView: View {
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.45))
                     .frame(width: 3)
                 Text(text)
-                    .font(.system(size: 12.5))
+                    .font(KnotTheme.Fonts.calloutLarge)
                     .lineSpacing(3)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                     .textSelection(.enabled)
@@ -326,10 +326,10 @@ private struct MarkdownDocumentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
                     .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
             )
         }

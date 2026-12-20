@@ -97,7 +97,7 @@ struct SidebarView: View {
     }
 
     private func toggleBranchFolder(_ folderID: String) {
-        withAnimation(.easeInOut(duration: 0.16)) {
+        KnotMotion.withMotion(KnotMotion.quick) {
             if collapsedFolders.contains(folderID) {
                 collapsedFolders.remove(folderID)
             } else {
@@ -140,7 +140,7 @@ struct SidebarView: View {
                             onCollapseFolders: collapseAllFolders,
                             onExpandFolders: expandAllFolders
                         ) {
-                            withAnimation(.easeInOut(duration: 0.16)) {
+                            KnotMotion.withMotion(KnotMotion.quick) {
                                 branchesExpanded.toggle()
                             }
                         }
@@ -180,7 +180,7 @@ struct SidebarView: View {
                             icon: .tags,
                             isExpanded: tagsExpanded
                         ) {
-                            withAnimation(.easeInOut(duration: 0.16)) {
+                            KnotMotion.withMotion(KnotMotion.quick) {
                                 tagsExpanded.toggle()
                             }
                         }
@@ -216,7 +216,7 @@ struct SidebarView: View {
                     // makes tags outside the newest-ten window searchable; the
                     // normal sidebar view still shows only ten until it is
                     // explicitly expanded with “Load more”.
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    KnotMotion.withMotion(KnotMotion.quick) {
                         branchesExpanded = true
                         tagsExpanded = true
                     }
@@ -281,7 +281,7 @@ struct SidebarView: View {
         }
         .onChange(of: branchesExpanded) { _, isExpanded in
             guard isExpanded else { return }
-            withAnimation(.easeInOut(duration: 0.16)) {
+            KnotMotion.withMotion(KnotMotion.quick) {
                 expandCurrentBranchFolder()
             }
         }
@@ -296,7 +296,7 @@ struct SidebarView: View {
             // branch change inside the current repository auto-reveals HEAD.
             guard lastAutoExpandedBranch != newValue else { return }
             lastAutoExpandedBranch = newValue
-            withAnimation(.easeInOut(duration: 0.16)) {
+            KnotMotion.withMotion(KnotMotion.quick) {
                 expandCurrentBranchFolder()
             }
         }
@@ -338,12 +338,12 @@ struct SidebarView: View {
     private var searchField: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(KnotTheme.Fonts.smallMedium)
                 .foregroundStyle(.tertiary)
 
             TextField("Search branches and tags", text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(KnotTheme.Fonts.callout)
                 .accessibilityLabel(Text("Search branches and tags"))
 
             if !searchText.isEmpty {
@@ -351,7 +351,7 @@ struct SidebarView: View {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.tertiary)
                         .contentShape(Rectangle())
                 }
@@ -363,11 +363,11 @@ struct SidebarView: View {
         .frame(height: 26)
         .frame(maxWidth: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 .fill(KnotTheme.Colors.nimbleCardBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
         )
     }
@@ -422,13 +422,13 @@ struct SidebarView: View {
                 BranchTreeBuilder.ancestorFolderIDs(forBranchNamed: currentBranchName)
             )
         }
-        withAnimation(.easeInOut(duration: 0.16)) {
+        KnotMotion.withMotion(KnotMotion.quick) {
             collapsedFolders = collapsed
         }
     }
 
     private func expandAllFolders() {
-        withAnimation(.easeInOut(duration: 0.16)) {
+        KnotMotion.withMotion(KnotMotion.quick) {
             branchesExpanded = true
             collapsedFolders = []
         }
@@ -460,7 +460,7 @@ struct SidebarView: View {
             if model.snapshot.tagCount > tags.count {
                 guard await model.loadAllTags() else { return }
             }
-            withAnimation(.easeInOut(duration: 0.16)) {
+            KnotMotion.withMotion(KnotMotion.quick) {
                 tagDisplayLimit = Int.max
             }
         }
@@ -468,7 +468,7 @@ struct SidebarView: View {
 
     private func emptyHint(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(KnotTheme.Fonts.bodyLarge)
             .foregroundStyle(.tertiary)
             .padding(.leading, 30)
             .padding(.trailing, 12)
@@ -487,23 +487,12 @@ struct SidebarView: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(KnotTheme.Fonts.footnoteSemibold)
                     Text(L10n.t("新建分支"))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(KnotTheme.Fonts.bodyMedium)
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background(
-                    KnotTheme.Colors.nimbleCardBackground,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
-                )
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             .help(L10n.t("新建分支"))
             .padding(.leading, 30)
         }
@@ -565,19 +554,19 @@ private struct SidebarSectionRow: View {
                         .frame(width: 16, height: 16)
 
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text("\(count)")
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(KnotTheme.Fonts.microSemibold)
                         .foregroundStyle(.tertiary)
                         .frame(width: 12, height: 12)
                 }
@@ -604,7 +593,7 @@ private struct SidebarSectionRow: View {
         }
         .sidebarRowHighlight(depth: 0, height: 32, isHovered: hovered)
         .onHover { hovered = $0 }
-        .animation(.easeInOut(duration: 0.12), value: hovered)
+        .knotHoverAnimation(hovered)
     }
 
     private func folderControlButton(
@@ -615,11 +604,11 @@ private struct SidebarSectionRow: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 9.5, weight: .medium))
+                .font(KnotTheme.Fonts.captionMedium)
                 .foregroundStyle(hoveredControl == control ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
                 .frame(width: 20, height: 20)
                 .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.micro, style: .continuous)
                         .fill(hoveredControl == control ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
@@ -628,6 +617,7 @@ private struct SidebarSectionRow: View {
         .onHover { isHovered in
             hoveredControl = isHovered ? control : (hoveredControl == control ? nil : hoveredControl)
         }
+        .knotHoverAnimation(hoveredControl == control)
         .help(help)
         .accessibilityLabel(Text(help))
     }
@@ -639,7 +629,7 @@ private struct SidebarSectionRow: View {
             BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
         case .tags:
             Image(systemName: "tag")
-                .font(.system(size: 11, weight: .regular))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 .frame(width: 16, height: 16)
         }
@@ -657,12 +647,12 @@ private struct SidebarTagRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "tag")
-                .font(.system(size: 11, weight: .regular))
+                .font(KnotTheme.Fonts.body)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 .frame(width: 16, height: 16)
 
             Text(tag.shortName)
-                .font(.system(size: 12.5))
+                .font(KnotTheme.Fonts.calloutLarge)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -671,6 +661,7 @@ private struct SidebarTagRow: View {
         }
         .sidebarRowHighlight(depth: 1, height: 30, isHovered: hovered)
         .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
         .knotContextMenu(tagMenuGroups)
         .help(tag.fullName)
     }
@@ -709,13 +700,13 @@ private struct SidebarTagLoadMoreRow: View {
                         .frame(width: 16, height: 16)
                 } else {
                     Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                         .frame(width: 16, height: 16)
                 }
 
                 Text(verbatim: L10n.t(isLoading ? "正在加载标签…" : "Load more"))
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
@@ -726,6 +717,7 @@ private struct SidebarTagLoadMoreRow: View {
         .buttonStyle(.plain)
         .disabled(isLoading)
         .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
     }
 }
 
@@ -744,7 +736,7 @@ extension View {
             .padding(.trailing, 8)
             .frame(height: height)
             .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     .fill(
                         isSelected
                             ? KnotTheme.Colors.nimbleSelection

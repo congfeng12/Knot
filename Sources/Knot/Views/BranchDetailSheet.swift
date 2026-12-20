@@ -62,7 +62,7 @@ struct BranchDetailSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            Divider()
+            KnotDivider()
 
             Group {
                 if let state = model.branchDetailState {
@@ -83,7 +83,7 @@ struct BranchDetailSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            Divider()
+            KnotDivider()
             footer
         }
         .padding(20)
@@ -128,12 +128,12 @@ struct BranchDetailSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     Text(verbatim: model.branchDetailState?.branchName ?? L10n.t("分支详情"))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(KnotTheme.Fonts.sheetTitle)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if model.branchDetailState?.isCurrent == true {
                         Text(L10n.t("当前分支"))
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(KnotTheme.Fonts.captionMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleModified)
                             .padding(.horizontal, 6)
                             .frame(height: 17)
@@ -160,22 +160,22 @@ struct BranchDetailSheet: View {
                 Text(verbatim: subject.isEmpty
                     ? shortOID(details.tipOID)
                     : "\(shortOID(details.tipOID)) · \(subject)")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(KnotTheme.Fonts.smallMono)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else if state.isLoading {
                 Text(verbatim: phaseTitle(state.phase))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
             } else {
                 Text(L10n.t("读取分支信息"))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
             }
         } else {
             Text(L10n.t("读取分支信息"))
-                .font(.system(size: 10.5))
+                .font(KnotTheme.Fonts.small)
                 .foregroundStyle(.secondary)
         }
     }
@@ -186,7 +186,7 @@ struct BranchDetailSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             progressCard(state)
             Text(L10n.t("分支合并较多时，这一步可能需要几秒。"))
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -197,7 +197,7 @@ struct BranchDetailSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(verbatim: phaseTitle(state.phase))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutSemibold)
                 Spacer(minLength: 8)
                 Text(verbatim: "\(Int((state.progress * 100).rounded()))%")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -211,7 +211,7 @@ struct BranchDetailSheet: View {
                     .fill(KnotTheme.Colors.nimbleModified)
                     .frame(width: 5, height: 5)
                 Text(L10n.t("正在读取 Git 合并记录"))
-                    .font(.system(size: 10))
+                    .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -219,10 +219,10 @@ struct BranchDetailSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             KnotTheme.Colors.nimbleCardBackground.opacity(0.72),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.7)
         )
     }
@@ -242,29 +242,15 @@ struct BranchDetailSheet: View {
     // MARK: - Error
 
     private func errorView(_ error: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.t("无法读取分支详情"))
-                .font(.system(size: 12.5, weight: .semibold))
-            Text(verbatim: error)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                guard let name = model.branchDetailState?.branchName else { return }
-                Task { model.loadBranchDetail(branch: name) }
-            } label: {
-                Text(L10n.t("Retry"))
-            }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+        KnotErrorCard(
+            title: L10n.t("无法读取分支详情"),
+            message: error,
+            retryTitle: L10n.t("Retry")
+        ) {
+            guard let name = model.branchDetailState?.branchName else { return }
+            Task { model.loadBranchDetail(branch: name) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(
-            Color.red.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
     }
 
     // MARK: - Details
@@ -305,7 +291,7 @@ struct BranchDetailSheet: View {
     private var footer: some View {
         HStack {
             Text(L10n.t("根据 Git 合并记录计算"))
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             Spacer()
             Button(action: onClose) {
@@ -351,7 +337,7 @@ struct BranchDetailSheet: View {
                 HStack(spacing: 8) {
                     if let branchName = primary.branchName {
                         Text(L10n.tFormat("从 %@ 切出", branchName))
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(KnotTheme.Fonts.calloutLargeMedium)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(branchName)
@@ -361,11 +347,11 @@ struct BranchDetailSheet: View {
                         }
                     } else if let oid = primary.commitOID {
                         Text(L10n.tFormat("从提交 %@ 切出", shortOID(oid)))
-                            .font(.system(size: 11.5))
+                            .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                     } else {
                         Text(L10n.t("无法确定创建分支"))
-                            .font(.system(size: 11.5))
+                            .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                     }
 
@@ -381,7 +367,7 @@ struct BranchDetailSheet: View {
                     Text(verbatim: subject.isEmpty
                         ? shortOID(oid)
                         : "\(shortOID(oid)) · \(subject)")
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(KnotTheme.Fonts.smallMono)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -393,17 +379,17 @@ struct BranchDetailSheet: View {
                 if let branchedAt {
                     HStack(spacing: 6) {
                         Text(L10n.t("切出时间"))
-                            .font(.system(size: 10))
+                            .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(.tertiary)
                         Text(branchedAt, format: .dateTime
                             .year().month(.abbreviated).day()
                             .hour().minute())
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(KnotTheme.Fonts.smallMono)
                             .foregroundStyle(.secondary)
                     }
                     if local.createdAt == nil, primary.confidence != .reflog {
                         Text(L10n.t("时间取自切出提交的提交时间，仅供参考"))
-                            .font(.system(size: 9.5))
+                            .font(KnotTheme.Fonts.caption)
                             .foregroundStyle(.tertiary)
                     }
                 }
@@ -411,14 +397,14 @@ struct BranchDetailSheet: View {
                 if remote != nil {
                     if primary.confidence == .inferred {
                         Text(L10n.t("根据远端分支合并历史推断，仅供参考"))
-                            .font(.system(size: 10))
+                            .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(.tertiary)
                     }
                     if let localName = local.branchName,
                        localName != primary.branchName,
                        localName != remoteLeaf(primary.branchName) {
                         Text(L10n.tFormat("本地记录为从 %@ 切出", localName))
-                            .font(.system(size: 10))
+                            .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(.tertiary)
                     }
                 } else if let upstream = details.upstreamName {
@@ -426,15 +412,15 @@ struct BranchDetailSheet: View {
                     Text(leaf == details.branchName
                          ? L10n.t("这是远端主线分支，没有更早的切出点")
                          : L10n.t("远端对应分支未找到切出点"))
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.tertiary)
                 } else if primary.confidence == .inferred {
                     Text(L10n.t("根据提交历史推断，仅供参考"))
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.tertiary)
                 } else if primary.confidence == .unknown {
                     Text(L10n.t("Git 未记录该分支的创建来源"))
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -444,10 +430,10 @@ struct BranchDetailSheet: View {
     private func labelledName(_ label: String, name: String) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.system(size: 10))
+                .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             Text(verbatim: name)
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(KnotTheme.Fonts.smallMono)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -462,7 +448,7 @@ struct BranchDetailSheet: View {
             copyBranchName(name)
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(KnotTheme.Fonts.captionMedium)
                 .foregroundStyle(
                     copied
                         ? KnotTheme.Colors.nimblePositive
@@ -506,13 +492,13 @@ struct BranchDetailSheet: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     Text(verbatim: details.upstreamName ?? details.branchName)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(KnotTheme.Fonts.smallMono)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 8)
                     Text(L10n.t("自切出点以来"))
-                        .font(.system(size: 9.5))
+                        .font(KnotTheme.Fonts.caption)
                         .foregroundStyle(.tertiary)
                 }
 
@@ -582,7 +568,7 @@ struct BranchDetailSheet: View {
 
                 if let tip = details.remoteTipOID {
                     Text(verbatim: "\(L10n.t("远端最新提交")) \(shortOID(tip))")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(KnotTheme.Fonts.captionMono)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -597,7 +583,7 @@ struct BranchDetailSheet: View {
     ) -> some View {
         let isSelected = expandedStatistic == kind
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            KnotMotion.withMotion(KnotMotion.quick) {
                 expandedStatistic = isSelected ? nil : kind
             }
         } label: {
@@ -647,7 +633,7 @@ struct BranchDetailSheet: View {
                 }
             }
             Text(verbatim: title)
-                .font(.system(size: 9.5))
+                .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -676,10 +662,10 @@ struct BranchDetailSheet: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(verbatim: L10n.t(kind.titleKey))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.smallSemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                 Text(verbatim: "\(paths.count)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(KnotTheme.Fonts.captionMediumMono)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 5)
                     .frame(height: 15)
@@ -688,7 +674,7 @@ struct BranchDetailSheet: View {
             }
             if paths.isEmpty {
                 Text(L10n.t("无文件"))
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 2)
             } else {
@@ -699,7 +685,7 @@ struct BranchDetailSheet: View {
                         HStack(spacing: 6) {
                             FileTypeIcon(path: displayPath, size: 14)
                             Text(verbatim: path)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(KnotTheme.Fonts.smallMono)
                                 .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -735,11 +721,11 @@ struct BranchDetailSheet: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Text(verbatim: subtitle)
-                        .font(.system(size: 10))
+                        .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 8)
                     Text(verbatim: "\(unique.count)")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .font(KnotTheme.Fonts.captionMediumMono)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 5)
                         .frame(height: 16)
@@ -748,7 +734,7 @@ struct BranchDetailSheet: View {
 
                 if unique.isEmpty {
                     Text(L10n.t("没有发现合并记录"))
-                        .font(.system(size: 11))
+                        .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 2)
                 } else {
@@ -758,7 +744,7 @@ struct BranchDetailSheet: View {
                                 BranchGlyph(color: Color(nsColor: .secondaryLabelColor))
                                     .frame(width: 12, height: 12)
                                 Text(verbatim: relation.name)
-                                    .font(.system(size: 11.5))
+                                    .font(KnotTheme.Fonts.bodyLarge)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .layoutPriority(1)
@@ -770,7 +756,7 @@ struct BranchDetailSheet: View {
                                 Spacer(minLength: 8)
                                 if let oid = relation.oid {
                                     Text(verbatim: shortOID(oid))
-                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .font(KnotTheme.Fonts.captionMono)
                                         .foregroundStyle(.tertiary)
                                 }
                             }
@@ -790,11 +776,11 @@ struct BranchDetailSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     .frame(width: 14)
                 Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
             }
             content()
         }
@@ -812,7 +798,7 @@ struct BranchDetailSheet: View {
 
     private func badge(_ text: String, color: Color) -> some View {
         Text(verbatim: text)
-            .font(.system(size: 9, weight: .medium))
+            .font(KnotTheme.Fonts.microMedium)
             .foregroundStyle(color)
             .padding(.horizontal, 5)
             .frame(height: 16)

@@ -1254,6 +1254,34 @@ extension RepoKitChecks {
                 "撤销备份缺失时保留当前工作区文件",
                 missingPayloadFailed && preservedText == "keep-me\n"
             )
+
+            // Discard a hunk from a worktree-deleted file: DiffParser normalizes
+            // `+++ /dev/null` to an empty newPath, and RepoSession must back up
+            // oldPath rather than failing on an empty path.
+            let deletedLines = (1...12).map { "line \($0)" }.joined(separator: "\n") + "\n"
+            try fixture.write("deleted.txt", deletedLines)
+            try await fixture.commitAll("deleted file base")
+            try fixture.delete("deleted.txt")
+            let deletedDiffs = try await (try await fixture.repository())
+                .diffWorkingTree(path: "deleted.txt")
+            if let deletedFile = deletedDiffs.first, let deletedHunk = deletedFile.hunks.first {
+                c.check(
+                    "删除文件保留 oldPath 且标记为 deleted",
+                    deletedFile.oldPath == "deleted.txt" && deletedFile.isDeletedFile
+                )
+                do {
+                    _ = try await session.discard(hunk: deletedHunk, in: deletedFile)
+                    let restored = try fixture.read("deleted.txt")
+                    c.check(
+                        "删除文件按 hunk 丢弃后恢复内容",
+                        restored == deletedLines
+                    )
+                } catch {
+                    c.check("删除文件按 hunk 丢弃不因空路径失败：\(error)", false)
+                }
+            } else {
+                c.check("删除文件可解析出 diff 与 hunk", false)
+            }
         }
     }
 

@@ -40,18 +40,18 @@ struct UpdatePromptSheet: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.popover, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.popover, style: .continuous)
                         .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
                 )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tFormat("发现新版本 %@", update.version))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(KnotTheme.Fonts.largeTitle)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 Text(verbatim: "\(currentVersion) → \(update.version)")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(KnotTheme.Fonts.bodyMono)
                     .foregroundStyle(.secondary)
             }
 
@@ -62,11 +62,11 @@ struct UpdatePromptSheet: View {
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.t("更新说明"))
-                .font(.system(size: 11, weight: .semibold))
+                .font(KnotTheme.Fonts.bodySemibold)
                 .foregroundStyle(.secondary)
             ScrollView(.vertical, showsIndicators: true) {
                 Text(verbatim: notes)
-                    .font(.system(size: 11.5))
+                    .font(KnotTheme.Fonts.bodyLarge)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -91,14 +91,14 @@ struct UpdatePromptSheet: View {
         switch appModel.updateInstallState {
         case .idle:
             Text(L10n.t("是否立即下载并安装更新？安装完成后 Knot 会自动重启。"))
-                .font(.system(size: 11.5))
+                .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         case .downloading(let progress, let received, let total):
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(L10n.t("正在下载更新…"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(KnotTheme.Fonts.calloutSemibold)
                     Spacer(minLength: 8)
                     if total > 0 {
                         Text(verbatim: "\(Int((progress * 100).rounded()))%")
@@ -113,7 +113,7 @@ struct UpdatePromptSheet: View {
                     totalBytes: total
                 ).formattedByteProgress {
                     Text(verbatim: bytes)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(KnotTheme.Fonts.footnoteMono)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -137,26 +137,11 @@ struct UpdatePromptSheet: View {
                 detail: L10n.t("Knot 将自动重新启动以完成更新。")
             )
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.t("更新失败"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                Text(verbatim: message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            .padding(12)
+            KnotErrorCard(
+                title: L10n.t("更新失败"),
+                message: message
+            )
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                KnotTheme.Colors.nimbleNegative.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(KnotTheme.Colors.nimbleNegative.opacity(0.22), lineWidth: 0.7)
-            )
         }
     }
 

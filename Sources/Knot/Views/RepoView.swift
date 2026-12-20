@@ -26,7 +26,7 @@ struct RepoView: View {
     private func toolbarTitle(_ key: String, action: ShortcutAction) -> String {
         let base = L10n.t(key)
         guard let label = shortcutStore.shortcut(for: action)?.displayString else { return base }
-        return "\(base)（\(label)）"
+        return "\(base) (\(label))"
     }
 
     var body: some View {
@@ -119,7 +119,7 @@ struct RepoView: View {
 
     private func toggleSidebar() {
         let next: NavigationSplitViewVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-        withAnimation(.easeInOut(duration: 0.18)) {
+        KnotMotion.withMotion(KnotMotion.panel) {
             columnVisibility = next
             appModel.isSidebarVisible = next != .detailOnly
         }
@@ -138,26 +138,28 @@ struct RepoView: View {
                         model.loadProjectDetail()
                     } label: {
                         Text(model.repositoryName)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(KnotTheme.Fonts.title)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.t("查看项目详情"))
                     .accessibilityLabel(Text(L10n.t("项目详情")))
                     Text(model.branch.displayName)
-                        .font(.system(size: 10.5))
+                        .font(KnotTheme.Fonts.small)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             _ = model.copyBranchName()
                         }
-                        .help("Copy branch name")
-                        .accessibilityLabel(Text("Copy branch name"))
+                        .help(L10n.t("Copy branch name"))
+                        .accessibilityLabel(Text(L10n.t("Copy branch name")))
                 }
-                .fixedSize()
+                .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
             }
             .padding(.leading, 6)
         }
@@ -180,7 +182,7 @@ struct RepoView: View {
                             appModel.showHome()
                         } label: {
                             Image(systemName: "house")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(KnotTheme.Fonts.titleMedium)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16, height: 16)
                                 .accessibilityHidden(true)
@@ -330,12 +332,12 @@ private struct SyncProgressPopup: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: panel.heading)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
                         .foregroundStyle(.primary)
                         .lineLimit(isExpanded ? 2 : 1)
                     Text(verbatim: panel.message)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(panel.phase == .failure ? Color.red : Color.secondary)
+                        .font(KnotTheme.Fonts.small)
+                        .foregroundStyle(panel.phase == .failure ? KnotTheme.Colors.nimbleNegative : .secondary)
                         .lineLimit(isExpanded ? 2 : 1)
                 }
 
@@ -351,32 +353,29 @@ private struct SyncProgressPopup: View {
                     .accessibilityLabel(Text(L10n.t("取消")))
                 }
 
-                Button {
+                KnotCloseButton(
+                    diameter: 20,
+                    accessibilityLabel: L10n.t("Close")
+                ) {
                     model.dismissSyncPanel()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(KnotCircleButtonStyle(diameter: 20))
-                .accessibilityLabel(Text(L10n.t("Close")))
             }
 
             if isExpanded {
-                Divider()
+                KnotDivider()
                 if let detail = panel.detail {
                     ScrollView {
                         Text(verbatim: detail)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Color.red)
+                            .font(KnotTheme.Fonts.footnoteMono)
+                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(minHeight: 36, maxHeight: 126)
                     .padding(7)
                     .background(
-                        Color.red.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        KnotTheme.Colors.nimbleNegative.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
                     )
                 }
 
@@ -394,16 +393,8 @@ private struct SyncProgressPopup: View {
         }
         .padding(12)
         .frame(width: isExpanded ? 420 : 300, alignment: .leading)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
-        .animation(.easeInOut(duration: 0.18), value: panel.phase)
+        .knotPopoverSurface()
+        .knotAnimation(KnotMotion.panel, value: panel.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(panel.heading): \(panel.message)"))
     }
@@ -417,10 +408,10 @@ private struct UndoNoticePopup: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.uturn.backward.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
+                .font(KnotTheme.Fonts.sheetTitle)
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
             Text(verbatim: notice.title)
-                .font(.system(size: 12, weight: .medium))
+                .font(KnotTheme.Fonts.calloutMedium)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Button(L10n.t("撤销")) {
@@ -428,27 +419,16 @@ private struct UndoNoticePopup: View {
             }
             .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
             .disabled(model.isBusy)
-            Button {
+            KnotCloseButton(
+                diameter: 20,
+                accessibilityLabel: L10n.t("Close")
+            ) {
                 model.dismissUndoNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 20))
-            .accessibilityLabel(Text(L10n.t("Close")))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .knotPopoverSurface()
     }
 }
 
@@ -465,17 +445,17 @@ private struct CopyNoticePopup: View {
                 Circle()
                     .fill(KnotTheme.Colors.actionPrimary.opacity(0.12))
                 Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                     .foregroundStyle(KnotTheme.Colors.actionPrimary)
             }
             .frame(width: 32, height: 32)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.t("Branch name copied"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
                     .foregroundStyle(.primary)
                 Text(verbatim: notice.branchName)
-                    .font(.system(size: 10.5))
+                    .font(KnotTheme.Fonts.small)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -483,27 +463,16 @@ private struct CopyNoticePopup: View {
 
             Spacer(minLength: 6)
 
-            Button {
+            KnotCloseButton(
+                diameter: 20,
+                accessibilityLabel: L10n.t("Close")
+            ) {
                 model.dismissCopyNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(KnotCircleButtonStyle(diameter: 20))
-            .accessibilityLabel(Text(L10n.t("Close")))
         }
         .padding(12)
         .frame(width: 300, alignment: .leading)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .knotPopoverSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(L10n.t("Branch name copied")): \(notice.branchName)"))
     }
@@ -518,6 +487,7 @@ private struct SyncProgressRing: View {
     let operation: RepoViewModel.SyncOperation
 
     @State private var rotation: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -533,7 +503,7 @@ private struct SyncProgressRing: View {
                             style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.18), value: fraction)
+                        .knotAnimation(KnotMotion.progress, value: fraction)
                 } else {
                     Circle()
                         .trim(from: 0, to: 0.28)
@@ -542,14 +512,10 @@ private struct SyncProgressRing: View {
                             style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                         )
                         .rotationEffect(.degrees(rotation))
-                        .onAppear {
-                            rotation = 0
-                            withAnimation(
-                                .linear(duration: 1.05).repeatForever(autoreverses: false)
-                            ) {
-                                rotation = 360
-                            }
-                        }
+                        .onAppear { startIndeterminateRotation() }
+                        .onChange(of: phase) { _, _ in startIndeterminateRotation() }
+                        .onChange(of: fraction) { _, _ in startIndeterminateRotation() }
+                        .onChange(of: reduceMotion) { _, _ in startIndeterminateRotation() }
                 }
             } else {
                 Circle()
@@ -563,6 +529,14 @@ private struct SyncProgressRing: View {
         }
     }
 
+    private func startIndeterminateRotation() {
+        guard phase == .running, fraction == nil, !reduceMotion else { return }
+        rotation = 0
+        KnotMotion.withMotion(KnotMotion.indeterminate) {
+            rotation = 360
+        }
+    }
+
     @ViewBuilder
     private var centerContent: some View {
         switch phase {
@@ -573,7 +547,7 @@ private struct SyncProgressRing: View {
                     .foregroundStyle(ringColor)
             } else {
                 Image(systemName: operationSymbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
                     .foregroundStyle(ringColor)
             }
         case .success:
@@ -601,10 +575,10 @@ private struct SyncProgressRing: View {
 
     private var ringColor: Color {
         switch phase {
-        case .running: return Color.accentColor
-        case .success: return Color(red: 0.10, green: 0.52, blue: 0.24)
-        case .failure: return Color.red
-        case .cancelled: return Color.secondary
+        case .running: return KnotTheme.Colors.nimbleModified
+        case .success: return KnotTheme.Colors.nimblePositive
+        case .failure: return KnotTheme.Colors.nimbleNegative
+        case .cancelled: return .secondary
         }
     }
 }
@@ -627,10 +601,10 @@ private struct ViewModeControl: View {
                 detail: L10n.t("查看工作区与暂存区的文件改动，可逐个文件暂存或提交。"),
                 accessibility: "Changes"
             ) {
-                withAnimation(.easeInOut(duration: 0.16)) { model.section = .changes }
+                KnotMotion.withMotion(KnotMotion.quick) { model.section = .changes }
             } label: {
                 Text("\(model.snapshot.status.entries.count)")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KnotTheme.Fonts.bodySemibold)
             }
 
             ViewModeSegment(
@@ -640,7 +614,7 @@ private struct ViewModeControl: View {
                 detail: L10n.t("查看提交记录、分支合并线，点击提交可展开改动文件与详情。"),
                 accessibility: "History"
             ) {
-                withAnimation(.easeInOut(duration: 0.16)) { model.section = .history }
+                KnotMotion.withMotion(KnotMotion.quick) { model.section = .history }
             } label: {
                 HistoryGraphGlyph(color: .primary)
             }
@@ -658,12 +632,12 @@ private struct ViewModeControl: View {
                 )
         )
         .shadow(
-            color: .black.opacity(press.isPressed ? 0.012 : 0.03),
+            color: press.isPressed ? KnotTheme.Elevation.toolbarPressedShadow : KnotTheme.Elevation.toolbarShadow,
             radius: press.isPressed ? 0.5 : 1,
             y: 0.5
         )
         .scaleEffect(press.isPressed ? 0.985 : 1)
-        .animation(.easeOut(duration: 0.12), value: press.isPressed)
+        .knotAnimation(KnotMotion.press, value: press.isPressed)
         .environment(\.toolbarGroupPress, press)
     }
 }
@@ -753,7 +727,7 @@ private struct ViewModeSegment<Label: View>: View {
             hintTask?.cancel()
             dismissHint()
         }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .knotHoverAnimation(isHovered)
         .accessibilityLabel(Text(accessibility))
     }
 
@@ -835,7 +809,7 @@ private struct ToolbarGlyphButton<Label: View>: View {
             hintTask?.cancel()
             dismissHint()
         }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .knotHoverAnimation(isHovered)
         .accessibilityLabel(Text(title))
         .accessibilityHint(Text(detail))
     }
@@ -889,15 +863,15 @@ private struct ToolbarGlyphButtonStyle: ButtonStyle {
                     ? (configuration.isPressed ? 0.92 : 1)
                     : 0.42
             )
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+            .knotPressAnimation(configuration.isPressed)
     }
 
     private func fill(isPressed: Bool) -> Color {
         if isSelected || isPressed {
-            return KnotTheme.Colors.nimbleBranchColumn
+            return KnotTheme.Colors.nimbleSelection
         }
         return isHovered
-            ? KnotTheme.Colors.nimbleProjectColumn
+            ? KnotTheme.Colors.nimbleHoverFill
             : .clear
     }
 }
