@@ -1152,6 +1152,12 @@ final class AppModel: ObservableObject {
     }
 
     #if DEBUG
+    /// Applies debug UI state after the batch repository picker finishes
+    /// selecting a tab (which otherwise skips the single-open debug hook).
+    func applyDebugStateForPreview(to model: RepoViewModel) async {
+        await applyDebugUIState(to: model)
+    }
+
     /// Development hook used by the UI review tooling: `KNOT_UI_STATE=history|diff`.
     private func applyDebugUIState(to model: RepoViewModel) async {
         guard let state = DebugFlags.string("KNOT_UI_STATE") else { return }

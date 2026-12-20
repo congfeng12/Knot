@@ -64,6 +64,14 @@ final class AIAssistAvailability: ObservableObject {
     }
 
     func refresh() {
+        #if DEBUG
+        // UI review launches can opt into an interactive AI preview without
+        // touching the developer's real Keychain item.
+        if DebugFlags.isOn("KNOT_PREVIEW_AI_KEY") {
+            hasUsableKey = true
+            return
+        }
+        #endif
         hasUsableKey = AISettings.apiKey(for: AISettings.selectedProvider) != nil
     }
 }

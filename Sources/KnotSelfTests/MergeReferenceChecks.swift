@@ -1,0 +1,164 @@
+import Foundation
+import GitKit
+
+/// Self checks for the AI-assisted merge-review reference tree and file
+/// topology analyzer, plus the lightweight declaration parser.
+public enum MergeReferenceChecks {
+    public static func run(_ c: Checker) async {
+        await parserChecks(c)
+        await analyzerChecks(c)
+    }
+
+    private static func parserChecks(_ c: Checker) async {
+        await c.run("SourceReferenceParser") {
+            let swiftText = """
+            import Foundation
+
+            // func commentedOut() {
+            struct Sample {
+                func first(_ value: Int) -> Int {
+                    if value > 0 {
+                        return value
+                    }
+                    return 0
+                }
+
+                func second() async throws -> String {
+                    let text = "func notADeclaration()"
+                    return text
+                }
+            }
+            """
+            let parsed = SourceReferenceParser.parseFile(text: swiftText, path: "Sample.swift")
+            c.check("Swift parser finds methods and type", parsed.declarations.contains { $0.name == "Sample" && $0.kind == .type })
+            let first = parsed.declarations.first { $0.name == "first" }
+            c.check("Swift method range starts at declaration line", first?.startLine == 5)
+            c.check("Swift method range covers nested braces", first?.endLine == 10)
+            c.equal(
+                "enclosing declaration picks method over type",
+                SourceReferenceParser.enclosingDeclaration(line: 7, declarations: parsed.declarations)?.name,
+                "first"
+            )
+            c.check("comment and string declarations are ignored", !parsed.declarations.contains { $0.name == "notADeclaration" || $0.name == "commentedOut" })
+
+            let pythonText = """
+            class Service:
+                def first(self):
+                    return 1
+
+                async def second(self):
+                    return self.first()
+            """
+            let python = SourceReferenceParser.parseFile(text: pythonText, path: "service.py")
+            let second = python.declarations.first { $0.name == "second" }
+            c.equal("Python indentation block end", second?.endLine, 6)
+            c.equal(
+                "Python enclosing declaration",
+                SourceReferenceParser.enclosingDeclaration(line: 6, declarations: python.declarations)?.name,
+                "second"
+            )
+
+            c.check("only code extensions are analyzable", SourceReferenceParser.isAnalyzableFile(path: "Sources/A.swift"))
+            c.check("markdown is not analyzable", !SourceReferenceParser.isAnalyzableFile(path: "README.md"))
+            c.equal(
+                "identifier tokenizer handles $ and underscore",
+                SourceReferenceParser.identifiers(in: "let total = $foo_bar + other_1"),
+                ["let", "total", "$foo_bar", "other_1"]
+            )
+        }
+    }
+
+    private static func analyzerChecks(_ c: Checker) async {
+        await c.run("MergeReference analyzer") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write(
+                "Sources/Target.swift",
+                "func target() {\n    print(\"old\")\n}\n"
+            )
+            try fixture.write(
+                "Sources/Caller.swift",
+                "func directCaller() {\n    target()\n}\n"
+            )
+            for level in 2...11 {
+                let previous = level == 2 ? "directCaller" : "level\(level - 1)"
+                try fixture.write(
+                    "Sources/Level\(level).swift",
+                    "func level\(level)() {\n    \(previous)()\n}\n"
+                )
+            }
+            try await fixture.commitAll("base")
+
+            try await fixture.gitChecked(["checkout", "-b", "feature"])
+            try fixture.write(
+                "Sources/Target.swift",
+                "func target() {\n    print(\"new\")\n}\n"
+            )
+            try fixture.write(
+                "Sources/Caller.swift",
+                "func directCaller() {\n    print(\"changed\")\n    target()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Level2.swift",
+                "func level2() {\n    print(\"changed\")\n    directCaller()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Level3.swift",
+                "func level3() {\n    print(\"changed\")\n    level2()\n}\n"
+            )
+            try await fixture.commitAll("feature changes")
+
+            let repository = try await fixture.repository()
+            let review = try await repository.mergeReviewDiff(source: "feature", target: "main")
+            let analysis = try await repository.mergeReferenceAnalysis(for: review)
+
+            c.check("modified methods become roots", analysis.tree.modifiedRootCount >= 4)
+            let rootNames = Set(analysis.tree.nodes.filter { $0.depth == 0 }.map(\.symbol.name))
+            c.check("target root detected", rootNames.contains("target"))
+            c.check("caller root detected", rootNames.contains("directCaller"))
+            c.check("level2 root detected", rootNames.contains("level2"))
+
+            c.check("reference tree supports at least 10 levels", analysis.tree.maxDepth >= 10)
+            let deepLevel10 = analysis.tree.nodes.first {
+                $0.symbol.name == "level10" && $0.depth >= 10
+            }
+            c.check("10th reference level exists", deepLevel10 != nil)
+            let deepLevel11 = analysis.tree.nodes.first {
+                $0.symbol.name == "level11" && $0.depth >= 11
+            }
+            c.check("11th reference level exists", deepLevel11 != nil)
+
+            let targetRoot = analysis.tree.nodes.first {
+                $0.depth == 0 && $0.symbol.name == "target" && $0.symbol.filePath == "Sources/Target.swift"
+            }
+            c.check("target root lists descendant files", (targetRoot?.descendantFileCount ?? 0) >= 10)
+            c.check("target root lists direct caller", (targetRoot?.directChildCount ?? 0) >= 1)
+            if let callerChildID = targetRoot?.childrenIDs.first,
+               let callerChild = analysis.tree.node(for: callerChildID) {
+                c.equal("direct caller symbol", callerChild.symbol.name, "directCaller")
+                c.equal("direct caller depth", callerChild.depth, 1)
+            }
+
+            let topology = analysis.fileTopology
+            c.check("file topology contains modified files", topology.nodes.count >= 4)
+            c.check(
+                "file topology links target to caller",
+                topology.edges.contains {
+                    $0.fromFile == "Sources/Target.swift"
+                        && $0.toFile == "Sources/Caller.swift"
+                        && $0.referenceCount >= 1
+                }
+            )
+            c.check(
+                "file topology links caller to level2",
+                topology.edges.contains {
+                    $0.fromFile == "Sources/Caller.swift"
+                        && $0.toFile == "Sources/Level2.swift"
+                }
+            )
+            let targetFileNode = topology.nodes.first { $0.id == "Sources/Target.swift" }
+            c.check("file topology shows descendant files", (targetFileNode?.descendantFileCount ?? 0) >= 3)
+            c.check("file topology is not truncated for small fixture", !analysis.isTruncated)
+        }
+    }
+}

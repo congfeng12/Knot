@@ -28,6 +28,11 @@ struct MergeReviewSheet: View {
         case unified
     }
 
+    private enum PreviewMode: Hashable {
+        case references
+        case diff
+    }
+
     @State private var phase: Phase = .confirm
     @State private var sourceID: String
     @State private var targetID: String
@@ -45,6 +50,14 @@ struct MergeReviewSheet: View {
     /// The merge review opens in the unified block-diff layout by default.
     @State private var layout: PreviewLayout = .unified
     @State private var organizeHunks = true
+    /// AI assistance switches the preview body to the static reference tree;
+    /// without AI assist the existing diff preview remains unchanged.
+    @State private var previewMode: PreviewMode = .diff
+    @State private var referenceAnalysis: MergeReferenceAnalysis?
+    @State private var referenceAnalysisError: String?
+    @State private var referenceAnalysisLoading = false
+    @State private var referenceAnalysisTask: Task<Void, Never>?
+    @State private var referenceAnalysisToken = 0
     @State private var presentations: [String: DiffPresentation] = [:]
     @State private var flatRows: [MergeReviewFlatRow] = []
     @State private var renderGeneration = 0
@@ -166,7 +179,7 @@ struct MergeReviewSheet: View {
             maxWidth: phase == .confirm ? 700 : .infinity,
             minHeight: phase == .confirm ? 486 : 780,
             idealHeight: phase == .confirm ? 486 : 780,
-            maxHeight: phase == .confirm ? 486 : .infinity,
+            maxHeight: phase == .confirm ? 486 : 780,
             alignment: .topLeading
         )
         .background(KnotTheme.Colors.nimbleBackground)
@@ -194,6 +207,21 @@ struct MergeReviewSheet: View {
             )
             requestScrollToSelectedFile()
         }
+        .onChange(of: aiAssistActive) { _, active in
+            if active {
+                guard phase == .preview, reviewDiff != nil else { return }
+                previewMode = .references
+                startReferenceAnalysisIfNeeded()
+            } else {
+                previewMode = .diff
+                resetReferenceAnalysis()
+            }
+        }
+        .onChange(of: previewMode) { _, mode in
+            if mode == .references {
+                startReferenceAnalysisIfNeeded()
+            }
+        }
         .onChange(of: model.repositoryURL) { _, _ in
             // A sheet left open while another project tab becomes active must
             // never carry over that project's refs or cached diff state.
@@ -214,6 +242,7 @@ struct MergeReviewSheet: View {
             organizeTask = nil
             renderTask?.cancel()
             renderTask = nil
+            resetReferenceAnalysis()
             assistant.reset()
         }
     }
@@ -312,6 +341,18 @@ struct MergeReviewSheet: View {
         return MergeReviewOrganizer.sortByNameAndType(rawFiles)
     }
 
+    private var showsReferenceTree: Bool {
+        aiAssistActive && previewMode == .references
+    }
+
+    private var selectedDisplayPath: String? {
+        guard let selectedFileID,
+              let file = displayedFiles.first(where: { $0.id == selectedFileID }) else {
+            return nil
+        }
+        return displayPath(file)
+    }
+
     private var previewContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             previewHeader
@@ -401,28 +442,46 @@ struct MergeReviewSheet: View {
 
             Spacer(minLength: 8)
 
-            if isOrganizing || isRenderingDiff {
+            if aiAssistActive {
+                Picker("", selection: $previewMode) {
+                    Text(L10n.t("引用树")).tag(PreviewMode.references)
+                    Text(L10n.t("代码差异")).tag(PreviewMode.diff)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 150)
+                .help(L10n.t("查看修改方法与引用层级，或查看代码差异"))
+            }
+
+            if !showsReferenceTree {
+                if isOrganizing || isRenderingDiff {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help(L10n.t(isOrganizing ? "正在按关联整理…" : "正在刷新差异…"))
+                }
+
+                Picker("", selection: $layout) {
+                    Text(L10n.t("左右对比")).tag(PreviewLayout.sideBySide)
+                    Text(L10n.t("代码块对比")).tag(PreviewLayout.unified)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 176)
+                .help(L10n.t("切换左右并排与代码块修改对比"))
+
+                Toggle(isOn: $organizeHunks) {
+                    Text(L10n.t("按关联整理"))
+                        .font(.system(size: 11))
+                }
+                .toggleStyle(.checkbox)
+                .help(L10n.t("开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序"))
+            } else if referenceAnalysisLoading {
                 ProgressView()
                     .controlSize(.mini)
-                    .help(L10n.t(isOrganizing ? "正在按关联整理…" : "正在刷新差异…"))
+                    .help(L10n.t("正在分析修改方法与引用关系…"))
             }
-
-            Picker("", selection: $layout) {
-                Text(L10n.t("左右对比")).tag(PreviewLayout.sideBySide)
-                Text(L10n.t("代码块对比")).tag(PreviewLayout.unified)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 176)
-            .help(L10n.t("切换左右并排与代码块修改对比"))
-
-            Toggle(isOn: $organizeHunks) {
-                Text(L10n.t("按关联整理"))
-                    .font(.system(size: 11))
-            }
-            .toggleStyle(.checkbox)
-            .help(L10n.t("开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序"))
         }
     }
 
@@ -501,12 +560,15 @@ struct MergeReviewSheet: View {
                     }
                 }
                 .frame(width: 278)
+                .fixedSize(horizontal: true, vertical: false)
 
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(width: 1)
 
-                if files.isEmpty {
+                if showsReferenceTree {
+                    referenceTreePane
+                } else if files.isEmpty {
                     VStack(spacing: 6) {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 24))
@@ -551,6 +613,110 @@ struct MergeReviewSheet: View {
             }
         }
         .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var referenceTreePane: some View {
+        Group {
+            if referenceAnalysisLoading {
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailLoadingCard(
+                        title: L10n.t("正在分析修改方法与引用关系…"),
+                        detail: L10n.t("扫描全部修改方法并构建跨文件引用层级")
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+                .transition(.opacity)
+            } else if let error = referenceAnalysisError {
+                referenceAnalysisErrorView(error)
+            } else if let analysis = referenceAnalysis {
+                MergeReferenceAnalysisView(
+                    analysis: analysis,
+                    highlightedFilePath: selectedDisplayPath
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailLoadingCard(
+                        title: L10n.t("正在分析修改方法与引用关系…"),
+                        detail: L10n.t("扫描全部修改方法并构建跨文件引用层级")
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            startReferenceAnalysisIfNeeded()
+        }
+    }
+
+    private func referenceAnalysisErrorView(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                Text(L10n.t("无法分析修改方法与引用关系"))
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            Text(verbatim: message)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                Button(L10n.t("Retry")) {
+                    startReferenceAnalysisIfNeeded(force: true)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func startReferenceAnalysisIfNeeded(force: Bool = false) {
+        guard aiAssistActive, phase == .preview, let diff = reviewDiff else { return }
+        if !force, referenceAnalysisLoading || referenceAnalysis != nil {
+            return
+        }
+        referenceAnalysisToken &+= 1
+        let token = referenceAnalysisToken
+        referenceAnalysisTask?.cancel()
+        referenceAnalysisTask = nil
+        referenceAnalysis = nil
+        referenceAnalysisError = nil
+        referenceAnalysisLoading = true
+        let repository = model.session.repository
+        referenceAnalysisTask = Task {
+            do {
+                let analysis = try await repository.mergeReferenceAnalysis(for: diff)
+                try Task.checkCancellation()
+                guard token == referenceAnalysisToken else { return }
+                referenceAnalysis = analysis
+                referenceAnalysisLoading = false
+                referenceAnalysisTask = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                guard token == referenceAnalysisToken else { return }
+                let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                referenceAnalysisError = SecretRedactor.redact(text)
+                referenceAnalysisLoading = false
+                referenceAnalysisTask = nil
+            }
+        }
+    }
+
+    private func resetReferenceAnalysis() {
+        referenceAnalysisToken &+= 1
+        referenceAnalysisTask?.cancel()
+        referenceAnalysisTask = nil
+        referenceAnalysisLoading = false
+        referenceAnalysis = nil
+        referenceAnalysisError = nil
     }
 
     private func fileSidebar(
@@ -954,6 +1120,8 @@ struct MergeReviewSheet: View {
         organizeTask = nil
         isOrganizing = false
         cancelRendering()
+        resetReferenceAnalysis()
+        previewMode = .diff
         assistant.reset()
         isLoading = false
         loadError = nil
@@ -970,6 +1138,7 @@ struct MergeReviewSheet: View {
         organizeTask = nil
         isOrganizing = false
         cancelRendering()
+        resetReferenceAnalysis()
         assistant.reset()
         model.dismissMergeReview()
         dismiss()
@@ -983,6 +1152,8 @@ struct MergeReviewSheet: View {
         organizeTask = nil
         isOrganizing = false
         cancelRendering()
+        resetReferenceAnalysis()
+        previewMode = .diff
         assistant.reset()
         model.dismissMergeReview()
         dismiss()
@@ -996,6 +1167,8 @@ struct MergeReviewSheet: View {
         organizeTask = nil
         isOrganizing = false
         cancelRendering()
+        resetReferenceAnalysis()
+        previewMode = aiAssistActive ? .references : .diff
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -1024,6 +1197,12 @@ struct MergeReviewSheet: View {
                 // hunks/files in the background when the toggle is on.
                 refreshFlatContent()
                 startOrganizing(token: token)
+                if aiAssistActive {
+                    previewMode = .references
+                    startReferenceAnalysisIfNeeded()
+                } else {
+                    previewMode = .diff
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -1243,8 +1422,12 @@ private final class MergeReviewWindowProbeView: NSView {
                 }
                 window.contentMinSize = previewSize
                 window.minSize = previewSize
+                window.contentMaxSize = NSSize(width: 12_000, height: previewSize.height)
+                window.maxSize = NSSize(width: 12_000, height: previewSize.height)
                 window.setContentSize(previewSize)
             } else {
+                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
                 if window.styleMask.contains(.resizable) {
                     window.styleMask.remove(.resizable)
                 }
@@ -1261,21 +1444,23 @@ private final class MergeReviewWindowProbeView: NSView {
     }
 
     /// SwiftUI's sheet hosting controller resets `minSize` during layout, so
-    /// enforce the 1160×780 floor as the window is resized as well.
+    /// enforce both the 1160 width floor and the fixed 780 height during
+    /// resize. Dragging horizontally can enlarge the preview; vertical drags
+    /// snap back to the fixed height and the left file column stays 278pt.
     private func clampToMinimumSizeIfNeeded() {
         guard isPreview, let window else { return }
         let minimum = MergeReviewWindowConfigurator.previewSize
         let frame = window.frame
-        guard frame.width < minimum.width - 0.5 || frame.height < minimum.height - 0.5 else {
-            return
-        }
+        let targetWidth = max(frame.width, minimum.width)
+        let needsWidthClamp = abs(frame.width - targetWidth) > 0.5
+        let needsHeightClamp = abs(frame.height - minimum.height) > 0.5
+        guard needsWidthClamp || needsHeightClamp else { return }
         var adjusted = frame
-        adjusted.size.width = max(frame.width, minimum.width)
-        adjusted.size.height = max(frame.height, minimum.height)
-        let top = frame.maxY
-        adjusted.origin.y = top - adjusted.height
-        if let parent = window.sheetParent {
-            adjusted.origin.x = parent.frame.midX - adjusted.width / 2
+        adjusted.size.width = targetWidth
+        adjusted.size.height = minimum.height
+        adjusted.origin.y = frame.maxY - minimum.height
+        if needsWidthClamp, frame.width < minimum.width - 0.5, let parent = window.sheetParent {
+            adjusted.origin.x = parent.frame.midX - targetWidth / 2
         }
         window.setFrame(adjusted, display: true)
     }
