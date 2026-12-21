@@ -330,7 +330,7 @@ struct MergeReferenceAnalysisView: View {
                   let toFrame = layout.frames[edge.toFile] else { continue }
             let start = CGPoint(x: fromFrame.maxX, y: fromFrame.midY)
             let tip = CGPoint(x: toFrame.minX, y: toFrame.midY)
-            let path = topologyEdgePath(from: start, to: tip)
+            let path = referenceConnectionPath(from: start, to: tip)
             let fromLayerColor = layerColorByPath[edge.fromFile]
                 ?? KnotTheme.Colors.nimbleGraphColor(0)
             let toLayerColor = layerColorByPath[edge.toFile]
@@ -344,52 +344,23 @@ struct MergeReferenceAnalysisView: View {
             }()
             let related = edgeDistance != nil
             let strength = edgeDistance.map(topologyRelationStrength(for:)) ?? 0
-            let lineWidth: CGFloat
-            let shading: GraphicsContext.Shading
-
-            if focusActive {
-                if related {
-                    let alpha = 0.35 + 0.65 * strength
-                    lineWidth = 1.8 + 1.0 * strength
-                    shading = .linearGradient(
-                        Gradient(colors: [
-                            fromLayerColor.opacity(alpha),
-                            toLayerColor.opacity(alpha),
-                        ]),
-                        startPoint: start,
-                        endPoint: tip
-                    )
-                } else {
-                    lineWidth = 1.15
-                    shading = .linearGradient(
-                        Gradient(colors: [
-                            fromLayerColor.opacity(0.15),
-                            toLayerColor.opacity(0.15),
-                        ]),
-                        startPoint: start,
-                        endPoint: tip
-                    )
-                }
-            } else {
-                lineWidth = 1.8
-                shading = .linearGradient(
-                    Gradient(colors: [
-                        fromLayerColor.opacity(0.60),
-                        toLayerColor.opacity(0.60),
-                    ]),
-                    startPoint: start,
-                    endPoint: tip
-                )
-            }
-
-            let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-            if focusActive && related && strength > 0.55 {
-                context.stroke(
-                    path,
-                    with: .color(KnotTheme.Colors.nimbleModified.opacity(0.12 * strength)),
-                    style: StrokeStyle(lineWidth: lineWidth + 5, lineCap: .round, lineJoin: .round)
-                )
-            }
+            let appearance = referenceEdgeAppearance(
+                focusActive: focusActive,
+                edgeDistance: edgeDistance
+            )
+            let shading: GraphicsContext.Shading = .linearGradient(
+                Gradient(colors: [
+                    fromLayerColor.opacity(appearance.opacity),
+                    toLayerColor.opacity(appearance.opacity),
+                ]),
+                startPoint: start,
+                endPoint: tip
+            )
+            let style = StrokeStyle(
+                lineWidth: appearance.lineWidth,
+                lineCap: .round,
+                lineJoin: .round
+            )
             context.stroke(path, with: shading, style: style)
 
             if edgeCount <= 24, edge.referenceCount > 1 {
@@ -409,43 +380,6 @@ struct MergeReferenceAnalysisView: View {
                 )
             }
         }
-    }
-
-    /// Orthogonal rounded-elbow connection matching the History commit graph's
-    /// flat lead-out, soft elbow and vertical lane transitions.
-    private func topologyEdgePath(from start: CGPoint, to end: CGPoint) -> Path {
-        var path = Path()
-        path.move(to: start)
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        guard dx > 1, abs(dy) > 0.5 else {
-            path.addLine(to: end)
-            return path
-        }
-        let radius = min(8, abs(dy) / 2, max((dx - 2) / 2, 0))
-        guard radius > 0.5 else {
-            path.addLine(to: end)
-            return path
-        }
-        let rawMiddleX = start.x + dx * 0.55
-        let middleX = min(max(rawMiddleX, start.x + radius + 0.5), end.x - radius - 0.5)
-        let direction: CGFloat = dy > 0 ? 1 : -1
-        let kappa: CGFloat = 0.552_284_75
-
-        path.addLine(to: CGPoint(x: middleX - radius, y: start.y))
-        path.addCurve(
-            to: CGPoint(x: middleX, y: start.y + direction * radius),
-            control1: CGPoint(x: middleX - radius + radius * kappa, y: start.y),
-            control2: CGPoint(x: middleX, y: start.y + direction * radius * (1 - kappa))
-        )
-        path.addLine(to: CGPoint(x: middleX, y: end.y - direction * radius))
-        path.addCurve(
-            to: CGPoint(x: middleX + radius, y: end.y),
-            control1: CGPoint(x: middleX, y: end.y - direction * radius * (1 - kappa)),
-            control2: CGPoint(x: middleX + radius - radius * kappa, y: end.y)
-        )
-        path.addLine(to: end)
-        return path
     }
 
     // MARK: - Method reference tree
@@ -572,7 +506,9 @@ private struct MergeReferenceTreeCanvas: View {
                         drawTreeEdges(
                             context: &context,
                             layout: layout,
-                            visibleRect: visibleRect.insetBy(dx: -80, dy: -80)
+                            visibleRect: visibleRect.insetBy(dx: -80, dy: -80),
+                            selectedTreeFilePath: selectedTreeFilePath,
+                            selectedTreeID: selectedTreeID
                         )
                     }
                     .frame(width: viewWidth, height: viewHeight)
@@ -652,40 +588,154 @@ private struct MergeReferenceTreeCanvas: View {
     private func drawTreeEdges(
         context: inout GraphicsContext,
         layout: ReferenceTreeLayout,
-        visibleRect: CGRect
+        visibleRect: CGRect,
+        selectedTreeFilePath: String?,
+        selectedTreeID: String?
     ) {
-        let edgeColor = Color(nsColor: .secondaryLabelColor).opacity(0.38)
+        var distances: [String: Int] = [:]
+        if let path = selectedTreeFilePath {
+            var focusIDs: [String] = []
+            for placement in layout.placements where placement.node.symbol.filePath == path {
+                distances[placement.node.id] = 0
+                focusIDs.append(placement.node.id)
+            }
+            if let selectedTreeID, layout.nodesByID[selectedTreeID] != nil,
+               !focusIDs.contains(selectedTreeID) {
+                distances[selectedTreeID] = 0
+                focusIDs.append(selectedTreeID)
+            }
+        } else if let selectedTreeID, layout.nodesByID[selectedTreeID] != nil {
+            distances[selectedTreeID] = 0
+        }
+        let focusActive = !distances.isEmpty
+        if focusActive {
+            var adjacency: [String: [String]] = [:]
+            for edge in layout.edges {
+                adjacency[edge.parentID, default: []].append(edge.childID)
+                adjacency[edge.childID, default: []].append(edge.parentID)
+            }
+            var queue = Array(distances.keys)
+            var index = 0
+            while index < queue.count {
+                let current = queue[index]
+                index += 1
+                let currentDistance = distances[current] ?? 0
+                for neighbor in adjacency[current] ?? [] where distances[neighbor] == nil {
+                    distances[neighbor] = currentDistance + 1
+                    queue.append(neighbor)
+                }
+            }
+        }
+
+        var layerColorByNodeID: [String: Color] = [:]
+        layerColorByNodeID.reserveCapacity(layout.placements.count)
+        for placement in layout.placements {
+            layerColorByNodeID[placement.node.id] =
+                KnotTheme.Colors.nimbleGraphColor(placement.node.depth)
+        }
+
         for edge in layout.edges {
             guard let parentFrame = layout.frames[edge.parentID],
                   let childFrame = layout.frames[edge.childID] else { continue }
             guard parentFrame.union(childFrame).intersects(visibleRect) else { continue }
             let start = CGPoint(x: parentFrame.maxX, y: parentFrame.midY)
             let end = CGPoint(x: childFrame.minX, y: childFrame.midY)
-            let bend = max(abs(end.x - start.x) * 0.46, 16)
-            var path = Path()
-            path.move(to: start)
-            path.addCurve(
-                to: end,
-                control1: CGPoint(x: start.x + bend, y: start.y),
-                control2: CGPoint(x: end.x - bend, y: end.y)
+            let path = referenceConnectionPath(from: start, to: end)
+            let parentColor = layerColorByNodeID[edge.parentID]
+                ?? KnotTheme.Colors.nimbleGraphColor(0)
+            let childColor = layerColorByNodeID[edge.childID]
+                ?? KnotTheme.Colors.nimbleGraphColor(0)
+            let edgeDistance: Int? = {
+                guard focusActive,
+                      let parentDistance = distances[edge.parentID],
+                      let childDistance = distances[edge.childID] else { return nil }
+                return min(parentDistance, childDistance) + 1
+            }()
+            let appearance = referenceEdgeAppearance(
+                focusActive: focusActive,
+                edgeDistance: edgeDistance
             )
-            context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-            drawReferenceArrowHead(context: &context, tip: end, color: edgeColor)
+            let shading = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [
+                    parentColor.opacity(appearance.opacity),
+                    childColor.opacity(appearance.opacity),
+                ]),
+                startPoint: start,
+                endPoint: end
+            )
+            context.stroke(
+                path,
+                with: shading,
+                style: StrokeStyle(
+                    lineWidth: appearance.lineWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
         }
     }
 }
 
-private func drawReferenceArrowHead(
-    context: inout GraphicsContext,
-    tip: CGPoint,
-    color: Color
-) {
-    var arrow = Path()
-    arrow.move(to: tip)
-    arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y - 3.5))
-    arrow.addLine(to: CGPoint(x: tip.x - 6, y: tip.y + 3.5))
-    arrow.closeSubpath()
-    context.fill(arrow, with: .color(color))
+/// Orthogonal rounded-elbow connection matching the History commit graph's
+/// flat lead-out, soft elbow and vertical lane transitions. Shared by the
+/// modification topology and the method reference tree.
+private func referenceConnectionPath(from start: CGPoint, to end: CGPoint) -> Path {
+    var path = Path()
+    path.move(to: start)
+    let dx = end.x - start.x
+    let dy = end.y - start.y
+    guard dx > 1, abs(dy) > 0.5 else {
+        path.addLine(to: end)
+        return path
+    }
+    let radius = min(8, abs(dy) / 2, max((dx - 2) / 2, 0))
+    guard radius > 0.5 else {
+        path.addLine(to: end)
+        return path
+    }
+    let rawMiddleX = start.x + dx * 0.55
+    let middleX = min(max(rawMiddleX, start.x + radius + 0.5), end.x - radius - 0.5)
+    let direction: CGFloat = dy > 0 ? 1 : -1
+    let kappa: CGFloat = 0.552_284_75
+
+    path.addLine(to: CGPoint(x: middleX - radius, y: start.y))
+    path.addCurve(
+        to: CGPoint(x: middleX, y: start.y + direction * radius),
+        control1: CGPoint(x: middleX - radius + radius * kappa, y: start.y),
+        control2: CGPoint(x: middleX, y: start.y + direction * radius * (1 - kappa))
+    )
+    path.addLine(to: CGPoint(x: middleX, y: end.y - direction * radius))
+    path.addCurve(
+        to: CGPoint(x: middleX + radius, y: end.y),
+        control1: CGPoint(x: middleX, y: end.y - direction * radius * (1 - kappa)),
+        control2: CGPoint(x: middleX + radius - radius * kappa, y: end.y)
+    )
+    path.addLine(to: end)
+    return path
+}
+
+private struct ReferenceEdgeAppearance {
+    let lineWidth: CGFloat
+    let opacity: Double
+}
+
+/// Shared edge emphasis rules for both reference graphs. Selected/related
+/// connections strengthen by colour and width only; no halo, glow or arrow.
+private func referenceEdgeAppearance(
+    focusActive: Bool,
+    edgeDistance: Int?
+) -> ReferenceEdgeAppearance {
+    guard focusActive else {
+        return ReferenceEdgeAppearance(lineWidth: 1.8, opacity: 0.60)
+    }
+    guard let edgeDistance else {
+        return ReferenceEdgeAppearance(lineWidth: 1.15, opacity: 0.15)
+    }
+    let strength = topologyRelationStrength(for: edgeDistance)
+    return ReferenceEdgeAppearance(
+        lineWidth: 1.8 + 1.0 * strength,
+        opacity: 0.35 + 0.65 * Double(strength)
+    )
 }
 
 /// Highlight intensity for a node/edge `distance` hops away from the focused
@@ -1187,6 +1237,7 @@ private struct ReferenceTreeLayout {
     let frames: [String: CGRect]
     let edges: [Edge]
     let containerSize: CGSize
+    let nodesByID: [String: MergeReferenceTreeNode]
 
     init(tree: MergeReferenceTree) {
         let margin: CGFloat = 14
@@ -1295,5 +1346,6 @@ private struct ReferenceTreeLayout {
         frames = builtFrames
         edges = builtEdges
         containerSize = CGSize(width: max(width, 520), height: max(height, 160))
+        nodesByID = byID
     }
 }
