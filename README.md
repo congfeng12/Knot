@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.7.1--beta-purple" alt="0.7.1-beta">
+  <img src="https://img.shields.io/badge/version-0.7.2--beta-purple" alt="0.7.2-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.7.1 Beta 已发布**。本次 Beta 修复项目组右键菜单与分组层级刷新问题，统一合并代码评审引用拓扑与修改方法引用树连线样式；包含 0.7.0 Beta 的原生 Worktree 管理、菜单栏 Quick Commit、项目组、历史刷新、本地分支删除与启动白屏修复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.7.2 Beta 已发布**。本次 Beta 修复合并代码评审中修改文件引用拓扑的斜线问题（全部改为水平/垂直正交路由），并修复修改方法引用树连线被画布裁剪中断的问题；包含 0.7.1 的项目组子菜单与层级修复，以及 0.7.0 Beta 的 Worktree、菜单栏 Quick Commit、历史刷新、本地分支删除与启动白屏修复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -118,7 +118,7 @@
 - **标签详情**：展示打标签人、时间、说明与推断所属分支。
 - **合并代码评审**：当前分支右键进入，确认弹窗左侧默认当前分支、右侧默认远端主分支（`origin/main` / `origin/master`）；不同项目之间的评审状态相互隔离；确认后动画切换为大窗口预览。
   - 预览默认进入「引用树」模式：修改文件引用拓扑与修改方法引用树均通过本地 Git 历史与代码解析生成，**无需绑定 AI Key 或开启 AI 协助**；顶部提供「引用树 / 代码差异」切换，统一使用与首页网格/列表切换一致的胶囊分段按钮样式；
-  - 修改文件引用拓扑与修改方法引用树的连接线统一采用与提交历史一致的圆角折线、层级渐变配色（无箭头、无外圈光晕）；选中/关联时仅通过加强颜色与线宽突出，无关连线自动淡化；选择文件（左侧文件列表或拓扑节点）时高亮对应文件、前后连接线及关联文件，上下级逐层可见且高亮强度随层级递增而衰减；文件引用关系按修改文件间的声明/引用匹配构建，忽略 import/package 行并以同文件声明优先消除同名误连，引用数按引用 token 的实际出现次数聚合；
+  - 修改文件引用拓扑与修改方法引用树的连接线统一采用严格水平/垂直正交路由（仅转角使用小圆角）与层级渐变配色（无箭头、无外圈光晕）；同列、循环与反向边绕列间隙布线，不绘制斜线或穿过卡片；选中/关联时仅通过加强颜色与线宽突出，无关连线自动淡化；选择文件（左侧文件列表或拓扑节点）时高亮对应文件、前后连接线及关联文件，上下级逐层可见且高亮强度随层级递增而衰减；文件引用关系按修改文件间的声明/引用匹配构建，忽略 import/package 行并以同文件声明优先消除同名误连，引用数按引用 token 的实际出现次数聚合；
   - 「代码差异」模式默认代码块对比并平铺展示全部文件差异，左侧文件列表仅显示文件名（悬停显示完整路径）并作为锚点点击跳转；代码文件始终排在文本/文档类文件之前，无论是否开启按关联整理；
   - 预览窗口初始尺寸 1160×780，支持横向与纵向缩放（最小尺寸 1160×560），左侧文件列宽度保持不变，差异、引用树与文件列表随窗口高度自适应；
   - 引用分析视图支持拖拽调整：顶部修改文件引用拓扑与下方修改方法引用树之间可上下拖拽分隔条，调整不改变弹窗尺寸；点击拓扑文件节点或修改方法引用树节点会弹出修改详情窗口，展示路径/行号、修改与引用统计、修改方法、按声明范围过滤的 diff 预览及「查看完整差异」入口，点击遮罩、关闭按钮或 Esc 关闭；
@@ -178,11 +178,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.7.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.7.1-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.7.2-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.7.2-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.7.1 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
+> 当前 0.7.2 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -300,6 +300,7 @@ python3 scripts/check-localization.py  # 888 个用户文案键的中英文覆�
 - [x] **0.6.1 Beta**：合并评审引用拓扑/引用树本地分析、节点修改详情弹窗、引用关系与计数修复、预览窗口与分栏缩放、克隆实时进度弹窗、项目列备注与项目详情、最小窗口布局修复
 - [x] **0.7.0 Beta**：原生 Worktree 管理、菜单栏 Quick Commit、项目列项目组、历史刷新修复、本地分支删除修复、菜单栏启动白屏修复与项目组图标统一
 - [x] **0.7.1 Beta**：项目组右键子菜单与分组层级即时刷新、折叠组自动展开、合并评审引用拓扑/关系树连线样式统一并移除选中光晕
+- [x] **0.7.2 Beta**：合并评审引用拓扑连线严格水平/垂直正交路由（修复同列/循环边斜线），关系树画布实时视口修复连线裁剪中断
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
