@@ -173,6 +173,10 @@ struct MergeReviewSheet: View {
     // MARK: - Body
 
     var body: some View {
+        contentAfterObservers
+    }
+
+    private var phaseContent: some View {
         Group {
             switch phase {
             case .confirm:
@@ -188,80 +192,114 @@ struct MergeReviewSheet: View {
         // 这里只填满窗口，避免 SwiftUI ideal size 反向驱动窗口缩放。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(KnotTheme.Colors.nimbleBackground)
-        .overlay {
-            if phase == .preview, let detail = referenceDetail {
-                let detailFile = displayedFiles.first { displayPath($0) == detail.filePath }
-                MergeReferenceDetailOverlay(
-                    request: detail,
-                    file: detailFile,
-                    onOpenDiff: detailFile == nil
-                        ? nil
-                        : { openReferenceFileDiffFromDetail(detail.filePath) },
-                    onClose: closeReferenceDetail
-                )
-                .transition(.opacity)
+        .overlay { referenceDetailOverlay }
+    }
+
+    @ViewBuilder
+    private var referenceDetailOverlay: some View {
+        if phase == .preview, let detail = referenceDetail {
+            let detailFile = displayedFiles.first { displayPath($0) == detail.filePath }
+            MergeReferenceDetailOverlay(
+                request: detail,
+                file: detailFile,
+                onOpenDiff: detailFile == nil
+                    ? nil
+                    : { openReferenceFileDiffFromDetail(detail.filePath) },
+                onClose: closeReferenceDetail
+            )
+            .transition(.opacity)
+        }
+    }
+
+    private var contentWithLifecycle: some View {
+        phaseContent
+            .onAppear {
+                reconcileSelections()
+                onPreviewStateChange?(phase == .preview)
             }
-        }
-        .onAppear {
-            reconcileSelections()
-            onPreviewStateChange?(phase == .preview)
-        }
-        .onChange(of: phase) { _, newPhase in
-            onPreviewStateChange?(newPhase == .preview)
-        }
-        .onChange(of: organizeHunks) { _, enabled in
-            organizeTask?.cancel()
-            organizeTask = nil
-            if enabled {
-                startOrganizing(token: loadToken)
-            } else {
-                isOrganizing = false
+            .onChange(of: phase) { _, newPhase in
+                onPreviewStateChange?(newPhase == .preview)
             }
-            refreshFlatContent()
-        }
-        .onChange(of: layout) { _, _ in
-            horizontalPanOffset = 0
-            guard !presentations.isEmpty else { return }
-            refreshFlatRows(using: presentations)
-        }
-        .onChange(of: previewMode) { _, mode in
-            if mode == .references {
-                startReferenceAnalysisIfNeeded()
-            } else {
-                referenceDetail = nil
-                if referenceAnalysisLoading {
-                    // Switching back to the diff view should stop expensive
-                    // static reference scans rather than keep them running hidden.
-                    referenceAnalysisToken &+= 1
-                    referenceAnalysisTask?.cancel()
-                    referenceAnalysisTask = nil
-                    referenceAnalysisLoading = false
+    }
+
+    private var contentWithConfigurationObservers: some View {
+        contentWithLifecycle
+            .onChange(of: organizeHunks) { _, enabled in
+                organizeTask?.cancel()
+                organizeTask = nil
+                if enabled {
+                    startOrganizing(token: loadToken)
+                } else {
+                    isOrganizing = false
+                }
+                refreshFlatContent()
+            }
+            .onChange(of: layout) { _, _ in
+                horizontalPanOffset = 0
+                guard !presentations.isEmpty else { return }
+                refreshFlatRows(using: presentations)
+            }
+    }
+
+    private var contentWithPreviewObservers: some View {
+        contentWithConfigurationObservers
+            .onChange(of: previewMode) { _, mode in
+                if mode == .references {
+                    startReferenceAnalysisIfNeeded()
+                } else {
+                    referenceDetail = nil
+                    if referenceAnalysisLoading {
+                        // Switching back to the diff view should stop expensive
+                        // static reference scans rather than keep them running hidden.
+                        referenceAnalysisToken &+= 1
+                        referenceAnalysisTask?.cancel()
+                        referenceAnalysisTask = nil
+                        referenceAnalysisLoading = false
+                    }
                 }
             }
-        }
-        .onChange(of: model.repositoryURL) { _, _ in
-            // A sheet left open while another project tab becomes active must
-            // never carry over that project's refs or cached diff state.
-            closeForRepositoryChange()
-        }
-        #if DEBUG
-        .task {
-            guard DebugFlags.isOn("KNOT_PREVIEW_MERGE_REVIEW_PREVIEW") else { return }
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            confirm()
-        }
-        #endif
-        .onDisappear {
-            loadToken &+= 1
-            loadTask?.cancel()
-            loadTask = nil
-            organizeTask?.cancel()
-            organizeTask = nil
-            renderTask?.cancel()
-            renderTask = nil
-            resetReferenceAnalysis()
-            assistant.reset()
-        }
+            .onChange(of: model.repositoryURL) { _, _ in
+                // A sheet left open while another project tab becomes active must
+                // never carry over that project's refs or cached diff state.
+                closeForRepositoryChange()
+            }
+    }
+
+    #if DEBUG
+    private var contentWithDebugTask: some View {
+        contentWithPreviewObservers
+            .task {
+                guard DebugFlags.isOn("KNOT_PREVIEW_MERGE_REVIEW_PREVIEW") else { return }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                confirm()
+            }
+    }
+
+    private var contentAfterObservers: some View {
+        contentWithDebugTask
+            .onDisappear {
+                resetOnDisappear()
+            }
+    }
+    #else
+    private var contentAfterObservers: some View {
+        contentWithPreviewObservers
+            .onDisappear {
+                resetOnDisappear()
+            }
+    }
+    #endif
+
+    private func resetOnDisappear() {
+        loadToken &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        organizeTask?.cancel()
+        organizeTask = nil
+        renderTask?.cancel()
+        renderTask = nil
+        resetReferenceAnalysis()
+        assistant.reset()
     }
 
     // MARK: - Confirm step
