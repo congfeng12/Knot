@@ -328,9 +328,14 @@ struct MergeReferenceAnalysisView: View {
         for edge in analysis.fileTopology.edges {
             guard let fromFrame = layout.frames[edge.fromFile],
                   let toFrame = layout.frames[edge.toFile] else { continue }
-            let start = CGPoint(x: fromFrame.maxX, y: fromFrame.midY)
-            let tip = CGPoint(x: toFrame.minX, y: toFrame.midY)
-            let path = referenceConnectionPath(from: start, to: tip)
+            let connection = referenceConnection(
+                fromFrame: fromFrame,
+                toFrame: toFrame,
+                containerWidth: layout.containerSize.width
+            )
+            let path = connection.path
+            let start = connection.start
+            let tip = connection.end
             let fromLayerColor = layerColorByPath[edge.fromFile]
                 ?? KnotTheme.Colors.nimbleGraphColor(0)
             let toLayerColor = layerColorByPath[edge.toFile]
@@ -487,18 +492,21 @@ private struct MergeReferenceTreeCanvas: View {
     @State private var viewport = ReferenceCanvasViewport()
 
     var body: some View {
-        let visiblePlacements = visibleTreePlacements(layout.placements)
-        let viewWidth = viewport.width > 1 ? viewport.width : 1400
-        let viewHeight = viewport.height > 1 ? viewport.height : 900
-        let originX = -viewport.contentMinX
-        let originY = -viewport.contentMinY
-        let visibleRect = CGRect(
-            x: originX,
-            y: originY,
-            width: viewWidth,
-            height: viewHeight
-        )
         GeometryReader { outer in
+            let viewWidth = max(outer.size.width, 1)
+            let viewHeight = max(outer.size.height, 1)
+            let originX = -viewport.contentMinX
+            let originY = -viewport.contentMinY
+            let visibleRect = CGRect(
+                x: originX,
+                y: originY,
+                width: viewWidth,
+                height: viewHeight
+            )
+            let visiblePlacements = visibleTreePlacements(
+                layout.placements,
+                viewportSize: outer.size
+            )
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 ZStack(alignment: .topLeading) {
                     Canvas { context, _ in
@@ -549,9 +557,7 @@ private struct MergeReferenceTreeCanvas: View {
                             key: ReferenceCanvasViewportKey.self,
                             value: ReferenceCanvasViewport(
                                 contentMinX: frame.minX,
-                                contentMinY: frame.minY,
-                                width: outer.size.width,
-                                height: outer.size.height
+                                contentMinY: frame.minY
                             )
                         )
                     }
@@ -570,10 +576,11 @@ private struct MergeReferenceTreeCanvas: View {
     /// Only materialize cards intersecting the scroll viewport (plus a margin)
     /// so a 1500-node tree does not build every card view at once.
     private func visibleTreePlacements(
-        _ placements: [ReferenceTreeLayout.Placement]
+        _ placements: [ReferenceTreeLayout.Placement],
+        viewportSize: CGSize
     ) -> [ReferenceTreeLayout.Placement] {
-        let width = viewport.width > 1 ? viewport.width : 1400
-        let height = viewport.height > 1 ? viewport.height : 900
+        let width = viewportSize.width > 1 ? viewportSize.width : 1400
+        let height = viewportSize.height > 1 ? viewportSize.height : 900
         let marginX: CGFloat = 280
         let marginY: CGFloat = 220
         let visible = CGRect(
@@ -638,9 +645,14 @@ private struct MergeReferenceTreeCanvas: View {
             guard let parentFrame = layout.frames[edge.parentID],
                   let childFrame = layout.frames[edge.childID] else { continue }
             guard parentFrame.union(childFrame).intersects(visibleRect) else { continue }
-            let start = CGPoint(x: parentFrame.maxX, y: parentFrame.midY)
-            let end = CGPoint(x: childFrame.minX, y: childFrame.midY)
-            let path = referenceConnectionPath(from: start, to: end)
+            let connection = referenceConnection(
+                fromFrame: parentFrame,
+                toFrame: childFrame,
+                containerWidth: layout.containerSize.width
+            )
+            let path = connection.path
+            let start = connection.start
+            let end = connection.end
             let parentColor = layerColorByNodeID[edge.parentID]
                 ?? KnotTheme.Colors.nimbleGraphColor(0)
             let childColor = layerColorByNodeID[edge.childID]
@@ -676,41 +688,121 @@ private struct MergeReferenceTreeCanvas: View {
     }
 }
 
-/// Orthogonal rounded-elbow connection matching the History commit graph's
-/// flat lead-out, soft elbow and vertical lane transitions. Shared by the
-/// modification topology and the method reference tree.
-private func referenceConnectionPath(from start: CGPoint, to end: CGPoint) -> Path {
+private struct ReferenceConnection {
+    let path: Path
+    let start: CGPoint
+    let end: CGPoint
+}
+
+/// Strictly horizontal/vertical routed connection with small rounded elbows,
+/// matching the History commit graph. Forward edges run through the gap after
+/// the source column; backward and same-column edges (cycle members) route
+/// through the adjacent gaps instead of drawing a diagonal across cards.
+private func referenceConnection(
+    fromFrame: CGRect,
+    toFrame: CGRect,
+    containerWidth: CGFloat
+) -> ReferenceConnection {
+    let y1 = fromFrame.midY
+    let y2 = toFrame.midY
+    let forwardGap = toFrame.minX - fromFrame.maxX
+    let backwardGap = fromFrame.minX - toFrame.maxX
+
+    if forwardGap > 1 {
+        let start = CGPoint(x: fromFrame.maxX, y: y1)
+        let end = CGPoint(x: toFrame.minX, y: y2)
+        guard abs(y2 - y1) > 0.5 else {
+            return ReferenceConnection(path: linePath(from: start, to: end), start: start, end: end)
+        }
+        let middleX = start.x + forwardGap * 0.55
+        let path = roundedOrthogonalPath(
+            points: [start, CGPoint(x: middleX, y: y1), CGPoint(x: middleX, y: y2), end]
+        )
+        return ReferenceConnection(path: path, start: start, end: end)
+    }
+
+    if backwardGap > 1 {
+        let start = CGPoint(x: fromFrame.minX, y: y1)
+        let end = CGPoint(x: toFrame.maxX, y: y2)
+        guard abs(y2 - y1) > 0.5 else {
+            return ReferenceConnection(path: linePath(from: start, to: end), start: start, end: end)
+        }
+        let middleX = start.x - backwardGap * 0.55
+        let path = roundedOrthogonalPath(
+            points: [start, CGPoint(x: middleX, y: y1), CGPoint(x: middleX, y: y2), end]
+        )
+        return ReferenceConnection(path: path, start: start, end: end)
+    }
+
+    // Same column (or overlapping columns, e.g. cycle members in one layer):
+    // loop around the right edge of the column.
+    let columnMaxX = max(fromFrame.maxX, toFrame.maxX)
+    let laneX = min(columnMaxX + 16, max(containerWidth - 3, columnMaxX + 2))
+    let start = CGPoint(x: fromFrame.maxX, y: y1)
+    let end = CGPoint(x: toFrame.maxX, y: y2)
+    guard abs(y2 - y1) > 0.5 else {
+        return ReferenceConnection(path: linePath(from: start, to: end), start: start, end: end)
+    }
+    let path = roundedOrthogonalPath(
+        points: [start, CGPoint(x: laneX, y: y1), CGPoint(x: laneX, y: y2), end]
+    )
+    return ReferenceConnection(path: path, start: start, end: end)
+}
+
+private func linePath(from start: CGPoint, to end: CGPoint) -> Path {
     var path = Path()
     path.move(to: start)
-    let dx = end.x - start.x
-    let dy = end.y - start.y
-    guard dx > 1, abs(dy) > 0.5 else {
-        path.addLine(to: end)
-        return path
-    }
-    let radius = min(8, abs(dy) / 2, max((dx - 2) / 2, 0))
-    guard radius > 0.5 else {
-        path.addLine(to: end)
-        return path
-    }
-    let rawMiddleX = start.x + dx * 0.55
-    let middleX = min(max(rawMiddleX, start.x + radius + 0.5), end.x - radius - 0.5)
-    let direction: CGFloat = dy > 0 ? 1 : -1
-    let kappa: CGFloat = 0.552_284_75
-
-    path.addLine(to: CGPoint(x: middleX - radius, y: start.y))
-    path.addCurve(
-        to: CGPoint(x: middleX, y: start.y + direction * radius),
-        control1: CGPoint(x: middleX - radius + radius * kappa, y: start.y),
-        control2: CGPoint(x: middleX, y: start.y + direction * radius * (1 - kappa))
-    )
-    path.addLine(to: CGPoint(x: middleX, y: end.y - direction * radius))
-    path.addCurve(
-        to: CGPoint(x: middleX + radius, y: end.y),
-        control1: CGPoint(x: middleX, y: end.y - direction * radius * (1 - kappa)),
-        control2: CGPoint(x: middleX + radius - radius * kappa, y: end.y)
-    )
     path.addLine(to: end)
+    return path
+}
+
+/// Rounds corners of an orthogonal polyline while keeping every straight
+/// segment horizontal or vertical.
+private func roundedOrthogonalPath(
+    points: [CGPoint],
+    cornerRadius: CGFloat = 8
+) -> Path {
+    guard let first = points.first, let last = points.last else { return Path() }
+    var path = Path()
+    path.move(to: first)
+    guard points.count > 2 else {
+        path.addLine(to: last)
+        return path
+    }
+    let kappa: CGFloat = 0.552_284_75
+    for index in 1..<(points.count - 1) {
+        let previous = points[index - 1]
+        let corner = points[index]
+        let next = points[index + 1]
+        let inDelta = CGPoint(x: previous.x - corner.x, y: previous.y - corner.y)
+        let outDelta = CGPoint(x: next.x - corner.x, y: next.y - corner.y)
+        let inLength = hypot(inDelta.x, inDelta.y)
+        let outLength = hypot(outDelta.x, outDelta.y)
+        let radius = min(cornerRadius, inLength / 2, outLength / 2)
+        if radius <= 0.5 || inLength < 0.01 || outLength < 0.01 {
+            path.addLine(to: corner)
+            continue
+        }
+        let inPoint = CGPoint(
+            x: corner.x + inDelta.x / inLength * radius,
+            y: corner.y + inDelta.y / inLength * radius
+        )
+        let outPoint = CGPoint(
+            x: corner.x + outDelta.x / outLength * radius,
+            y: corner.y + outDelta.y / outLength * radius
+        )
+        let control1 = CGPoint(
+            x: inPoint.x + (corner.x - inPoint.x) * kappa,
+            y: inPoint.y + (corner.y - inPoint.y) * kappa
+        )
+        let control2 = CGPoint(
+            x: outPoint.x + (corner.x - outPoint.x) * kappa,
+            y: outPoint.y + (corner.y - outPoint.y) * kappa
+        )
+        path.addLine(to: inPoint)
+        path.addCurve(to: outPoint, control1: control1, control2: control2)
+    }
+    path.addLine(to: last)
     return path
 }
 
@@ -1056,8 +1148,6 @@ private struct MergeFileTopologyCard: View {
 private struct ReferenceCanvasViewport: Equatable {
     var contentMinX: CGFloat = 0
     var contentMinY: CGFloat = 0
-    var width: CGFloat = 0
-    var height: CGFloat = 0
 }
 
 private struct ReferenceCanvasViewportKey: PreferenceKey {
