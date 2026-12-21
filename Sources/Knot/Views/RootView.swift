@@ -114,6 +114,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            appModel.refreshActiveRepositoryOnActivation()
+        }
         .sheet(isPresented: $appModel.showWorktreeSheet) {
             WorktreeSheet()
         }

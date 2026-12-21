@@ -159,7 +159,7 @@
 - 跨标签页状态按仓库隔离：Changes 批量选择、Push after commit 等状态分离并随同仓库 Changes/History 切换保留；切换标签自动关闭 App 级分支/合并 Sheet；设置偏好同步应用到全部已打开标签；并发打开/克隆不会静默丢弃。
 - 首页最近项目支持卡片 / 列表展示、多选删除与最近打开时间排序；备注名优先展示，右键可查看项目详情或设置备注名。
 - 最小窗口布局：主窗口缩至 1080×680 时项目列保持固定宽度且内容完整；首页与仓库视图共享剩余宽度，不再因子视图最小宽度将项目列挤出裁切。
-- Fetch / Pull / Push 工具栏按钮带进度浮窗，Git 进度通过流式 stderr 实时更新；克隆仓库同样显示带阶段、百分比、当前进度行、取消/重试与成功/失败动效的进度弹窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）；离线回退保留已加载 History 分页，历史更新时显示刷新提示。
+- Fetch / Pull / Push 工具栏按钮带进度浮窗，Git 进度通过流式 stderr 实时更新；克隆仓库同样显示带阶段、百分比、当前进度行、取消/重试与成功/失败动效的进度弹窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）；离线回退保留已加载 History 分页；HEAD/引用变化自动重载首页历史（包括其他分支与远端引用的新提交），应用回到前台时自动补齐本地刷新。
 - 拉取支持 Merge / Rebase / Fast-forward only 策略选择；非当前分支拉取先更新远端跟踪引用，避免 non-fast-forward 失败。
 - 应用内更新：自动/手动检查 GitHub Releases，弹窗提示、进度条下载、解压校验并自动重启；更新前显式保存项目会话快照；GitHub API 限流时自动回退到 Releases Atom 源，避免 403 导致检查失败；替换应用前使用 Security framework 校验 Developer ID 签名、Team ID、bundle id 与版本号，任何缺失或异常均 fail-closed 拒绝安装，并提示打开发布页面手动安装。
 
@@ -194,7 +194,7 @@
 # 构建调试产物
 make build
 
-# 运行 1178 项自检（无 XCTest 依赖）
+# 运行 1200 项自检（无 XCTest 依赖）
 make test
 
 # 组装本地开发用 ad-hoc 签名 build/Knot.app
@@ -271,9 +271,9 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 1178 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / AI 协议与溢出安全
+make test                              # 1200 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
-python3 scripts/check-localization.py  # 890 个用户文案键的中英文覆盖检查
+python3 scripts/check-localization.py  # 888 个用户文案键的中英文覆盖检查
 ```
 
 - 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查。

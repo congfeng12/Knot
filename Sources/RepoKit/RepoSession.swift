@@ -258,7 +258,6 @@ public actor RepoSession {
         initial.statusRevision = 1
         initial.refsRevision = 1
         initial.historyDataRevision = 1
-        initial.historyStale = false
         self.snapshot = initial
         self.historyAnchor = HistoryAnchor(
             revision: 1,
@@ -323,9 +322,12 @@ public actor RepoSession {
         }
     }
 
-    /// Reloads metadata only (status/refs/stashes/operation) and preserves the
-    /// loaded History window unless HEAD changed or refs changed within a single
-    /// page. Must be called while holding `mutationGate`.
+    /// Reloads metadata only (status/refs/stashes/operation). Any HEAD or ref
+    /// change reloads History from the first page so new commits (including
+    /// commits on other branches or fetched remote refs) never stay hidden
+    /// behind a previously expanded multi-page window. Pure worktree/stash/op
+    /// changes preserve the loaded History window. Must be called while holding
+    /// `mutationGate`.
     private func refreshMetadataLocked() async throws -> RepoSnapshot {
         try Task.checkCancellation()
         let filter = activeHistoryFilter
@@ -342,8 +344,6 @@ public actor RepoSession {
         let refsChanged = metadata.scope.fingerprint != observedRefsFingerprint
         if headChanged || refsChanged {
             await repository.invalidateGraphCache()
-        }
-        if headChanged || (refsChanged && previous.commits.count <= pageSize) {
             let loaded = try await RepoSession.loadFullSnapshot(
                 repository: repository,
                 pageSize: pageSize,
@@ -353,19 +353,6 @@ public actor RepoSession {
             return publishFullLocked(loaded)
         }
 
-        let refreshedUnpushed = refsChanged
-            ? await repository.unpushedCommitOIDs()
-            : nil
-        let refreshedUnpulled = refsChanged
-            ? await repository.unpulledCommitOIDs(
-                upstream: RepoSession.upstreamReference(
-                    status: metadata.status,
-                    refs: metadata.refs
-                )?.name
-            )
-            : nil
-        try Task.checkCancellation()
-        observedRefsFingerprint = metadata.scope.fingerprint
         let statusDidChange = self.statusChanged(previous.status, metadata.status)
             || previous.operation != metadata.operation
         let refsDidChange = self.refsChanged(
@@ -388,29 +375,6 @@ public actor RepoSession {
         updated.operation = metadata.operation
         updated.tagCount = metadata.tagCount
         updated.loadedAt = Date()
-        if refsChanged {
-            updated.historyStale = true
-            if let refreshedUnpushed {
-                updated.unpushedCommitOIDs = refreshedUnpushed
-            }
-            if let refreshedUnpulled {
-                updated.unpulledCommitOIDs = refreshedUnpulled
-            }
-            updated.commits = CommitDecorations.apply(commits: previous.commits, refs: metadata.refs)
-            let decoratedByOID = Dictionary(updated.commits.map { ($0.oid, $0) }, uniquingKeysWith: { first, _ in first })
-            updated.graph = previous.graph.map { row in
-                guard let commit = decoratedByOID[row.commit.oid] else { return row }
-                return CommitGraphRow(
-                    commit: commit,
-                    lane: row.lane,
-                    laneCount: row.laneCount,
-                    colorIndex: row.colorIndex,
-                    topLanes: row.topLanes,
-                    bottomLanes: row.bottomLanes,
-                    incomingLanes: row.incomingLanes
-                )
-            }
-        }
         snapshotRevision &+= 1
         updated.snapshotRevision = snapshotRevision
         updated.statusRevision = statusRevision
@@ -463,7 +427,6 @@ public actor RepoSession {
         updated.statusRevision = statusRevision
         updated.refsRevision = refsRevision
         updated.historyDataRevision = historyDataRevision
-        updated.historyStale = false
         snapshot = updated
         graphState = loaded.graphState
         observedRefsFingerprint = loaded.scope.fingerprint

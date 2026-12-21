@@ -913,8 +913,6 @@
 "Unstage chunk" = "Unstage chunk";
 "Stage chunk" = "Stage chunk";
 "Discard chunk" = "Discard chunk";
-"历史有更新，当前列表尚未刷新" = "History has updates. This list is not refreshed yet.";
-"刷新历史" = "Refresh History";
 
 "Save" = "Save";
 "设置备注名" = "Set Custom Name";

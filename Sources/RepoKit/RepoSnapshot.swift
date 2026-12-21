@@ -90,10 +90,6 @@ public struct RepoSnapshot: Sendable {
     /// loaded/total counter but stops offering "Load more".
     public var historyLimitReached: Bool
     public var loadedAt: Date
-    /// True when refs changed while a multi-page History window was preserved.
-    /// The UI can show a "history has updates" hint; a manual refresh reloads
-    /// the first page in the current filter.
-    public var historyStale: Bool
     /// Monotonic publication counter for discarding stale async results.
     public var snapshotRevision: UInt64
     /// Changes only when status entries, branch tracking or operation state change.
@@ -120,7 +116,6 @@ public struct RepoSnapshot: Sendable {
         totalCommits: Int? = nil,
         historyLimitReached: Bool = false,
         loadedAt: Date,
-        historyStale: Bool = false,
         snapshotRevision: UInt64 = 0,
         statusRevision: UInt64 = 0,
         refsRevision: UInt64 = 0,
@@ -140,7 +135,6 @@ public struct RepoSnapshot: Sendable {
         self.totalCommits = totalCommits
         self.historyLimitReached = historyLimitReached
         self.loadedAt = loadedAt
-        self.historyStale = historyStale
         self.snapshotRevision = snapshotRevision
         self.statusRevision = statusRevision
         self.refsRevision = refsRevision

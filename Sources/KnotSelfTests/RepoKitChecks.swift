@@ -12,6 +12,7 @@ public enum RepoKitChecks {
         await sessionChecks(c)
         await historyPaginationChecks(c)
         await pinnedRootsAndRevisionChecks(c)
+        await historyFreshnessChecks(c)
         await unpushedCommitChecks(c)
         await unpulledCurrentBranchChecks(c)
         await commitGraphPathChecks(c)
@@ -410,6 +411,101 @@ public enum RepoKitChecks {
                 "同 OID 切分支递增 historyDataRevision",
                 after.historyDataRevision > before.historyDataRevision
             )
+        }
+    }
+
+    /// Regression checks for History freshness after the user expanded the
+    /// window with “Load more”: any HEAD/ref change must reload the first page
+    /// automatically (instead of leaving new commits hidden behind a stale
+    /// banner), while pure worktree changes must keep the loaded pages.
+    private static func historyFreshnessChecks(_ c: Checker) async {
+        await c.run("RepoKit.HistoryFreshness") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            for index in 1...5 {
+                try fixture.write("base-\(index).txt", "base \(index)\n")
+                try await fixture.commitAll("base \(index)")
+            }
+            let baseOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked(["branch", "feature"])
+
+            let repository = try await fixture.repository()
+            let session = try await RepoSession(repository: repository, commitLimit: 2)
+            let expanded = try await session.loadMoreCommits(pageSize: 2)
+            c.equal("多页展开后加载 4 条", expanded.commits.count, 4)
+            c.check("多页展开后仍可继续加载", expanded.hasMoreCommits)
+
+            // Commit on another branch: HEAD stays on main, only refs change.
+            _ = try await fixture.gitChecked(["switch", "-q", "feature"])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature external")
+            _ = try await fixture.gitChecked(["switch", "-q", "main"])
+            let afterRefCommit = try await session.refreshMetadata()
+            c.equal("其他分支提交后自动回到第一页", afterRefCommit.commits.count, 2)
+            c.equal("其他分支提交自动显示在历史顶部", afterRefCommit.commits.first?.subject, "feature external")
+            c.check("其他分支提交更新历史总数", afterRefCommit.totalCommits == 6)
+            c.check("其他分支提交递增 historyDataRevision", afterRefCommit.historyDataRevision > expanded.historyDataRevision)
+            c.check("其他分支提交后仍可继续加载", afterRefCommit.hasMoreCommits)
+
+            let continued = try await session.loadMoreCommits(pageSize: 2)
+            c.equal("刷新后的新锚点可继续分页", continued.commits.count, 4)
+            c.equal("刷新后分页沿用新顺序", continued.commits.last?.subject, "base 3")
+
+            // Worktree-only metadata refresh must preserve the loaded pages.
+            let beforeDirty = continued
+            try fixture.write("untracked.txt", "dirty\n")
+            let metadataOnly = try await session.refreshMetadata()
+            c.equal("工作区变化保留多页历史", metadataOnly.commits.count, beforeDirty.commits.count)
+            c.equal("工作区变化不递增历史数据版本", metadataOnly.historyDataRevision, beforeDirty.historyDataRevision)
+            c.check(
+                "工作区变化仍更新状态",
+                metadataOnly.status.entries.contains { $0.path == "untracked.txt" }
+            )
+            try? FileManager.default.removeItem(at: fixture.url.appendingPathComponent("untracked.txt"))
+
+            // Remote-tracking ref advancing to a commit absent from local
+            // branches must also refresh History automatically.
+            _ = try await fixture.gitChecked(["switch", "-q", "-c", "remote-only", baseOID])
+            try fixture.write("remote-only.txt", "remote\n")
+            try await fixture.commitAll("remote only commit")
+            let remoteOID = try await fixture.gitChecked(["rev-parse", "HEAD"])
+                .stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await fixture.gitChecked(["switch", "-q", "main"])
+            _ = try await fixture.gitChecked(["branch", "-D", "remote-only"])
+            _ = try await fixture.gitChecked(["update-ref", "refs/remotes/origin/main", remoteOID])
+            let afterRemoteRef = try await session.refreshMetadata()
+            c.equal("远端引用更新后自动回到第一页", afterRemoteRef.commits.count, 2)
+            c.check(
+                "远端引用新提交自动显示",
+                afterRemoteRef.commits.contains { $0.subject == "remote only commit" }
+            )
+            c.check("远端引用更新更新历史总数", afterRemoteRef.totalCommits == 7)
+            c.check("远端引用更新递增 historyDataRevision", afterRemoteRef.historyDataRevision > metadataOnly.historyDataRevision)
+            c.check(
+                "远端引用更新同步远端分支引用",
+                afterRemoteRef.refs.contains { $0.fullName == "refs/remotes/origin/main" && $0.oid == remoteOID }
+            )
+
+            // HEAD change with an expanded window also returns to page one and
+            // surfaces the new commit immediately on a linear history.
+            let linearFixture = try await GitFixture.make()
+            defer { linearFixture.destroy() }
+            for index in 1...4 {
+                try linearFixture.write("linear-\(index).txt", "linear \(index)\n")
+                try await linearFixture.commitAll("linear \(index)")
+            }
+            let linearRepository = try await linearFixture.repository()
+            let linearSession = try await RepoSession(repository: linearRepository, commitLimit: 2)
+            let expandedLinear = try await linearSession.loadMoreCommits(pageSize: 2)
+            c.equal("当前分支多页展开 4 条", expandedLinear.commits.count, 4)
+            try linearFixture.write("main-fresh.txt", "fresh\n")
+            try await linearFixture.commitAll("main fresh")
+            let afterHeadCommit = try await linearSession.refreshMetadata()
+            c.equal("当前分支新提交自动回到第一页", afterHeadCommit.commits.count, 2)
+            c.equal("当前分支新提交显示在历史顶部", afterHeadCommit.commits.first?.subject, "main fresh")
+            c.check("当前分支新提交更新历史总数", afterHeadCommit.totalCommits == 5)
+            c.check("当前分支新提交递增 historyDataRevision", afterHeadCommit.historyDataRevision > expandedLinear.historyDataRevision)
         }
     }
 

@@ -217,38 +217,7 @@ struct HistoryView: View {
     private var historyContent: some View {
         VStack(spacing: 0) {
             historyFilterBar
-            if model.snapshot.historyStale {
-                historyStaleBanner
-            }
             historyList
-        }
-    }
-
-    /// Multi-page History keeps its loaded window while refs change in the
-    /// background. Tell the user instead of silently showing stale rows, and
-    /// offer an explicit reload of the first page in the active filter.
-    private var historyStaleBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(KnotTheme.Fonts.smallMedium)
-                .foregroundStyle(KnotTheme.Colors.nimbleModified)
-            Text(L10n.t("历史有更新，当前列表尚未刷新"))
-                .font(KnotTheme.Fonts.body)
-                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
-            Spacer(minLength: 4)
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                Text(L10n.t("刷新历史"))
-            }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-            .disabled(model.isBusy)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(KnotTheme.Colors.nimbleModified.opacity(0.07))
-        .overlay(alignment: .bottom) {
-            KnotDivider()
         }
     }
 

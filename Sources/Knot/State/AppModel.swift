@@ -2221,6 +2221,15 @@ final class AppModel: ObservableObject {
     }
     #endif
 
+    /// Refreshes the active project's local metadata when Knot becomes active
+    /// again. FSEvents can coalesce or delay background changes (for example a
+    /// commit made in Terminal while Knot was hidden); this ensures returning
+    /// to the app immediately shows the latest HEAD and refs without fetching.
+    func refreshActiveRepositoryOnActivation() {
+        guard !isShowingHome, viewModel != nil else { return }
+        scheduleRefresh(gitChanged: true, worktreeChanged: true, forceLocal: true)
+    }
+
     private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool, forceLocal: Bool = false) {
         let autoRefresh = UserDefaults.standard.object(
             forKey: "settings.autoRefresh"
