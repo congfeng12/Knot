@@ -1303,39 +1303,19 @@ private struct SettingsAppearanceRow: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 2) {
-                ForEach(AppearanceMode.allCases) { mode in
-                    segment(mode)
-                }
-            }
-            .padding(2)
-            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+            KnotSegmentedControl(
+                options: AppearanceMode.allCases.map { option in
+                    KnotSegmentedOption(
+                        value: option.rawValue,
+                        title: option.title,
+                        help: option.title
+                    )
+                },
+                selection: $mode
+            )
         }
         .padding(14)
         .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
-    }
-
-    private func segment(_ option: AppearanceMode) -> some View {
-        let selected = mode == option.rawValue
-        return Button {
-            mode = option.rawValue
-        } label: {
-            Text(verbatim: option.title)
-                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected
-                    ? KnotTheme.Colors.nimbleTextPrimary
-                    : KnotTheme.Colors.nimbleTextSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
-                .overlay(
-                    Capsule().strokeBorder(
-                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
-                        lineWidth: 0.5
-                    )
-                )
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -1354,39 +1334,19 @@ private struct SettingsCommitDetailRow: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 2) {
-                ForEach(CommitDetailPosition.allCases) { option in
-                    segment(option)
-                }
-            }
-            .padding(2)
-            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+            KnotSegmentedControl(
+                options: CommitDetailPosition.allCases.map { option in
+                    KnotSegmentedOption(
+                        value: option.rawValue,
+                        title: option.title,
+                        help: option.title
+                    )
+                },
+                selection: $position
+            )
         }
         .padding(14)
         .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
-    }
-
-    private func segment(_ option: CommitDetailPosition) -> some View {
-        let selected = position == option.rawValue
-        return Button {
-            position = option.rawValue
-        } label: {
-            Text(verbatim: option.title)
-                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected
-                    ? KnotTheme.Colors.nimbleTextPrimary
-                    : KnotTheme.Colors.nimbleTextSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
-                .overlay(
-                    Capsule().strokeBorder(
-                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
-                        lineWidth: 0.5
-                    )
-                )
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -1405,39 +1365,27 @@ private struct SettingsLanguageRow: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 2) {
-                segment("English", AppLanguage.english.rawValue)
-                segment("中文", AppLanguage.chinese.rawValue)
-            }
-            .padding(2)
-            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+            KnotSegmentedControl(
+                options: [
+                    KnotSegmentedOption(value: AppLanguage.english.rawValue, title: "English", help: "English"),
+                    KnotSegmentedOption(value: AppLanguage.chinese.rawValue, title: "中文", help: "中文")
+                ],
+                selection: languageSelection,
+                horizontalPadding: 12
+            )
         }
         .padding(14)
         .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 
-    private func segment(_ title: String, _ value: String) -> some View {
-        let selected = language == value
-        return Button {
-            L10n.setLanguage(AppLanguage(rawValue: value) ?? .english)
-            language = value
-        } label: {
-            Text(verbatim: title)
-                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected
-                    ? KnotTheme.Colors.nimbleTextPrimary
-                    : KnotTheme.Colors.nimbleTextSecondary)
-                .padding(.horizontal, 12)
-                .frame(height: 24)
-                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
-                .overlay(
-                    Capsule().strokeBorder(
-                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
-                        lineWidth: 0.5
-                    )
-                )
-        }
-        .buttonStyle(.plain)
+    private var languageSelection: Binding<String> {
+        Binding(
+            get: { language },
+            set: { newValue in
+                L10n.setLanguage(AppLanguage(rawValue: newValue) ?? .english)
+                language = newValue
+            }
+        )
     }
 }
 

@@ -392,37 +392,24 @@ struct WelcomeView: View {
     }
 
     private var listToggle: some View {
-        HStack(spacing: 2) {
-            toggleSegment(selected: !isList, systemImage: "square.grid.2x2", help: L10n.t("网格视图")) { isList = false }
-            toggleSegment(selected: isList, systemImage: "list.bullet", help: L10n.t("列表视图")) { isList = true }
-        }
-        .padding(2)
-        .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
-    }
-
-    /// Matches the interface-language switch in Settings: one capsule with a
-    /// raised, bordered pill for the selected option.
-    private func toggleSegment(selected: Bool, systemImage: String, help: String, action: @escaping () -> Void) -> some View {
-        Button {
-            KnotMotion.withMotion(KnotMotion.quick) { action() }
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected
-                    ? KnotTheme.Colors.nimbleTextPrimary
-                    : KnotTheme.Colors.nimbleTextSecondary)
-                .frame(width: 30, height: 24)
-                .background(Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear))
-                .overlay(
-                    Capsule().strokeBorder(
-                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
-                        lineWidth: 0.5
-                    )
+        KnotSegmentedControl(
+            options: [
+                KnotSegmentedOption(
+                    value: false,
+                    systemImage: "square.grid.2x2",
+                    help: L10n.t("网格视图")
+                ),
+                KnotSegmentedOption(
+                    value: true,
+                    systemImage: "list.bullet",
+                    help: L10n.t("列表视图")
                 )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+            ],
+            selection: $isList,
+            fontSize: 10.5,
+            horizontalPadding: 0,
+            iconOnlyWidth: 30
+        )
     }
 
     private func tile(_ url: URL) -> some View {

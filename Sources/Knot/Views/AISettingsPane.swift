@@ -326,44 +326,23 @@ private struct AIProviderPickerRow: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 2) {
-                ForEach(AIProvider.allCases) { option in
-                    segment(option)
-                }
-            }
-            .padding(2)
-            .background(Capsule().fill(KnotTheme.Colors.nimbleControlFill))
+            KnotSegmentedControl(
+                options: AIProvider.allCases.map { option in
+                    KnotSegmentedOption(
+                        value: option.rawValue,
+                        title: option.displayName,
+                        help: option.displayName
+                    )
+                },
+                selection: $providerRaw,
+                horizontalPadding: 11
+            )
         }
         .padding(14)
         .background(
             KnotTheme.Colors.nimbleCardBackground,
             in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
         )
-    }
-
-    private func segment(_ option: AIProvider) -> some View {
-        let selected = providerRaw == option.rawValue
-        return Button {
-            providerRaw = option.rawValue
-        } label: {
-            Text(verbatim: option.displayName)
-                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected
-                    ? KnotTheme.Colors.nimbleTextPrimary
-                    : KnotTheme.Colors.nimbleTextSecondary)
-                .padding(.horizontal, 11)
-                .frame(height: 24)
-                .background(
-                    Capsule().fill(selected ? KnotTheme.Colors.nimbleCardBackground : Color.clear)
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        selected ? KnotTheme.Colors.nimbleCardBorder : Color.clear,
-                        lineWidth: 0.5
-                    )
-                )
-        }
-        .buttonStyle(.plain)
     }
 }
 

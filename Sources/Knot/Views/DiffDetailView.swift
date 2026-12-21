@@ -191,14 +191,21 @@ struct FileDiffView: View {
     private var markdownToolbar: some View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
-            Picker("", selection: $viewMode) {
-                Text(L10n.t("Diff")).tag(FileViewMode.diff)
-                Text(L10n.t("Preview")).tag(FileViewMode.preview)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 150)
+            KnotSegmentedControl(
+                options: [
+                    KnotSegmentedOption(
+                        value: FileViewMode.diff,
+                        title: L10n.t("Diff"),
+                        help: L10n.t("Diff")
+                    ),
+                    KnotSegmentedOption(
+                        value: FileViewMode.preview,
+                        title: L10n.t("Preview"),
+                        help: L10n.t("Preview")
+                    )
+                ],
+                selection: $viewMode
+            )
             .help(Text(L10n.t("切换 Diff 与 Markdown 预览")))
         }
         .padding(.horizontal, 12)

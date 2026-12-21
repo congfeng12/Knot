@@ -23,7 +23,7 @@ struct MergeReviewSheet: View {
         case preview
     }
 
-    private enum PreviewLayout: String {
+    private enum PreviewLayout: String, Hashable {
         case sideBySide
         case unified
     }
@@ -51,9 +51,9 @@ struct MergeReviewSheet: View {
     /// The merge review opens in the unified block-diff layout by default.
     @State private var layout: PreviewLayout = .unified
     @State private var organizeHunks = true
-    /// AI assistance switches the preview body to the static reference tree;
-    /// without AI assist the existing diff preview remains unchanged.
-    @State private var previewMode: PreviewMode = .diff
+    /// Local Git analysis drives the default reference tree; AI assistance is
+    /// only an optional action inside the preview.
+    @State private var previewMode: PreviewMode = .references
     @State private var pendingDiffScrollFileID: String?
 
     @State private var referenceAnalysis: MergeReferenceAnalysis?
@@ -204,16 +204,6 @@ struct MergeReviewSheet: View {
             guard !presentations.isEmpty else { return }
             refreshFlatRows(using: presentations)
         }
-        .onChange(of: aiAssistActive) { _, active in
-            if active {
-                guard phase == .preview, reviewDiff != nil else { return }
-                previewMode = .references
-                startReferenceAnalysisIfNeeded()
-            } else {
-                previewMode = .diff
-                resetReferenceAnalysis()
-            }
-        }
         .onChange(of: previewMode) { _, mode in
             if mode == .references {
                 startReferenceAnalysisIfNeeded()
@@ -346,7 +336,7 @@ struct MergeReviewSheet: View {
     }
 
     private var showsReferenceTree: Bool {
-        aiAssistActive && previewMode == .references
+        previewMode == .references
     }
 
     private var selectedDisplayPath: String? {
@@ -446,17 +436,26 @@ struct MergeReviewSheet: View {
 
             Spacer(minLength: 8)
 
-            if aiAssistActive {
-                Picker("", selection: $previewMode) {
-                    Text(L10n.t("引用树")).tag(PreviewMode.references)
-                    Text(L10n.t("代码差异")).tag(PreviewMode.diff)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 150)
-                .help(L10n.t("查看修改方法与引用层级，或查看代码差异"))
-            }
+            KnotSegmentedControl(
+                options: [
+                    KnotSegmentedOption(
+                        value: PreviewMode.references,
+                        title: L10n.t("引用树"),
+                        systemImage: "arrow.triangle.branch",
+                        help: L10n.t("引用树")
+                    ),
+                    KnotSegmentedOption(
+                        value: PreviewMode.diff,
+                        title: L10n.t("代码差异"),
+                        systemImage: "chevron.left.forwardslash.chevron.right",
+                        help: L10n.t("代码差异")
+                    )
+                ],
+                selection: $previewMode,
+                fontSize: 10.5,
+                horizontalPadding: 8
+            )
+            .help(L10n.t("查看修改方法与引用层级，或查看代码差异"))
 
             if !showsReferenceTree {
                 if isOrganizing || isRenderingDiff {
@@ -465,14 +464,25 @@ struct MergeReviewSheet: View {
                         .help(L10n.t(isOrganizing ? "正在按关联整理…" : "正在刷新差异…"))
                 }
 
-                Picker("", selection: $layout) {
-                    Text(L10n.t("左右对比")).tag(PreviewLayout.sideBySide)
-                    Text(L10n.t("代码块对比")).tag(PreviewLayout.unified)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 176)
+                KnotSegmentedControl(
+                    options: [
+                        KnotSegmentedOption(
+                            value: PreviewLayout.sideBySide,
+                            title: L10n.t("左右对比"),
+                            systemImage: "rectangle.split.2x1",
+                            help: L10n.t("左右对比")
+                        ),
+                        KnotSegmentedOption(
+                            value: PreviewLayout.unified,
+                            title: L10n.t("代码块对比"),
+                            systemImage: "rectangle",
+                            help: L10n.t("代码块对比")
+                        )
+                    ],
+                    selection: $layout,
+                    fontSize: 10.5,
+                    horizontalPadding: 8
+                )
                 .help(L10n.t("切换左右并排与代码块修改对比"))
 
                 Toggle(isOn: $organizeHunks) {
@@ -708,7 +718,7 @@ struct MergeReviewSheet: View {
     }
 
     private func startReferenceAnalysisIfNeeded(force: Bool = false) {
-        guard aiAssistActive, phase == .preview, let diff = reviewDiff, !diff.files.isEmpty else { return }
+        guard phase == .preview, let diff = reviewDiff, !diff.files.isEmpty else { return }
         if !force, referenceAnalysisLoading || referenceAnalysis != nil {
             return
         }
@@ -1154,7 +1164,7 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = .diff
+        previewMode = .references
         assistant.reset()
         isLoading = false
         loadError = nil
@@ -1186,7 +1196,7 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = .diff
+        previewMode = .references
         assistant.reset()
         model.dismissMergeReview()
         dismiss()
@@ -1201,7 +1211,7 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = aiAssistActive ? .references : .diff
+        previewMode = .references
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -1242,12 +1252,8 @@ struct MergeReviewSheet: View {
                 // hunks/files in the background when the toggle is on.
                 refreshFlatContent()
                 startOrganizing(token: token)
-                if aiAssistActive {
-                    previewMode = .references
-                    startReferenceAnalysisIfNeeded()
-                } else {
-                    previewMode = .diff
-                }
+                previewMode = .references
+                startReferenceAnalysisIfNeeded()
             } catch is CancellationError {
                 return
             } catch {
