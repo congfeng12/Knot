@@ -638,72 +638,93 @@ private struct MergeFileTopologyCard: View {
         return KnotTheme.Colors.nimbleCardBorder
     }
 
+    private var fillColor: Color {
+        if isSelected { return KnotTheme.Colors.nimbleModified.opacity(0.08) }
+        if isHovered { return KnotTheme.Colors.nimbleHoverFill }
+        return KnotTheme.Colors.nimbleCardBackground
+    }
+
+    private var helpText: String {
+        var parts: [String] = [node.filePath]
+        parts.append(
+            L10n.tFormat(
+                "修改方法 %d · 下级文件 %d",
+                node.modifiedSymbolCount,
+                node.descendantFileCount
+            )
+        )
+        if let additions { parts.append("+" + String(additions)) }
+        if let removals { parts.append("-" + String(removals)) }
+        parts.append(L10n.t("点击文件查看修改内容"))
+        return parts.joined(separator: "  ")
+    }
+
     var body: some View {
         HStack(spacing: 7) {
             FileTypeIcon(path: node.filePath, size: 14)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text(verbatim: node.fileName)
-                        .font(KnotTheme.Fonts.smallSemiboldMono)
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 2)
-                    if let additions, let removals, additions + removals > 0 {
-                        Text(verbatim: "+\(additions)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(KnotTheme.Colors.nimblePositive)
-                        Text(verbatim: "-\(removals)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    }
-                }
-                HStack(spacing: 4) {
-                    Text(verbatim: L10n.tFormat("修改 %d", node.modifiedSymbolCount))
-                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Text(verbatim: L10n.tFormat("下级文件 %d", node.descendantFileCount))
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                        .padding(.horizontal, 5)
-                        .frame(height: 15)
-                        .background(KnotTheme.Colors.nimbleModified.opacity(0.13), in: Capsule())
-                }
+                fileTitleRow
+                metadataRow
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
-                .fill(
-                    isSelected
-                        ? KnotTheme.Colors.nimbleModified.opacity(0.08)
-                        : (isHovered ? KnotTheme.Colors.nimbleHoverFill : KnotTheme.Colors.nimbleCardBackground)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isSelected ? 1.4 : 0.7)
-        )
+        .background(cardBackground)
+        .overlay(cardBorder)
         .contentShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous))
         .onHover { isHovered = $0 }
         .knotHoverAnimation(isHovered)
-        .help(
-            [
-                node.filePath,
-                L10n.tFormat(
-                    "修改方法 %d · 下级文件 %d",
-                    node.modifiedSymbolCount,
-                    node.descendantFileCount
-                ),
-                additions.map { "+" + String($0) } ?? "",
-                removals.map { "-" + String($0) } ?? "",
-            ]
-            .filter { !$0.isEmpty }
-            .joined(separator: "  ") + "\n" + L10n.t("点击文件查看修改内容")
-        )
+        .help(helpText)
+    }
+
+    private var fileTitleRow: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: node.fileName)
+                .font(KnotTheme.Fonts.smallSemiboldMono)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 2)
+            deltaTexts
+        }
+    }
+
+    @ViewBuilder
+    private var deltaTexts: some View {
+        if let additions, let removals, additions + removals > 0 {
+            Text(verbatim: "+" + String(additions))
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimblePositive)
+            Text(verbatim: "-" + String(removals))
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+        }
+    }
+
+    private var metadataRow: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: L10n.tFormat("修改 %d", node.modifiedSymbolCount))
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text(verbatim: L10n.tFormat("下级文件 %d", node.descendantFileCount))
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .padding(.horizontal, 5)
+                .frame(height: 15)
+                .background(KnotTheme.Colors.nimbleModified.opacity(0.13), in: Capsule())
+        }
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+            .fill(fillColor)
+    }
+
+    private var cardBorder: some View {
+        RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+            .strokeBorder(borderColor, lineWidth: isSelected ? 1.4 : 0.7)
     }
 }
 
