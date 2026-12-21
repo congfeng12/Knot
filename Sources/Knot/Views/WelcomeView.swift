@@ -31,7 +31,6 @@ struct WelcomeView: View {
                 .frame(width: 1)
             detail
         }
-        .frame(minWidth: KnotTheme.Metrics.windowMin.width, minHeight: KnotTheme.Metrics.windowMin.height)
         .background(KnotTheme.Colors.nimbleBackground)
         .opacity(appeared ? 1 : 0)
         .environment(\.locale, appLocale)

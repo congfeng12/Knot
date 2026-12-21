@@ -150,6 +150,29 @@ public enum MergeReferenceChecks {
                 SourceReferenceParser.identifiers(in: "let total = $foo_bar + other_1"),
                 ["let", "total", "$foo_bar", "other_1"]
             )
+            let counts = SourceReferenceParser.identifierCounts(in: "compute() + compute() + other")
+            c.equal("identifierCounts counts repeated occurrences", counts["compute"], 2)
+            c.equal("identifierCounts counts single occurrence", counts["other"], 1)
+            c.check(
+                "Swift attributed import is recognized as import",
+                SourceReferenceParser.isImportOrPackageLine("@testable import compute")
+            )
+            c.check(
+                "Python from-import is recognized as import",
+                SourceReferenceParser.isImportOrPackageLine("from pkg.module import compute, other")
+            )
+            c.check(
+                "C# using directive is recognized as import",
+                SourceReferenceParser.isImportOrPackageLine("using System.Text;")
+            )
+            c.check(
+                "C# using statement is not treated as import",
+                !SourceReferenceParser.isImportOrPackageLine("using (var item = compute())")
+            )
+            c.check(
+                "Normal call is not treated as import",
+                !SourceReferenceParser.isImportOrPackageLine("return compute()")
+            )
         }
     }
 
@@ -252,6 +275,100 @@ public enum MergeReferenceChecks {
             let targetFileNode = topology.nodes.first { $0.id == "Sources/Target.swift" }
             c.check("file topology shows descendant files", (targetFileNode?.descendantFileCount ?? 0) >= 3)
             c.check("file topology is not truncated for small fixture", !analysis.isTruncated)
+        }
+
+        await c.run("MergeReference local shadowing and counts") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write(
+                "Sources/Decl.swift",
+                "func compute() -> Int {\n    return 1\n}\n"
+            )
+            try fixture.write(
+                "Sources/Local.swift",
+                "func compute() -> Int {\n    return 2\n}\n\nfunc localCaller() -> Int {\n    return compute()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Counted.swift",
+                "func useCompute() -> Int {\n    return compute()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Imported.swift",
+                "import compute\n\nfunc importedCaller() -> Int {\n    return 0\n}\n"
+            )
+            try await fixture.commitAll("base")
+
+            try await fixture.gitChecked(["checkout", "-b", "feature"])
+            try fixture.write(
+                "Sources/Decl.swift",
+                "func compute() -> Int {\n    return 3\n}\n"
+            )
+            try fixture.write(
+                "Sources/Local.swift",
+                "func compute() -> Int {\n    return 2\n}\n\nfunc localCaller() -> Int {\n    print(\"local\")\n    return compute()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Counted.swift",
+                "func useCompute() -> Int {\n    return compute() + compute()\n}\n"
+            )
+            try fixture.write(
+                "Sources/Imported.swift",
+                "import compute\n\nfunc importedCaller() -> Int {\n    return 1\n}\n"
+            )
+            try await fixture.commitAll("feature changes")
+
+            let repository = try await fixture.repository()
+            let review = try await repository.mergeReviewDiff(source: "feature", target: "main")
+            let analysis = try await repository.mergeReferenceAnalysis(for: review)
+            let topology = analysis.fileTopology
+
+            c.check(
+                "file topology links Decl to Counted with both occurrences",
+                topology.edges.contains {
+                    $0.fromFile == "Sources/Decl.swift"
+                        && $0.toFile == "Sources/Counted.swift"
+                        && $0.referenceCount == 2
+                }
+            )
+            c.check(
+                "same-name local declaration does not create false cross-file edge",
+                !topology.edges.contains {
+                    $0.fromFile == "Sources/Decl.swift" && $0.toFile == "Sources/Local.swift"
+                }
+            )
+            c.check(
+                "import line does not create false file edge",
+                !topology.edges.contains { $0.toFile == "Sources/Imported.swift" }
+            )
+            let computeRoot = analysis.tree.nodes.first {
+                $0.depth == 0
+                    && $0.symbol.name == "compute"
+                    && $0.symbol.filePath == "Sources/Decl.swift"
+            }
+            c.check(
+                "same-file caller resolves locally instead of linking to other file's declaration",
+                !analysis.tree.nodes.contains {
+                    $0.depth > 0
+                        && $0.symbol.name == "localCaller"
+                        && $0.symbol.filePath == "Sources/Local.swift"
+                }
+            )
+            c.check(
+                "other-file caller is still linked to modified declaration",
+                analysis.tree.nodes.contains {
+                    $0.depth == 1
+                        && $0.symbol.name == "useCompute"
+                        && $0.symbol.filePath == "Sources/Counted.swift"
+                }
+                    && (computeRoot?.directChildCount ?? 0) >= 1
+            )
+            c.check(
+                "import line does not create top-level reference node",
+                !analysis.tree.nodes.contains {
+                    $0.symbol.kind == .topLevel
+                        && $0.symbol.filePath == "Sources/Imported.swift"
+                }
+            )
         }
     }
 }

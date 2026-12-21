@@ -50,9 +50,11 @@ actor MergeReferenceAnalyzer {
         self.repository = repository
     }
 
-    struct FileEdgeKey: Hashable {
-        let from: String
-        let to: String
+    /// Index-based edge key used while scanning modified files. Integer keys
+    /// avoid repeated String hashing in the topology inner loop.
+    struct FileEdgeIndex: Hashable {
+        let from: Int
+        let to: Int
     }
 
     struct GrepMatch: Hashable {
@@ -284,6 +286,9 @@ actor MergeReferenceAnalyzer {
                     }
                     guard match.line >= 1, match.line <= parsed.sanitizedLines.count else { continue }
                     let sanitizedLine = parsed.sanitizedLines[match.line - 1]
+                    if SourceReferenceParser.isImportOrPackageLine(sanitizedLine) {
+                        continue
+                    }
                     let tokens = SourceReferenceParser.identifiers(in: sanitizedLine)
                     guard !tokens.isEmpty else { continue }
                     let matchedNames = tokens.filter { namesToSymbols[$0] != nil }
@@ -295,6 +300,7 @@ actor MergeReferenceAnalyzer {
                             allCalleeIDs,
                             token: token,
                             callerPath: match.path,
+                            callerDeclaresName: parsed.declarationNames.contains(token),
                             enclosing: enclosing,
                             symbolsByID: symbolsByID
                         )
@@ -575,8 +581,10 @@ actor MergeReferenceAnalyzer {
             return MergeFileReferenceTopology(nodes: [], edges: [], omittedFileCount: 0, isTruncated: false)
         }
 
+        let pathIndexByPath = Dictionary(
+            uniqueKeysWithValues: orderedPaths.enumerated().map { ($0.element, $0.offset) }
+        )
         var parsedByPath: [String: SourceReferenceParser.ParsedFile] = [:]
-        var declarationRangesByPath: [String: [String: [(start: Int, end: Int)]]] = [:]
         var topologyParsedBytes = 0
         for file in modifiedFiles {
             try Task.checkCancellation()
@@ -591,13 +599,6 @@ actor MergeReferenceAnalyzer {
             }
             topologyParsedBytes += parsedBytes
             parsedByPath[path] = parsed
-            var ranges: [String: [(start: Int, end: Int)]] = [:]
-            for declaration in parsed.declarations {
-                ranges[declaration.name, default: []].append(
-                    (declaration.startLine, declaration.endLine)
-                )
-            }
-            declarationRangesByPath[path] = ranges
         }
 
         let modifiedSymbolCounts = Dictionary(grouping: rootIDs.compactMap { id -> String? in
@@ -607,45 +608,76 @@ actor MergeReferenceAnalyzer {
             return symbol.filePath
         }, by: { $0 }).mapValues(\.count)
 
-        // Modifying file B calling a symbol declared by modifying file A yields
-        // edge A → B. Scan only analyzed modified files to keep it bounded.
-        let declaredFilesByName = Self.declaredFilesByName(in: parsedByPath)
-        var edgeCounts: [FileEdgeKey: Int] = [:]
-        var topologyWork = 0
-        scan: for (callerPath, parsed) in parsedByPath.sorted(by: { $0.key < $1.key }) {
-            try Task.checkCancellation()
-            let localRanges = declarationRangesByPath[callerPath] ?? [:]
-            for (lineIndex, line) in parsed.sanitizedLines.enumerated() {
-                if lineIndex % 512 == 0 { try Task.checkCancellation() }
-                let trimmedLine = line.trimmingCharacters(in: .whitespaces)
-                if trimmedLine.hasPrefix("import ") || trimmedLine.hasPrefix("#include")
-                    || trimmedLine.hasPrefix("package ") {
-                    continue
-                }
-                let tokens = SourceReferenceParser.identifiers(in: line)
-                guard !tokens.isEmpty else { continue }
-                let lineNumber = lineIndex + 1
-                for token in tokens {
-                    guard let declaringFiles = declaredFilesByName[token] else { continue }
-                    if let ranges = localRanges[token],
-                       ranges.contains(where: { $0.start <= lineNumber && $0.end >= lineNumber }) {
-                        // Recursive call/definition inside a same-named local
-                        // declaration is not a reference to another file.
+        // Modifying file B referencing a symbol declared by modifying file A
+        // yields edge A → B. Scan only analyzed modified files and aggregate
+        // integer file indices to avoid repeated String hashing in hot loops.
+        var edgeCounts: [FileEdgeIndex: Int] = [:]
+        if parsedByPath.count > 1 {
+            let sortedParsedPaths = parsedByPath.keys.sorted()
+
+            // Build local declaration names (for same-file shadowing) and the
+            // inverted declaration index once per file.
+            var localDeclarationNamesByPath: [String: Set<String>] = [:]
+            localDeclarationNamesByPath.reserveCapacity(parsedByPath.count)
+            var declaringIndicesByName: [String: [Int]] = [:]
+            for path in sortedParsedPaths {
+                guard let parsed = parsedByPath[path],
+                      let index = pathIndexByPath[path] else { continue }
+                let localNames = parsed.declarationNames
+                localDeclarationNamesByPath[path] = localNames
+                for name in localNames {
+                    var indices = declaringIndicesByName[name] ?? []
+                    if indices.count >= Self.maxDeclaringFilesPerName {
+                        // Deterministic cap keeps pathological common names bounded.
+                        isTruncated = true
                         continue
                     }
-                    for declaringPath in declaringFiles where declaringPath != callerPath {
-                        topologyWork += 1
-                        if topologyWork > Self.maxTopologyScanOperations {
-                            isTruncated = true
-                            break scan
+                    indices.append(index)
+                    declaringIndicesByName[name] = indices
+                }
+            }
+
+            var topologyWork = 0
+            if !declaringIndicesByName.isEmpty {
+                scan: for callerPath in sortedParsedPaths {
+                    try Task.checkCancellation()
+                    guard let parsed = parsedByPath[callerPath],
+                          let callerIndex = pathIndexByPath[callerPath] else { continue }
+                    let localNames = localDeclarationNamesByPath[callerPath] ?? []
+                    for (lineIndex, line) in parsed.sanitizedLines.enumerated() {
+                        if lineIndex % 512 == 0 { try Task.checkCancellation() }
+                        if SourceReferenceParser.isImportOrPackageLine(line) {
+                            continue
                         }
-                        if topologyWork % 256 == 0 {
-                            try Task.checkCancellation()
-                        }
-                        let key = FileEdgeKey(from: declaringPath, to: callerPath)
-                        let current = edgeCounts[key] ?? 0
-                        if current < 10_000 {
-                            edgeCounts[key] = current + 1
+                        let tokenCounts = SourceReferenceParser.identifierCounts(in: line)
+                        guard !tokenCounts.isEmpty else { continue }
+                        for (token, occurrences) in tokenCounts {
+                            // A same-file declaration owns unqualified references in
+                            // that file; don't also link another file's same-named
+                            // declaration or count recursive/definition tokens.
+                            guard !localNames.contains(token),
+                                  let declaringIndices = declaringIndicesByName[token] else { continue }
+                            for declaringIndex in declaringIndices where declaringIndex != callerIndex {
+                                topologyWork += 1
+                                if topologyWork > Self.maxTopologyScanOperations {
+                                    isTruncated = true
+                                    break scan
+                                }
+                                if topologyWork % 256 == 0 {
+                                    try Task.checkCancellation()
+                                }
+                                let key = FileEdgeIndex(from: declaringIndex, to: callerIndex)
+                                let current = edgeCounts[key] ?? 0
+                                if current < 10_000 {
+                                    let next = min(10_000, current + occurrences)
+                                    edgeCounts[key] = next
+                                    if next == 10_000 {
+                                        isTruncated = true
+                                    }
+                                } else {
+                                    isTruncated = true
+                                }
+                            }
                         }
                     }
                 }
@@ -655,14 +687,17 @@ actor MergeReferenceAnalyzer {
         var selectedPaths = orderedPaths
         var omitted = 0
         if selectedPaths.count > Self.maxFileTopologyNodes {
-            let edgeDegree: [String: Int] = Dictionary(grouping: edgeCounts.keys.flatMap { [$0.from, $0.to] }, by: { $0 })
-                .mapValues(\.count)
+            var edgeDegree = [Int](repeating: 0, count: orderedPaths.count)
+            for key in edgeCounts.keys {
+                if key.from < edgeDegree.count { edgeDegree[key.from] += 1 }
+                if key.to < edgeDegree.count { edgeDegree[key.to] += 1 }
+            }
             let ranked = selectedPaths.sorted { lhs, rhs in
                 let lhsCode = parsedByPath[lhs] != nil
                 let rhsCode = parsedByPath[rhs] != nil
                 if lhsCode != rhsCode { return lhsCode }
-                let lhsDegree = edgeDegree[lhs] ?? 0
-                let rhsDegree = edgeDegree[rhs] ?? 0
+                let lhsDegree = pathIndexByPath[lhs].map { edgeDegree[$0] } ?? 0
+                let rhsDegree = pathIndexByPath[rhs].map { edgeDegree[$0] } ?? 0
                 if lhsDegree != rhsDegree { return lhsDegree > rhsDegree }
                 return lhs.localizedStandardCompare(rhs) == .orderedAscending
             }
@@ -670,10 +705,15 @@ actor MergeReferenceAnalyzer {
             omitted = orderedPaths.count - selectedPaths.count
             isTruncated = true
         }
-        let selectedSet = Set(selectedPaths)
+        let selectedIndices = Set(selectedPaths.compactMap { pathIndexByPath[$0] })
         var edges: [MergeFileReferenceEdge] = edgeCounts.compactMap { key, count in
-            guard selectedSet.contains(key.from), selectedSet.contains(key.to) else { return nil }
-            return MergeFileReferenceEdge(fromFile: key.from, toFile: key.to, referenceCount: count)
+            guard selectedIndices.contains(key.from), selectedIndices.contains(key.to),
+                  key.from < orderedPaths.count, key.to < orderedPaths.count else { return nil }
+            return MergeFileReferenceEdge(
+                fromFile: orderedPaths[key.from],
+                toFile: orderedPaths[key.to],
+                referenceCount: count
+            )
         }
         if edges.count > Self.maxFileTopologyEdges {
             edges = Array(edges.sorted {
@@ -811,26 +851,6 @@ actor MergeReferenceAnalyzer {
         for path in paths {
             let component = componentByPath[path] ?? -1
             result[path] = layerByComponent[component] ?? 0
-        }
-        return result
-    }
-
-    private static func declaredFilesByName(
-        in parsedByPath: [String: SourceReferenceParser.ParsedFile]
-    ) -> [String: [String]] {
-        var sets: [String: Set<String>] = [:]
-        for (path, parsed) in parsedByPath {
-            for declaration in parsed.declarations {
-                guard !declaration.name.isEmpty else { continue }
-                sets[declaration.name, default: []].insert(path)
-            }
-        }
-        var result: [String: [String]] = [:]
-        result.reserveCapacity(sets.count)
-        for (name, paths) in sets {
-            // 限制同名声明参与拓扑展开的文件数，避免常见短名产生无界笛卡尔展开。
-            let sorted = paths.sorted()
-            result[name] = Array(sorted.prefix(Self.maxDeclaringFilesPerName))
         }
         return result
     }
@@ -998,13 +1018,20 @@ actor MergeReferenceAnalyzer {
     /// Narrows same-named callee candidates before creating an edge. Without a
     /// full semantic index, prefer callees in the caller's own file and avoid
     /// linking a same-named method's recursive call to another file's overload.
+    /// When the caller's file declares that name locally, never fall back to a
+    /// same-named declaration in another file (even if the local declaration is
+    /// unchanged and therefore absent from the discovered symbol table).
     private static func resolvedCalleeIDs(
         _ calleeIDs: [String],
         token: String,
         callerPath: String,
+        callerDeclaresName: Bool,
         enclosing: SourceReferenceParser.Declaration?,
         symbolsByID: [String: MergeReferenceSymbol]
     ) -> [String] {
+        if callerDeclaresName {
+            return calleeIDs.filter { symbolsByID[$0]?.filePath == callerPath }
+        }
         if let enclosing, enclosing.name == token {
             return calleeIDs.filter { symbolsByID[$0]?.filePath == callerPath }
         }

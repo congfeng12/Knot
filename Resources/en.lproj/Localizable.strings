@@ -940,3 +940,11 @@
 "已克隆到 %@" = "Cloned to %@";
 "返回" = "Back";
 "连线：被引用修改 → 引用它的修改" = "Connection: referenced change → change referencing it";
+
+"下级方法 %d" = "%d descendant methods";
+"直接引用 %d" = "%d direct references";
+"关闭修改详情" = "Close modification details";
+"引用位置" = "Reference site";
+"未能在差异中定位该方法的修改行，以下显示所在文件修改内容。" = "Could not locate this method's changed lines in the diff; showing the modified file content below.";
+"该引用方法所在文件未修改，没有可显示的代码差异。" = "The file containing this reference has no modifications, so there is no code diff to show.";
+"该方法未被修改，以下显示所在文件的修改内容。" = "This method was not modified; showing the modified file content below.";

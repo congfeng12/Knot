@@ -9,8 +9,8 @@ import SwiftUI
 struct MergeReferenceAnalysisView: View {
     let analysis: MergeReferenceAnalysis
     let highlightedFilePath: String?
-    let onOpenDiff: ((String) -> Void)?
     let onSelectFile: ((String) -> Void)?
+    let onShowDetail: ((MergeReferenceDetailRequest) -> Void)?
     private let fileDiffs: [FileDiff]
 
     @State private var isTopologyExpanded = true
@@ -22,13 +22,13 @@ struct MergeReferenceAnalysisView: View {
         analysis: MergeReferenceAnalysis,
         highlightedFilePath: String?,
         fileDiffs: [FileDiff] = [],
-        onOpenDiff: ((String) -> Void)? = nil,
-        onSelectFile: ((String) -> Void)? = nil
+        onSelectFile: ((String) -> Void)? = nil,
+        onShowDetail: ((MergeReferenceDetailRequest) -> Void)? = nil
     ) {
         self.analysis = analysis
         self.highlightedFilePath = highlightedFilePath
-        self.onOpenDiff = onOpenDiff
         self.onSelectFile = onSelectFile
+        self.onShowDetail = onShowDetail
         self.fileDiffs = fileDiffs
     }
 
@@ -45,20 +45,9 @@ struct MergeReferenceAnalysisView: View {
     }
 
     /// Root declarations in the selected file, in source line order, shown as
-    /// chips above the compact diff preview.
+    /// chips in the modification detail popup.
     private func modifiedMethodNames(for filePath: String) -> [String] {
-        var seen = Set<String>()
-        var names: [String] = []
-        for node in analysis.tree.nodes
-        where node.depth == 0
-            && node.symbol.filePath == filePath
-            && node.symbol.isModified
-            && node.symbol.kind != .file
-            && node.symbol.kind != .topLevel {
-            guard seen.insert(node.symbol.name).inserted else { continue }
-            names.append(node.symbol.name)
-        }
-        return names
+        layoutCache.modifiedMethods(for: filePath)
     }
 
     private static let topologyHeaderHeight: CGFloat = 30
@@ -129,16 +118,12 @@ struct MergeReferenceAnalysisView: View {
     }
 
     private var minimumTopologySectionHeight: CGFloat {
-        let canvasHeight: CGFloat = selectedTopologyFile == nil ? 96 : 236
-        return Self.topologyHeaderHeight + canvasHeight
+        Self.topologyHeaderHeight + 96
     }
 
     private func initialTopologySectionHeight(layout: FileTopologyLayout) -> CGFloat {
         let graphHeight = min(max(layout.containerSize.height + 4, 96), 202)
-        let canvasHeight = selectedTopologyFile == nil
-            ? graphHeight
-            : max(graphHeight, 236)
-        return Self.topologyHeaderHeight + canvasHeight
+        return Self.topologyHeaderHeight + graphHeight
     }
 
     // MARK: - File topology
@@ -239,43 +224,14 @@ struct MergeReferenceAnalysisView: View {
         layout: FileTopologyLayout,
         fileDiffByPath: [String: FileDiff]
     ) -> some View {
-        let selectedPath = selectedTopologyFile
-        let focusPath = topologyFocusPath(selectedPath: selectedPath)
+        let focusPath = topologyFocusPath(selectedPath: selectedTopologyFile)
         let distances = topologyDistances(from: focusPath)
-        return Group {
-            if let selectedPath {
-                ResizableSplitView(
-                    axis: .vertical,
-                    primary: topologyGraph(
-                        layout: layout,
-                        fileDiffByPath: fileDiffByPath,
-                        focusPath: focusPath,
-                        distances: distances
-                    ),
-                    secondary: MergeFileModificationInspector(
-                        filePath: selectedPath,
-                        file: fileDiffByPath[selectedPath],
-                        modifiedMethods: modifiedMethodNames(for: selectedPath),
-                        onClose: { selectedTopologyFile = nil },
-                        onOpenDiff: onOpenDiff.map { open in
-                            { open(selectedPath) }
-                        }
-                    ),
-                    initialSecondarySize: 356,
-                    minimumSecondarySize: 240,
-                    maximumSecondarySize: .greatestFiniteMagnitude,
-                    primaryMinimumSize: 220,
-                    showsResizeHandle: true
-                )
-            } else {
-                topologyGraph(
-                    layout: layout,
-                    fileDiffByPath: fileDiffByPath,
-                    focusPath: focusPath,
-                    distances: distances
-                )
-            }
-        }
+        return topologyGraph(
+            layout: layout,
+            fileDiffByPath: fileDiffByPath,
+            focusPath: focusPath,
+            distances: distances
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(KnotTheme.Colors.nimbleBackground)
     }
@@ -325,11 +281,20 @@ struct MergeReferenceAnalysisView: View {
                     .frame(width: layout.nodeSize.width, height: layout.nodeSize.height)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        let next = selectedPath == path ? nil : path
-                        selectedTopologyFile = next
-                        if let next {
-                            onSelectFile?(next)
-                        }
+                        selectedTopologyFile = path
+                        onSelectFile?(path)
+                        onShowDetail?(
+                            MergeReferenceDetailRequest(
+                                kind: .file,
+                                filePath: path,
+                                symbol: nil,
+                                modifiedSymbolCount: placement.node.modifiedSymbolCount,
+                                directChildCount: nil,
+                                descendantNodeCount: nil,
+                                descendantFileCount: placement.node.descendantFileCount,
+                                modifiedMethods: modifiedMethodNames(for: path)
+                            )
+                        )
                     }
                     // Gesture/contentShape must be attached before
                     // `.position`; applying contentShape after position
@@ -495,7 +460,22 @@ struct MergeReferenceAnalysisView: View {
                     layout: layout,
                     activeID: activeTreeID,
                     selectedTreeFilePath: selectedTreeFilePath,
-                    selectedTreeID: $selectedTreeID
+                    selectedTreeID: $selectedTreeID,
+                    onSelectNode: { node in
+                        onSelectFile?(node.symbol.filePath)
+                        onShowDetail?(
+                            MergeReferenceDetailRequest(
+                                kind: .method,
+                                filePath: node.symbol.filePath,
+                                symbol: node.symbol,
+                                modifiedSymbolCount: nil,
+                                directChildCount: node.directChildCount,
+                                descendantNodeCount: node.descendantNodeCount,
+                                descendantFileCount: node.descendantFileCount,
+                                modifiedMethods: modifiedMethodNames(for: node.symbol.filePath)
+                            )
+                        )
+                    }
                 )
             }
         }
@@ -569,6 +549,7 @@ private struct MergeReferenceTreeCanvas: View {
     let activeID: String?
     let selectedTreeFilePath: String?
     @Binding var selectedTreeID: String?
+    let onSelectNode: ((MergeReferenceTreeNode) -> Void)?
     @State private var viewport = ReferenceCanvasViewport()
 
     var body: some View {
@@ -619,6 +600,7 @@ private struct MergeReferenceTreeCanvas: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             selectedTreeID = node.id
+                            onSelectNode?(node)
                         }
                         .position(x: placement.frame.midX, y: placement.frame.midY)
                     }
@@ -715,7 +697,7 @@ private func topologyRelationStrength(for distance: Int) -> CGFloat {
 
 // MARK: - Cards
 
-private func symbolTitle(_ symbol: MergeReferenceSymbol) -> String {
+func symbolTitle(_ symbol: MergeReferenceSymbol) -> String {
     switch symbol.kind {
     case .file:
         return L10n.t("文件级修改")
@@ -738,7 +720,7 @@ private func symbolSubtitle(_ symbol: MergeReferenceSymbol) -> String {
     }
 }
 
-private func symbolIcon(_ kind: MergeReferenceSymbol.Kind) -> String {
+func symbolIcon(_ kind: MergeReferenceSymbol.Kind) -> String {
     switch kind {
     case .method: return "function"
     case .type: return "cube"
@@ -1019,322 +1001,6 @@ private struct MergeFileTopologyCard: View {
     }
 }
 
-// MARK: - Selected file modification inspector
-
-/// Compact modification preview docked beside the file topology. It shows the
-/// selected file's changed methods and unified diff hunks while keeping the
-/// topology graph visible and interactive.
-private struct MergeFileModificationInspector: View {
-    let filePath: String
-    let file: FileDiff?
-    let modifiedMethods: [String]
-    let onClose: () -> Void
-    let onOpenDiff: (() -> Void)?
-
-    private var fileName: String {
-        (filePath as NSString).lastPathComponent
-    }
-
-    private var language: SyntaxLanguage {
-        SyntaxLanguage(pathExtension: (filePath as NSString).pathExtension)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            if !modifiedMethods.isEmpty {
-                methodStrip
-            }
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
-            Group {
-                if let file {
-                    diffContent(file)
-                } else {
-                    noticeContent(L10n.t("该文件没有可显示的文本差异。"))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Rectangle()
-                .fill(KnotTheme.Colors.nimbleDivider)
-                .frame(height: 1)
-            footer
-        }
-        .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
-    }
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
-            FileTypeIcon(path: filePath, size: 13)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: fileName)
-                    .font(KnotTheme.Fonts.smallSemiboldMono)
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(verbatim: filePath)
-                    .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(filePath)
-            }
-            Spacer(minLength: 4)
-            if let file, file.additions + file.removals > 0 {
-                HStack(spacing: 3) {
-                    Text(verbatim: "+\(file.additions)")
-                        .foregroundStyle(KnotTheme.Colors.nimblePositive)
-                    Text(verbatim: "-\(file.removals)")
-                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                }
-                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-            }
-            KnotCloseButton(
-                diameter: 18,
-                accessibilityLabel: L10n.t("收起文件修改详情"),
-                action: onClose
-            )
-            .help(L10n.t("收起文件修改详情"))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 36)
-    }
-
-    private var methodStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                Text(L10n.t("修改方法"))
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                ForEach(modifiedMethods, id: \.self) { name in
-                    Text(verbatim: name)
-                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                        .padding(.horizontal, 5)
-                        .frame(height: 15)
-                        .background(KnotTheme.Colors.nimbleModified.opacity(0.10), in: Capsule())
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 8)
-        }
-        .frame(height: 23)
-    }
-
-    private struct PreviewHunk {
-        let hunk: DiffHunk
-        let lineRange: Range<Int>
-    }
-
-    private struct PreviewContent {
-        let hunks: [PreviewHunk]
-        let isTruncated: Bool
-    }
-
-    private static let maxPreviewLines = 500
-
-    /// 只构造预览范围内的行，避免超大单个 hunk 在主线程创建十万级视图。
-    private func previewContent(for file: FileDiff) -> PreviewContent {
-        var remaining = Self.maxPreviewLines
-        var previewHunks: [PreviewHunk] = []
-        var truncated = false
-        for hunk in file.hunks {
-            if remaining <= 0 {
-                truncated = true
-                break
-            }
-            let take = min(hunk.lines.count, remaining)
-            previewHunks.append(PreviewHunk(hunk: hunk, lineRange: 0..<take))
-            remaining -= take
-            if take < hunk.lines.count {
-                truncated = true
-                break
-            }
-        }
-        return PreviewContent(hunks: previewHunks, isTruncated: truncated)
-    }
-
-    @ViewBuilder
-    private func diffContent(_ file: FileDiff) -> some View {
-        if file.kind == .binary || file.hunks.isEmpty {
-            noticeContent(file.notice ?? L10n.t("该文件没有可显示的文本差异。"))
-        } else {
-            let preview = previewContent(for: file)
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if file.isTruncated || preview.isTruncated {
-                        Text(L10n.t("Diff 过大，仅显示前一部分内容"))
-                            .font(KnotTheme.Fonts.captionMedium)
-                            .foregroundStyle(KnotTheme.Colors.nimbleGroupOrange)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                    }
-                    ForEach(preview.hunks.indices, id: \.self) { index in
-                        let item = preview.hunks[index]
-                        hunkHeader(item.hunk)
-                        ForEach(item.lineRange, id: \.self) { lineIndex in
-                            MergeModificationDiffLine(line: item.hunk.lines[lineIndex])
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-    }
-
-    private func hunkHeader(_ hunk: DiffHunk) -> some View {
-        let section = hunk.section.trimmingCharacters(in: .whitespacesAndNewlines)
-        let range = "@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@"
-        return HStack(spacing: 5) {
-            Text(verbatim: range)
-                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.tertiary)
-            if !section.isEmpty {
-                Text(verbatim: section)
-                    .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KnotTheme.Colors.nimbleControlFill.opacity(0.55))
-    }
-
-    private func noticeContent(_ message: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: "doc.text")
-                .font(.system(size: 17))
-                .foregroundStyle(.tertiary)
-            Text(verbatim: message)
-                .font(KnotTheme.Fonts.small)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 6) {
-            if let file {
-                if let status = changeLabel(file) {
-                    Text(L10n.t(status))
-                        .font(KnotTheme.Fonts.microSemibold)
-                        .foregroundStyle(changeColor(file))
-                }
-                if !file.hunks.isEmpty {
-                    Text(verbatim: L10n.tFormat("%d 块", file.hunks.count))
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            Spacer(minLength: 0)
-            if let onOpenDiff {
-                Button(action: onOpenDiff) {
-                    HStack(spacing: 3) {
-                        Text(L10n.t("查看完整差异"))
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 8.5, weight: .semibold))
-                    }
-                    .font(KnotTheme.Fonts.captionMedium)
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-    }
-
-    private func changeLabel(_ file: FileDiff) -> String? {
-        if file.isNewFile { return "新增" }
-        if file.isDeletedFile { return "删除" }
-        if file.oldPath != file.newPath { return "重命名" }
-        return nil
-    }
-
-    private func changeColor(_ file: FileDiff) -> Color {
-        if file.isNewFile { return KnotTheme.Colors.nimblePositive }
-        if file.isDeletedFile { return KnotTheme.Colors.nimbleNegative }
-        return KnotTheme.Colors.nimbleGroupOrange
-    }
-}
-
-/// One wrapped diff line inside the topology file inspector. Text wraps instead
-/// of truncating so the exact modified content stays readable in the narrow panel.
-private struct MergeModificationDiffLine: View {
-    let line: DiffLine
-
-    private var lineNumber: String {
-        let number = line.kind == .deletion
-            ? (line.oldLineNumber ?? line.newLineNumber)
-            : (line.newLineNumber ?? line.oldLineNumber)
-        return number.map(String.init) ?? ""
-    }
-
-    private var marker: String {
-        switch line.kind {
-        case .addition: return "+"
-        case .deletion: return "-"
-        case .context: return " "
-        }
-    }
-
-    private var markerColor: Color {
-        switch line.kind {
-        case .addition: return KnotTheme.Colors.nimblePositive
-        case .deletion: return KnotTheme.Colors.nimbleNegative
-        case .context: return Color(nsColor: .tertiaryLabelColor)
-        }
-    }
-
-    private var textColor: Color {
-        switch line.kind {
-        case .addition: return KnotTheme.Colors.nimbleTextPrimary
-        case .deletion: return KnotTheme.Colors.nimbleTextPrimary
-        case .context: return KnotTheme.Colors.nimbleTextSecondary
-        }
-    }
-
-    private var background: Color {
-        switch line.kind {
-        case .addition: return KnotTheme.Colors.nimblePositive.opacity(0.08)
-        case .deletion: return KnotTheme.Colors.nimbleNegative.opacity(0.08)
-        case .context: return .clear
-        }
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Text(verbatim: lineNumber)
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .frame(width: 26, alignment: .trailing)
-            Text(verbatim: marker)
-                .font(KnotTheme.Fonts.footnoteSemiboldMono)
-                .foregroundStyle(markerColor)
-                .frame(width: 14, alignment: .center)
-            Text(verbatim: line.text.isEmpty ? " " : line.text)
-                .font(KnotTheme.Fonts.footnoteMono)
-                .foregroundStyle(textColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(background)
-    }
-}
-
 // MARK: - Canvas viewport
 
 private struct ReferenceCanvasViewport: Equatable {
@@ -1357,6 +1023,7 @@ private final class ReferenceLayoutCache: ObservableObject {
     private var cachedTree: ReferenceTreeLayout?
     private var cachedTopology: FileTopologyLayout?
     private var cachedNodes: [String: MergeReferenceTreeNode] = [:]
+    private var cachedModifiedMethodsByFile: [String: [String]] = [:]
     private var cachedDiffs: [FileDiff]?
     private var cachedDiffMap: [String: FileDiff] = [:]
 
@@ -1377,11 +1044,28 @@ private final class ReferenceLayoutCache: ObservableObject {
             analysis.tree.nodes.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        var methodsByFile: [String: [String]] = [:]
+        var seenNamesByFile: [String: Set<String>] = [:]
+        for node in analysis.tree.nodes
+        where node.depth == 0
+            && node.symbol.isModified
+            && node.symbol.kind != .file
+            && node.symbol.kind != .topLevel {
+            let path = node.symbol.filePath
+            if seenNamesByFile[path, default: []].insert(node.symbol.name).inserted {
+                methodsByFile[path, default: []].append(node.symbol.name)
+            }
+        }
+        cachedModifiedMethodsByFile = methodsByFile
         return (tree, topology)
     }
 
     func node(for id: String) -> MergeReferenceTreeNode? {
         cachedNodes[id]
+    }
+
+    func modifiedMethods(for filePath: String) -> [String] {
+        cachedModifiedMethodsByFile[filePath] ?? []
     }
 
     func fileDiffMap(for fileDiffs: [FileDiff]) -> [String: FileDiff] {

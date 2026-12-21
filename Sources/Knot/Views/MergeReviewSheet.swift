@@ -54,6 +54,7 @@ struct MergeReviewSheet: View {
     /// Local Git analysis drives the default reference tree; AI assistance is
     /// only an optional action inside the preview.
     @State private var previewMode: PreviewMode = .references
+    @State private var referenceDetail: MergeReferenceDetailRequest?
     @State private var pendingDiffScrollFileID: String?
 
     @State private var referenceAnalysis: MergeReferenceAnalysis?
@@ -187,6 +188,20 @@ struct MergeReviewSheet: View {
         )
         .background(KnotTheme.Colors.nimbleBackground)
         .background(MergeReviewWindowConfigurator(isPreview: phase == .preview))
+        .overlay {
+            if phase == .preview, let detail = referenceDetail {
+                let detailFile = displayedFiles.first { displayPath($0) == detail.filePath }
+                MergeReferenceDetailOverlay(
+                    request: detail,
+                    file: detailFile,
+                    onOpenDiff: detailFile == nil
+                        ? nil
+                        : { openReferenceFileDiffFromDetail(detail.filePath) },
+                    onClose: closeReferenceDetail
+                )
+                .transition(.opacity)
+            }
+        }
         .onAppear {
             reconcileSelections()
         }
@@ -207,13 +222,16 @@ struct MergeReviewSheet: View {
         .onChange(of: previewMode) { _, mode in
             if mode == .references {
                 startReferenceAnalysisIfNeeded()
-            } else if referenceAnalysisLoading {
-                // Switching back to the diff view should stop expensive
-                // static reference scans rather than keep them running hidden.
-                referenceAnalysisToken &+= 1
-                referenceAnalysisTask?.cancel()
-                referenceAnalysisTask = nil
-                referenceAnalysisLoading = false
+            } else {
+                referenceDetail = nil
+                if referenceAnalysisLoading {
+                    // Switching back to the diff view should stop expensive
+                    // static reference scans rather than keep them running hidden.
+                    referenceAnalysisToken &+= 1
+                    referenceAnalysisTask?.cancel()
+                    referenceAnalysisTask = nil
+                    referenceAnalysisLoading = false
+                }
             }
         }
         .onChange(of: model.repositoryURL) { _, _ in
@@ -641,12 +659,14 @@ struct MergeReviewSheet: View {
                     analysis: analysis,
                     highlightedFilePath: selectedDisplayPath,
                     fileDiffs: displayedFiles,
-                    onOpenDiff: { filePath in
-                        openReferenceFileDiff(filePath)
-                    },
                     onSelectFile: { filePath in
                         if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
                             selectedFileID = file.id
+                        }
+                    },
+                    onShowDetail: { request in
+                        KnotMotion.withMotion(KnotMotion.overlay) {
+                            referenceDetail = request
                         }
                     }
                 )
@@ -667,8 +687,8 @@ struct MergeReviewSheet: View {
         }
     }
 
-    /// Jump from the topology modification inspector to the full code-diff
-    /// tab with the matching file selected.
+    /// Jump from a modification detail popup to the full code-diff tab with
+    /// the matching file selected.
     private func openReferenceFileDiff(_ filePath: String) {
         if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
             selectedFileID = file.id
@@ -677,6 +697,20 @@ struct MergeReviewSheet: View {
         KnotMotion.withMotion(KnotMotion.quick) {
             previewMode = .diff
         }
+    }
+
+    private func closeReferenceDetail() {
+        guard referenceDetail != nil else { return }
+        KnotMotion.withMotion(KnotMotion.quick) {
+            referenceDetail = nil
+        }
+    }
+
+    private func openReferenceFileDiffFromDetail(_ filePath: String) {
+        KnotMotion.withMotion(KnotMotion.quick) {
+            referenceDetail = nil
+        }
+        openReferenceFileDiff(filePath)
     }
 
     /// Consume the topology-jump scroll request only after the diff scroll
@@ -756,6 +790,7 @@ struct MergeReviewSheet: View {
         referenceAnalysisLoading = false
         referenceAnalysis = nil
         referenceAnalysisError = nil
+        referenceDetail = nil
     }
 
     private func fileSidebar(

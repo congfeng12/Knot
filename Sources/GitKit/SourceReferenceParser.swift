@@ -32,11 +32,15 @@ public enum SourceReferenceParser {
     public struct ParsedFile: Sendable {
         public let sanitizedLines: [String]
         public let declarations: [Declaration]
+        /// Unique declared names, used to prefer same-file declarations over
+        /// same-named declarations in other files during reference resolution.
+        public let declarationNames: Set<String>
         private let enclosingIndex: [Int32]
 
         public init(sanitizedLines: [String], declarations: [Declaration]) {
             self.sanitizedLines = sanitizedLines
             self.declarations = declarations
+            self.declarationNames = Set(declarations.lazy.map(\.name).filter { !$0.isEmpty })
             self.enclosingIndex = SourceReferenceParser.makeEnclosingIndex(
                 lineCount: sanitizedLines.count,
                 declarations: declarations
@@ -499,6 +503,89 @@ public enum SourceReferenceParser {
         }
         guard depth == 0 else { return "" }
         return fragment.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Identifier tokens and occurrence counts on a sanitized source line.
+    /// Used by file topology to count actual reference occurrences instead of
+    /// only counting matching lines.
+    public static func identifierCounts(in line: String) -> [String: Int] {
+        var result: [String: Int] = [:]
+        var token = ""
+        func flush() {
+            if !token.isEmpty {
+                result[token, default: 0] += 1
+                token = ""
+            }
+        }
+        for character in line {
+            if character.isLetter || character.isNumber || character == "_" || character == "$" {
+                token.append(character)
+            } else {
+                flush()
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// True for import/include/package/use lines that name modules or types for
+    /// dependency loading, not source-level references to modified symbols.
+    public static func isImportOrPackageLine(_ rawLine: String) -> Bool {
+        var line = rawLine.trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty else { return false }
+        // Swift attributes such as `@testable import Foo` or
+        // `@_exported import Foo` still qualify as import lines.
+        while line.hasPrefix("@") {
+            let afterAt = line.dropFirst()
+            let nameEnd = afterAt.firstIndex(where: { !($0.isLetter || $0.isNumber || $0 == "_") })
+                ?? afterAt.endIndex
+            guard nameEnd > afterAt.startIndex else { break }
+            var remainder = afterAt[nameEnd...].drop(while: { $0 == " " || $0 == "\t" })
+            if remainder.first == "(" {
+                var depth = 0
+                var index = remainder.startIndex
+                while index < remainder.endIndex {
+                    let character = remainder[index]
+                    if character == "(" {
+                        depth += 1
+                    } else if character == ")" {
+                        depth -= 1
+                        if depth == 0 {
+                            index = remainder.index(after: index)
+                            break
+                        }
+                    }
+                    index = remainder.index(after: index)
+                }
+                remainder = remainder[index...].drop(while: { $0 == " " || $0 == "\t" })
+            }
+            line = String(remainder)
+        }
+        let lower = line.lowercased()
+        if lower.hasPrefix("import ") || lower.hasPrefix("import\t")
+            || lower.hasPrefix("import(") || lower.hasPrefix("import{")
+            || lower == "import" {
+            return true
+        }
+        if lower.hasPrefix("#include") || lower.hasPrefix("#import") || lower.hasPrefix("# include") {
+            return true
+        }
+        if lower.hasPrefix("package ") || lower == "package" {
+            return true
+        }
+        if lower.hasPrefix("from ")
+            && (lower.contains(" import ") || lower.contains(" import(") || lower.contains("\timport ")) {
+            return true
+        }
+        if lower.hasPrefix("use ") || lower.hasPrefix("pub use ") {
+            return true
+        }
+        // C# `using Namespace;` directives are dependency references; keep
+        // `using (resource)` statements so actual references stay visible.
+        if lower.hasPrefix("using ") && !line.contains("(") {
+            return true
+        }
+        return false
     }
 
     /// Identifier tokens on a sanitized source line (`$` is valid in JS/TS).

@@ -159,7 +159,8 @@ public struct MergeFileReferenceNode: Identifiable, Hashable, Sendable {
 
 /// Directed file edge: `fromFile` declares a symbol referenced by code in
 /// `toFile`, so the arrow guides review from the declaring change to its
-/// referencing change.
+/// referencing change. `referenceCount` is the number of reference-token
+/// occurrences in `toFile` resolved to declarations in `fromFile`.
 public struct MergeFileReferenceEdge: Hashable, Sendable {
     public let fromFile: String
     public let toFile: String
