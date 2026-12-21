@@ -28,6 +28,16 @@ extension GitRepository {
         return try WorktreeParser.parseLineDelimited(String(decoding: plainResult.stdout, as: UTF8.self))
     }
 
+    /// Lists worktrees, first pruning registrations whose directories no longer
+    /// exist. Git still refuses branch checkout or worktree creation while a
+    /// stale registration remains, so clearing missing entries is safe and only
+    /// removes Git metadata (never user files).
+    private func listWorktreesPruningStale() async throws -> [GitWorktree] {
+        let current = try await self.listWorktrees()
+        guard current.contains(where: \.isPrunable) else { return current }
+        return try await self.pruneWorktrees()
+    }
+
     /// Creates a linked worktree at `path` from an existing local `branch`, or
     /// creates a new branch at `branch` starting from `startPoint`.
     ///
@@ -57,7 +67,7 @@ extension GitRepository {
             try await BranchName.gitCheck(branchName, repository: self)
         }
 
-        let existingWorktrees = try await self.listWorktrees()
+        let existingWorktrees = try await self.listWorktreesPruningStale()
         try Self.validateWorktreeTargetPath(targetPath, existing: existingWorktrees)
         try Self.validateTargetDoesNotExistNonEmpty(targetPath)
 

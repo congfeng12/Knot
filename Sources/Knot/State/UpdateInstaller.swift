@@ -187,11 +187,15 @@ enum AppUpdateInstaller {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Resolves the expected Team ID for update verification. Release builds
-    /// are fail-closed: a missing injected Team ID or a mismatch with the
-    /// running app's signature rejects the update. Only Debug builds support
-    /// the explicit `KNOT_ALLOW_UNSIGNED_UPDATE=1` local simulation switch.
-    private static func expectedTeamIdentifier() throws -> String? {
+    /// Resolves the update verification mode for the running build.
+    ///
+    /// Signed/stable builds remain fail-closed: a missing injected Team ID or a
+    /// mismatch with the running app's signature rejects the update. Ad-hoc
+    /// prerelease builds (no injected Team ID and no signature Team ID) use the
+    /// restricted signature + bundle identifier check in `UpdateSignatureValidator`.
+    /// Only Debug builds support the explicit `KNOT_ALLOW_UNSIGNED_UPDATE=1`
+    /// local simulation switch.
+    private static func expectedVerificationMode() throws -> UpdateVerificationMode? {
         #if DEBUG
         if ProcessInfo.processInfo.environment["KNOT_ALLOW_UNSIGNED_UPDATE"] == "1" {
             return nil
@@ -199,10 +203,12 @@ enum AppUpdateInstaller {
         #endif
         let injected = Bundle.main.object(forInfoDictionaryKey: "KnotTeamIdentifier") as? String
         let current = UpdateSignatureValidator.currentAppTeamIdentifier()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         do {
-            return try UpdateSignatureValidator.resolveExpectedTeamIdentifier(
+            return try UpdateSignatureValidator.resolveVerificationMode(
                 injected: injected,
-                current: current
+                current: current,
+                currentVersion: version
             )
         } catch let error as UpdateSignatureValidationError {
             throw UpdateInstallError.invalidSignature(Self.signatureErrorMessage(error))
@@ -359,14 +365,22 @@ enum AppUpdateInstaller {
         }
         // Any missing Team ID or signature validation failure is fail-closed:
         // the candidate bundle must never replace the running app.
-        guard let expectedTeamID = try expectedTeamIdentifier() else { return }
+        guard let mode = try expectedVerificationMode() else { return }
         try Task.checkCancellation()
         do {
-            try UpdateSignatureValidator.validateApp(
-                at: appURL,
-                expectedTeamID: expectedTeamID,
-                expectedBundleID: expectedBundleID
-            )
+            switch mode {
+            case .developerID(let expectedTeamID):
+                try UpdateSignatureValidator.validateApp(
+                    at: appURL,
+                    expectedTeamID: expectedTeamID,
+                    expectedBundleID: expectedBundleID
+                )
+            case .adHocPrerelease:
+                try UpdateSignatureValidator.validateAdHocPrereleaseApp(
+                    at: appURL,
+                    expectedBundleID: expectedBundleID
+                )
+            }
             try Task.checkCancellation()
         } catch let error as UpdateSignatureValidationError {
             throw UpdateInstallError.invalidSignature(Self.signatureErrorMessage(error))

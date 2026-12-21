@@ -54,4 +54,12 @@ public struct GitWorktree: Identifiable, Sendable, Equatable, Hashable {
     public var isRemovable: Bool {
         !self.isMain && !self.isBare && !self.isLocked
     }
+
+    /// Whether the worktree directory no longer exists or Git marked the
+    /// registration as prunable. Such stale records still make Git refuse to
+    /// check out the branch until pruned, but must not be treated as an active
+    /// branch occupant in the UI.
+    public var isMissingOnDisk: Bool {
+        self.isPrunable || !FileManager.default.fileExists(atPath: self.path)
+    }
 }

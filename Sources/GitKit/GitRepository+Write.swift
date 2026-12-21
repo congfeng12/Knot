@@ -411,6 +411,11 @@ extension GitRepository {
 
     public func switchTo(branch name: String) async throws {
         try BranchName.validate(name)
+        // 失效工作树记录会让 Git 误判分支已被占用，检出前先清理指向不存在目录的元数据。
+        if let existing = try? await self.listWorktrees(),
+           existing.contains(where: \.isPrunable) {
+            _ = try? await self.pruneWorktrees()
+        }
         try await runChecked(["switch", "--", name])
     }
 
@@ -939,7 +944,9 @@ extension GitRepository {
     public func worktreeBranchCheckout(branch: String) async throws -> String? {
         try BranchName.validate(branch)
         let worktrees = try await self.listWorktrees()
-        return worktrees.first(where: { $0.branchName == branch })?.path
+        return worktrees.first(where: {
+            $0.branchName == branch && !$0.isMissingOnDisk
+        })?.path
     }
 
     private func configValue(_ key: String) async throws -> String? {

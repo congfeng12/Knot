@@ -1098,3 +1098,4 @@
 "未分组" = "Ungrouped";
 "%@ · %d 个项目 · 点击展开或收起，右键管理" = "%@ · %d projects · click to expand/collapse, right-click to manage";
 "将删除项目组“%@”。组内项目会恢复为未分组，不会删除项目或磁盘文件。" = "Project group “%@” will be deleted. Its projects return to Ungrouped; projects and files on disk are not deleted.";
+"左右滑动查看完整代码" = "Scroll horizontally to view the full code";

@@ -12,6 +12,7 @@ public enum WorktreeChecks {
         await checkCreateAndOpen(c)
         await checkValidationAndErrors(c)
         await checkRemoveAndPrune(c)
+        await checkStaleWorktreeRecovery(c)
         await checkSessionIntegration(c)
         await checkWatcherClassification(c)
         let failed = c.failures.filter { $0.group.hasPrefix("Worktree") }.count
@@ -428,6 +429,70 @@ private extension WorktreeChecks {
             // Clean up remaining linked worktrees so fixture teardown is clean.
             _ = try? await repo.removeWorktree(path: dirtyPath)
             _ = try? await repo.removeWorktree(path: lockedPath)
+        }
+    }
+
+    static func checkStaleWorktreeRecovery(_ c: Checker) async {
+        await c.run("Worktree stale checkout recovery") {
+            let fixture = try await GitFixture.make()
+            defer { cleanup(fixture) }
+            try fixture.write("README.md", "base\n")
+            try await fixture.commitAll("base")
+            let repo = try await fixture.repository()
+
+            // 失效工作树目录被外部删除后仍留有 Git 元数据，不应再占用分支或阻止切换。
+            try await fixture.gitChecked(["branch", "stale-checkout"])
+            let staleCheckoutPath = worktreePath(fixture, "wt-stale-checkout")
+            try await repo.addWorktree(
+                path: staleCheckoutPath,
+                branch: "stale-checkout",
+                createBranch: false,
+                startPoint: nil
+            )
+            try FileManager.default.removeItem(atPath: staleCheckoutPath)
+            let afterDelete = try await repo.listWorktrees()
+            let stale = afterDelete.first(where: { $0.branchName == "stale-checkout" })
+            c.equal("缺失目录的工作树识别为失效", stale?.isMissingOnDisk, true)
+            let occupied = try await repo.worktreeBranchCheckout(branch: "stale-checkout")
+            c.equal("失效工作树不再报告分支占用", occupied, nil)
+            try await repo.switchTo(branch: "stale-checkout")
+            let current = try await repo.output(["branch", "--show-current"])
+            c.equal(
+                "存在失效工作树记录时仍可切换到分支",
+                current.trimmingCharacters(in: .whitespacesAndNewlines),
+                "stale-checkout"
+            )
+            let afterSwitch = try await repo.listWorktrees()
+            let stalePath = URL(fileURLWithPath: staleCheckoutPath).standardizedFileURL.path
+            c.check(
+                "切换分支时自动清理失效工作树记录",
+                afterSwitch.count == 1
+                    && !afterSwitch.contains(where: {
+                        $0.isPrunable || $0.path == stalePath
+                    })
+            )
+            try await repo.switchTo(branch: "main")
+
+            // 为被失效记录占用的已有分支重新创建工作树时，同样先清理失效元数据再创建。
+            try await fixture.gitChecked(["branch", "stale-add"])
+            let staleAddPath = worktreePath(fixture, "wt-stale-add")
+            try await repo.addWorktree(
+                path: staleAddPath,
+                branch: "stale-add",
+                createBranch: false,
+                startPoint: nil
+            )
+            try FileManager.default.removeItem(atPath: staleAddPath)
+            let newPath = worktreePath(fixture, "wt-stale-add-new")
+            let recreated = try await repo.addWorktree(
+                path: newPath,
+                branch: "stale-add",
+                createBranch: false,
+                startPoint: nil
+            )
+            c.equal("为失效分支重新创建工作树成功", recreated.branchName, "stale-add")
+            c.check("重新创建的工作树目录存在", FileManager.default.fileExists(atPath: newPath))
+            _ = try? await repo.removeWorktree(path: newPath)
         }
     }
 

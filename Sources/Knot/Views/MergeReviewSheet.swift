@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import GitKit
 import SwiftUI
@@ -10,15 +11,15 @@ import SwiftUI
 struct MergeReviewSheet: View {
     @ObservedObject var model: RepoViewModel
     let request: RepoViewModel.MergeReviewRequest
+    let onPreviewStateChange: ((Bool) -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("settings.ai.mergePreviewAssist") private var aiEnabled = false
 
     private var aiAssistActive: Bool {
         aiEnabled && aiAvailability.hasUsableKey
     }
 
-    private enum Phase {
+    private enum Phase: Equatable {
         case confirm
         case preview
     }
@@ -56,6 +57,7 @@ struct MergeReviewSheet: View {
     @State private var previewMode: PreviewMode = .references
     @State private var referenceDetail: MergeReferenceDetailRequest?
     @State private var pendingDiffScrollFileID: String?
+    @State private var horizontalPanOffset: CGFloat = 0
 
     @State private var referenceAnalysis: MergeReferenceAnalysis?
     @State private var referenceAnalysisError: String?
@@ -77,9 +79,14 @@ struct MergeReviewSheet: View {
     @ObservedObject private var aiAvailability = AIAssistAvailability.shared
     @StateObject private var cache = BranchLookupCache()
 
-    init(model: RepoViewModel, request: RepoViewModel.MergeReviewRequest) {
+    init(
+        model: RepoViewModel,
+        request: RepoViewModel.MergeReviewRequest,
+        onPreviewStateChange: ((Bool) -> Void)? = nil
+    ) {
         self.model = model
         self.request = request
+        self.onPreviewStateChange = onPreviewStateChange
         _sourceID = State(initialValue: request.source.id)
         _targetID = State(initialValue: request.target.id)
     }
@@ -177,17 +184,10 @@ struct MergeReviewSheet: View {
             }
         }
         .padding(phase == .confirm ? 20 : 16)
-        .frame(
-            minWidth: phase == .confirm ? 700 : 1160,
-            idealWidth: phase == .confirm ? 700 : 1160,
-            maxWidth: phase == .confirm ? 700 : .infinity,
-            minHeight: phase == .confirm ? 486 : 560,
-            idealHeight: phase == .confirm ? 486 : 780,
-            maxHeight: phase == .confirm ? 486 : .infinity,
-            alignment: .topLeading
-        )
+        // 独立窗口的尺寸与最小尺寸由 MergeReviewWindowPresenter 控制；
+        // 这里只填满窗口，避免 SwiftUI ideal size 反向驱动窗口缩放。
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(KnotTheme.Colors.nimbleBackground)
-        .background(MergeReviewWindowConfigurator(isPreview: phase == .preview))
         .overlay {
             if phase == .preview, let detail = referenceDetail {
                 let detailFile = displayedFiles.first { displayPath($0) == detail.filePath }
@@ -204,6 +204,10 @@ struct MergeReviewSheet: View {
         }
         .onAppear {
             reconcileSelections()
+            onPreviewStateChange?(phase == .preview)
+        }
+        .onChange(of: phase) { _, newPhase in
+            onPreviewStateChange?(newPhase == .preview)
         }
         .onChange(of: organizeHunks) { _, enabled in
             organizeTask?.cancel()
@@ -216,6 +220,7 @@ struct MergeReviewSheet: View {
             refreshFlatContent()
         }
         .onChange(of: layout) { _, _ in
+            horizontalPanOffset = 0
             guard !presentations.isEmpty else { return }
             refreshFlatRows(using: presentations)
         }
@@ -274,6 +279,7 @@ struct MergeReviewSheet: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .overlay(MergeReviewWindowDragArea())
                 Spacer(minLength: 8)
                 AIStatusBadge(isEnabled: aiAssistActive)
             }
@@ -451,6 +457,7 @@ struct MergeReviewSheet: View {
                     }
                 }
             }
+            .overlay(MergeReviewWindowDragArea())
 
             Spacer(minLength: 8)
 
@@ -607,21 +614,56 @@ struct MergeReviewSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
-                        let contentWidth = diffContentWidth(files: files, viewportWidth: geometry.size.width)
-                        let columnWidth = sideColumnWidth(files: files, viewportWidth: geometry.size.width)
-                        ScrollView([.vertical, .horizontal]) {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(flatRows) { row in
-                                    flatRowView(row, contentWidth: contentWidth, columnWidth: columnWidth)
+                        let viewportWidth = max(geometry.size.width, 1)
+                        let contentWidth = diffContentWidth(files: files, viewportWidth: viewportWidth)
+                        let columnWidth = sideColumnWidth(viewportWidth: viewportWidth)
+                        let maxPan = sideMaxHorizontalOffset(files: files, columnWidth: columnWidth)
+                        let showsHorizontalBar = layout == .sideBySide && maxPan > 0.5
+                        let barHeight: CGFloat = showsHorizontalBar ? Self.horizontalScrollBarHeight : 0
+                        let appliedPan = layout == .sideBySide
+                            ? min(max(horizontalPanOffset, 0), maxPan)
+                            : 0
+                        VStack(spacing: 0) {
+                            ScrollView([.vertical, .horizontal]) {
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(flatRows) { row in
+                                        flatRowView(
+                                            row,
+                                            contentWidth: contentWidth,
+                                            columnWidth: columnWidth,
+                                            horizontalOffset: appliedPan
+                                        )
                                         .id(row.id)
+                                    }
                                 }
+                                .frame(width: contentWidth, alignment: .leading)
+                                .frame(
+                                    minHeight: max(geometry.size.height - barHeight, 0),
+                                    alignment: .topLeading
+                                )
                             }
-                            .frame(width: contentWidth, alignment: .leading)
-                            .frame(minHeight: geometry.size.height, alignment: .topLeading)
+                            .background(KnotTheme.Colors.nimbleBackground)
+                            .background(
+                                MergeReviewHorizontalScrollMonitor(
+                                    maxOffset: layout == .sideBySide ? maxPan : 0,
+                                    panOffset: $horizontalPanOffset
+                                )
+                            )
+                            .onAppear {
+                                consumePendingDiffScroll(proxy: proxy)
+                            }
+                            if showsHorizontalBar {
+                                horizontalScrollBar(
+                                    maxOffset: maxPan,
+                                    columnWidth: columnWidth
+                                )
+                                .frame(height: barHeight)
+                            }
                         }
-                        .background(KnotTheme.Colors.nimbleBackground)
-                        .onAppear {
-                            consumePendingDiffScroll(proxy: proxy)
+                        .onChange(of: maxPan) { _, newValue in
+                            if horizontalPanOffset > newValue {
+                                horizontalPanOffset = newValue
+                            }
                         }
                     }
                 }
@@ -863,18 +905,112 @@ struct MergeReviewSheet: View {
             let maximum = files.compactMap { presentations[$0.id]?.unifiedWidth }.max() ?? 0
             return max(viewport, maximum.rounded(.up))
         case .sideBySide:
-            let columnWidth = sideColumnWidth(files: files, viewportWidth: viewport)
-            return max(viewport, columnWidth * 2 + 1)
+            // 左右对比默认始终铺满当前窗口宽度，两列各占一半，
+            // 避免某一文件的超长行把所有列撑大，将右侧内容挤到窗口外。
+            return viewport
         }
     }
 
-    private func sideColumnWidth(files: [FileDiff], viewportWidth: CGFloat) -> CGFloat {
-        let minimumColumn = max((max(viewportWidth, 1) - 1) / 2, 150)
-        let maximum = files.compactMap { file -> CGFloat? in
+    private func sideColumnWidth(viewportWidth: CGFloat) -> CGFloat {
+        let viewport = max(viewportWidth, 1)
+        return max((viewport - 1) / 2, 150)
+    }
+
+    /// Horizontal pan range for side-by-side code text. Both columns share the
+    /// same offset so their long lines stay aligned while panning left/right.
+    private func sideMaxHorizontalOffset(files: [FileDiff], columnWidth: CGFloat) -> CGFloat {
+        let widest = files.compactMap { file -> CGFloat? in
             guard let presentation = presentations[file.id] else { return nil }
             return max(presentation.sideWidths.old, presentation.sideWidths.new)
         }.max() ?? 0
-        return max(minimumColumn, maximum.rounded(.up))
+        return max(0, widest.rounded(.up) - columnWidth)
+    }
+
+    private static let horizontalScrollBarHeight: CGFloat = 16
+
+    /// Dual synchronized horizontal scrollbar under the side-by-side diff;
+    /// dragging either thumb updates the shared horizontal pan offset.
+    private func horizontalScrollBar(
+        maxOffset: CGFloat,
+        columnWidth: CGFloat
+    ) -> some View {
+        GeometryReader { geometry in
+            let totalWidth = max(geometry.size.width, 1)
+            let trackWidth = max((totalWidth - 1) / 2, 1)
+            let visibleCodeWidth = max(
+                columnWidth - SideBySideCell.horizontalChromeWidth,
+                1
+            )
+            let totalCodeWidth = visibleCodeWidth + maxOffset
+            let innerWidth = max(trackWidth - 16, 1)
+            let thumbWidth = max(
+                28,
+                min(innerWidth, innerWidth * min(1, visibleCodeWidth / max(totalCodeWidth, 1)))
+            )
+            let travel = max(innerWidth - thumbWidth, 0)
+            let progress = maxOffset > 0
+                ? min(max(horizontalPanOffset / maxOffset, 0), 1)
+                : 0
+            HStack(spacing: 0) {
+                horizontalScrollTrack(
+                    width: trackWidth,
+                    innerWidth: innerWidth,
+                    thumbWidth: thumbWidth,
+                    travel: travel,
+                    maxOffset: maxOffset,
+                    progress: progress
+                )
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(width: 1)
+                horizontalScrollTrack(
+                    width: trackWidth,
+                    innerWidth: innerWidth,
+                    thumbWidth: thumbWidth,
+                    travel: travel,
+                    maxOffset: maxOffset,
+                    progress: progress
+                )
+            }
+            .frame(width: totalWidth, height: geometry.size.height)
+        }
+        .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleDivider)
+                .frame(height: 1)
+        }
+        .help(L10n.t("左右滑动查看完整代码"))
+    }
+
+    private func horizontalScrollTrack(
+        width: CGFloat,
+        innerWidth: CGFloat,
+        thumbWidth: CGFloat,
+        travel: CGFloat,
+        maxOffset: CGFloat,
+        progress: CGFloat
+    ) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(KnotTheme.Colors.nimbleControlFill)
+                .frame(width: innerWidth, height: 4)
+                .padding(.horizontal, 8)
+            Capsule()
+                .fill(Color(nsColor: .secondaryLabelColor).opacity(0.46))
+                .frame(width: thumbWidth, height: 6)
+                .offset(x: 8 + travel * progress)
+        }
+        .frame(width: width, height: Self.horizontalScrollBarHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard maxOffset > 0, travel > 0 else { return }
+                    let x = min(max(value.location.x - 8 - thumbWidth / 2, 0), travel)
+                    horizontalPanOffset = (x / travel) * maxOffset
+                }
+        )
     }
 
     nonisolated private static func makeFlatRows(
@@ -1016,7 +1152,8 @@ struct MergeReviewSheet: View {
     private func flatRowView(
         _ row: MergeReviewFlatRow,
         contentWidth: CGFloat,
-        columnWidth: CGFloat
+        columnWidth: CGFloat,
+        horizontalOffset: CGFloat
     ) -> some View {
         switch row.kind {
         case .fileHeader(let file, let index):
@@ -1070,7 +1207,8 @@ struct MergeReviewSheet: View {
                     line: aligned.left,
                     side: .old,
                     width: columnWidth,
-                    language: row.language
+                    language: row.language,
+                    horizontalOffset: horizontalOffset
                 )
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
@@ -1079,7 +1217,8 @@ struct MergeReviewSheet: View {
                     line: aligned.right,
                     side: .new,
                     width: columnWidth,
-                    language: row.language
+                    language: row.language,
+                    horizontalOffset: horizontalOffset
                 )
             }
             .frame(width: contentWidth, alignment: .leading)
@@ -1191,6 +1330,7 @@ struct MergeReviewSheet: View {
     }
 
     private func resetToConfirm() {
+        horizontalPanOffset = 0
         loadToken &+= 1
         loadTask?.cancel()
         loadTask = nil
@@ -1209,6 +1349,7 @@ struct MergeReviewSheet: View {
     }
 
     private func close() {
+        horizontalPanOffset = 0
         loadToken &+= 1
         loadTask?.cancel()
         loadTask = nil
@@ -1219,10 +1360,10 @@ struct MergeReviewSheet: View {
         resetReferenceAnalysis()
         assistant.reset()
         model.dismissMergeReview()
-        dismiss()
     }
 
     private func closeForRepositoryChange() {
+        horizontalPanOffset = 0
         loadToken &+= 1
         loadTask?.cancel()
         loadTask = nil
@@ -1234,10 +1375,10 @@ struct MergeReviewSheet: View {
         previewMode = .references
         assistant.reset()
         model.dismissMergeReview()
-        dismiss()
     }
 
     private func loadReview(source: RefInfo, target: RefInfo) {
+        horizontalPanOffset = 0
         loadToken &+= 1
         let token = loadToken
         loadTask?.cancel()
@@ -1486,129 +1627,6 @@ struct MergeReviewSheet: View {
     }
 }
 
-// MARK: - Window sizing
-
-/// Lets the merge-review preview sheet resize horizontally and vertically
-/// from its initial 1160×780 size down to the 1160×560 minimum. The small
-/// confirmation step remains fixed at 700×486.
-private struct MergeReviewWindowConfigurator: NSViewRepresentable {
-    let isPreview: Bool
-
-    static let previewSize = NSSize(width: 1160, height: 780)
-    static let previewMinimumSize = NSSize(width: 1160, height: 560)
-    static let confirmSize = NSSize(width: 700, height: 486)
-
-    func makeNSView(context: Context) -> MergeReviewWindowProbeView {
-        let view = MergeReviewWindowProbeView(frame: .zero)
-        view.isHidden = true
-        view.isPreview = isPreview
-        return view
-    }
-
-    func updateNSView(_ nsView: MergeReviewWindowProbeView, context: Context) {
-        nsView.setPreview(isPreview)
-    }
-}
-
-private final class MergeReviewWindowProbeView: NSView {
-    var isPreview = false
-    private var appliedPreview: Bool?
-    private var resizeObserver: NSObjectProtocol?
-
-    deinit {
-        if let resizeObserver {
-            NotificationCenter.default.removeObserver(resizeObserver)
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let resizeObserver {
-            NotificationCenter.default.removeObserver(resizeObserver)
-            self.resizeObserver = nil
-        }
-        if let window {
-            resizeObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResizeNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                self?.clampToMinimumSizeIfNeeded()
-            }
-        }
-        applyWindowConfiguration()
-    }
-
-    func setPreview(_ preview: Bool) {
-        isPreview = preview
-        if window != nil {
-            applyWindowConfiguration()
-        }
-    }
-
-    private func applyWindowConfiguration() {
-        guard let window else { return }
-        let previewSize = MergeReviewWindowConfigurator.previewSize
-        let previewMinimumSize = MergeReviewWindowConfigurator.previewMinimumSize
-        let confirmSize = MergeReviewWindowConfigurator.confirmSize
-        if appliedPreview != isPreview {
-            if isPreview {
-                if !window.styleMask.contains(.resizable) {
-                    window.styleMask.insert(.resizable)
-                }
-                window.contentMinSize = previewMinimumSize
-                window.minSize = previewMinimumSize
-                let maximum = NSSize(
-                    width: 12_000,
-                    height: CGFloat.greatestFiniteMagnitude
-                )
-                window.contentMaxSize = maximum
-                window.maxSize = maximum
-                window.setContentSize(previewSize)
-            } else {
-                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-                window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-                if window.styleMask.contains(.resizable) {
-                    window.styleMask.remove(.resizable)
-                }
-                window.contentMinSize = confirmSize
-                window.minSize = confirmSize
-                window.setContentSize(confirmSize)
-            }
-            appliedPreview = isPreview
-        } else if isPreview {
-            window.minSize = previewMinimumSize
-            window.contentMinSize = previewMinimumSize
-            clampToMinimumSizeIfNeeded()
-        }
-    }
-
-    /// SwiftUI's sheet hosting controller resets `minSize` during layout, so
-    /// enforce the 1160 width floor and 560 height floor during resize.
-    /// Both axes can grow freely from the initial 1160×780 size; the left file
-    /// column stays 278pt and the diff/sidebar scroll areas fill the new height.
-    private func clampToMinimumSizeIfNeeded() {
-        guard isPreview, let window else { return }
-        let minimum = MergeReviewWindowConfigurator.previewMinimumSize
-        let frame = window.frame
-        let targetWidth = max(frame.width, minimum.width)
-        let targetHeight = max(frame.height, minimum.height)
-        let needsWidthClamp = abs(frame.width - targetWidth) > 0.5
-        let needsHeightClamp = abs(frame.height - targetHeight) > 0.5
-        guard needsWidthClamp || needsHeightClamp else { return }
-        var adjusted = frame
-        adjusted.size.width = targetWidth
-        adjusted.size.height = targetHeight
-        if needsHeightClamp {
-            adjusted.origin.y = frame.maxY - targetHeight
-        }
-        if needsWidthClamp, frame.width < minimum.width - 0.5, let parent = window.sheetParent {
-            adjusted.origin.x = parent.frame.midX - targetWidth / 2
-        }
-        window.setFrame(adjusted, display: true)
-    }
-}
-
 // MARK: - Flat diff rows
 
 /// One flattened row rendered by the all-files merge-review diff pane. File
@@ -1704,5 +1722,111 @@ private struct MergeReviewFileRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .knotHoverAnimation(isHovered)
+    }
+}
+
+// MARK: - 独立窗口拖动
+
+/// 仅拦截非交互标题区域的按下事件并交给窗口执行拖动，保证按钮等控件仍可正常点击。
+private struct MergeReviewWindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> MergeReviewWindowDragView {
+        MergeReviewWindowDragView()
+    }
+
+    func updateNSView(_ nsView: MergeReviewWindowDragView, context: Context) {}
+}
+
+private final class MergeReviewWindowDragView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent,
+              event.type == .leftMouseDown,
+              let superview,
+              bounds.contains(convert(point, from: superview)) else {
+            return nil
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
+// MARK: - Synchronized horizontal wheel handling
+
+/// Installs a local scroll-wheel monitor over the diff viewport and converts
+/// horizontal trackpad swipes (or Shift + wheel) into a shared pan delta while
+/// leaving ordinary vertical scrolling untouched.
+private struct MergeReviewHorizontalScrollMonitor: NSViewRepresentable {
+    let maxOffset: CGFloat
+    @Binding var panOffset: CGFloat
+
+    func makeNSView(context: Context) -> HorizontalScrollMonitorView {
+        let view = HorizontalScrollMonitorView()
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: HorizontalScrollMonitorView, context: Context) {
+        configure(nsView)
+    }
+
+    /// 通过 Binding 读取实时状态并累加增量，避免连续触控板事件在 SwiftUI
+    /// 重新求值前使用旧捕获值而丢失位移。
+    private func configure(_ view: HorizontalScrollMonitorView) {
+        view.maxOffset = maxOffset
+        let binding = _panOffset
+        let limit = maxOffset
+        view.onScroll = { delta in
+            let current = binding.wrappedValue
+            binding.wrappedValue = min(max(current + delta, 0), limit)
+        }
+    }
+}
+
+private final class HorizontalScrollMonitorView: NSView {
+    var maxOffset: CGFloat = 0
+    var onScroll: ((CGFloat) -> Void)?
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self,
+                  self.maxOffset > 0,
+                  let window = self.window else {
+                return event
+            }
+            // 合成/真实滚轮事件的 event.window 可能为空，按当前指针在窗口中的位置判断是否位于差异区。
+            let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            let local = self.convert(windowPoint, from: nil)
+            guard self.bounds.contains(local) else { return event }
+            let deltaX = event.scrollingDeltaX
+            let deltaY = event.scrollingDeltaY
+            let shifted = event.modifierFlags.contains(.shift)
+            guard abs(deltaX) > abs(deltaY) || (shifted && abs(deltaY) > 0) else {
+                return event
+            }
+            let raw = abs(deltaX) > abs(deltaY) ? deltaX : deltaY
+            guard raw != 0 else { return event }
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+            self.onScroll?(raw * scale)
+            return nil
+        }
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
     }
 }

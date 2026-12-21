@@ -4,8 +4,9 @@ import Security
 /// Fail-closed update signature verification failures.
 ///
 /// `UpdateInstaller` maps these values to localized user-facing text. The
-/// validator intentionally never fabricates a Team ID or falls back to an
-/// unsigned/ad-hoc bundle.
+/// Developer ID validator never fabricates a Team ID or falls back to an
+/// unsigned/ad-hoc bundle; the explicit prerelease mode below only accepts a
+/// structurally valid, signed beta/RC candidate with the matching bundle id.
 public enum UpdateSignatureValidationError: Error, Equatable, Sendable {
     case missingTeamIdentifier
     case invalidTeamIdentifier(String)
@@ -17,6 +18,14 @@ public enum UpdateSignatureValidationError: Error, Equatable, Sendable {
     case identifierMismatch(expected: String, actual: String?)
     case missingSignatureTeamIdentifier
     case teamMismatch(expected: String, actual: String)
+}
+
+/// 当前运行的构建应采用的更新包校验策略。
+public enum UpdateVerificationMode: Equatable, Sendable {
+    /// Developer ID 签名构建：候选包必须满足注入 Team ID 对应的 Apple 签发链要求。
+    case developerID(teamID: String)
+    /// ad-hoc 签名的预发布构建：没有 Team ID，只校验候选包代码签名结构与 bundle id。
+    case adHocPrerelease
 }
 
 /// Security-framework based static code validation for downloaded updates.
@@ -47,6 +56,61 @@ public enum UpdateSignatureValidator {
             )
         }
         return expected
+    }
+
+    /// 解析当前构建应使用的更新包校验策略。
+    ///
+    /// - 注入了 Team ID 的构建（正式版或已签名预发布版）继续执行 Developer ID 锚定校验。
+    /// - 仅在预发布版本、且当前运行应用与构建元数据都没有 Team ID 的 ad-hoc 构建上，
+    ///   才切换到 `adHocPrerelease`；正式版本缺失 Team ID 仍保持 fail-closed。
+    ///
+    /// - Parameters:
+    ///   - injected: 构建时注入的 `KnotTeamIdentifier`，缺失时为 `nil`。
+    ///   - current: 当前运行应用签名中的 Team ID，ad-hoc/未签名时为 `nil`。
+    ///   - currentVersion: 当前应用版本号（来自 Info.plist 的 `CFBundleShortVersionString`）。
+    /// - Returns: 解析后的校验策略。
+    public static func resolveVerificationMode(
+        injected: String?,
+        current: String?,
+        currentVersion: String?
+    ) throws -> UpdateVerificationMode {
+        if let injected {
+            let expected = injected.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !expected.isEmpty else {
+                throw UpdateSignatureValidationError.missingTeamIdentifier
+            }
+            return .developerID(
+                teamID: try resolveExpectedTeamIdentifier(injected: expected, current: current)
+            )
+        }
+        let running = current?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard running.isEmpty, isPrereleaseVersion(currentVersion) else {
+            throw UpdateSignatureValidationError.missingTeamIdentifier
+        }
+        return .adHocPrerelease
+    }
+
+    /// 判断版本号是否为预发布版本（如 `0.7.2-beta`、`1.0.0-rc.1`）。
+    public static func isPrereleaseVersion(_ value: String?) -> Bool {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return false
+        }
+        var normalized = raw
+        if normalized.lowercased().hasPrefix("v") {
+            normalized.removeFirst()
+        }
+        let withoutBuild = normalized
+            .split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? normalized
+        let pieces = withoutBuild.split(
+            separator: "-",
+            maxSplits: 1,
+            omittingEmptySubsequences: false
+        )
+        guard pieces.count == 2 else { return false }
+        return !String(pieces[1]).split(separator: ".").isEmpty
     }
 
     /// Team ID of the currently running executable, if it is Apple-signed with
@@ -100,6 +164,57 @@ public enum UpdateSignatureValidator {
         }
 
         let requirementText = requirementString(bundleID: expectedBundleID, teamID: expectedTeamID)
+        let info = try validateStaticCode(at: appURL, requirementText: requirementText)
+        let identifier = info[kSecCodeInfoIdentifier as String] as? String
+        guard identifier == expectedBundleID else {
+            throw UpdateSignatureValidationError.identifierMismatch(
+                expected: expectedBundleID,
+                actual: identifier
+            )
+        }
+        guard let team = info[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else {
+            throw UpdateSignatureValidationError.missingSignatureTeamIdentifier
+        }
+        guard team == expectedTeamID else {
+            throw UpdateSignatureValidationError.teamMismatch(
+                expected: expectedTeamID,
+                actual: team
+            )
+        }
+    }
+
+    /// 校验 ad-hoc 预发布通道的更新候选包。
+    ///
+    /// 该模式只用于没有 Team ID 的 Beta/RC 构建：要求候选包存在有效代码签名
+    /// （校验全部架构、严格校验与嵌套代码）且 `CFBundleIdentifier` 与当前应用一致。
+    /// 正式版本不会进入该模式，仍必须通过 Developer ID 与注入 Team ID 的校验。
+    public static func validateAdHocPrereleaseApp(
+        at appURL: URL,
+        expectedBundleID: String
+    ) throws {
+        guard !expectedBundleID.isEmpty else {
+            throw UpdateSignatureValidationError.identifierMismatch(
+                expected: expectedBundleID,
+                actual: nil
+            )
+        }
+        let requirementText = "identifier \"\(escapeRequirementString(expectedBundleID))\""
+        let info = try validateStaticCode(at: appURL, requirementText: requirementText)
+        let identifier = info[kSecCodeInfoIdentifier as String] as? String
+        guard identifier == expectedBundleID else {
+            throw UpdateSignatureValidationError.identifierMismatch(
+                expected: expectedBundleID,
+                actual: identifier
+            )
+        }
+    }
+
+    /// 创建并校验静态代码签名要求，返回签名信息供调用方继续核对标识与 Team ID。
+    private static func validateStaticCode(
+        at appURL: URL,
+        requirementText: String
+    ) throws -> [String: Any] {
         var requirement: SecRequirement?
         let requirementStatus = SecRequirementCreateWithString(
             requirementText as CFString,
@@ -140,23 +255,7 @@ public enum UpdateSignatureValidator {
               let info = rawInfo as? [String: Any] else {
             throw UpdateSignatureValidationError.signingInfoUnavailable(infoStatus)
         }
-        let identifier = info[kSecCodeInfoIdentifier as String] as? String
-        guard identifier == expectedBundleID else {
-            throw UpdateSignatureValidationError.identifierMismatch(
-                expected: expectedBundleID,
-                actual: identifier
-            )
-        }
-        guard let team = info[kSecCodeInfoTeamIdentifier as String] as? String,
-              !team.isEmpty else {
-            throw UpdateSignatureValidationError.missingSignatureTeamIdentifier
-        }
-        guard team == expectedTeamID else {
-            throw UpdateSignatureValidationError.teamMismatch(
-                expected: expectedTeamID,
-                actual: team
-            )
-        }
+        return info
     }
 
     public static func isValidTeamIdentifier(_ value: String) -> Bool {

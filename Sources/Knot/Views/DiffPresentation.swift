@@ -49,9 +49,9 @@ struct DiffPresentation: Sendable {
     let unifiedItems: [UnifiedItem]
 
     init(file: FileDiff) {
-        var longest = 0
-        var oldLongest = 0
-        var newLongest = 0
+        var longest: CGFloat = 0
+        var oldLongest: CGFloat = 0
+        var newLongest: CGFloat = 0
         var items: [DiffPresentation.SideBySideItem] = []
         items.reserveCapacity(file.hunks.reduce(0) { $0 + $1.lines.count + 1 })
         var unifiedItems: [DiffPresentation.UnifiedItem] = []
@@ -64,16 +64,16 @@ struct DiffPresentation: Sendable {
             unifiedItems.append(.header(hunk, index))
             for line in hunk.lines {
                 if Task.isCancelled { break }
-                let length = Self.displayLength(of: line.text)
-                longest = max(longest, length)
+                let width = Self.displayWidth(of: line.text)
+                longest = max(longest, width)
                 switch line.kind {
                 case .context:
-                    oldLongest = max(oldLongest, length)
-                    newLongest = max(newLongest, length)
+                    oldLongest = max(oldLongest, width)
+                    newLongest = max(newLongest, width)
                 case .deletion:
-                    oldLongest = max(oldLongest, length)
+                    oldLongest = max(oldLongest, width)
                 case .addition:
-                    newLongest = max(newLongest, length)
+                    newLongest = max(newLongest, width)
                 }
                 unifiedItems.append(.line(UnifiedLineRow(id: unifiedLineID, line: line)))
                 unifiedLineID += 1
@@ -83,11 +83,11 @@ struct DiffPresentation: Sendable {
         }
 
         // two 30pt line-number columns + 12pt marker + text + horizontal padding
-        self.unifiedWidth = 30 * 2 + 12 + CGFloat(longest) * diffMonospacedAdvance + 16 * 2 + 12
+        self.unifiedWidth = 30 * 2 + 12 + longest + 16 * 2 + 12
         // one 30pt line-number column + 12pt marker + text + cell padding
         self.sideWidths = SideWidths(
-            old: 30 + 12 + CGFloat(oldLongest) * diffMonospacedAdvance + 36,
-            new: 30 + 12 + CGFloat(newLongest) * diffMonospacedAdvance + 36
+            old: 30 + 12 + oldLongest + 36,
+            new: 30 + 12 + newLongest + 36
         )
         self.sideBySideItems = items
         self.unifiedItems = unifiedItems
@@ -142,13 +142,19 @@ struct DiffPresentation: Sendable {
         return rows
     }
 
-    /// Tabs render wider than a single character; account for that when estimating.
-    private static func displayLength(of text: String) -> Int {
-        var length = 0
-        for character in text {
-            length += character == "\t" ? 4 : 1
+    /// Measures rendered width with the same monospaced font used by diff rows.
+    /// ASCII lines use the single-glyph advance fast path; tabs are expanded to
+    /// four spaces and non-ASCII lines include CJK/emoji glyph widths so
+    /// horizontal panning can reach the true end of long lines.
+    private static func displayWidth(of text: String) -> CGFloat {
+        if !text.isEmpty,
+           text.unicodeScalars.allSatisfy({ $0.isASCII && $0 != "\t" }) {
+            return CGFloat(text.count) * diffMonospacedAdvance
         }
-        return length
+        let expanded = text.replacingOccurrences(of: "\t", with: "    ")
+        guard !expanded.isEmpty else { return 0 }
+        let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        return ceil((expanded as NSString).size(withAttributes: [.font: font]).width)
     }
 }
 

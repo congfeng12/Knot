@@ -2231,6 +2231,8 @@ final class AppModel: ObservableObject {
     func refreshActiveRepositoryOnActivation() {
         guard !isShowingHome, viewModel != nil else { return }
         scheduleRefresh(gitChanged: true, worktreeChanged: true, forceLocal: true)
+        // 外部增删工作树目录或 Git 元数据后，回到前台时同步侧栏的占用标记。
+        viewModel?.scheduleWorktreeRefresh(showError: false)
     }
 
     private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool, forceLocal: Bool = false) {

@@ -524,37 +524,51 @@ struct SideBySideCell: View {
     let side: Side
     let width: CGFloat
     let language: SyntaxLanguage
+    /// Shared horizontal scroll offset applied to the code text only; the
+    /// line-number gutter and marker stay fixed while both columns pan together.
+    var horizontalOffset: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
+    /// Total fixed horizontal chrome around the code text: outer cell padding,
+    /// line-number gutter, marker gutter and leading text gap.
+    static let horizontalChromeWidth: CGFloat = 24 + 30 + 12 + 6 + 6
+
+    private var codeWidth: CGFloat {
+        max(self.width - Self.horizontalChromeWidth, 1)
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
+        Group {
             if let line {
-                Text(numberText(for: line))
-                    .font(KnotTheme.Fonts.bodyMono)
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
-                    .frame(width: DiffMetrics.lineNumberWidth, alignment: .trailing)
+                HStack(spacing: 0) {
+                    Text(numberText(for: line))
+                        .font(KnotTheme.Fonts.bodyMono)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                        .frame(width: DiffMetrics.lineNumberWidth, alignment: .trailing)
 
-                Text(DiffLineStyle.marker(for: line))
-                    .font(KnotTheme.Fonts.calloutMono)
-                    .foregroundStyle(DiffLineStyle.markerColor(for: line))
-                    .frame(width: DiffMetrics.markerWidth)
-                    .padding(.leading, 6)
+                    Text(DiffLineStyle.marker(for: line))
+                        .font(KnotTheme.Fonts.calloutMono)
+                        .foregroundStyle(DiffLineStyle.markerColor(for: line))
+                        .frame(width: DiffMetrics.markerWidth)
+                        .padding(.leading, 6)
 
-                Text(SyntaxHighlighter.highlighted(
-                    DiffLineStyle.displayText(for: line),
-                    language: language,
-                    enabled: syntaxHighlighting,
-                    appearance: colorScheme == .dark ? "dark" : "light"
-                ))
-                    .font(KnotTheme.Fonts.bodyLargeMono)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.leading, DiffMetrics.textGap)
-
-                Spacer(minLength: 0)
+                    Text(SyntaxHighlighter.highlighted(
+                        DiffLineStyle.displayText(for: line),
+                        language: language,
+                        enabled: syntaxHighlighting,
+                        appearance: colorScheme == .dark ? "dark" : "light"
+                    ))
+                        .font(KnotTheme.Fonts.bodyLargeMono)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .offset(x: -max(horizontalOffset, 0))
+                        .frame(width: codeWidth, alignment: .leading)
+                        .clipped()
+                        .padding(.leading, DiffMetrics.textGap)
+                }
             } else {
-                Spacer(minLength: 0)
+                Color.clear
             }
         }
         .padding(.horizontal, 12)

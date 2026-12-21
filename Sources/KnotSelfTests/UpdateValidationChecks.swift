@@ -3,14 +3,17 @@ import PlatformKit
 
 /// Self checks for fail-closed update signature verification built on the
 /// Security framework. Real Developer ID signed packages require external
-/// credentials; these checks cover Team ID resolution, requirement text and
-/// unsigned/ad-hoc bundle rejection.
+/// credentials; these checks cover Team ID resolution, verification mode
+/// selection, requirement text, unsigned/ad-hoc bundle rejection and the
+/// restricted ad-hoc prerelease channel validation.
 public enum UpdateValidationChecks {
     public static func run(_ c: Checker) async {
         let passedBefore = c.passed
         await checkTeamResolution(c)
+        await checkVerificationMode(c)
         await checkRequirement(c)
         await checkUnsignedAndAdHocRejection(c)
+        await checkAdHocPrereleaseValidation(c)
         await checkOptionalRealSignedPackage(c)
         let failed = c.failures.filter { $0.group.hasPrefix("UpdateValidation") }.count
         print("  UpdateValidationChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
@@ -80,6 +83,82 @@ private extension UpdateValidationChecks {
             } else {
                 c.check("未签名测试进程不伪造 Team ID", true)
             }
+        }
+    }
+
+    static func checkVerificationMode(_ c: Checker) async {
+        await c.run("UpdateValidation verification mode") {
+            c.equal(
+                "预发布 ad-hoc 构建切换到 ad-hoc 校验模式",
+                try UpdateSignatureValidator.resolveVerificationMode(
+                    injected: nil,
+                    current: nil,
+                    currentVersion: "0.7.2-beta"
+                ),
+                .adHocPrerelease
+            )
+            c.equal(
+                "带前缀的预发布版本仍识别为预发布",
+                UpdateSignatureValidator.isPrereleaseVersion("v1.0.0-rc.1"),
+                true
+            )
+            c.check(
+                "正式版本不是预发布版本",
+                !UpdateSignatureValidator.isPrereleaseVersion("1.0.0")
+            )
+            await c.expectThrows(
+                "正式版本缺少注入 Team ID 时保持 fail-closed",
+                {
+                    try UpdateSignatureValidator.resolveVerificationMode(
+                        injected: nil,
+                        current: nil,
+                        currentVersion: "1.0.0"
+                    )
+                },
+                matching: { $0 as? UpdateSignatureValidationError == .missingTeamIdentifier }
+            )
+            await c.expectThrows(
+                "版本缺失时缺少注入 Team ID 保持 fail-closed",
+                {
+                    try UpdateSignatureValidator.resolveVerificationMode(
+                        injected: nil,
+                        current: nil,
+                        currentVersion: nil
+                    )
+                },
+                matching: { $0 as? UpdateSignatureValidationError == .missingTeamIdentifier }
+            )
+            await c.expectThrows(
+                "预发布版本已签名但缺少注入 Team ID 时 fail-closed",
+                {
+                    try UpdateSignatureValidator.resolveVerificationMode(
+                        injected: nil,
+                        current: "ABCDE12345",
+                        currentVersion: "0.7.2-beta"
+                    )
+                },
+                matching: { $0 as? UpdateSignatureValidationError == .missingTeamIdentifier }
+            )
+            await c.expectThrows(
+                "注入空白 Team ID 时 fail-closed",
+                {
+                    try UpdateSignatureValidator.resolveVerificationMode(
+                        injected: "   ",
+                        current: nil,
+                        currentVersion: "0.7.2-beta"
+                    )
+                },
+                matching: { $0 as? UpdateSignatureValidationError == .missingTeamIdentifier }
+            )
+            c.equal(
+                "注入 Team ID 时继续使用 Developer ID 校验模式",
+                try UpdateSignatureValidator.resolveVerificationMode(
+                    injected: "ABCDE12345",
+                    current: "ABCDE12345",
+                    currentVersion: "1.0.0"
+                ),
+                .developerID(teamID: "ABCDE12345")
+            )
         }
     }
 
@@ -158,6 +237,62 @@ private extension UpdateValidationChecks {
                     try UpdateSignatureValidator.validateApp(
                         at: fixture,
                         expectedTeamID: "ABCDE12345",
+                        expectedBundleID: "com.knot.gitclient"
+                    )
+                },
+                matching: { $0 is UpdateSignatureValidationError }
+            )
+        }
+    }
+
+    static func checkAdHocPrereleaseValidation(_ c: Checker) async {
+        await c.run("UpdateValidation ad-hoc prerelease candidate") {
+            let signedFixture = try makeTestApp(signed: true)
+            defer { try? FileManager.default.removeItem(at: signedFixture.deletingLastPathComponent()) }
+            do {
+                try UpdateSignatureValidator.validateAdHocPrereleaseApp(
+                    at: signedFixture,
+                    expectedBundleID: "com.knot.gitclient"
+                )
+                c.check("匹配 identifier 的 ad-hoc 候选应用通过校验", true)
+            } catch {
+                c.check("匹配 identifier 的 ad-hoc 候选应用通过校验: \(error)", false)
+            }
+
+            await c.expectThrows(
+                "identifier 不一致的 ad-hoc 候选应用被拒绝",
+                {
+                    try UpdateSignatureValidator.validateAdHocPrereleaseApp(
+                        at: signedFixture,
+                        expectedBundleID: "com.knot.other"
+                    )
+                },
+                matching: { $0 is UpdateSignatureValidationError }
+            )
+
+            try? "tampered".write(
+                to: signedFixture.appendingPathComponent("Contents/Resources/extra.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+            await c.expectThrows(
+                "篡改后的 ad-hoc 候选应用被拒绝",
+                {
+                    try UpdateSignatureValidator.validateAdHocPrereleaseApp(
+                        at: signedFixture,
+                        expectedBundleID: "com.knot.gitclient"
+                    )
+                },
+                matching: { $0 is UpdateSignatureValidationError }
+            )
+
+            let unsignedFixture = try makeTestApp(signed: false)
+            defer { try? FileManager.default.removeItem(at: unsignedFixture.deletingLastPathComponent()) }
+            await c.expectThrows(
+                "未签名候选应用不能通过 ad-hoc 预发布校验",
+                {
+                    try UpdateSignatureValidator.validateAdHocPrereleaseApp(
+                        at: unsignedFixture,
                         expectedBundleID: "com.knot.gitclient"
                     )
                 },

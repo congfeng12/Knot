@@ -541,10 +541,10 @@ final class RepoViewModel: ObservableObject {
     var isLinkedWorktree: Bool { session.repository.isLinkedWorktree }
     var commonGitDirectoryURL: URL { session.repository.commonGitDirectoryURL }
 
-    /// Branch name -> worktree entry for quick occupancy checks.
+    /// Branch name -> active worktree entry for quick occupancy checks.
     var worktreesByBranch: [String: GitWorktree] {
         var result: [String: GitWorktree] = [:]
-        for worktree in worktrees {
+        for worktree in worktrees where !worktree.isMissingOnDisk {
             if let branch = worktree.branchName, result[branch] == nil {
                 result[branch] = worktree
             }
@@ -552,8 +552,13 @@ final class RepoViewModel: ObservableObject {
         return result
     }
 
+    /// Active worktree checked out on the branch. Stale/prunable registrations
+    /// are ignored so a deleted worktree directory cannot leave a false
+    /// occupancy badge or block switching to the branch.
     func worktree(forBranch name: String) -> GitWorktree? {
-        worktrees.first(where: { $0.branchName == name })
+        worktrees.first(where: {
+            $0.branchName == name && !$0.isMissingOnDisk
+        })
     }
 
     /// Debounced, single-flight worktree list refresh used by watcher events.
@@ -956,6 +961,7 @@ final class RepoViewModel: ObservableObject {
         snapshot = refreshed
         reconcileBranchSelection()
         reconcileHistorySelection()
+        await refreshWorktrees(showError: false)
     }
 
     // MARK: - Selection
@@ -1864,6 +1870,8 @@ final class RepoViewModel: ObservableObject {
         let ok = await perform { try await session.checkout(branch: name) }
         if ok {
             clearSelectedDiffSelection()
+            // switchTo 会清理失效工作树元数据，刷新列表同步侧栏占用标记。
+            await refreshWorktrees(showError: false)
         }
     }
 
@@ -2092,6 +2100,7 @@ final class RepoViewModel: ObservableObject {
         }
         if ok {
             clearSelectedDiffSelection()
+            await refreshWorktrees(showError: false)
         }
     }
 

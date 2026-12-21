@@ -391,6 +391,34 @@ struct SidebarBranchRow: View {
             .background(color.opacity(0.10), in: Capsule())
     }
 
+    /// 已由其他工作树占用的分支显示为可点击的工作树徽标；点击直接打开对应工作树。
+    /// 使用带文字的胶囊并以 `square.stack.3d.up` 描边图标区分项目组图标。
+    private func worktreeBadge(for worktree: GitWorktree) -> some View {
+        Button {
+            Task { await appModel.openWorktree(path: worktree.path) }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(L10n.t("工作树"))
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(KnotTheme.Colors.nimbleModified)
+            .padding(.horizontal, 5)
+            .frame(height: 16)
+            .background(
+                KnotTheme.Colors.nimbleModified.opacity(0.10),
+                in: Capsule()
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help([
+            L10n.tFormat("已在工作树 %@ 中检出", worktree.path),
+            L10n.t("打开所在工作树")
+        ].joined(separator: "\n"))
+    }
+
     private var checkoutAlertTitle: String {
         if isRemote {
             return L10n.t(remoteLocalExists ? "切换到本地分支？" : "检出远端分支？")
@@ -467,10 +495,7 @@ struct SidebarBranchRow: View {
             if isRemote {
                 remoteBadge
             } else if let occupiedWorktree {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                    .help(L10n.tFormat("已在工作树 %@ 中检出", occupiedWorktree.path))
+                worktreeBadge(for: occupiedWorktree)
             } else if hasTrackingDivergence {
                 trackingBadges
             }
