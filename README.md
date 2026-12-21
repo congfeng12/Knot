@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-1.0.0-purple" alt="1.0.0">
+  <img src="https://img.shields.io/badge/version-0.7.0--beta-purple" alt="0.7.0-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：1.0.0 开发完成（待配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签发布）**。1.0.0 新增原生 Worktree 管理、菜单栏 Quick Commit，以及 Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路。
+> **状态：0.7.0 Beta 已发布**。本次 Beta 新增原生 Worktree 管理、菜单栏 Quick Commit 与项目列项目组，修复历史记录刷新、本地分支删除和菜单栏启动白屏等问题；Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -81,7 +81,7 @@
 - **完整 Git 能力**：所有读写统一走系统 `git` 子进程，天然支持 hooks、LFS、submodule、签名与 credential helper。
 - **多项目与 Worktree**：左侧项目列保留多个仓库会话；支持 Git worktree 列表、创建、打开、移除与失效清理，并与项目标签和分支占用提示联动；重启、更新或替换应用后仍恢复之前的项目列与最近项目记录。
 - **菜单栏 Quick Commit**：菜单栏面板复用当前活动项目状态，支持暂存、提交说明与提交 / 提交并推送，冲突文件与冲突标记统一走安全预检。
-- **可验证分发**：Release 流水线使用 Developer ID Application 签名、Hardened Runtime、Apple 公证与 stapling；应用内更新在替换前使用 Security framework 校验签名、Team ID、bundle id 与版本号，异常时 fail-closed。
+- **可验证分发就绪**：正式发布流水线已接入 Developer ID Application 签名、Hardened Runtime、Apple 公证与 stapling；应用内更新在替换前使用 Security framework 校验签名、Team ID、bundle id 与版本号，异常时 fail-closed；当前 Beta 在未配置签名凭据时按 ad-hoc 渠道打包。
 - **代码评审加强**：合并前预览分支差异，默认代码块对比平铺全部文件，左侧文件列表仅显示文件名并支持锚点跳转；代码文件始终排在文本类文件之前，预览窗口可拖动放大缩小。
 - **精致右键菜单**：所有右键弹窗统一为圆角分组样式，带语义图标、组间分割线与蓝色/红色悬浮反馈。
 - **AI 智能协助**：OpenCode GO 与 DeepSeek 官方双服务商，覆盖合并分支、合并评审、分支详情、提交详情四类场景，并实时展示额度。
@@ -176,13 +176,13 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新版本（发布前需在仓库配置 Apple Developer 签名与公证 secrets）：
+前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-1.0.0-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-1.0.0.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.7.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.7.0-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 正式发布包使用 Developer ID Application 证书签名、启用 Hardened Runtime，并经过 Apple 公证与 stapling。首次启动不需要绕过 Gatekeeper。从旧版 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问 TCC 权限或钥匙串访问；如凭据访问被拒绝，请在设置中重新授权或重新输入，不会静默清除本地数据。
+> 当前 0.7.0 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -204,9 +204,9 @@ make app
 make run
 ```
 
-> 本地 `make app` 未设置 `SIGN_IDENTITY` 时使用 ad-hoc 签名，仅供开发使用，不用于正式发布。正式发布由 `scripts/sign-and-notarize.sh` 在临时 keychain 中导入 Developer ID 证书与公证凭据，按 Release 配置构建、签名（Hardened Runtime + timestamp + `Resources/Knot.entitlements`）、公证并 stapling `.app` 与 `.dmg`，最后生成 zip 与 `SHA256SUMS.txt`；缺少凭据时 fail-closed，不降级发布 ad-hoc 包。
+> 本地 `make app` 未设置 `SIGN_IDENTITY` 时使用 ad-hoc 签名，仅供开发与 Beta 验证使用。正式发布由 `scripts/sign-and-notarize.sh` 在临时 keychain 中导入 Developer ID 证书与公证凭据，按 Release 配置构建、签名（Hardened Runtime + timestamp + `Resources/Knot.entitlements`）、公证并 stapling `.app` 与 `.dmg`，最后生成 zip 与 `SHA256SUMS.txt`；正式发布（非预发布 tag）缺少凭据时 fail-closed，不降级发布 ad-hoc 包。
 >
-> Release workflow 需要配置的 GitHub Actions secrets（值仅保存在仓库/环境 secrets 中）：`APPLE_TEAM_ID`、`DEVELOPER_ID_APPLICATION_IDENTITY`、`DEVELOPER_ID_APPLICATION_P12_BASE64`、`DEVELOPER_ID_APPLICATION_P12_PASSWORD`，以及 App Store Connect API Key 三元组 `APPSTORE_CONNECT_API_KEY_ID` / `APPSTORE_CONNECT_API_ISSUER_ID` / `APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64`（或 `NOTARY_APPLE_ID` / `NOTARY_APP_SPECIFIC_PASSWORD`）。
+> Release workflow 需要配置的 GitHub Actions secrets（值仅保存在仓库/环境 secrets 中）：`APPLE_TEAM_ID`、`DEVELOPER_ID_APPLICATION_IDENTITY`、`DEVELOPER_ID_APPLICATION_P12_BASE64`、`DEVELOPER_ID_APPLICATION_P12_PASSWORD`，以及 App Store Connect API Key 三元组 `APPSTORE_CONNECT_API_KEY_ID` / `APPSTORE_CONNECT_API_ISSUER_ID` / `APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64`（或 `NOTARY_APPLE_ID` / `NOTARY_APP_SPECIFIC_PASSWORD`）。预发布 tag（`-beta` / `-alpha` / `-rc`）在未配置完整签名凭据时由 workflow 以 `CONFIG=release make app` 构建并按 ad-hoc 渠道打包；配置完整凭据时自动走签名与公证流程。
 
 > 项目统一使用 `--build-system native`（`Makefile` 与 `scripts/build-app.sh` 内已固化），避免部分仅安装 Command Line Tools 的环境解析 SwiftPM 配置异常。
 
@@ -298,8 +298,9 @@ python3 scripts/check-localization.py  # 888 个用户文案键的中英文覆�
 - [x] **0.5.5 Beta**：项目选择多选导入、父目录子项目批量加载、已导入项目去重与加载进度弹窗动效
 - [x] **0.6.0 Beta**：全局 UI 一致性与动效体系重构、DesignSystem 语义令牌与 Reduce Motion、详情浮层/错误态/表单统一、跨标签页状态隔离与功能逻辑加固
 - [x] **0.6.1 Beta**：合并评审引用拓扑/引用树本地分析、节点修改详情弹窗、引用关系与计数修复、预览窗口与分栏缩放、克隆实时进度弹窗、项目列备注与项目详情、最小窗口布局修复
+- [x] **0.7.0 Beta**：原生 Worktree 管理、菜单栏 Quick Commit、项目列项目组、历史刷新修复、本地分支删除修复、菜单栏启动白屏修复与项目组图标统一
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
-- **1.0 进行中**：Worktree、菜单栏 Quick Commit 与签名/公证/更新校验代码已完成；配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成正式签名发布与干净机验收
+- [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.0 Beta 功能已包含）
 
 ---
 

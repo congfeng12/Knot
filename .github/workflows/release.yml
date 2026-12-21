@@ -37,7 +37,31 @@ jobs:
       - name: Show toolchain
         run: swift --version
 
+      - name: Validate release version
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          if [[ "$TAG_VERSION" != "$PLIST_VERSION" ]]; then
+            echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match Info.plist CFBundleShortVersionString ${PLIST_VERSION}"
+            exit 1
+          fi
+          echo "Release version verified: ${TAG_VERSION}"
+
+      - name: Determine release channel
+        id: channel
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" == *-beta* || "${GITHUB_REF_NAME}" == *-alpha* || "${GITHUB_REF_NAME}" == *-rc* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "Release channel: prerelease (${GITHUB_REF_NAME})"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "Release channel: stable (${GITHUB_REF_NAME})"
+          fi
+
       - name: Validate signing secrets
+        id: signing
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
@@ -68,11 +92,17 @@ jobs:
             missing+=("APPSTORE_CONNECT_API_KEY_ID+APPSTORE_CONNECT_API_ISSUER_ID+APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64 (or NOTARY_APPLE_ID+NOTARY_APP_SPECIFIC_PASSWORD)")
           fi
           if [[ "${#missing[@]}" -gt 0 ]]; then
+            if [[ "${{ steps.channel.outputs.prerelease }}" == "true" ]]; then
+              echo "::warning title=Missing release signing secrets::Beta prerelease will be packaged with ad-hoc signing (missing: ${missing[*]})"
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             for name in "${missing[@]}"; do
               echo "::error title=Missing release signing secrets::Required secret is not configured: ${name}"
             done
             exit 1
           fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
           echo "Signing credentials are configured (values not printed)."
 
       - name: Build
@@ -102,6 +132,7 @@ jobs:
         run: python3 scripts/check-localization.py
 
       - name: Sign, notarize, staple and package
+        if: steps.signing.outputs.available == 'true'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
@@ -116,6 +147,20 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/sign-and-notarize.sh
+
+      - name: Package ad-hoc beta release
+        if: steps.signing.outputs.available != 'true'
+        run: |
+          set -euo pipefail
+          CONFIG=release make app
+          codesign --verify --deep --strict --verbose=2 build/Knot.app
+          VERSION="${GITHUB_REF_NAME#v}"
+          ditto -c -k --sequesterRsrc --keepParent build/Knot.app "build/Knot-${VERSION}-macOS.zip"
+          bash scripts/build-dmg.sh build/Knot.app "build/Knot-${VERSION}.dmg"
+          cd build
+          shasum -a 256 "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          ls -lh "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
