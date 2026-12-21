@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.6.0--beta-purple" alt="0.6.0-beta">
+  <img src="https://img.shields.io/badge/version-0.6.1--beta-purple" alt="0.6.1-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.6.0 Beta 已发布**。本次版本完成全局 UI 一致性与动效体系重构，统一 DesignSystem 令牌、详情浮层/错误态/按钮/输入框表面与 Reduce Motion 适配，并集中修复跨标签页状态隔离、并发打开、菜单同步取消与变更后选择协调等功能逻辑问题。
+> **状态：0.6.1 Beta 已发布**。本次版本将合并代码评审引用分析改为本地 Git 生成，支持拓扑与引用树节点弹窗查看修改详情，新增克隆实时进度弹窗、项目备注名与右键项目详情，修复引用关系计数与最小窗口项目列裁切等问题。
 
 ---
 
@@ -172,8 +172,8 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.6.0-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.6.0-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.6.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.6.1-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
 > 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
@@ -287,6 +287,7 @@ python3 scripts/check-localization.py  # 737 个用户文案键的中英文覆�
 - [x] **0.5.4 Beta**：分支列悬浮拖动交互完善、Releases Atom 解析与 Release 构建稳定性修复
 - [x] **0.5.5 Beta**：项目选择多选导入、父目录子项目批量加载、已导入项目去重与加载进度弹窗动效
 - [x] **0.6.0 Beta**：全局 UI 一致性与动效体系重构、DesignSystem 语义令牌与 Reduce Motion、详情浮层/错误态/表单统一、跨标签页状态隔离与功能逻辑加固
+- [x] **0.6.1 Beta**：合并评审引用拓扑/引用树本地分析、节点修改详情弹窗、引用关系与计数修复、预览窗口与分栏缩放、克隆实时进度弹窗、项目列备注与项目详情、最小窗口布局修复
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
 
