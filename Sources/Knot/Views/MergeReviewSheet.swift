@@ -180,9 +180,9 @@ struct MergeReviewSheet: View {
             minWidth: phase == .confirm ? 700 : 1160,
             idealWidth: phase == .confirm ? 700 : 1160,
             maxWidth: phase == .confirm ? 700 : .infinity,
-            minHeight: phase == .confirm ? 486 : 780,
+            minHeight: phase == .confirm ? 486 : 560,
             idealHeight: phase == .confirm ? 486 : 780,
-            maxHeight: phase == .confirm ? 486 : 780,
+            maxHeight: phase == .confirm ? 486 : .infinity,
             alignment: .topLeading
         )
         .background(KnotTheme.Colors.nimbleBackground)
@@ -1447,13 +1447,14 @@ struct MergeReviewSheet: View {
 
 // MARK: - Window sizing
 
-/// Lets the merge-review preview sheet be resized larger than its initial
-/// 1160×780 size while keeping that size as the hard minimum. The small
-/// confirmation step remains fixed.
+/// Lets the merge-review preview sheet resize horizontally and vertically
+/// from its initial 1160×780 size down to the 1160×560 minimum. The small
+/// confirmation step remains fixed at 700×486.
 private struct MergeReviewWindowConfigurator: NSViewRepresentable {
     let isPreview: Bool
 
     static let previewSize = NSSize(width: 1160, height: 780)
+    static let previewMinimumSize = NSSize(width: 1160, height: 560)
     static let confirmSize = NSSize(width: 700, height: 486)
 
     func makeNSView(context: Context) -> MergeReviewWindowProbeView {
@@ -1507,16 +1508,21 @@ private final class MergeReviewWindowProbeView: NSView {
     private func applyWindowConfiguration() {
         guard let window else { return }
         let previewSize = MergeReviewWindowConfigurator.previewSize
+        let previewMinimumSize = MergeReviewWindowConfigurator.previewMinimumSize
         let confirmSize = MergeReviewWindowConfigurator.confirmSize
         if appliedPreview != isPreview {
             if isPreview {
                 if !window.styleMask.contains(.resizable) {
                     window.styleMask.insert(.resizable)
                 }
-                window.contentMinSize = previewSize
-                window.minSize = previewSize
-                window.contentMaxSize = NSSize(width: 12_000, height: previewSize.height)
-                window.maxSize = NSSize(width: 12_000, height: previewSize.height)
+                window.contentMinSize = previewMinimumSize
+                window.minSize = previewMinimumSize
+                let maximum = NSSize(
+                    width: 12_000,
+                    height: CGFloat.greatestFiniteMagnitude
+                )
+                window.contentMaxSize = maximum
+                window.maxSize = maximum
                 window.setContentSize(previewSize)
             } else {
                 window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -1530,28 +1536,31 @@ private final class MergeReviewWindowProbeView: NSView {
             }
             appliedPreview = isPreview
         } else if isPreview {
-            window.minSize = previewSize
-            window.contentMinSize = previewSize
+            window.minSize = previewMinimumSize
+            window.contentMinSize = previewMinimumSize
             clampToMinimumSizeIfNeeded()
         }
     }
 
     /// SwiftUI's sheet hosting controller resets `minSize` during layout, so
-    /// enforce both the 1160 width floor and the fixed 780 height during
-    /// resize. Dragging horizontally can enlarge the preview; vertical drags
-    /// snap back to the fixed height and the left file column stays 278pt.
+    /// enforce the 1160 width floor and 560 height floor during resize.
+    /// Both axes can grow freely from the initial 1160×780 size; the left file
+    /// column stays 278pt and the diff/sidebar scroll areas fill the new height.
     private func clampToMinimumSizeIfNeeded() {
         guard isPreview, let window else { return }
-        let minimum = MergeReviewWindowConfigurator.previewSize
+        let minimum = MergeReviewWindowConfigurator.previewMinimumSize
         let frame = window.frame
         let targetWidth = max(frame.width, minimum.width)
+        let targetHeight = max(frame.height, minimum.height)
         let needsWidthClamp = abs(frame.width - targetWidth) > 0.5
-        let needsHeightClamp = abs(frame.height - minimum.height) > 0.5
+        let needsHeightClamp = abs(frame.height - targetHeight) > 0.5
         guard needsWidthClamp || needsHeightClamp else { return }
         var adjusted = frame
         adjusted.size.width = targetWidth
-        adjusted.size.height = minimum.height
-        adjusted.origin.y = frame.maxY - minimum.height
+        adjusted.size.height = targetHeight
+        if needsHeightClamp {
+            adjusted.origin.y = frame.maxY - targetHeight
+        }
         if needsWidthClamp, frame.width < minimum.width - 0.5, let parent = window.sheetParent {
             adjusted.origin.x = parent.frame.midX - targetWidth / 2
         }
