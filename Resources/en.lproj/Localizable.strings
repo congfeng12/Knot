@@ -884,7 +884,6 @@
 "直接引用 %d · 下级方法 %d · 下级文件 %d" = "%d direct references · %d descendant methods · %d descendant files";
 "第 %@ 行" = "line %@";
 "第 %d 层引用" = "Level %d references";
-"箭头：被引用修改 → 引用它的修改" = "Arrow: referenced change → change referencing it";
 "收起文件引用拓扑" = "Collapse file reference topology";
 "展开文件引用拓扑" = "Expand file reference topology";
 "无法获取更新包校验文件，请打开下载页面手动安装。" = "Could not fetch the update checksum file. Open the download page to install manually.";
@@ -916,3 +915,28 @@
 "Discard chunk" = "Discard chunk";
 "历史有更新，当前列表尚未刷新" = "History has updates. This list is not refreshed yet.";
 "刷新历史" = "Refresh History";
+
+"Save" = "Save";
+"设置备注名" = "Set Custom Name";
+"修改备注名" = "Edit Custom Name";
+"设置备注名…" = "Set Custom Name…";
+"修改备注名…" = "Edit Custom Name…";
+"清除备注名" = "Clear Custom Name";
+"清除备注" = "Clear Name";
+"自定义备注名" = "Custom Name";
+"输入自定义备注名" = "Enter a custom name";
+"备注名会优先显示在项目列和首页；留空保存可恢复默认名称。" = "The custom name is shown first in the project column and Home. Leave it empty to restore the default name.";
+"文件夹：%@" = "Folder: %@";
+"正在克隆项目" = "Cloning project";
+"克隆完成" = "Clone complete";
+"克隆失败" = "Clone failed";
+"准备克隆…" = "Preparing to clone…";
+"枚举对象…" = "Enumerating objects…";
+"统计对象…" = "Counting objects…";
+"压缩对象…" = "Compressing objects…";
+"接收对象…" = "Receiving objects…";
+"处理增量…" = "Resolving deltas…";
+"更新工作区…" = "Updating working tree…";
+"已克隆到 %@" = "Cloned to %@";
+"返回" = "Back";
+"连线：被引用修改 → 引用它的修改" = "Connection: referenced change → change referencing it";

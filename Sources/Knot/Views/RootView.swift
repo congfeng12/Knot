@@ -59,6 +59,15 @@ struct RootView: View {
             }
         }
         .overlay {
+            if let state = appModel.standaloneProjectDetail {
+                ProjectDetailStateOverlay(
+                    state: state,
+                    onRetry: { appModel.retryStandaloneProjectDetail() },
+                    onClose: { appModel.dismissStandaloneProjectDetail() }
+                )
+            }
+        }
+        .overlay {
             if let progress = appModel.batchOpenProgress {
                 BatchOpenOverlay(progress: progress)
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .center)))
@@ -106,6 +115,9 @@ struct RootView: View {
         }
         .sheet(isPresented: $appModel.showCloneSheet) {
             CloneSheet()
+        }
+        .sheet(item: $appModel.projectRemarkEditor) { editor in
+            ProjectRemarkSheet(editor: editor)
         }
         .sheet(isPresented: $appModel.showNewTabSheet) {
             NewTabSheet()

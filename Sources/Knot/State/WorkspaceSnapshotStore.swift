@@ -1,4 +1,5 @@
 import Foundation
+import PlatformKit
 
 /// Development/UI-verification launches pass `KNOT_*` debug flags. They must
 /// never overwrite or restore the user's real workspace state, otherwise a
@@ -26,6 +27,7 @@ enum WorkspaceSnapshotStore {
         "settings.lastRepositoryPath",
         "knot.recentRepositories",
         "knot.recentRepositoriesOpenedAt",
+        ProjectRemarkStore.storageKey,
     ]
 
     /// Workspace keys must survive a "reset all settings" pass; otherwise the
@@ -37,6 +39,7 @@ enum WorkspaceSnapshotStore {
         "settings.lastRepositoryPath",
         "knot.recentRepositories",
         "knot.recentRepositoriesOpenedAt",
+        ProjectRemarkStore.storageKey,
     ]
 
     static func isWorkspaceKey(_ key: String) -> Bool {

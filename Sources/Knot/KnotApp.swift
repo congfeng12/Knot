@@ -61,6 +61,7 @@ struct KnotCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(L10n.t("Open…")) { appModel.chooseRepository() }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .openRepository))
+            Button(L10n.t("Clone repository…")) { appModel.showCloneSheet = true }
             Menu(L10n.t("Open recent")) {
                 if appModel.recentRepositories.isEmpty {
                     Text(L10n.t("No recent repositories"))

@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import PlatformKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,7 +20,6 @@ struct WorkspaceTabBar: View {
     @State private var isHomeHovered = false
     @State private var draggingTabID: UUID?
     @State private var dropTarget: TabDropTarget?
-    @State private var isAddHovered = false
     @State private var languageRevision = 0
 
     private struct TabDropTarget: Equatable {
@@ -54,31 +54,24 @@ struct WorkspaceTabBar: View {
 
             Spacer(minLength: 0)
 
-            Button {
-                appModel.chooseRepositoryForNewTab()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(KnotTheme.Fonts.smallSemibold)
-                    Text(L10n.t("新建标签页"))
-                        .font(KnotTheme.Fonts.bodyLargeMedium)
-                    Spacer(minLength: 0)
+            VStack(spacing: 2) {
+                ProjectColumnFooterButton(
+                    title: L10n.t("新建标签页"),
+                    systemImage: "plus",
+                    help: L10n.t("新建标签页")
+                ) {
+                    appModel.chooseRepositoryForNewTab()
                 }
-                .foregroundStyle(isAddHovered ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
-                        .fill(isAddHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
-                )
-                .contentShape(Rectangle())
+                ProjectColumnFooterButton(
+                    title: L10n.t("克隆仓库"),
+                    systemImage: "square.and.arrow.down",
+                    help: L10n.t("Clone repository…")
+                ) {
+                    appModel.showCloneSheet = true
+                }
             }
-            .buttonStyle(.plain)
-            .onHover { isAddHovered = $0 }
-            .knotHoverAnimation(isAddHovered)
             .padding(.horizontal, 7)
             .padding(.bottom, 8)
-            .help(L10n.t("新建标签页"))
         }
         .background(KnotTheme.Colors.nimbleProjectColumn)
         .environment(\.locale, appLocale)
@@ -129,13 +122,17 @@ struct WorkspaceTabBar: View {
     private func tabRow(_ tab: AppModel.RepoTab) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
-        let showsService = tab.showsServiceName
+        let names = appModel.projectDisplayNames(
+            for: tab.url,
+            folderName: tab.title,
+            serviceName: tab.serviceName
+        )
 
-        return tabRowContent(tab: tab, isSelected: isSelected, showsService: showsService)
+        return tabRowContent(isSelected: isSelected, names: names)
             .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
             .padding(.leading, 8)
             .padding(.trailing, 24)
-            .frame(height: showsService ? 42 : 30)
+            .frame(height: names.secondary == nil ? 30 : 42)
             .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
             .contentShape(Rectangle())
             .onTapGesture {
@@ -143,7 +140,7 @@ struct WorkspaceTabBar: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(Text(tab.title))
+            .accessibilityLabel(Text(verbatim: accessibilityTitle(names)))
             .overlay(alignment: .trailing) {
                 tabCloseOverlay(tab: tab, visible: isHovered || isSelected)
             }
@@ -168,47 +165,47 @@ struct WorkspaceTabBar: View {
             )
     }
 
+    private func accessibilityTitle(_ names: ProjectDisplayNames) -> String {
+        guard let secondary = names.secondary else { return names.primary }
+        return "\(names.primary) — \(secondary)"
+    }
+
     private func tabRowContent(
-        tab: AppModel.RepoTab,
         isSelected: Bool,
-        showsService: Bool
+        names: ProjectDisplayNames
     ) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "folder")
                 .font(KnotTheme.Fonts.bodyMedium)
                 .frame(width: 16)
-            tabTitleBlock(
-                tab: tab,
-                isSelected: isSelected,
-                showsService: showsService
-            )
+            tabTitleBlock(isSelected: isSelected, names: names)
             Spacer(minLength: 0)
         }
     }
 
-    @ViewBuilder
     private func tabTitleBlock(
-        tab: AppModel.RepoTab,
         isSelected: Bool,
-        showsService: Bool
+        names: ProjectDisplayNames
     ) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            tabTitleText(tab.title, isSelected: isSelected)
-            if showsService, let service = tab.serviceName {
-                tabServiceText(service)
+            tabTitleText(names.primary, isSelected: isSelected)
+            if let secondary = names.secondary {
+                tabSecondaryText(secondary)
             }
         }
     }
 
     private func tabTitleText(_ title: String, isSelected: Bool) -> some View {
-        Text(title)
+        Text(verbatim: title)
             .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
             .lineLimit(1)
             .truncationMode(.middle)
     }
 
-    private func tabServiceText(_ service: String) -> some View {
-        Text(verbatim: service)
+    /// Secondary line (remote repository name or actual folder when a remark
+    /// replaces it) is intentionally lighter than the folder/primary title.
+    private func tabSecondaryText(_ title: String) -> some View {
+        Text(verbatim: title)
             .font(KnotTheme.Fonts.caption)
             .foregroundStyle(.tertiary)
             .lineLimit(1)
@@ -244,9 +241,14 @@ struct WorkspaceTabBar: View {
     }
 
     private func tabDropDelegate(for tab: AppModel.RepoTab) -> TabDropDelegate {
-        TabDropDelegate(
+        let names = appModel.projectDisplayNames(
+            for: tab.url,
+            folderName: tab.title,
+            serviceName: tab.serviceName
+        )
+        return TabDropDelegate(
             tabID: tab.id,
-            rowHeight: tab.showsServiceName ? 42 : 30,
+            rowHeight: names.secondary == nil ? 30 : 42,
             onHover: { targetID, insertAfter in
                 guard targetID != draggingTabID else {
                     dropTarget = nil
@@ -269,16 +271,39 @@ struct WorkspaceTabBar: View {
     }
 
     private func tabHelpText(_ tab: AppModel.RepoTab) -> String {
-        var parts = [L10n.t("拖动可调整项目顺序")]
-        if tab.showsServiceName, let service = tab.serviceName {
-            parts.append(service)
+        let names = appModel.projectDisplayNames(
+            for: tab.url,
+            folderName: tab.title,
+            serviceName: tab.serviceName
+        )
+        var parts = [L10n.t("拖动可调整项目顺序"), names.primary]
+        if let secondary = names.secondary {
+            parts.append(secondary)
         }
         parts.append(tab.url.path)
         return parts.joined(separator: " · ")
     }
 
     private func tabMenuGroups(for tab: AppModel.RepoTab) -> [KnotContextMenuGroup] {
-        [
+        let remark = appModel.projectRemark(for: tab.url)
+        let remarkTitle = remark == nil ? L10n.t("设置备注名…") : L10n.t("修改备注名…")
+        var projectItems = [
+            KnotContextMenuItem(L10n.t("查看项目详情"), systemImage: "info.circle") {
+                appModel.showProjectDetail(forTabAt: tab.url)
+            },
+            KnotContextMenuItem(remarkTitle, systemImage: "square.and.pencil") {
+                appModel.beginEditingProjectRemark(for: tab.url)
+            },
+        ]
+        if remark != nil {
+            projectItems.append(
+                KnotContextMenuItem(L10n.t("清除备注名"), systemImage: "xmark.circle") {
+                    appModel.clearProjectRemark(for: tab.url)
+                }
+            )
+        }
+        return [
+            KnotContextMenuGroup(projectItems),
             KnotContextMenuGroup([
                 KnotContextMenuItem(L10n.t("在访达中显示"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([tab.url])
@@ -297,10 +322,15 @@ struct WorkspaceTabBar: View {
     }
 
     private func tabDragPreview(_ tab: AppModel.RepoTab) -> some View {
-        HStack(spacing: 6) {
+        let names = appModel.projectDisplayNames(
+            for: tab.url,
+            folderName: tab.title,
+            serviceName: tab.serviceName
+        )
+        return HStack(spacing: 6) {
             Image(systemName: "folder")
                 .font(KnotTheme.Fonts.bodyMedium)
-            Text(tab.title)
+            Text(verbatim: names.primary)
                 .font(KnotTheme.Fonts.bodyLargeMedium)
                 .lineLimit(1)
         }
@@ -339,6 +369,41 @@ struct WorkspaceTabBar: View {
                     ? KnotTheme.Colors.nimbleSelection
                     : (isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
             )
+    }
+}
+
+/// Footer action row in the project column (new tab / clone repository) with
+/// the same hover fill and label treatment.
+private struct ProjectColumnFooterButton: View {
+    let title: String
+    let systemImage: String
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(KnotTheme.Fonts.smallSemibold)
+                Text(verbatim: title)
+                    .font(KnotTheme.Fonts.bodyLargeMedium)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isHovered ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    .fill(isHovered ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
+        .help(help)
     }
 }
 

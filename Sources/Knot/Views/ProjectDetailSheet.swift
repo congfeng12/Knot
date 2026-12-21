@@ -8,14 +8,20 @@ import SwiftUI
 /// It mirrors the branch-detail inspector: same card styling, scrim overlay and
 /// compact-to-content growth while the local Git summary is being computed.
 struct ProjectDetailSheet: View {
-    @ObservedObject var model: RepoViewModel
     let state: RepoViewModel.ProjectDetailState
+    let onRetry: () -> Void
     let onClose: () -> Void
 
     static let contentWidth: CGFloat = 560
     static let contentHeight: CGFloat = 620
     static let compactHeight: CGFloat = 240
     static let errorHeight: CGFloat = 320
+
+    static func overlayHeight(for state: RepoViewModel.ProjectDetailState) -> CGFloat {
+        if state.isLoadingSummary { return compactHeight }
+        if state.summaryError != nil { return errorHeight }
+        return contentHeight
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -55,12 +61,12 @@ struct ProjectDetailSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(verbatim: model.repositoryName)
+                    Text(verbatim: state.repositoryName)
                         .font(KnotTheme.Fonts.sheetTitle)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                         .lineLimit(1)
-                    if let service = model.repositoryServiceName,
-                       service.caseInsensitiveCompare(model.repositoryName) != .orderedSame {
+                    if let service = state.repositoryServiceName,
+                       service.caseInsensitiveCompare(state.repositoryName) != .orderedSame {
                         Text(verbatim: service)
                             .font(KnotTheme.Fonts.footnoteMedium)
                             .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -74,12 +80,12 @@ struct ProjectDetailSheet: View {
                             .help(L10n.t("原服务名称"))
                     }
                 }
-                Text(verbatim: model.repositoryURL.path)
+                Text(verbatim: state.repositoryURL.path)
                     .font(KnotTheme.Fonts.smallMono)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(model.repositoryURL.path)
+                    .help(state.repositoryURL.path)
             }
 
             Spacer(minLength: 8)
@@ -106,7 +112,7 @@ struct ProjectDetailSheet: View {
                 message: message,
                 retryTitle: L10n.t("Retry")
             ) {
-                model.loadProjectDetail()
+                onRetry()
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }

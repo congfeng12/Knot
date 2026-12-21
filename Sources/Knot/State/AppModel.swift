@@ -43,10 +43,6 @@ final class AppModel: ObservableObject {
         let serviceName: String?
 
         var title: String { url.lastPathComponent }
-        var showsServiceName: Bool {
-            guard let serviceName, !serviceName.isEmpty else { return false }
-            return serviceName.caseInsensitiveCompare(title) != .orderedSame
-        }
     }
 
     /// Progress for opening repositories from a repository-picker selection.
@@ -66,6 +62,37 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Clone flow shown as an animated progress card over the clone sheet.
+    struct CloneProgress: Identifiable, Equatable {
+        enum Phase: Equatable {
+            case running
+            case success
+            case failure
+        }
+
+        let id: UUID
+        let remote: String
+        let destination: URL
+        let displayName: String
+        var phase: Phase = .running
+        var metrics = GitCloneProgress()
+        var errorMessage: String?
+        /// Activation failures happen after the clone has already written to
+        /// disk; retrying the clone would fail on the non-empty destination.
+        var canRetry = true
+
+        var fraction: Double {
+            phase == .success ? 1 : metrics.fraction
+        }
+    }
+
+    /// Identifies the project whose custom name is being edited.
+    struct ProjectRemarkEditor: Identifiable {
+        let id = UUID()
+        let url: URL
+        let initialName: String
+    }
+
     /// 菜单只需少量派生状态；避免把 RepoViewModel 的每次发布（例如 commitMessage
     /// 逐字输入）全量转发给 AppModel，从而重建根视图与整个菜单树。
     struct MenuSnapshot: Equatable {
@@ -78,9 +105,18 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var recentRepositories: [URL] = []
+    /// User-defined project names keyed by canonical repository path.
+    @Published private(set) var projectRemarks: [String: String] = [:]
+    /// Non-nil while the custom project name sheet is open.
+    @Published var projectRemarkEditor: ProjectRemarkEditor?
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
     @Published var cloneError: String?
+    /// Animated progress card content for the active clone operation.
+    @Published private(set) var cloneProgress: CloneProgress?
+    /// Project details for a recent repository that is not the active model,
+    /// so Home can show the overview without opening a tab.
+    @Published private(set) var standaloneProjectDetail: RepoViewModel.ProjectDetailState?
     @Published private(set) var tabs: [RepoTab] = []
     @Published private(set) var activeTabID: UUID?
     /// Monotonic token only used to stop a slow startup restore when the user
@@ -144,8 +180,11 @@ final class AppModel: ObservableObject {
     private static let activeTabPathKey = "settings.activeTabPath"
     private static let tabsShowingHomeKey = "settings.openTabsShowingHome"
     private static let batchOpenMinimumDisplayDuration: TimeInterval = 0.45
+    static let cloneSuccessDisplayDuration: TimeInterval = 0.65
 
     private var store = RecentRepositoriesStore()
+    private var remarkStore = ProjectRemarkStore()
+    private var standaloneProjectDetailTask: Task<Void, Never>?
 
     /// Preview/debug launches (any `KNOT_*` environment flag) are isolated
     /// from the real project column, recent list and workspace backup.
@@ -171,6 +210,7 @@ final class AppModel: ObservableObject {
             WorkspaceSnapshotStore.restoreIfNeeded()
         }
         recentRepositories = store.load()
+        projectRemarks = remarkStore.load()
     }
 
     static var gitMissingMessage: String { L10n.t("GitNotAvailable") }
@@ -770,27 +810,66 @@ final class AppModel: ObservableObject {
     @discardableResult
     func clone(remote: String, destination: URL) async -> Bool {
         cloneError = nil
+        let progressID = UUID()
+        let displayName = destination.lastPathComponent.isEmpty
+            ? destination.path
+            : destination.lastPathComponent
+        KnotMotion.perform(KnotMotion.modalSpring) {
+            cloneProgress = CloneProgress(
+                id: progressID,
+                remote: remote,
+                destination: destination,
+                displayName: displayName
+            )
+        }
         guard let executor = await resolvedExecutor() else {
-            cloneError = L10n.t("未找到可用的 git")
+            guard !Task.isCancelled else {
+                clearCloneProgress()
+                return false
+            }
+            let message = L10n.t("未找到可用的 git")
+            cloneError = message
+            updateCloneProgress(id: progressID) {
+                $0.phase = .failure
+                $0.errorMessage = message
+                $0.canRetry = true
+            }
+            return false
+        }
+        guard !Task.isCancelled else {
+            clearCloneProgress()
             return false
         }
         restoreEpoch &+= 1
         self.beginWorking()
         defer { self.endWorking() }
+
+        let progress: @Sendable (String) -> Void = { [weak self] line in
+            Task { @MainActor [weak self] in
+                self?.consumeCloneProgress(line, id: progressID)
+            }
+        }
+
         let repository: GitRepository
         do {
             repository = try await GitRepository.clone(
                 from: remote,
                 to: destination,
-                executor: executor
+                executor: executor,
+                progress: progress
             )
         } catch {
-            if error is CancellationError
-                || (error as? GitError).map({ if case .cancelled = $0 { return true }; return false }) == true {
+            if self.isCancellation(error) {
                 errorMessage = nil
+                clearCloneProgress()
             } else {
-                cloneError = describe(error)
-                errorMessage = describe(error)
+                let message = describe(error)
+                cloneError = message
+                updateCloneProgress(id: progressID) {
+                    $0.phase = .failure
+                    $0.errorMessage = message
+                    $0.canRetry = true
+                }
             }
             return false
         }
@@ -807,11 +886,46 @@ final class AppModel: ObservableObject {
                 describe(error)
             )
             cloneError = message
-            errorMessage = message
+            updateCloneProgress(id: progressID) {
+                $0.phase = .failure
+                $0.errorMessage = message
+                // Retrying the clone would fail because the destination now
+                // contains the cloned repository.
+                $0.canRetry = false
+            }
             return false
         }
-        showCloneSheet = false
+        updateCloneProgress(id: progressID) {
+            $0.metrics.complete()
+            $0.phase = .success
+            $0.errorMessage = nil
+        }
         return true
+    }
+
+    /// Clears the clone progress card (cancel button, failure Back, sheet
+    /// dismissal). Late progress callbacks are ignored once the id is gone.
+    func clearCloneProgress() {
+        guard cloneProgress != nil else { return }
+        KnotMotion.perform(KnotMotion.panel) {
+            cloneProgress = nil
+        }
+    }
+
+    private func consumeCloneProgress(_ line: String, id: UUID) {
+        guard var progress = cloneProgress,
+              progress.id == id,
+              progress.phase == .running,
+              progress.metrics.consume(line) else { return }
+        cloneProgress = progress
+    }
+
+    private func updateCloneProgress(id: UUID, _ update: (inout CloneProgress) -> Void) {
+        guard var progress = cloneProgress, progress.id == id else { return }
+        update(&progress)
+        KnotMotion.perform(KnotMotion.panel) {
+            cloneProgress = progress
+        }
     }
 
     /// Applies the History page-size preference to the open repository.
@@ -943,6 +1057,7 @@ final class AppModel: ObservableObject {
     private func dismissRepositorySheets() {
         showNewBranchSheet = false
         showMergeSheet = false
+        dismissStandaloneProjectDetail()
     }
 
     func selectTab(_ id: UUID) {
@@ -1116,6 +1231,188 @@ final class AppModel: ObservableObject {
         }
         recentRepositories = []
         saveWorkspaceSnapshot()
+    }
+
+    // MARK: - Project remarks
+
+    /// Custom name shown first in the project column and Home.
+    func projectRemark(for url: URL) -> String? {
+        projectRemarks[locationKey(url)]
+    }
+
+    func projectDisplayTitle(for url: URL) -> String {
+        if let remark = projectRemark(for: url), !remark.isEmpty {
+            return remark
+        }
+        return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+    }
+
+    func projectDisplayNames(
+        for url: URL,
+        folderName: String,
+        serviceName: String?
+    ) -> ProjectDisplayNames {
+        ProjectDisplayNameResolver.resolve(
+            folderName: folderName,
+            serviceName: serviceName,
+            remark: projectRemark(for: url)
+        )
+    }
+
+    func beginEditingProjectRemark(for url: URL) {
+        projectRemarkEditor = ProjectRemarkEditor(
+            url: url,
+            initialName: projectRemark(for: url) ?? ""
+        )
+    }
+
+    func clearProjectRemark(for url: URL) {
+        setProjectRemark("", for: url)
+    }
+
+    func setProjectRemark(_ name: String, for url: URL) {
+        let key = locationKey(url)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var updated = projectRemarks
+        if trimmed.isEmpty {
+            updated.removeValue(forKey: key)
+        } else {
+            updated[key] = trimmed
+        }
+        guard updated != projectRemarks else { return }
+        projectRemarks = updated
+        guard !isEphemeralWorkspace else { return }
+        remarkStore.save(updated)
+        saveWorkspaceSnapshot()
+    }
+
+    // MARK: - Project details for project column and Home
+
+    /// Opens project details for a project in the project column: switches to
+    /// that tab when it is open, otherwise falls back to the standalone loader.
+    func showProjectDetail(forTabAt url: URL) {
+        dismissStandaloneProjectDetail()
+        guard let tab = tabs.first(where: { sameLocation($0.url, url) }) else {
+            showRecentProjectDetail(at: url)
+            return
+        }
+        selectTab(tab.id)
+        tab.model.loadProjectDetail()
+    }
+
+    /// Loads project details for a Home recent entry without opening a tab, so
+    /// the overlay stays on the Home screen even for closed repositories.
+    func showRecentProjectDetail(at url: URL) {
+        viewModel?.dismissProjectDetail()
+        standaloneProjectDetailTask?.cancel()
+        standaloneProjectDetailTask = nil
+        let request = RepoViewModel.ProjectDetailState(
+            repositoryName: url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent,
+            repositoryServiceName: nil,
+            repositoryURL: url
+        )
+        KnotMotion.perform(KnotMotion.overlay) {
+            standaloneProjectDetail = request
+        }
+        loadStandaloneProjectDetail(at: url, requestID: request.id)
+    }
+
+    func retryStandaloneProjectDetail() {
+        guard let current = standaloneProjectDetail else { return }
+        standaloneProjectDetailTask?.cancel()
+        let request = RepoViewModel.ProjectDetailState(
+            repositoryName: current.repositoryName,
+            repositoryServiceName: current.repositoryServiceName,
+            repositoryURL: current.repositoryURL
+        )
+        KnotMotion.perform(KnotMotion.overlay) {
+            standaloneProjectDetail = request
+        }
+        loadStandaloneProjectDetail(at: current.repositoryURL, requestID: request.id)
+    }
+
+    func dismissStandaloneProjectDetail() {
+        standaloneProjectDetailTask?.cancel()
+        standaloneProjectDetailTask = nil
+        guard standaloneProjectDetail != nil else { return }
+        KnotMotion.perform(KnotMotion.overlay) {
+            standaloneProjectDetail = nil
+        }
+    }
+
+    private func loadStandaloneProjectDetail(at url: URL, requestID: UUID) {
+        standaloneProjectDetailTask = Task { [weak self] in
+            guard let self else { return }
+            guard await self.bootstrap(), let executor = self.executor else {
+                self.failStandaloneProjectDetail(
+                    requestID: requestID,
+                    message: L10n.t("未找到可用的 git")
+                )
+                return
+            }
+            do {
+                let repository = try await GitRepository.open(at: url, executor: executor)
+                let remotes = try await repository.remotes()
+                guard !Task.isCancelled else { return }
+                let remote = remotes.first(where: { $0.name == "origin" }) ?? remotes.first
+                let remoteURL = remote.map {
+                    $0.fetchURL.isEmpty ? $0.pushURL : $0.fetchURL
+                }
+                let redactedRemoteURL = remoteURL.map { SecretRedactor.redact($0) }
+                let serviceName = RemoteRepositoryName.serviceName(in: remotes)
+                guard var current = self.standaloneProjectDetail,
+                      current.id == requestID else { return }
+                current.repositoryName = repository.displayName
+                current.repositoryServiceName = serviceName
+                current.repositoryURL = repository.rootURL
+                current.remoteName = remote?.name
+                current.remoteURL = redactedRemoteURL
+                self.standaloneProjectDetail = current
+
+                async let visibilityResult = RepositoryVisibilityService.detect(
+                    remoteURL: remoteURL
+                )
+                do {
+                    let summary = try await repository.repositorySummary()
+                    guard !Task.isCancelled,
+                          var updated = self.standaloneProjectDetail,
+                          updated.id == requestID else { return }
+                    updated.isLoadingSummary = false
+                    updated.summary = summary
+                    updated.summaryError = nil
+                    self.standaloneProjectDetail = updated
+                } catch {
+                    guard !Task.isCancelled, !self.isCancellation(error) else { return }
+                    guard var updated = self.standaloneProjectDetail,
+                          updated.id == requestID else { return }
+                    updated.isLoadingSummary = false
+                    updated.summaryError = self.describe(error)
+                    self.standaloneProjectDetail = updated
+                }
+                let visibility = await visibilityResult
+                guard !Task.isCancelled,
+                      var updated = self.standaloneProjectDetail,
+                      updated.id == requestID else { return }
+                updated.isLoadingVisibility = false
+                updated.visibility = visibility.visibility
+                updated.visibilityNoteKey = visibility.noteKey
+                self.standaloneProjectDetail = updated
+            } catch {
+                guard !Task.isCancelled, !self.isCancellation(error) else { return }
+                self.failStandaloneProjectDetail(
+                    requestID: requestID,
+                    message: self.describe(error)
+                )
+            }
+        }
+    }
+
+    private func failStandaloneProjectDetail(requestID: UUID, message: String) {
+        guard var current = standaloneProjectDetail, current.id == requestID else { return }
+        current.isLoadingSummary = false
+        current.summaryError = message
+        current.isLoadingVisibility = false
+        standaloneProjectDetail = current
     }
 
     // MARK: - Workspace persistence helpers

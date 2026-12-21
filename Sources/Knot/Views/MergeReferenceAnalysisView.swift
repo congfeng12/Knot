@@ -169,7 +169,7 @@ struct MergeReferenceAnalysisView: View {
                 .padding(.horizontal, 5)
                 .frame(height: 15)
                 .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
-            Text(L10n.t("箭头：被引用修改 → 引用它的修改"))
+            Text(L10n.t("连线：被引用修改 → 引用它的修改"))
                 .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -365,8 +365,7 @@ struct MergeReferenceAnalysisView: View {
                   let toFrame = layout.frames[edge.toFile] else { continue }
             let start = CGPoint(x: fromFrame.maxX, y: fromFrame.midY)
             let tip = CGPoint(x: toFrame.minX, y: toFrame.midY)
-            let pathEnd = CGPoint(x: tip.x - 5, y: tip.y)
-            let path = topologyEdgePath(from: start, to: pathEnd)
+            let path = topologyEdgePath(from: start, to: tip)
             let fromLayerColor = layerColorByPath[edge.fromFile]
                 ?? KnotTheme.Colors.nimbleGraphColor(0)
             let toLayerColor = layerColorByPath[edge.toFile]
@@ -382,7 +381,6 @@ struct MergeReferenceAnalysisView: View {
             let strength = edgeDistance.map(topologyRelationStrength(for:)) ?? 0
             let lineWidth: CGFloat
             let shading: GraphicsContext.Shading
-            let arrowColor: Color
 
             if focusActive {
                 if related {
@@ -396,7 +394,6 @@ struct MergeReferenceAnalysisView: View {
                         startPoint: start,
                         endPoint: tip
                     )
-                    arrowColor = toLayerColor.opacity(alpha)
                 } else {
                     lineWidth = 1.15
                     shading = .linearGradient(
@@ -407,7 +404,6 @@ struct MergeReferenceAnalysisView: View {
                         startPoint: start,
                         endPoint: tip
                     )
-                    arrowColor = toLayerColor.opacity(0.15)
                 }
             } else {
                 lineWidth = 1.8
@@ -419,7 +415,6 @@ struct MergeReferenceAnalysisView: View {
                     startPoint: start,
                     endPoint: tip
                 )
-                arrowColor = toLayerColor.opacity(0.70)
             }
 
             let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
@@ -431,7 +426,6 @@ struct MergeReferenceAnalysisView: View {
                 )
             }
             context.stroke(path, with: shading, style: style)
-            drawReferenceArrowHead(context: &context, tip: tip, color: arrowColor)
 
             if edgeCount <= 24, edge.referenceCount > 1 {
                 let labelPoint = CGPoint(

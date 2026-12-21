@@ -143,6 +143,11 @@ final class RepoViewModel: ObservableObject {
     /// slow network probe never delays the local Git summary.
     struct ProjectDetailState: Identifiable {
         let id: UUID
+        /// Folder / repository name resolved when the overview opens.
+        var repositoryName: String
+        /// Original service/repository name parsed from the Git remote.
+        var repositoryServiceName: String?
+        var repositoryURL: URL
         var remoteName: String?
         var remoteURL: String?
         var isLoadingSummary = true
@@ -152,8 +157,17 @@ final class RepoViewModel: ObservableObject {
         var visibility: RepositoryVisibility?
         var visibilityNoteKey: String?
 
-        init(remoteName: String? = nil, remoteURL: String? = nil) {
+        init(
+            repositoryName: String,
+            repositoryServiceName: String? = nil,
+            repositoryURL: URL,
+            remoteName: String? = nil,
+            remoteURL: String? = nil
+        ) {
             self.id = UUID()
+            self.repositoryName = repositoryName
+            self.repositoryServiceName = repositoryServiceName
+            self.repositoryURL = repositoryURL
             self.remoteName = remoteName
             self.remoteURL = remoteURL
         }
@@ -2244,6 +2258,9 @@ final class RepoViewModel: ObservableObject {
             $0.fetchURL.isEmpty ? $0.pushURL : $0.fetchURL
         }
         let request = ProjectDetailState(
+            repositoryName: repositoryName,
+            repositoryServiceName: repositoryServiceName,
+            repositoryURL: repositoryURL,
             remoteName: remote?.name,
             remoteURL: remoteURL.map { SecretRedactor.redact($0) }
         )

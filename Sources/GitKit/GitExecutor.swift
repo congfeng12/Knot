@@ -649,13 +649,8 @@ private final class PipeReader: @unchecked Sendable {
 
         DispatchQueue.global(qos: .utility).async { [self] in
             while true {
-                let chunk: Data?
-                do {
-                    chunk = try handle.read(upToCount: 64 * 1024)
-                } catch {
-                    break
-                }
-                guard let chunk, !chunk.isEmpty else { break }
+                guard let chunk = Self.readAvailable(from: handle, maxCount: 64 * 1024),
+                      !chunk.isEmpty else { break }
                 lock.lock()
                 let remaining = maxBytes - data.count
                 if remaining <= 0 {
@@ -713,6 +708,33 @@ private final class PipeReader: @unchecked Sendable {
             if let onLine, let trailingLine { onLine(trailingLine) }
             try? handle.close()
             group.leave()
+        }
+    }
+
+    /// Reads whatever bytes are currently available from the pipe.
+    ///
+    /// `FileHandle.read(upToCount:)` waits until the requested byte count or
+    /// EOF on pipes in current Foundation builds, which delayed all `--progress`
+    /// lines until Git exited. A direct POSIX read returns each chunk as it
+    /// arrives so sync and clone progress update live.
+    private static func readAvailable(from handle: FileHandle, maxCount: Int) -> Data? {
+        let descriptor = handle.fileDescriptor
+        guard descriptor >= 0, maxCount > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: maxCount)
+        while true {
+            let count = bytes.withUnsafeMutableBytes { storage in
+                Darwin.read(descriptor, storage.baseAddress, maxCount)
+            }
+            if count > 0 {
+                return Data(bytes[0..<count])
+            }
+            if count == 0 {
+                return nil
+            }
+            if errno == EINTR {
+                continue
+            }
+            return nil
         }
     }
 

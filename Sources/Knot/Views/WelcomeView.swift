@@ -177,14 +177,39 @@ struct WelcomeView: View {
     }
 
     private func repoSubtitle(_ url: URL) -> String {
+        let parent = url.deletingLastPathComponent().path
+        let folder = url.lastPathComponent
         if isMissing(url) {
-            return L10n.t("已移动或缺失") + " · " + url.deletingLastPathComponent().path
+            return L10n.t("已移动或缺失") + " · " + parent
         }
-        return url.deletingLastPathComponent().path
+        if let remark = appModel.projectRemark(for: url),
+           !folder.isEmpty,
+           remark.caseInsensitiveCompare(folder) != .orderedSame {
+            return "\(folder) · \(parent)"
+        }
+        return parent
     }
 
     private func recentContextMenu(for url: URL) -> [KnotContextMenuGroup] {
-        [
+        let remark = appModel.projectRemark(for: url)
+        let remarkTitle = remark == nil ? L10n.t("设置备注名…") : L10n.t("修改备注名…")
+        var projectItems = [
+            KnotContextMenuItem(L10n.t("查看项目详情"), systemImage: "info.circle") {
+                appModel.showRecentProjectDetail(at: url)
+            },
+            KnotContextMenuItem(remarkTitle, systemImage: "square.and.pencil") {
+                appModel.beginEditingProjectRemark(for: url)
+            },
+        ]
+        if remark != nil {
+            projectItems.append(
+                KnotContextMenuItem(L10n.t("清除备注名"), systemImage: "xmark.circle") {
+                    appModel.clearProjectRemark(for: url)
+                }
+            )
+        }
+        return [
+            KnotContextMenuGroup(projectItems),
             KnotContextMenuGroup([
                 KnotContextMenuItem(L10n.t("Open in Finder"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -215,7 +240,7 @@ struct WelcomeView: View {
                     FolderGlyph(color: Color(nsColor: .secondaryLabelColor))
                         .frame(width: 16, height: 16)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(url.lastPathComponent)
+                        Text(verbatim: appModel.projectDisplayTitle(for: url))
                             .font(KnotTheme.Fonts.calloutLargeMedium)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -421,7 +446,7 @@ struct WelcomeView: View {
                 HStack(alignment: .top, spacing: 10) {
                     repoIcon(url)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(url.lastPathComponent)
+                        Text(verbatim: appModel.projectDisplayTitle(for: url))
                             .font(KnotTheme.Fonts.title)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -477,11 +502,11 @@ struct WelcomeView: View {
                     }
                     repoIcon(url)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(url.lastPathComponent)
+                        Text(verbatim: appModel.projectDisplayTitle(for: url))
                             .font(KnotTheme.Fonts.calloutLargeMedium)
-                        Text(url.deletingLastPathComponent().path)
+                        Text(repoSubtitle(url))
                             .font(KnotTheme.Fonts.small)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(isMissing(url) ? AnyShapeStyle(KnotTheme.Colors.nimbleNegative.opacity(0.8)) : AnyShapeStyle(.tertiary))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
