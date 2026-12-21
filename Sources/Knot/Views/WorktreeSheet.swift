@@ -104,6 +104,10 @@ private struct WorktreeSheetContent: View {
         .task(id: rowStateKey) {
             await loadRowStates()
         }
+        .task(id: appModel.showWorktreeCreateSheet) {
+            guard !appModel.showWorktreeCreateSheet else { return }
+            await appModel.refreshWorktreesForActiveTab()
+        }
         .confirmationDialog(
             L10n.t("移除工作树？"),
             isPresented: Binding(

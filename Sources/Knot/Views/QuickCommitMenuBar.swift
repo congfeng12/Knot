@@ -336,7 +336,6 @@ struct QuickCommitPanel: View {
                     Button(actionTitle, action: action)
                         .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                         .disabled(writesDisabled)
-                        .controlSize(.mini)
                 }
             }
             .padding(.horizontal, 12)
@@ -385,7 +384,6 @@ struct QuickCommitPanel: View {
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 .disabled(writesDisabled)
-                .controlSize(.mini)
             }
         }
         .padding(.horizontal, 12)

@@ -90,6 +90,8 @@ cleanup() {
   rm -rf "$WORK" 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 echo "Preparing temporary signing keychain..."
 security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null

@@ -1118,9 +1118,6 @@ final class AppModel: ObservableObject {
         worktreeCreateFromList = false
         showWorktreeCreateSheet = false
         showWorktreeSheet = true
-        if let model = viewModel {
-            Task { await model.refreshWorktrees(showError: true) }
-        }
     }
 
     /// Opens the create-worktree form, optionally preselecting a branch from
@@ -1131,9 +1128,6 @@ final class AppModel: ObservableObject {
         worktreeCreateFromList = false
         showWorktreeCreateSheet = true
         showWorktreeSheet = true
-        if let model = viewModel {
-            Task { await model.refreshWorktrees(showError: true) }
-        }
     }
 
     /// Opens the create form from the worktree list; cancel returns to list.
@@ -1143,9 +1137,6 @@ final class AppModel: ObservableObject {
         worktreeCreateFromList = true
         showWorktreeCreateSheet = true
         showWorktreeSheet = true
-        if let model = viewModel {
-            Task { await model.refreshWorktrees(showError: true) }
-        }
     }
 
     func dismissWorktreeCreateSheet() {
@@ -1893,6 +1884,7 @@ final class AppModel: ObservableObject {
             commonGitDirectory: commonRoot
         ).map { URL(fileURLWithPath: $0) }
         let knownWatchPrefixes = watchPaths.map(\.path)
+        let watchedTabID = tab.id
         let watcher = RepoWatcher(
             watchPaths: watchPaths,
             pathsHandler: { [weak self] paths in
@@ -1909,7 +1901,7 @@ final class AppModel: ObservableObject {
                     || classification.worktreeChanged
                     || classification.worktreeListChanged else { return }
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.activeTabID == watchedTabID else { return }
                     if self.markWorkspaceMissingIfNeeded() { return }
                     self.scheduleRefresh(
                         gitChanged: classification.gitChanged,

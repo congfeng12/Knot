@@ -115,16 +115,19 @@ public enum RepoWatchClassifier {
         let gitCoveredByCommon = gitPath == commonPath || gitPath.hasPrefix(commonPath + "/")
 
         var result: [String] = []
-        func appendUnique(_ path: String) {
-            if result.contains(path) == false {
+        func appendIfUncovered(_ path: String) {
+            let covered = result.contains { existing in
+                path == existing || path.hasPrefix(existing + "/")
+            }
+            if !covered {
                 result.append(path)
             }
         }
-        appendUnique(rootPath)
+        appendIfUncovered(rootPath)
+        appendIfUncovered(commonPath)
         if !gitCoveredByCommon {
-            appendUnique(gitPath)
+            appendIfUncovered(gitPath)
         }
-        appendUnique(commonPath)
         return result
     }
 

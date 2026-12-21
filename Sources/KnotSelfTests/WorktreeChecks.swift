@@ -494,13 +494,13 @@ private extension WorktreeChecks {
                 gitDirectory: "/tmp/main/.git",
                 commonGitDirectory: "/tmp/main/.git"
             )
-            c.equal("main watchPaths 去重 gitdir/common", pathsForMain, ["/tmp/main", "/tmp/main/.git"])
+            c.equal("main watchPaths 仅保留覆盖 .git 的根目录", pathsForMain, ["/tmp/main"])
             let pathsForMainSubdir = RepoWatchClassifier.effectiveWatchPaths(
-                root: "/tmp/main",
-                gitDirectory: "/tmp/main/.git",
-                commonGitDirectory: "/tmp/main/.git"
+                root: "/tmp/main/",
+                gitDirectory: "/tmp/main/.git/",
+                commonGitDirectory: "/tmp/main/.git/"
             )
-            c.equal("main watchPaths 路径规范化", pathsForMainSubdir.count, 2)
+            c.equal("main watchPaths 路径规范化并去重", pathsForMainSubdir, ["/tmp/main"])
 
             func classify(_ path: String, linked: Bool = true) -> RepoWatchClassification {
                 if linked {

@@ -68,6 +68,8 @@ struct WorktreeCreateSheet: View {
     @State private var startPointSearch = ""
     @State private var targetPathCheck: TargetPathCheck = .idle
     @State private var targetPathCheckTask: Task<Void, Never>?
+    @State private var isRefreshingWorktrees = false
+    @State private var hasRefreshedWorktrees = false
 
     init(model: RepoViewModel) {
         self.observedModel = model
@@ -198,6 +200,8 @@ struct WorktreeCreateSheet: View {
     private var canCreate: Bool {
         !isCreating
             && !appModel.isWorktreeOperationRunning
+            && hasRefreshedWorktrees
+            && !isRefreshingWorktrees
             && branchError == nil
             && targetPathError == nil
     }
@@ -231,6 +235,9 @@ struct WorktreeCreateSheet: View {
             refreshOptions()
             initializeIfNeeded()
             scheduleTargetPathCheck()
+        }
+        .task {
+            await refreshWorktreeListBeforeCreation()
         }
         .onDisappear {
             targetPathCheckTask?.cancel()
@@ -293,6 +300,11 @@ struct WorktreeCreateSheet: View {
                     },
                     selection: $mode
                 )
+                if isRefreshingWorktrees {
+                    Text(L10n.t("正在读取工作树列表…"))
+                        .font(KnotTheme.Fonts.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if mode == .existing {
                     let branches = availableBranches
                     if branches.isEmpty {
@@ -571,7 +583,7 @@ struct WorktreeCreateSheet: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if appModel.isWorktreeOperationRunning {
+            if appModel.isWorktreeOperationRunning || isRefreshingWorktrees {
                 ProgressView()
                     .controlSize(.small)
             }
@@ -668,6 +680,15 @@ struct WorktreeCreateSheet: View {
         case .tag: return 2
         case .other: return 3
         }
+    }
+
+    private func refreshWorktreeListBeforeCreation() async {
+        guard !isRefreshingWorktrees else { return }
+        isRefreshingWorktrees = true
+        await observedModel.refreshWorktrees(showError: true)
+        guard !Task.isCancelled else { return }
+        isRefreshingWorktrees = false
+        hasRefreshedWorktrees = true
     }
 
     private func refreshOptions() {
