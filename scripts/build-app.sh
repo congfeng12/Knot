@@ -103,7 +103,7 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
     rm -rf "$CERT_DIR"
   }
   trap cleanup_cert_dir EXIT
-  codesign -d --extract-certificates "$CERT_DIR/cert-" "$APP" >/dev/null 2>&1 || true
+  codesign -d --extract-certificates="$CERT_DIR/cert-" "$APP" >/dev/null 2>&1 || true
   if [[ ! -f "$CERT_DIR/cert-0" ]]; then
     echo "error: could not extract the signing certificate to verify Team ID" >&2
     exit 1

@@ -11,6 +11,7 @@ public enum UpdateValidationChecks {
         await checkTeamResolution(c)
         await checkRequirement(c)
         await checkUnsignedAndAdHocRejection(c)
+        await checkOptionalRealSignedPackage(c)
         let failed = c.failures.filter { $0.group.hasPrefix("UpdateValidation") }.count
         print("  UpdateValidationChecks: \(c.passed - passedBefore) 项通过，\(failed) 项失败")
     }
@@ -162,6 +163,32 @@ private extension UpdateValidationChecks {
                 },
                 matching: { $0 is UpdateSignatureValidationError }
             )
+        }
+    }
+
+    /// Optional post-credential verification hook: set
+    /// `KNOT_VERIFY_SIGNED_UPDATE_APP` and `APPLE_TEAM_ID` to validate a real
+    /// Developer ID signed/notarized candidate bundle with the same Security
+    /// framework path used by the in-app updater.
+    static func checkOptionalRealSignedPackage(_ c: Checker) async {
+        let environment = ProcessInfo.processInfo.environment
+        guard let appPath = environment["KNOT_VERIFY_SIGNED_UPDATE_APP"],
+              !appPath.isEmpty else { return }
+        await c.run("UpdateValidation real signed package") {
+            let teamID = environment["APPLE_TEAM_ID"] ?? ""
+            let bundleID = environment["KNOT_VERIFY_SIGNED_UPDATE_BUNDLE_ID"] ?? "com.knot.gitclient"
+            c.check("真实签名验证 Team ID 格式有效", UpdateSignatureValidator.isValidTeamIdentifier(teamID))
+            guard UpdateSignatureValidator.isValidTeamIdentifier(teamID) else { return }
+            do {
+                try UpdateSignatureValidator.validateApp(
+                    at: URL(fileURLWithPath: appPath),
+                    expectedTeamID: teamID,
+                    expectedBundleID: bundleID
+                )
+                c.check("真实 Developer ID 签名包通过 Security 校验", true)
+            } catch {
+                c.check("真实 Developer ID 签名包通过 Security 校验: \(error)", false)
+            }
         }
     }
 

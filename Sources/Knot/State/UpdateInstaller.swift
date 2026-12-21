@@ -261,7 +261,14 @@ enum AppUpdateInstaller {
             ?? contents.flatMap({ nestedApps(in: $0) }).first else {
             throw UpdateInstallError.invalidBundle
         }
-        try validateApp(at: appURL, expectedVersion: expectedVersion)
+        let validationTask = Task.detached(priority: .utility) {
+            try validateApp(at: appURL, expectedVersion: expectedVersion)
+        }
+        try await withTaskCancellationHandler {
+            try await validationTask.value
+        } onCancel: {
+            validationTask.cancel()
+        }
         return appURL
     }
 
@@ -332,6 +339,7 @@ enum AppUpdateInstaller {
     }
 
     static func validateApp(at appURL: URL, expectedVersion: String) throws {
+        try Task.checkCancellation()
         let expectedBundleID = Bundle.main.bundleIdentifier ?? "com.knot.gitclient"
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: infoURL),
@@ -352,12 +360,14 @@ enum AppUpdateInstaller {
         // Any missing Team ID or signature validation failure is fail-closed:
         // the candidate bundle must never replace the running app.
         guard let expectedTeamID = try expectedTeamIdentifier() else { return }
+        try Task.checkCancellation()
         do {
             try UpdateSignatureValidator.validateApp(
                 at: appURL,
                 expectedTeamID: expectedTeamID,
                 expectedBundleID: expectedBundleID
             )
+            try Task.checkCancellation()
         } catch let error as UpdateSignatureValidationError {
             throw UpdateInstallError.invalidSignature(Self.signatureErrorMessage(error))
         } catch {

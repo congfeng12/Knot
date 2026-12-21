@@ -154,8 +154,11 @@ extension GitRepository {
                 detail: "工作树已锁定，无法移除：\(targetPath)\(reason)。请先在终端解锁后再操作。"
             )
         }
-        let currentRoot = self.rootURL.standardizedFileURL.path
-        if currentRoot == targetPath || currentRoot.hasPrefix(targetPath + "/") {
+        let currentRoot = self.rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedTargetPath = URL(fileURLWithPath: targetPath)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+        if currentRoot == resolvedTargetPath || currentRoot.hasPrefix(resolvedTargetPath + "/") {
             throw GitError.invalidOutput(
                 command: "worktree remove",
                 detail: "不能从待移除的工作树内部执行移除；请先切换到其他工作区。"

@@ -358,6 +358,29 @@ private extension WorktreeChecks {
                 matching: isInvalidOutput
             )
 
+            // Removing through a symlinked handle must still be rejected: the
+            // handle's root resolves inside the target worktree.
+            let linkURL = fixture.url.deletingLastPathComponent().appendingPathComponent("wt-clean-link")
+            try FileManager.default.createSymbolicLink(
+                at: linkURL,
+                withDestinationURL: URL(fileURLWithPath: cleanPath, isDirectory: true)
+            )
+            let linkedHandle = GitRepository(
+                executor: fixture.executor,
+                rootURL: linkURL,
+                gitDirectoryURL: repo.gitDirectoryURL,
+                commonGitDirectoryURL: repo.commonGitDirectoryURL,
+                isBare: false
+            )
+            await c.expectThrows(
+                "符号链接句柄不能从待移除工作树内部执行移除",
+                { try await linkedHandle.removeWorktree(path: cleanPath) },
+                matching: { error in
+                    guard case GitError.invalidOutput(_, let detail) = error else { return false }
+                    return detail.contains("不能从待移除的工作树内部")
+                }
+            )
+
             try await repo.removeWorktree(path: cleanPath)
             c.check("干净 linked worktree 移除后目录删除", !FileManager.default.fileExists(atPath: cleanPath))
             let afterRemove = try await repo.listWorktrees()
@@ -520,11 +543,30 @@ private extension WorktreeChecks {
             let workingFile = classify("/tmp/wt/Sources/App.swift")
             c.equal("工作区文件触发 worktreeChanged", workingFile.worktreeChanged, true)
             c.equal("工作区文件不触发 gitChanged", workingFile.gitChanged, false)
+            let lockWorkingFile = classify("/tmp/wt/Gemfile.lock")
+            c.equal("工作区 .lock 文件仍触发 worktreeChanged", lockWorkingFile.worktreeChanged, true)
+            c.equal("工作区 .lock 文件不触发 gitChanged", lockWorkingFile.gitChanged, false)
 
             let mainIndex = classify("/tmp/main/.git/index", linked: false)
             c.equal("主仓库 index 事件触发 gitChanged", mainIndex.gitChanged, true)
             c.equal("主仓库 objects 事件被忽略", classify("/tmp/main/.git/objects/pack/p.pack", linked: false).gitChanged, false)
             c.equal("主仓库 logs 事件被忽略", classify("/tmp/main/.git/logs/HEAD", linked: false).gitChanged, false)
+            c.equal("主仓库 .lock 事件被忽略", classify("/tmp/main/.git/index.lock", linked: false).gitChanged, false)
+            c.equal(
+                "主仓库 rebase-merge 事件触发 gitChanged",
+                classify("/tmp/main/.git/rebase-merge/head-name", linked: false).gitChanged,
+                true
+            )
+            c.equal(
+                "主仓库 rebase-apply 事件触发 gitChanged",
+                classify("/tmp/main/.git/rebase-apply/next", linked: false).gitChanged,
+                true
+            )
+            c.equal(
+                "主仓库 MERGE_HEAD 事件触发 gitChanged",
+                classify("/tmp/main/.git/MERGE_HEAD", linked: false).gitChanged,
+                true
+            )
             let empty = RepoWatchClassifier.classify(
                 paths: [],
                 worktreeRoot: "/tmp/wt",

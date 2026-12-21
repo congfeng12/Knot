@@ -27,7 +27,26 @@ struct WorktreeCreateSheet: View {
         let value: String
     }
 
+    private enum TargetPathCheckFailure: Equatable, Sendable {
+        case exists
+        case missingParent
+    }
+
+    private enum TargetPathCheck: Equatable {
+        case idle
+        case checking(path: String)
+        case valid(path: String)
+        case invalid(path: String, failure: TargetPathCheckFailure)
+    }
+
+    private struct OptionsKey: Equatable {
+        let hasModel: Bool
+        let refsRevision: UInt64
+        let worktrees: [GitWorktree]
+    }
+
     @EnvironmentObject private var appModel: AppModel
+    @ObservedObject private var observedModel: RepoViewModel
     @State private var mode: BranchMode = .new
     @State private var newBranchName = ""
     @State private var selectedBranch = ""
@@ -38,8 +57,23 @@ struct WorktreeCreateSheet: View {
     @State private var openAfterCreate = true
     @State private var isCreating = false
     @State private var didInitialize = false
+    @State private var cachedAvailableBranches: [RefInfo] = []
+    @State private var cachedStartPoints: [StartPointOption] = []
+    @State private var cachedStartPointsByID: [String: StartPointOption] = [:]
+    @State private var cachedLocalBranchNames: Set<String> = []
+    @State private var cachedHeadAvailable = false
+    @State private var isBranchPickerPresented = false
+    @State private var branchSearch = ""
+    @State private var isStartPointPickerPresented = false
+    @State private var startPointSearch = ""
+    @State private var targetPathCheck: TargetPathCheck = .idle
+    @State private var targetPathCheckTask: Task<Void, Never>?
 
-    private var model: RepoViewModel? { appModel.viewModel }
+    init(model: RepoViewModel) {
+        self.observedModel = model
+    }
+
+    private var model: RepoViewModel? { observedModel }
 
     private var currentBranch: String {
         let trimmed = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,74 +104,36 @@ struct WorktreeCreateSheet: View {
         return (parent as NSString).appendingPathComponent(suggestedFolderName)
     }
 
-    private var availableBranches: [RefInfo] {
-        guard let model else { return [] }
-        let occupied = Set(model.worktrees.compactMap(\.branchName))
-        return model.snapshot.refs
-            .filter { ref in
-                ref.kind == .branch
-                    && !ref.isHead
-                    && !occupied.contains(ref.shortName)
-            }
-            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
-    }
-
-    private var headAvailable: Bool {
-        guard let model else { return false }
-        return model.snapshot.status.branch.oid != nil
-            || model.snapshot.refs.contains(where: \.isHead)
-    }
-
-    private var startPoints: [StartPointOption] {
-        guard let model else { return [] }
-        var options: [StartPointOption] = []
-        if headAvailable {
-            options.append(StartPointOption(
-                id: "HEAD",
-                title: "HEAD",
-                badge: L10n.t("当前"),
-                value: "HEAD"
-            ))
-        }
-        let refs = model.snapshot.refs.sorted { lhs, rhs in
-            if lhs.kind != rhs.kind {
-                return kindOrder(lhs.kind) < kindOrder(rhs.kind)
-            }
-            return lhs.shortName.localizedStandardCompare(rhs.shortName) == .orderedAscending
-        }
-        for ref in refs {
-            switch ref.kind {
-            case .branch:
-                options.append(StartPointOption(
-                    id: "branch:\(ref.shortName)",
-                    title: ref.shortName,
-                    badge: ref.isHead ? L10n.t("当前") : L10n.t("本地"),
-                    value: ref.shortName
-                ))
-            case .remoteBranch:
-                if ref.shortName.hasSuffix("/HEAD") { continue }
-                options.append(StartPointOption(
-                    id: "remote:\(ref.fullName)",
-                    title: ref.shortName,
-                    badge: L10n.t("远端"),
-                    value: ref.shortName
-                ))
-            case .tag:
-                options.append(StartPointOption(
-                    id: "tag:\(ref.fullName)",
-                    title: ref.shortName,
-                    badge: L10n.t("标签"),
-                    value: ref.shortName
-                ))
-            case .other:
-                continue
-            }
-        }
-        return options
-    }
+    private var availableBranches: [RefInfo] { cachedAvailableBranches }
+    private var startPoints: [StartPointOption] { cachedStartPoints }
+    private var headAvailable: Bool { cachedHeadAvailable }
 
     private var selectedStartPoint: StartPointOption? {
-        startPoints.first(where: { $0.id == startPointID }) ?? startPoints.first
+        cachedStartPointsByID[startPointID] ?? cachedStartPoints.first
+    }
+
+    private var optionsKey: OptionsKey {
+        OptionsKey(
+            hasModel: model != nil,
+            refsRevision: model?.snapshot.refsRevision ?? 0,
+            worktrees: model?.worktrees ?? []
+        )
+    }
+
+    private var trimmedTargetPath: String {
+        targetPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var localTargetPathError: String? {
+        let raw = trimmedTargetPath
+        guard !raw.isEmpty else { return L10n.t("请输入目标路径。") }
+        guard raw.hasPrefix("/") else { return L10n.t("目标路径必须是绝对路径。") }
+        guard raw.rangeOfCharacter(from: .controlCharacters) == nil else {
+            return L10n.t("目标路径包含非法字符。")
+        }
+        let standardized = URL(fileURLWithPath: raw).standardizedFileURL.path
+        guard standardized != "/" else { return L10n.t("目标路径不能是根目录。") }
+        return nil
     }
 
     private var branchError: String? {
@@ -160,8 +156,7 @@ struct WorktreeCreateSheet: View {
             } catch {
                 return (error as? LocalizedError)?.errorDescription ?? L10n.t("分支名不合法。")
             }
-            if let model,
-               model.snapshot.refs.contains(where: { $0.kind == .branch && $0.shortName == name }) {
+            if cachedLocalBranchNames.contains(name) {
                 return L10n.tFormat("本地分支已存在：%@", name)
             }
             guard headAvailable else {
@@ -181,22 +176,23 @@ struct WorktreeCreateSheet: View {
     }
 
     private var targetPathError: String? {
-        let raw = targetPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return L10n.t("请输入目标路径。") }
-        guard raw.hasPrefix("/") else { return L10n.t("目标路径必须是绝对路径。") }
-        guard raw.rangeOfCharacter(from: .controlCharacters) == nil else {
-            return L10n.t("目标路径包含非法字符。")
+        if let local = localTargetPathError { return local }
+        let raw = trimmedTargetPath
+        switch targetPathCheck {
+        case .valid(let path) where path == raw:
+            return nil
+        case .invalid(let path, let failure) where path == raw:
+            switch failure {
+            case .exists:
+                return L10n.t("目标路径已存在，请选择一个尚不存在的目录。")
+            case .missingParent:
+                return L10n.t("目标路径的父目录不存在。")
+            }
+        case .idle, .checking:
+            return L10n.t("正在检查目标路径…")
+        case .valid, .invalid:
+            return L10n.t("正在检查目标路径…")
         }
-        let standardized = URL(fileURLWithPath: raw).standardizedFileURL.path
-        guard standardized != "/" else { return L10n.t("目标路径不能是根目录。") }
-        if FileManager.default.fileExists(atPath: standardized) {
-            return L10n.t("目标路径已存在，请选择一个尚不存在的目录。")
-        }
-        let parent = URL(fileURLWithPath: standardized).deletingLastPathComponent().path
-        if !FileManager.default.fileExists(atPath: parent) {
-            return L10n.t("目标路径的父目录不存在。")
-        }
-        return nil
     }
 
     private var canCreate: Bool {
@@ -231,7 +227,19 @@ struct WorktreeCreateSheet: View {
         .padding(20)
         .frame(width: 540, height: 500, alignment: .topLeading)
         .knotSheetSurface()
-        .onAppear(perform: initializeIfNeeded)
+        .onAppear {
+            refreshOptions()
+            initializeIfNeeded()
+            scheduleTargetPathCheck()
+        }
+        .onDisappear {
+            targetPathCheckTask?.cancel()
+            targetPathCheckTask = nil
+        }
+        .onChange(of: optionsKey) { _, _ in
+            refreshOptions()
+            syncSuggestedPath()
+        }
         .onChange(of: mode) { _, newValue in
             if newValue == .existing, selectedBranch.isEmpty {
                 selectedBranch = availableBranches.first?.shortName ?? ""
@@ -240,6 +248,7 @@ struct WorktreeCreateSheet: View {
         }
         .onChange(of: newBranchName) { _, _ in syncSuggestedPath() }
         .onChange(of: selectedBranch) { _, _ in syncSuggestedPath() }
+        .onChange(of: targetPath) { _, _ in scheduleTargetPathCheck() }
     }
 
     private var header: some View {
@@ -292,23 +301,19 @@ struct WorktreeCreateSheet: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Menu {
-                            ForEach(branches) { ref in
-                                Button {
-                                    selectedBranch = ref.shortName
-                                } label: {
-                                    Text(verbatim: ref.shortName)
-                                }
-                            }
+                        Button {
+                            branchSearch = ""
+                            isBranchPickerPresented = true
                         } label: {
                             fieldLabel(
                                 selectedBranch.isEmpty ? L10n.t("选择本地分支") : selectedBranch,
                                 systemImage: "arrow.triangle.branch"
                             )
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $isBranchPickerPresented, arrowEdge: .bottom) {
+                            branchPickerPopover
+                        }
                     }
                 } else {
                     TextField(L10n.t("新分支名，例如 feature/my-worktree"), text: $newBranchName)
@@ -326,24 +331,16 @@ struct WorktreeCreateSheet: View {
         formSection(L10n.t("起点")) {
             VStack(alignment: .leading, spacing: 6) {
                 if headAvailable {
-                    Menu {
-                        ForEach(startPoints) { option in
-                            Button {
-                                startPointID = option.id
-                            } label: {
-                                if let badge = option.badge {
-                                    Text(verbatim: "\(option.title) · \(badge)")
-                                } else {
-                                    Text(verbatim: option.title)
-                                }
-                            }
-                        }
+                    Button {
+                        startPointSearch = ""
+                        isStartPointPickerPresented = true
                     } label: {
                         fieldLabel(selectedStartPoint?.title ?? "HEAD", systemImage: "arrow.up.to.line")
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $isStartPointPickerPresented, arrowEdge: .bottom) {
+                        startPointPickerPopover
+                    }
                     if let selected = selectedStartPoint, let badge = selected.badge {
                         Text(verbatim: badge)
                             .font(KnotTheme.Fonts.caption)
@@ -357,6 +354,169 @@ struct WorktreeCreateSheet: View {
                 }
             }
         }
+    }
+
+    private var filteredBranches: (items: [RefInfo], total: Int) {
+        let query = branchSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            return (Array(cachedAvailableBranches.prefix(100)), cachedAvailableBranches.count)
+        }
+        let matches = cachedAvailableBranches.filter {
+            $0.shortName.localizedCaseInsensitiveContains(query)
+        }
+        return (Array(matches.prefix(100)), matches.count)
+    }
+
+    private var filteredStartPoints: (items: [StartPointOption], total: Int) {
+        let query = startPointSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            return (Array(cachedStartPoints.prefix(100)), cachedStartPoints.count)
+        }
+        let matches = cachedStartPoints.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+        }
+        return (Array(matches.prefix(100)), matches.count)
+    }
+
+    private var branchPickerPopover: some View {
+        let result = filteredBranches
+        return VStack(alignment: .leading, spacing: 8) {
+            pickerSearchField(L10n.t("搜索分支"), text: $branchSearch)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if result.items.isEmpty {
+                        Text(L10n.t("没有匹配的分支"))
+                            .font(KnotTheme.Fonts.bodyLarge)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(result.items) { ref in
+                            pickerRow(
+                                title: ref.shortName,
+                                badge: nil,
+                                isSelected: ref.shortName == selectedBranch
+                            ) {
+                                selectedBranch = ref.shortName
+                                isBranchPickerPresented = false
+                            }
+                        }
+                        if result.total > result.items.count {
+                            pickerOverflowNote(shown: result.items.count, total: result.total)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(width: 280, height: 220)
+        }
+        .padding(10)
+    }
+
+    private var startPointPickerPopover: some View {
+        let result = filteredStartPoints
+        return VStack(alignment: .leading, spacing: 8) {
+            pickerSearchField(L10n.t("搜索起点"), text: $startPointSearch)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if result.items.isEmpty {
+                        Text(L10n.t("没有匹配的起点"))
+                            .font(KnotTheme.Fonts.bodyLarge)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(result.items) { option in
+                            pickerRow(
+                                title: option.title,
+                                badge: option.badge,
+                                isSelected: option.id == selectedStartPoint?.id
+                            ) {
+                                startPointID = option.id
+                                isStartPointPickerPresented = false
+                            }
+                        }
+                        if result.total > result.items.count {
+                            pickerOverflowNote(shown: result.items.count, total: result.total)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(width: 300, height: 240)
+        }
+        .padding(10)
+    }
+
+    private func pickerSearchField(_ placeholder: String, text: Binding<String>) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(KnotTheme.Fonts.smallMedium)
+                .foregroundStyle(.tertiary)
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(KnotTheme.Fonts.bodyLarge)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 27)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+        )
+    }
+
+    private func pickerRow(
+        title: String,
+        badge: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Text(verbatim: title)
+                    .font(KnotTheme.Fonts.callout)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                if let badge {
+                    Text(verbatim: badge)
+                        .font(KnotTheme.Fonts.microMedium)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .frame(height: 16)
+                        .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+                }
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(KnotTheme.Fonts.captionMedium)
+                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    .fill(isSelected ? KnotTheme.Colors.nimbleSelection : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pickerOverflowNote(shown: Int, total: Int) -> some View {
+        Text(verbatim: L10n.tFormat("仅显示前 %d 个匹配项（共 %d 个）", shown, total))
+            .font(KnotTheme.Fonts.caption)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
     }
 
     private var targetSection: some View {
@@ -510,6 +670,86 @@ struct WorktreeCreateSheet: View {
         }
     }
 
+    private func refreshOptions() {
+        guard let model else {
+            cachedAvailableBranches = []
+            cachedStartPoints = []
+            cachedStartPointsByID = [:]
+            cachedLocalBranchNames = []
+            cachedHeadAvailable = false
+            return
+        }
+        let refs = model.snapshot.refs
+        let occupied = Set(model.worktrees.compactMap(\.branchName))
+        cachedAvailableBranches = refs
+            .filter { ref in
+                ref.kind == .branch
+                    && !ref.isHead
+                    && !occupied.contains(ref.shortName)
+            }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+        cachedLocalBranchNames = Set(
+            refs.filter { $0.kind == .branch }.map(\.shortName)
+        )
+        cachedHeadAvailable = model.snapshot.status.branch.oid != nil
+            || refs.contains(where: \.isHead)
+
+        var options: [StartPointOption] = []
+        if cachedHeadAvailable {
+            options.append(StartPointOption(
+                id: "HEAD",
+                title: "HEAD",
+                badge: L10n.t("当前"),
+                value: "HEAD"
+            ))
+        }
+        let sortedRefs = refs.sorted { lhs, rhs in
+            if lhs.kind != rhs.kind {
+                return kindOrder(lhs.kind) < kindOrder(rhs.kind)
+            }
+            return lhs.shortName.localizedStandardCompare(rhs.shortName) == .orderedAscending
+        }
+        for ref in sortedRefs {
+            switch ref.kind {
+            case .branch:
+                options.append(StartPointOption(
+                    id: "branch:\(ref.shortName)",
+                    title: ref.shortName,
+                    badge: ref.isHead ? L10n.t("当前") : L10n.t("本地"),
+                    value: ref.shortName
+                ))
+            case .remoteBranch:
+                if ref.shortName.hasSuffix("/HEAD") { continue }
+                options.append(StartPointOption(
+                    id: "remote:\(ref.fullName)",
+                    title: ref.shortName,
+                    badge: L10n.t("远端"),
+                    value: ref.shortName
+                ))
+            case .tag:
+                options.append(StartPointOption(
+                    id: "tag:\(ref.fullName)",
+                    title: ref.shortName,
+                    badge: L10n.t("标签"),
+                    value: ref.shortName
+                ))
+            case .other:
+                continue
+            }
+        }
+        cachedStartPoints = options
+        cachedStartPointsByID = Dictionary(
+            options.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if !cachedAvailableBranches.contains(where: { $0.shortName == selectedBranch }) {
+            selectedBranch = cachedAvailableBranches.first?.shortName ?? ""
+        }
+        if cachedStartPointsByID[startPointID] == nil {
+            startPointID = cachedStartPoints.first?.id ?? ""
+        }
+    }
+
     private func initializeIfNeeded() {
         guard !didInitialize else { return }
         didInitialize = true
@@ -530,6 +770,47 @@ struct WorktreeCreateSheet: View {
         if targetPath.isEmpty {
             targetPath = suggestedTargetPath
         }
+    }
+
+    private func scheduleTargetPathCheck() {
+        targetPathCheckTask?.cancel()
+        let raw = trimmedTargetPath
+        guard localTargetPathError == nil else {
+            targetPathCheck = .idle
+            targetPathCheckTask = nil
+            return
+        }
+        targetPathCheck = .checking(path: raw)
+        targetPathCheckTask = Task { @MainActor [raw] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let checkTask = Task.detached(priority: .utility) {
+                Self.checkTargetPathFilesystem(raw)
+            }
+            let failure = await withTaskCancellationHandler {
+                await checkTask.value
+            } onCancel: {
+                checkTask.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            if let failure {
+                targetPathCheck = .invalid(path: raw, failure: failure)
+            } else {
+                targetPathCheck = .valid(path: raw)
+            }
+        }
+    }
+
+    nonisolated private static func checkTargetPathFilesystem(_ raw: String) -> TargetPathCheckFailure? {
+        let standardized = URL(fileURLWithPath: raw).standardizedFileURL.path
+        if FileManager.default.fileExists(atPath: standardized) {
+            return .exists
+        }
+        let parent = URL(fileURLWithPath: standardized).deletingLastPathComponent().path
+        if !FileManager.default.fileExists(atPath: parent) {
+            return .missingParent
+        }
+        return nil
     }
 
     private func syncSuggestedPath() {

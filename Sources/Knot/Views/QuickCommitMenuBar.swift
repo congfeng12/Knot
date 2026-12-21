@@ -33,6 +33,7 @@ struct QuickCommitMenuView: View {
                 gitUnavailableState
             } else if let model = appModel.viewModel {
                 QuickCommitPanel(model: model)
+                    .id(model.repositoryURL.path)
             } else {
                 emptyState
             }
@@ -139,10 +140,6 @@ struct QuickCommitPanel: View {
 
     private var writesDisabled: Bool {
         hasBlockingState || isSubmitting || isStaging
-    }
-
-    private var canQuickCommit: Bool {
-        model.canCommit && !writesDisabled
     }
 
     private var blockingMessage: String? {
@@ -398,158 +395,18 @@ struct QuickCommitPanel: View {
     // MARK: - Commit composer
 
     private var commitSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $model.commitMessage)
-                    .font(KnotTheme.Fonts.caption)
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .background(Color.clear)
-                if model.commitMessage.isEmpty {
-                    Text(L10n.t("提交说明"))
-                        .font(KnotTheme.Fonts.caption)
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
-                        .padding(.leading, 5)
-                        .padding(.top, 4)
-                        .allowsHitTesting(false)
-                }
-            }
-            .padding(5)
-            .frame(height: 68)
-            .background(
-                KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
-                    .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
-            )
-
-            HStack(spacing: 6) {
-                Button {
-                    model.amendLastCommit.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        StageCheckbox(isOn: model.amendLastCommit, size: 14)
-                        Text(L10n.t("Amend last commit"))
-                            .font(KnotTheme.Fonts.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(writesDisabled)
-                Spacer(minLength: 4)
-                if !model.stagedEntries.isEmpty {
-                    Text(verbatim: L10n.tFormat("%d 个已暂存文件", model.stagedEntries.count))
-                        .font(KnotTheme.Fonts.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            if model.stagedEntries.isEmpty,
-               !model.unstagedEntries.isEmpty,
-               model.conflicts.isEmpty,
-               !hasBlockingState {
-                HStack(spacing: 6) {
-                    Text(L10n.t("先暂存要提交的文件"))
-                        .font(KnotTheme.Fonts.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Button(L10n.t("暂存全部")) { stageAll() }
-                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                        .disabled(writesDisabled)
-                }
-            }
-
-            HStack(spacing: 6) {
-                Button(L10n.t("提交")) { commit(pushAfterCommit: false) }
-                    .buttonStyle(KnotCapsuleButtonStyle(.primary))
-                    .frame(maxWidth: .infinity)
-                    .disabled(!canQuickCommit)
-                Button(L10n.t("提交并推送")) { commit(pushAfterCommit: true) }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                    .frame(maxWidth: .infinity)
-                    .disabled(!canQuickCommit)
-            }
-
-            if let outcome {
-                outcomeBanner(outcome)
-            }
-        }
+        QuickCommitComposer(
+            model: model,
+            writesDisabled: writesDisabled,
+            isSubmitting: isSubmitting,
+            outcome: outcome,
+            onCommit: { pushAfterCommit in commit(pushAfterCommit: pushAfterCommit) },
+            onStageAll: { stageAll() },
+            onRetryPush: { retryPush() },
+            onOpenMain: { showKnotMainWindow(openWindow: openWindow) }
+        )
         .padding(.horizontal, 12)
         .padding(.top, 8)
-    }
-
-    @ViewBuilder
-    private func outcomeBanner(_ outcome: QuickCommitOutcome) -> some View {
-        if outcome.committed {
-            if outcome.pushAttempted, outcome.pushed == true {
-                resultRow(
-                    icon: "checkmark.circle.fill",
-                    color: KnotTheme.Colors.nimblePositive,
-                    message: L10n.t("已提交并推送")
-                )
-            } else if outcome.pushAttempted, outcome.pushed == false {
-                VStack(alignment: .leading, spacing: 5) {
-                    resultRow(
-                        icon: "exclamationmark.triangle.fill",
-                        color: KnotTheme.Colors.nimbleNegative,
-                        message: L10n.tFormat("已提交，但推送失败：%@", outcome.errorMessage ?? L10n.t("未知错误"))
-                    )
-                    HStack(spacing: 6) {
-                        Button(L10n.t("重试推送")) { retryPush() }
-                            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                            .disabled(writesDisabled)
-                        Spacer(minLength: 0)
-                        Button(L10n.t("在主窗口查看")) {
-                            showKnotMainWindow(openWindow: openWindow)
-                        }
-                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                    }
-                }
-            } else {
-                resultRow(
-                    icon: "checkmark.circle.fill",
-                    color: KnotTheme.Colors.nimblePositive,
-                    message: outcome.commitOID.map { L10n.tFormat("已提交：%@", String($0.prefix(7))) } ?? L10n.t("已提交")
-                )
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 5) {
-                resultRow(
-                    icon: "xmark.circle.fill",
-                    color: KnotTheme.Colors.nimbleNegative,
-                    message: L10n.tFormat("提交失败：%@", outcome.errorMessage ?? L10n.t("未知错误"))
-                )
-                Button(L10n.t("在主窗口查看")) {
-                    showKnotMainWindow(openWindow: openWindow)
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-            }
-        }
-    }
-
-    private func resultRow(icon: String, color: Color, message: String) -> some View {
-        HStack(alignment: .top, spacing: 5) {
-            Image(systemName: icon)
-                .font(KnotTheme.Fonts.caption)
-                .foregroundStyle(color)
-                .padding(.top, 1)
-            Text(verbatim: message)
-                .font(KnotTheme.Fonts.caption)
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-        .padding(7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            color.opacity(0.07),
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
-        )
     }
 
     // MARK: - Footer
@@ -627,7 +484,7 @@ struct QuickCommitPanel: View {
     }
 
     private func commit(pushAfterCommit: Bool) {
-        guard canQuickCommit, !isSubmitting else { return }
+        guard !isSubmitting, !model.isBusy else { return }
         isSubmitting = true
         stageMessage = nil
         stageNeedsMainWindow = false
@@ -646,6 +503,250 @@ struct QuickCommitPanel: View {
             let result = await model.retryQuickPush()
             outcome = result
             isSubmitting = false
+        }
+    }
+}
+
+
+/// Isolated commit composer. The editor keeps a local draft and syncs to the
+/// shared RepoViewModel with a short debounce, so typing does not invalidate
+/// the whole Quick Commit panel or its staged/unstaged lists per keystroke.
+private struct QuickCommitComposer: View {
+    @ObservedObject var model: RepoViewModel
+    let writesDisabled: Bool
+    let isSubmitting: Bool
+    let outcome: QuickCommitOutcome?
+    let onCommit: (Bool) -> Void
+    let onStageAll: () -> Void
+    let onRetryPush: () -> Void
+    let onOpenMain: () -> Void
+
+    @State private var draftMessage = ""
+    @State private var didInitialize = false
+    @State private var syncTask: Task<Void, Never>?
+
+    private var trimmedDraft: String {
+        draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canCommit: Bool {
+        !trimmedDraft.isEmpty
+            && !model.stagedEntries.isEmpty
+            && model.conflicts.isEmpty
+            && !writesDisabled
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            editor
+            optionsRow
+            stageHint
+            actionRow
+            if let outcome {
+                outcomeBanner(outcome)
+            }
+        }
+        .onAppear {
+            guard !didInitialize else { return }
+            didInitialize = true
+            draftMessage = model.commitMessage
+        }
+        .onDisappear {
+            syncTask?.cancel()
+            syncTask = nil
+            if didInitialize, model.commitMessage != draftMessage {
+                model.commitMessage = draftMessage
+            }
+        }
+        .onChange(of: model.commitMessage) { _, newValue in
+            guard didInitialize else {
+                draftMessage = newValue
+                didInitialize = true
+                return
+            }
+            if newValue != draftMessage {
+                syncTask?.cancel()
+                draftMessage = newValue
+            }
+        }
+        .onChange(of: draftMessage) { _, newValue in
+            guard didInitialize, newValue != model.commitMessage else { return }
+            scheduleSync(newValue)
+        }
+    }
+
+    private var editor: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $draftMessage)
+                .font(KnotTheme.Fonts.caption)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .background(Color.clear)
+            if draftMessage.isEmpty {
+                Text(L10n.t("提交说明"))
+                    .font(KnotTheme.Fonts.caption)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+                    .padding(.leading, 5)
+                    .padding(.top, 4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(5)
+        .frame(height: 68)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+        )
+    }
+
+    private var optionsRow: some View {
+        HStack(spacing: 6) {
+            Button {
+                model.amendLastCommit.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    StageCheckbox(isOn: model.amendLastCommit, size: 14)
+                    Text(L10n.t("Amend last commit"))
+                        .font(KnotTheme.Fonts.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(writesDisabled)
+            Spacer(minLength: 4)
+            if !model.stagedEntries.isEmpty {
+                Text(verbatim: L10n.tFormat("%d 个已暂存文件", model.stagedEntries.count))
+                    .font(KnotTheme.Fonts.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var stageHint: some View {
+        if model.stagedEntries.isEmpty,
+           !model.unstagedEntries.isEmpty,
+           model.conflicts.isEmpty,
+           !writesDisabled {
+            HStack(spacing: 6) {
+                Text(L10n.t("先暂存要提交的文件"))
+                    .font(KnotTheme.Fonts.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button(L10n.t("暂存全部")) { onStageAll() }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    .disabled(writesDisabled)
+            }
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 6) {
+            Button(L10n.t("提交")) { submit(pushAfterCommit: false) }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
+                .disabled(!canCommit || isSubmitting)
+            Button(L10n.t("提交并推送")) { submit(pushAfterCommit: true) }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                .frame(maxWidth: .infinity)
+                .disabled(!canCommit || isSubmitting)
+        }
+    }
+
+    @ViewBuilder
+    private func outcomeBanner(_ outcome: QuickCommitOutcome) -> some View {
+        if outcome.committed {
+            if outcome.pushAttempted, outcome.pushed == true {
+                resultRow(
+                    icon: "checkmark.circle.fill",
+                    color: KnotTheme.Colors.nimblePositive,
+                    message: L10n.t("已提交并推送")
+                )
+            } else if outcome.pushAttempted, outcome.pushed == false {
+                VStack(alignment: .leading, spacing: 5) {
+                    resultRow(
+                        icon: "exclamationmark.triangle.fill",
+                        color: KnotTheme.Colors.nimbleNegative,
+                        message: L10n.tFormat("已提交，但推送失败：%@", outcome.errorMessage ?? L10n.t("未知错误"))
+                    )
+                    HStack(spacing: 6) {
+                        Button(L10n.t("重试推送")) { onRetryPush() }
+                            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                            .disabled(writesDisabled)
+                        Spacer(minLength: 0)
+                        Button(L10n.t("在主窗口查看")) { onOpenMain() }
+                            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    }
+                }
+            } else {
+                resultRow(
+                    icon: "checkmark.circle.fill",
+                    color: KnotTheme.Colors.nimblePositive,
+                    message: outcome.commitOID.map { L10n.tFormat("已提交：%@", String($0.prefix(7))) } ?? L10n.t("已提交")
+                )
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                resultRow(
+                    icon: "xmark.circle.fill",
+                    color: KnotTheme.Colors.nimbleNegative,
+                    message: L10n.tFormat("提交失败：%@", outcome.errorMessage ?? L10n.t("未知错误"))
+                )
+                Button(L10n.t("在主窗口查看")) { onOpenMain() }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+        }
+    }
+
+    private func resultRow(icon: String, color: Color, message: String) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            Image(systemName: icon)
+                .font(KnotTheme.Fonts.caption)
+                .foregroundStyle(color)
+                .padding(.top, 1)
+            Text(verbatim: message)
+                .font(KnotTheme.Fonts.caption)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            color.opacity(0.07),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+        )
+    }
+
+    private func submit(pushAfterCommit: Bool) {
+        guard canCommit, !isSubmitting else { return }
+        flushDraft()
+        onCommit(pushAfterCommit)
+    }
+
+    private func scheduleSync(_ value: String) {
+        syncTask?.cancel()
+        syncTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            if model.commitMessage != value {
+                model.commitMessage = value
+            }
+        }
+    }
+
+    private func flushDraft() {
+        syncTask?.cancel()
+        syncTask = nil
+        if model.commitMessage != draftMessage {
+            model.commitMessage = draftMessage
         }
     }
 }

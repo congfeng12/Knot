@@ -29,8 +29,6 @@ public enum RepoWatchClassifier {
         "modules",
         "lfs",
         "rr-cache",
-        "rebase-merge",
-        "rebase-apply",
     ]
 
     /// Classifies event paths against the active worktree root, its own git
@@ -57,13 +55,13 @@ public enum RepoWatchClassifier {
 
         for rawPath in paths {
             let path = normalized(rawPath)
-            if path.hasSuffix(".lock") { continue }
 
             // The per-worktree git dir wins over the common dir: for a linked
             // worktree it lives under commonDir/worktrees/<name> and contains
             // that worktree's own index/HEAD. For the main worktree it equals
             // commonDir, so shared noise filters below still apply.
             if isInside(path, root: gitDir) {
+                if path.hasSuffix(".lock") { continue }
                 if sharedWithMain {
                     let relative = relativePath(path, root: commonDir)
                     if isIgnoredCommonPath(relative) || isTemporaryMergePath(relative) {
@@ -82,6 +80,7 @@ public enum RepoWatchClassifier {
             }
 
             if isInside(path, root: commonDir) {
+                if path.hasSuffix(".lock") { continue }
                 let relative = relativePath(path, root: commonDir)
                 if isTemporaryMergePath(relative) || isIgnoredCommonPath(relative) {
                     continue
@@ -173,12 +172,18 @@ public enum RepoWatchClassifier {
         if relative == "packed-refs" || relative == "refs" || relative.hasPrefix("refs/") {
             return true
         }
-        if relative == "HEAD" || relative == "FETCH_HEAD" || relative == "ORIG_HEAD" {
+        if relative == "HEAD" || relative == "FETCH_HEAD" || relative == "ORIG_HEAD"
+            || relative == "REBASE_HEAD" || relative == "AUTO_MERGE" {
             return true
         }
         if relative == "index" || relative == "MERGE_HEAD" || relative == "CHERRY_PICK_HEAD"
             || relative == "REVERT_HEAD" || relative == "BISECT_LOG"
-            || relative == "COMMIT_EDITMSG" {
+            || relative == "COMMIT_EDITMSG" || relative == "config" {
+            return true
+        }
+        if relative == "rebase-merge" || relative.hasPrefix("rebase-merge/")
+            || relative == "rebase-apply" || relative.hasPrefix("rebase-apply/")
+            || relative == "sequencer" || relative.hasPrefix("sequencer/") {
             return true
         }
         if relative == "reftable" || relative.hasPrefix("reftable/") {

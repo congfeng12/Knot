@@ -10,9 +10,73 @@ struct WorktreeSheet: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+
+    private var appearance: AppearanceMode {
+        AppearanceMode(rawValue: appearanceMode) ?? .system
+    }
+
+    private var appLocale: Locale {
+        (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
+
+    private var effectiveColorScheme: ColorScheme {
+        appearance.colorScheme ?? systemColorScheme
+    }
+
+    var body: some View {
+        Group {
+            if let model = appModel.viewModel {
+                WorktreeSheetContent(model: model)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L10n.t("当前没有打开的项目。"))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer()
+                        Button(L10n.t("关闭")) { appModel.dismissWorktreeSheet() }
+                            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                            .keyboardShortcut(.cancelAction)
+                    }
+                }
+                .padding(20)
+                .frame(width: 620, height: 540, alignment: .topLeading)
+                .knotSheetSurface()
+            }
+        }
+        .environment(\.locale, appLocale)
+        .preferredColorScheme(appearance.colorScheme)
+        .environment(\.colorScheme, effectiveColorScheme)
+    }
+}
+
+private struct WorktreeSheetContent: View {
+    @ObservedObject private var observedModel: RepoViewModel
+    @EnvironmentObject private var appModel: AppModel
+    @Environment(\.colorScheme) private var systemColorScheme
+    @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
+    @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var pendingRemoval: GitWorktree?
 
-    private var model: RepoViewModel? { appModel.viewModel }
+    init(model: RepoViewModel) {
+        self.observedModel = model
+    }
+
+    private struct WorktreeRowState: Equatable, Sendable {
+        let exists: Bool
+        let isCurrent: Bool
+    }
+
+    private var model: RepoViewModel? { observedModel }
+
+    @State private var rowStates: [String: WorktreeRowState] = [:]
+
+    private var rowStateKey: String {
+        guard let model else { return "" }
+        let paths = model.worktrees.map(\.path).joined(separator: "|")
+        return "\(model.repositoryURL.path)|\(model.worktreeListRevision)|\(paths)"
+    }
 
     private var appearance: AppearanceMode {
         AppearanceMode(rawValue: appearanceMode) ?? .system
@@ -29,7 +93,7 @@ struct WorktreeSheet: View {
     var body: some View {
         Group {
             if appModel.showWorktreeCreateSheet {
-                WorktreeCreateSheet()
+                WorktreeCreateSheet(model: observedModel)
             } else {
                 listContent
             }
@@ -37,6 +101,9 @@ struct WorktreeSheet: View {
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.colorScheme, effectiveColorScheme)
+        .task(id: rowStateKey) {
+            await loadRowStates()
+        }
         .confirmationDialog(
             L10n.t("移除工作树？"),
             isPresented: Binding(
@@ -198,12 +265,39 @@ struct WorktreeSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func loadRowStates() async {
+        guard let model else {
+            rowStates = [:]
+            return
+        }
+        let paths = model.worktrees.map(\.path)
+        let currentPath = model.repositoryURL.path
+        let states = await Task.detached(priority: .utility) { () -> [String: WorktreeRowState] in
+            let resolvedCurrent = URL(fileURLWithPath: currentPath)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            var result: [String: WorktreeRowState] = [:]
+            for path in paths {
+                let resolved = URL(fileURLWithPath: path)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                    .path
+                result[path] = WorktreeRowState(
+                    exists: FileManager.default.fileExists(atPath: path),
+                    isCurrent: resolved == resolvedCurrent
+                )
+            }
+            return result
+        }.value
+        guard !Task.isCancelled else { return }
+        rowStates = states
+    }
+
     private func worktreeRow(_ worktree: GitWorktree, model: RepoViewModel) -> some View {
-        let isCurrent = appModel.sameRepositoryLocation(
-            URL(fileURLWithPath: worktree.path),
-            model.repositoryURL
-        )
-        let exists = FileManager.default.fileExists(atPath: worktree.path)
+        let rowState = rowStates[worktree.path]
+        let isCurrent = rowState?.isCurrent ?? false
+        let exists = rowState?.exists ?? true
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: exists ? "folder" : "folder.badge.questionmark")

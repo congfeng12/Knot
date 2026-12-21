@@ -48,6 +48,12 @@ private struct CommitStepResult: Sendable {
     let refreshWarning: String?
 }
 
+private enum BulkConflictCheckOutcome: Sendable {
+    case allowed
+    case cancelled
+    case conflict(path: String, result: ConflictMarkerScanner.Result)
+}
+
 /// Per-repository UI state: snapshot, selection, diff loading and user actions.
 @MainActor
 final class RepoViewModel: ObservableObject {
@@ -347,12 +353,15 @@ final class RepoViewModel: ObservableObject {
     @Published var amendLastCommit = false
     @Published var isBusy = false
     private var busyCount = 0
+    private var externalBusyCount = 0
     private var stageOperationsInFlight: Set<String> = []
     /// Worktree entries are read from Git on demand; never persisted.
     @Published private(set) var worktrees: [GitWorktree] = []
     @Published private(set) var isLoadingWorktrees = false
     @Published private(set) var worktreeError: String?
+    @Published private(set) var worktreeListRevision: UInt64 = 0
     private var worktreeRefreshGeneration: UInt64 = 0
+    private var scheduledWorktreeRefreshTask: Task<Void, Never>?
 
     private func beginBusy() {
         busyCount += 1
@@ -362,6 +371,23 @@ final class RepoViewModel: ObservableObject {
     private func endBusy() {
         busyCount = max(0, busyCount - 1)
         if busyCount == 0 { isBusy = false }
+    }
+
+    /// Marks this tab busy while AppModel runs a shared worktree write
+    /// operation on the same common Git directory. UI write controls observe
+    /// `isBusy`; `hasLocalOperationInFlight` excludes these external tokens.
+    func beginExternalBusy() {
+        externalBusyCount += 1
+        beginBusy()
+    }
+
+    func endExternalBusy() {
+        externalBusyCount = max(0, externalBusyCount - 1)
+        endBusy()
+    }
+
+    var hasLocalOperationInFlight: Bool {
+        busyCount > externalBusyCount
     }
     /// 缓存键包含仓库路径、选中内容身份与版本号，避免全局 DiffPresentationStore 跨标签页冲突。
     var diffPresentationKey: String {
@@ -530,6 +556,31 @@ final class RepoViewModel: ObservableObject {
         worktrees.first(where: { $0.branchName == name })
     }
 
+    /// Debounced, single-flight worktree list refresh used by watcher events.
+    /// Bursts from common-dir ref changes coalesce into one debounce window
+    /// and wait for an in-flight direct refresh instead of spawning duplicates.
+    func scheduleWorktreeRefresh(showError: Bool = false) {
+        scheduledWorktreeRefreshTask?.cancel()
+        scheduledWorktreeRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled, let self else { return }
+            var waited = 0
+            while self.isLoadingWorktrees && waited < 20 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled else { return }
+                waited += 1
+            }
+            guard !Task.isCancelled else { return }
+            self.scheduledWorktreeRefreshTask = nil
+            await self.refreshWorktrees(showError: showError)
+        }
+    }
+
+    func cancelScheduledWorktreeRefresh() {
+        scheduledWorktreeRefreshTask?.cancel()
+        scheduledWorktreeRefreshTask = nil
+    }
+
     /// Refreshes the worktree list with request-generation protection: a
     /// slower earlier response never overwrites a newer list.
     func refreshWorktrees(showError: Bool = true) async {
@@ -541,6 +592,7 @@ final class RepoViewModel: ObservableObject {
             guard generation == worktreeRefreshGeneration, !Task.isCancelled else { return }
             worktrees = list
             worktreeError = nil
+            worktreeListRevision &+= 1
             isLoadingWorktrees = false
         } catch {
             guard generation == worktreeRefreshGeneration else { return }
@@ -1167,9 +1219,20 @@ final class RepoViewModel: ObservableObject {
     /// happens off the main actor so large files never block the UI.
     func stageConflictPrecheck(path: String) async -> StageConflictPrecheck {
         let url = repositoryURL.appendingPathComponent(path)
-        let scanResult = await Task.detached(priority: .userInitiated) {
+        let scanTask = Task.detached(priority: .userInitiated) {
             ConflictMarkerScanner.scan(url: url)
-        }.value
+        }
+        let scanResult = await withTaskCancellationHandler {
+            await scanTask.value
+        } onCancel: {
+            scanTask.cancel()
+        }
+        return self.conflictPrecheckResult(for: scanResult)
+    }
+
+    private func conflictPrecheckResult(
+        for scanResult: ConflictMarkerScanner.Result
+    ) -> StageConflictPrecheck {
         switch scanResult {
         case .markersFound(let line, _):
             return .needsConfirmation(
@@ -1210,6 +1273,15 @@ final class RepoViewModel: ObservableObject {
         guard !isBusy, !stageOperationsInFlight.contains(entry.path) else {
             return .failed(L10n.t("当前有操作正在进行，请稍后再试。"))
         }
+        // Hold the busy scope across the marker scan and the stage mutation,
+        // matching the main Changes flow so no other Git operation can change
+        // the index or worktree while the precheck result is in flight.
+        stageOperationsInFlight.insert(entry.path)
+        self.beginBusy()
+        defer {
+            stageOperationsInFlight.remove(entry.path)
+            self.endBusy()
+        }
         if !entry.isStaged {
             let precheck = await self.stageConflictPrecheck(path: entry.path)
             if case .needsConfirmation(let message) = precheck {
@@ -1218,12 +1290,6 @@ final class RepoViewModel: ObservableObject {
             if entry.kind == .unmerged {
                 return .needsMainWindow(L10n.t("冲突文件请回到主窗口确认解决状态。"))
             }
-        }
-        stageOperationsInFlight.insert(entry.path)
-        self.beginBusy()
-        defer {
-            stageOperationsInFlight.remove(entry.path)
-            self.endBusy()
         }
         do {
             let refreshed = try await session.stage(paths: [entry.path])
@@ -1248,15 +1314,41 @@ final class RepoViewModel: ObservableObject {
         }
         let paths = unstagedEntries.map(\.path)
         guard !paths.isEmpty else { return .completed }
-        for path in paths {
-            guard !Task.isCancelled else { return .failed(L10n.t("操作已取消")) }
-            let precheck = await self.stageConflictPrecheck(path: path)
-            if case .needsConfirmation(let message) = precheck {
-                return .needsMainWindow(message)
-            }
-        }
+        // Keep the busy scope across the whole precheck so the snapshot and
+        // paths cannot be changed by another operation while scanning.
         self.beginBusy()
         defer { self.endBusy() }
+        let repositoryURL = self.repositoryURL
+        let scanTask = Task.detached(priority: .userInitiated) { () -> BulkConflictCheckOutcome in
+            for path in paths {
+                guard !Task.isCancelled else { return .cancelled }
+                let result = ConflictMarkerScanner.scan(
+                    url: repositoryURL.appendingPathComponent(path)
+                )
+                switch result {
+                case .clean, .binary, .missing:
+                    continue
+                case .markersFound, .unknown:
+                    return .conflict(path: path, result: result)
+                }
+            }
+            return .allowed
+        }
+        let bulkResult = await withTaskCancellationHandler {
+            await scanTask.value
+        } onCancel: {
+            scanTask.cancel()
+        }
+        switch bulkResult {
+        case .cancelled:
+            return .failed(L10n.t("操作已取消"))
+        case .conflict(_, let result):
+            if case .needsConfirmation(let message) = self.conflictPrecheckResult(for: result) {
+                return .needsMainWindow(message)
+            }
+        case .allowed:
+            break
+        }
         do {
             let refreshed = try await session.stage(paths: paths)
             snapshot = refreshed

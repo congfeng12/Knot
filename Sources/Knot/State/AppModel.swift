@@ -1200,9 +1200,29 @@ final class AppModel: ObservableObject {
         return false
     }
 
+    private func matchingModels(inCommonDirectory common: URL) -> [RepoViewModel] {
+        var seen = Set<ObjectIdentifier>()
+        var result: [RepoViewModel] = []
+        for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, common) {
+            let identifier = ObjectIdentifier(tab.model)
+            if seen.insert(identifier).inserted {
+                result.append(tab.model)
+            }
+        }
+        return result
+    }
+
+    private func beginExternalWorktreeBusy(inCommonDirectory common: URL) -> [RepoViewModel] {
+        let models = self.matchingModels(inCommonDirectory: common)
+        for model in models {
+            model.beginExternalBusy()
+        }
+        return models
+    }
+
     private func isPath(_ path: String, inside target: String) -> Bool {
-        let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
-        let normalizedTarget = URL(fileURLWithPath: target).standardizedFileURL.path
+        let normalizedPath = self.normalizedPath(URL(fileURLWithPath: path))
+        let normalizedTarget = self.normalizedPath(URL(fileURLWithPath: target))
         return normalizedPath == normalizedTarget || normalizedPath.hasPrefix(normalizedTarget + "/")
     }
 
@@ -1229,8 +1249,14 @@ final class AppModel: ObservableObject {
             return nil
         }
         isWorktreeOperationRunning = true
+        let busyModels = self.beginExternalWorktreeBusy(inCommonDirectory: model.commonGitDirectoryURL)
         worktreeActionError = nil
-        defer { isWorktreeOperationRunning = false }
+        defer {
+            for busyModel in busyModels {
+                busyModel.endExternalBusy()
+            }
+            isWorktreeOperationRunning = false
+        }
         do {
             let created = try await model.session.addWorktree(
                 path: path,
@@ -1240,9 +1266,24 @@ final class AppModel: ObservableObject {
             )
             await model.refreshWorktrees(showError: false)
             if openAfterCreate {
-                showWorktreeSheet = false
-                showWorktreeCreateSheet = false
-                await openRepository(at: URL(fileURLWithPath: created.path))
+                hasRestoredLaunchWorkspace = true
+                let newURL = URL(fileURLWithPath: created.path)
+                let failure = await openRepositoryDetailed(
+                    at: newURL,
+                    selectAfterOpen: true,
+                    reportsError: false
+                )
+                if let failure {
+                    showWorktreeSheet = true
+                    showWorktreeCreateSheet = false
+                    worktreeActionError = L10n.tFormat(
+                        "工作树已创建，但无法打开项目标签：%@",
+                        failure
+                    )
+                } else {
+                    showWorktreeSheet = false
+                    showWorktreeCreateSheet = false
+                }
             }
             return created
         } catch {
@@ -1296,26 +1337,27 @@ final class AppModel: ObservableObject {
             return false
         }
         isWorktreeOperationRunning = true
+        let busyModels = self.beginExternalWorktreeBusy(inCommonDirectory: common)
         worktreeActionError = nil
-        defer { isWorktreeOperationRunning = false }
+        defer {
+            for busyModel in busyModels {
+                busyModel.endExternalBusy()
+            }
+            isWorktreeOperationRunning = false
+        }
         do {
             let anchor = try await self.anchorRepository(
                 forRemoving: target.path,
                 commonDirectory: common,
                 activeModel: model
             )
-            if hasBusyWorkspace(inCommonDirectory: common) {
-                worktreeActionError = L10n.t("有项目正在执行 Git 操作，请等待完成后再移除工作树。")
-                return false
-            }
             try await anchor.removeWorktree(path: target.path)
             if let tab = tabs.first(where: { self.sameLocation($0.url, targetURL) }) {
                 closeTab(tab.id)
             }
-            for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, common) {
-                await tab.model.refreshWorktrees(showError: false)
+            for remainingModel in self.matchingModels(inCommonDirectory: common) {
+                await remainingModel.refreshWorktrees(showError: false)
             }
-            await model.refreshWorktrees(showError: false)
             return true
         } catch {
             worktreeActionError = describe(error)
@@ -1370,14 +1412,19 @@ final class AppModel: ObservableObject {
             return false
         }
         isWorktreeOperationRunning = true
+        let busyModels = self.beginExternalWorktreeBusy(inCommonDirectory: model.commonGitDirectoryURL)
         worktreeActionError = nil
-        defer { isWorktreeOperationRunning = false }
+        defer {
+            for busyModel in busyModels {
+                busyModel.endExternalBusy()
+            }
+            isWorktreeOperationRunning = false
+        }
         do {
             _ = try await model.session.pruneWorktrees()
-            for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, model.commonGitDirectoryURL) {
-                await tab.model.refreshWorktrees(showError: false)
+            for remainingModel in self.matchingModels(inCommonDirectory: model.commonGitDirectoryURL) {
+                await remainingModel.refreshWorktrees(showError: false)
             }
-            await model.refreshWorktrees(showError: false)
             return true
         } catch {
             worktreeActionError = describe(error)
@@ -1845,11 +1892,12 @@ final class AppModel: ObservableObject {
             gitDirectory: gitRoot,
             commonGitDirectory: commonRoot
         ).map { URL(fileURLWithPath: $0) }
+        let knownWatchPrefixes = watchPaths.map(\.path)
         let watcher = RepoWatcher(
             watchPaths: watchPaths,
             pathsHandler: { [weak self] paths in
                 let normalized = paths.map {
-                    Self.canonicalWatchPath($0)
+                    Self.canonicalWatchPath($0, knownPrefixes: knownWatchPrefixes)
                 }
                 let classification = RepoWatchClassifier.classify(
                     paths: normalized,
@@ -1868,7 +1916,7 @@ final class AppModel: ObservableObject {
                         worktreeChanged: classification.worktreeChanged
                     )
                     if classification.worktreeListChanged, let model = self.viewModel {
-                        Task { await model.refreshWorktrees(showError: false) }
+                        model.scheduleWorktreeRefresh(showError: false)
                     }
                 }
             }
@@ -1876,10 +1924,7 @@ final class AppModel: ObservableObject {
         self.watcher = watcher
         watcher.start()
         startPeriodicRefresh()
-        let tabModel = tab.model
-        Task {
-            await tabModel.refreshWorktrees(showError: false)
-        }
+        tab.model.scheduleWorktreeRefresh(showError: false)
 
         let firstOpenOpportunity = fetchOnOpenTriggeredTabs.insert(tab.id).inserted
         if firstOpenOpportunity,
@@ -1893,8 +1938,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private nonisolated static func canonicalWatchPath(_ rawPath: String) -> String {
-        URL(fileURLWithPath: rawPath)
+    private nonisolated static func canonicalWatchPath(
+        _ rawPath: String,
+        knownPrefixes: [String]
+    ) -> String {
+        let standardized = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+        for prefix in knownPrefixes
+        where standardized == prefix || standardized.hasPrefix(prefix + "/") {
+            return standardized
+        }
+        return URL(fileURLWithPath: standardized)
             .resolvingSymlinksInPath()
             .standardizedFileURL
             .path
@@ -1936,6 +1989,7 @@ final class AppModel: ObservableObject {
     }
 
     private func stopActiveMonitoring() {
+        viewModel?.cancelScheduledWorktreeRefresh()
         viewModel?.dismissProjectDetail()
         scheduledRefresh?.cancel()
         refreshExecutionGeneration &+= 1

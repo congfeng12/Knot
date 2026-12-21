@@ -1078,3 +1078,9 @@
 "选择用于存放新工作树的父目录" = "Choose the parent directory for the new worktree";
 "重试推送" = "Retry Push";
 "锁定原因：%@" = "Lock reason: %@";
+"正在检查目标路径…" = "Checking destination path…";
+"搜索分支" = "Search branches";
+"没有匹配的分支" = "No matching branches";
+"搜索起点" = "Search start points";
+"没有匹配的起点" = "No matching start points";
+"工作树已创建，但无法打开项目标签：%@" = "Worktree created, but the project tab could not be opened: %@";
