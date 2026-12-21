@@ -194,7 +194,7 @@
 # 构建调试产物
 make build
 
-# 运行 1200 项自检（无 XCTest 依赖）
+# 运行 1209 项自检（无 XCTest 依赖）
 make test
 
 # 组装本地开发用 ad-hoc 签名 build/Knot.app
@@ -271,7 +271,7 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 1200 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / AI 协议与溢出安全
+make test                              # 1209 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
 python3 scripts/check-localization.py  # 888 个用户文案键的中英文覆盖检查
 ```

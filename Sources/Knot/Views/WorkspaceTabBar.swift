@@ -29,6 +29,8 @@ struct WorkspaceTabBar: View {
         let insertAfter: Bool
     }
 
+    private static let projectGroupSystemImage = "square.stack.3d.up.fill"
+
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
     }
@@ -86,7 +88,7 @@ struct WorkspaceTabBar: View {
                 }
                 ProjectColumnFooterButton(
                     title: L10n.t("新建项目组"),
-                    systemImage: "folder.badge.plus",
+                    systemImage: Self.projectGroupSystemImage,
                     help: L10n.t("新建项目组")
                 ) {
                     appModel.beginCreatingProjectGroup()
@@ -201,7 +203,7 @@ struct WorkspaceTabBar: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
-                Image(systemName: "square.stack.3d.up.fill")
+                Image(systemName: Self.projectGroupSystemImage)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(verbatim: group.name)
@@ -483,7 +485,7 @@ struct WorkspaceTabBar: View {
             )
         }
         groupItems.append(
-            KnotContextMenuItem(L10n.t("新建项目组…"), systemImage: "folder.badge.plus") {
+            KnotContextMenuItem(L10n.t("新建项目组…"), systemImage: Self.projectGroupSystemImage) {
                 appModel.beginCreatingProjectGroup(assignProjectURL: tab.url)
             }
         )

@@ -1,5 +1,6 @@
 import AppKit
 import GitKit
+import PlatformKit
 import SwiftUI
 
 @main
@@ -8,7 +9,7 @@ struct KnotApp: App {
     @StateObject private var appModel = AppModel()
     @StateObject private var shortcutStore = ShortcutStore()
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
-    @AppStorage("settings.menuBarQuickCommit") private var menuBarQuickCommit = true
+    @StateObject private var menuBarQuickCommitStore = MenuBarQuickCommitStore.shared
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -29,7 +30,10 @@ struct KnotApp: App {
         MenuBarExtra(
             "Knot Quick Commit",
             systemImage: "arrow.triangle.branch",
-            isInserted: $menuBarQuickCommit
+            isInserted: Binding(
+                get: { menuBarQuickCommitStore.isInserted },
+                set: { menuBarQuickCommitStore.setInserted($0) }
+            )
         ) {
             QuickCommitMenuView()
                 .environmentObject(appModel)

@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var diagnosticsMessage = L10n.t("No issues found")
     @State private var logConfigurationError: String?
     @StateObject private var shortcutRecorder = ShortcutRecorder()
+    @StateObject private var menuBarQuickCommitStore = MenuBarQuickCommitStore.shared
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
     @AppStorage("settings.commitDetailPosition") private var commitDetailPosition = CommitDetailPosition.bottom.rawValue
@@ -178,7 +179,10 @@ struct SettingsView: View {
                 SettingsCard(
                     "Show Quick Commit in menu bar",
                     description: "Keep a menu bar icon for staging and committing the active project without switching windows.",
-                    isOn: $menuBarQuickCommit
+                    isOn: Binding(
+                        get: { menuBarQuickCommitStore.isInserted },
+                        set: { menuBarQuickCommitStore.setInserted($0) }
+                    )
                 )
                 SettingsCommitDetailRow(position: $commitDetailPosition)
             }
@@ -842,7 +846,6 @@ struct SettingsView: View {
     @AppStorage("settings.showWholeFile") private var showWholeFileDefault = false
     @AppStorage("settings.sideBySide") private var sideBySideDefault = false
     @AppStorage("settings.showTabBar") private var showTabBar = true
-    @AppStorage("settings.menuBarQuickCommit") private var menuBarQuickCommit = true
     @AppStorage("settings.startupBehavior") private var startupBehavior = StartupBehavior.restoreLast.rawValue
     @AppStorage("settings.autoCheckUpdates") private var autoCheckUpdates = true
     @AppStorage("settings.tooltips") private var tooltips = true
@@ -891,6 +894,7 @@ struct SettingsView: View {
         where key.hasPrefix("settings.") && !WorkspaceSnapshotStore.isWorkspaceKey(key) {
             defaults.removeObject(forKey: key)
         }
+        menuBarQuickCommitStore.reload()
         localLoggingEnabled = false
         localLogPath = KnotLog.defaultDirectoryPath
         localLogRetentionDays = KnotLog.defaultRetentionDays

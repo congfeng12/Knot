@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlatformKit
 
@@ -16,6 +17,7 @@ public enum PlatformKitChecks {
 
     public static func run(_ c: Checker) async {
         await redactorChecks(c)
+        await menuBarQuickCommitStoreChecks(c)
         await keychainChecks(c)
     }
 
@@ -126,6 +128,72 @@ public enum PlatformKitChecks {
                     && SecretRedactor.knownTokenPrefixes.contains("AKIA")
                     && SecretRedactor.knownTokenPrefixes.contains("sk-")
             )
+        }
+    }
+
+    // MARK: - Menu bar Quick Commit preference
+
+    private static func menuBarQuickCommitStoreChecks(_ c: Checker) async {
+        await c.run("PlatformKit.MenuBarQuickCommitStore") {
+            let suiteName = "KnotSelfTests.MenuBarQuickCommitStore.\(UUID().uuidString)"
+            guard let defaults = UserDefaults(suiteName: suiteName) else {
+                c.check("创建隔离 UserDefaults suite", false)
+                return
+            }
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            nonisolated(unsafe) let testDefaults = defaults
+
+            let result = await MainActor.run { () -> (
+                initial: Bool,
+                afterSet: Bool,
+                persistedAfterSet: Bool?,
+                changesAfterSet: Int,
+                changesAfterDuplicate: Int,
+                freshLoad: Bool,
+                reloaded: Bool,
+                changesAfterReload: Int,
+                afterRemovingRestore: Bool
+            ) in
+                var changes = 0
+                let store = MenuBarQuickCommitStore(defaults: testDefaults)
+                let initial = store.isInserted
+                let cancellable = store.objectWillChange.sink { _ in changes += 1 }
+                store.setInserted(false)
+                let afterSet = store.isInserted
+                let persistedAfterSet = testDefaults.object(forKey: MenuBarQuickCommitStore.defaultsKey) as? Bool
+                let changesAfterSet = changes
+                store.setInserted(false)
+                let changesAfterDuplicate = changes
+                let freshLoad = MenuBarQuickCommitStore(defaults: testDefaults).isInserted
+                testDefaults.removeObject(forKey: MenuBarQuickCommitStore.defaultsKey)
+                store.reload()
+                let reloaded = store.isInserted
+                let changesAfterReload = changes
+                store.setInserted(false)
+                let afterRemovingRestore = store.isInserted
+                cancellable.cancel()
+                return (
+                    initial,
+                    afterSet,
+                    persistedAfterSet,
+                    changesAfterSet,
+                    changesAfterDuplicate,
+                    freshLoad,
+                    reloaded,
+                    changesAfterReload,
+                    afterRemovingRestore
+                )
+            }
+
+            c.equal("菜单栏开关默认开启", result.initial, true)
+            c.equal("关闭菜单栏开关立即生效", result.afterSet, false)
+            c.equal("关闭菜单栏开关写入 UserDefaults", result.persistedAfterSet, false)
+            c.equal("首次切换发布一次变更", result.changesAfterSet, 1)
+            c.equal("重复写入相同值不会再次发布", result.changesAfterDuplicate, 1)
+            c.equal("新实例读取持久化关闭状态", result.freshLoad, false)
+            c.equal("重置设置后恢复默认开启", result.reloaded, true)
+            c.equal("重新加载发布一次变更", result.changesAfterReload, 2)
+            c.equal("恢复开启后再关闭仍生效", result.afterRemovingRestore, false)
         }
     }
 
