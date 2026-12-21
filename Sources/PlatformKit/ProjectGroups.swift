@@ -2,6 +2,9 @@ import Foundation
 
 /// A user-defined requirement/project group shown in the project column.
 public struct ProjectGroup: Identifiable, Codable, Equatable, Hashable, Sendable {
+    /// Shared SF Symbol used by the project group header, editor and menus.
+    public static let systemImage = "square.stack.3d.up.fill"
+
     public let id: UUID
     public var name: String
 

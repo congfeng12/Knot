@@ -1,4 +1,5 @@
 import DesignSystem
+import PlatformKit
 import SwiftUI
 
 /// Creates a new requirement/project group or renames an existing one.
@@ -29,7 +30,7 @@ struct ProjectGroupEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
-                Image(systemName: isRenaming ? "square.and.pencil" : "folder.badge.plus")
+                Image(systemName: isRenaming ? "square.and.pencil" : ProjectGroup.systemImage)
                     .font(KnotTheme.Fonts.sheetTitle)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(verbatim: title)

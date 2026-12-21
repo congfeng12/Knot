@@ -14,6 +14,7 @@ struct KnotContextMenuItem: Identifiable {
     let systemImage: String
     let role: Role
     let isEnabled: Bool
+    let submenu: [KnotContextMenuItem]
     let action: () -> Void
 
     init(
@@ -21,12 +22,14 @@ struct KnotContextMenuItem: Identifiable {
         systemImage: String,
         role: Role = .normal,
         isEnabled: Bool = true,
-        action: @escaping () -> Void
+        submenu: [KnotContextMenuItem] = [],
+        action: @escaping () -> Void = {}
     ) {
         self.title = title
         self.systemImage = systemImage
         self.role = role
         self.isEnabled = isEnabled
+        self.submenu = submenu
         self.action = action
     }
 
@@ -151,7 +154,18 @@ final class KnotContextMenuPresenter {
         }
     }
 
+    private struct MenuLayout {
+        let cardWidth: CGFloat
+        let cardHeight: CGFloat
+        let contentHeight: CGFloat?
+        let panelSize: NSSize
+    }
+
     private var panel: MenuPanel?
+    private var submenuPanel: MenuPanel?
+    private var menuGroups: [KnotContextMenuGroup] = []
+    private var submenuParentItemID: UUID?
+    private var submenuHideTask: Task<Void, Never>?
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private var previousKeyWindow: NSWindow?
@@ -165,43 +179,174 @@ final class KnotContextMenuPresenter {
         close()
 
         previousKeyWindow = NSApp.keyWindow
-        let cardWidth = Self.menuWidth(for: visibleGroups)
-        let margin = KnotContextMenuMetrics.shadowMargin
         let visible = Self.visibleFrame(for: screenPoint)
-        let maxPanelHeight = max(
-            visible.height - 16,
-            KnotContextMenuMetrics.rowHeight + KnotContextMenuMetrics.panelPadding * 2 + margin * 2
-        )
-        let probe = NSHostingView(
-            rootView: KnotContextMenuView(
-                groups: visibleGroups,
-                width: cardWidth,
-                maxContentHeight: nil,
-                onSelect: { _ in }
-            )
-        )
-        let fitting = probe.fittingSize
-        let needsScroll = fitting.height > maxPanelHeight
-        let root = KnotContextMenuView(
+        let layout = Self.menuLayout(for: visibleGroups, visible: visible)
+        let frame = Self.panelFrame(size: layout.panelSize, near: screenPoint)
+        let panel = makePanel(
             groups: visibleGroups,
-            width: cardWidth,
-            maxContentHeight: needsScroll ? maxPanelHeight - margin * 2 : nil
-        ) { [weak self] item in
-            self?.activate(item)
+            width: layout.cardWidth,
+            maxContentHeight: layout.contentHeight,
+            frame: frame,
+            onSelect: { [weak self] item in self?.activate(item) },
+            onItemHover: { [weak self] item, hovering in
+                self?.handleMainItemHover(item, hovering: hovering)
+            },
+            onPanelHover: nil
+        )
+        self.panel = panel
+        self.menuGroups = visibleGroups
+        panel.alphaValue = 0
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.11
+            panel.animator().alphaValue = 1
         }
+        installMonitors()
+    }
+
+    func close() {
+        submenuHideTask?.cancel()
+        submenuHideTask = nil
+        closeSubmenu()
+        removeMonitors()
+        panel?.orderOut(nil)
+        panel = nil
+        menuGroups = []
+        if let previousKeyWindow, previousKeyWindow.isVisible {
+            previousKeyWindow.makeKey()
+        }
+        previousKeyWindow = nil
+    }
+
+    private func closeSubmenu() {
+        submenuHideTask?.cancel()
+        submenuHideTask = nil
+        let submenuWasKey = submenuPanel?.isKeyWindow == true
+        submenuPanel?.orderOut(nil)
+        submenuPanel = nil
+        submenuParentItemID = nil
+        if submenuWasKey, let panel {
+            panel.makeKey()
+        }
+    }
+
+    private func handleMainItemHover(_ item: KnotContextMenuItem, hovering: Bool) {
+        guard let panel else { return }
+        if hovering {
+            submenuHideTask?.cancel()
+            submenuHideTask = nil
+            if item.submenu.isEmpty {
+                closeSubmenu()
+            } else {
+                showSubmenu(for: item, from: panel)
+            }
+        } else if submenuParentItemID == item.id {
+            scheduleSubmenuHide()
+        }
+    }
+
+    private func scheduleSubmenuHide() {
+        submenuHideTask?.cancel()
+        submenuHideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            self?.submenuHideTask = nil
+            self?.closeSubmenu()
+        }
+    }
+
+    private func showSubmenu(for item: KnotContextMenuItem, from parentPanel: MenuPanel) {
+        guard !item.submenu.isEmpty else { return }
+        if submenuParentItemID == item.id, submenuPanel != nil { return }
+        submenuHideTask?.cancel()
+        submenuHideTask = nil
+        closeSubmenu()
+
+        let margin = KnotContextMenuMetrics.shadowMargin
+        let parentCardWidth = parentPanel.frame.width - margin * 2
+        guard let rowRect = Self.itemRect(
+            for: item.id,
+            groups: menuGroups,
+            cardWidth: parentCardWidth
+        ) else { return }
+        let groups = [KnotContextMenuGroup(item.submenu)]
+        let visible = Self.visibleFrame(for: NSPoint(x: parentPanel.frame.maxX, y: parentPanel.frame.maxY))
+        let layout = Self.menuLayout(for: groups, visible: visible)
+        let parentCardLeft = parentPanel.frame.minX + margin
+        let parentCardRight = parentPanel.frame.maxX - margin
+        let parentCardTop = parentPanel.frame.maxY - margin
+
+        var cardLeft = parentCardRight + 2
+        if cardLeft + layout.cardWidth > visible.maxX - 8 {
+            cardLeft = parentCardLeft - layout.cardWidth - 2
+        }
+        if cardLeft < visible.minX + 8 {
+            cardLeft = visible.minX + 8
+        }
+        var cardTop = parentCardTop - rowRect.minY
+        if cardTop - layout.cardHeight < visible.minY + 8 {
+            cardTop = visible.minY + 8 + layout.cardHeight
+        }
+        if cardTop > visible.maxY - 8 {
+            cardTop = visible.maxY - 8
+        }
+        let frame = NSRect(
+            x: cardLeft - margin,
+            y: cardTop - layout.cardHeight - margin,
+            width: layout.panelSize.width,
+            height: layout.panelSize.height
+        )
+
+        let panel = makePanel(
+            groups: groups,
+            width: layout.cardWidth,
+            maxContentHeight: layout.contentHeight,
+            frame: frame,
+            onSelect: { [weak self] item in self?.activate(item) },
+            onItemHover: nil,
+            onPanelHover: { [weak self] hovering in
+                if hovering {
+                    self?.submenuHideTask?.cancel()
+                    self?.submenuHideTask = nil
+                } else {
+                    self?.scheduleSubmenuHide()
+                }
+            }
+        )
+        submenuPanel = panel
+        submenuParentItemID = item.id
+        panel.alphaValue = 0
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.08
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    private func makePanel(
+        groups: [KnotContextMenuGroup],
+        width: CGFloat,
+        maxContentHeight: CGFloat?,
+        frame: NSRect,
+        onSelect: @escaping (KnotContextMenuItem) -> Void,
+        onItemHover: ((KnotContextMenuItem, Bool) -> Void)?,
+        onPanelHover: ((Bool) -> Void)?
+    ) -> MenuPanel {
+        let root = KnotContextMenuView(
+            groups: groups,
+            width: width,
+            maxContentHeight: maxContentHeight,
+            onSelect: onSelect,
+            onItemHover: onItemHover,
+            onPanelHover: onPanelHover
+        )
         let hosting = NSHostingView(rootView: root)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        let panelSize = NSSize(
-            width: cardWidth + margin * 2,
-            height: needsScroll
-                ? maxPanelHeight
-                : max(fitting.height, KnotContextMenuMetrics.rowHeight + margin * 2)
-        )
-        hosting.frame = NSRect(origin: .zero, size: panelSize)
+        hosting.frame = NSRect(origin: .zero, size: frame.size)
 
         let panel = MenuPanel(
-            contentRect: NSRect(origin: .zero, size: panelSize),
+            contentRect: NSRect(origin: .zero, size: frame.size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -219,40 +364,12 @@ final class KnotContextMenuPresenter {
         }
         panel.contentView = hosting
         panel.onCancel = { [weak self] in self?.close() }
-        panel.setFrame(Self.panelFrame(size: panelSize, near: screenPoint), display: true)
-        panel.alphaValue = 0
-        self.panel = panel
-
-        panel.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.11
-            panel.animator().alphaValue = 1
-        }
-        installMonitors(for: panel)
-    }
-
-    func close() {
-        if let localMonitor {
-            NSEvent.removeMonitor(localMonitor)
-            self.localMonitor = nil
-        }
-        if let globalMonitor {
-            NSEvent.removeMonitor(globalMonitor)
-            self.globalMonitor = nil
-        }
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-            self.resignObserver = nil
-        }
-        panel?.orderOut(nil)
-        panel = nil
-        if let previousKeyWindow, previousKeyWindow.isVisible {
-            previousKeyWindow.makeKey()
-        }
-        previousKeyWindow = nil
+        panel.setFrame(frame, display: true)
+        return panel
     }
 
     private func activate(_ item: KnotContextMenuItem) {
+        guard item.submenu.isEmpty else { return }
         close()
         // Let the popup disappear before actions present sheets or alerts.
         DispatchQueue.main.async {
@@ -260,12 +377,12 @@ final class KnotContextMenuPresenter {
         }
     }
 
-    private func installMonitors(for panel: MenuPanel) {
+    private func installMonitors() {
         localMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
-        ) { [weak self, weak panel] event in
-            guard let self, let panel else { return event }
-            if event.window === panel {
+        ) { [weak self] event in
+            guard let self else { return event }
+            if self.isMenuWindow(event.window) {
                 if event.type == .keyDown, event.keyCode == 53 {
                     self.close()
                     return nil
@@ -300,17 +417,106 @@ final class KnotContextMenuPresenter {
         }
     }
 
+    private func removeMonitors() {
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+            self.localMonitor = nil
+        }
+        if let globalMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+            self.globalMonitor = nil
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
+        }
+    }
+
+    private func isMenuWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return window === panel || window === submenuPanel
+    }
+
+    private static func menuLayout(
+        for groups: [KnotContextMenuGroup],
+        visible: NSRect
+    ) -> MenuLayout {
+        let cardWidth = Self.menuWidth(for: groups)
+        let margin = KnotContextMenuMetrics.shadowMargin
+        let maxPanelHeight = max(
+            visible.height - 16,
+            KnotContextMenuMetrics.rowHeight + KnotContextMenuMetrics.panelPadding * 2 + margin * 2
+        )
+        let probe = NSHostingView(
+            rootView: KnotContextMenuView(
+                groups: groups,
+                width: cardWidth,
+                maxContentHeight: nil,
+                onSelect: { _ in },
+                onItemHover: nil,
+                onPanelHover: nil
+            )
+        )
+        let fitting = probe.fittingSize
+        let needsScroll = fitting.height > maxPanelHeight
+        let contentHeight: CGFloat? = needsScroll ? maxPanelHeight - margin * 2 : nil
+        let panelSize = NSSize(
+            width: cardWidth + margin * 2,
+            height: needsScroll
+                ? maxPanelHeight
+                : max(fitting.height, KnotContextMenuMetrics.rowHeight + margin * 2)
+        )
+        return MenuLayout(
+            cardWidth: cardWidth,
+            cardHeight: panelSize.height - margin * 2,
+            contentHeight: contentHeight,
+            panelSize: panelSize
+        )
+    }
+
+    private static func itemRect(
+        for id: UUID,
+        groups: [KnotContextMenuGroup],
+        cardWidth: CGFloat
+    ) -> NSRect? {
+        let padding = KnotContextMenuMetrics.panelPadding
+        let rowHeight = KnotContextMenuMetrics.rowHeight
+        let rowSpacing: CGFloat = 1
+        let dividerHeight: CGFloat = 1 + 8
+        var y = padding
+        for (groupIndex, group) in groups.enumerated() {
+            if groupIndex > 0 { y += dividerHeight }
+            for (itemIndex, item) in group.items.enumerated() {
+                if itemIndex > 0 { y += rowSpacing }
+                if item.id == id {
+                    return NSRect(
+                        x: padding,
+                        y: y,
+                        width: max(0, cardWidth - padding * 2),
+                        height: rowHeight
+                    )
+                }
+                y += rowHeight
+            }
+        }
+        return nil
+    }
+
     private static func menuWidth(for groups: [KnotContextMenuGroup]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: KnotContextMenuMetrics.fontSize)
         let maxTextWidth = groups
             .flatMap(\.items)
             .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
             .max() ?? 0
+        let hasSubmenu = groups
+            .flatMap(\.items)
+            .contains { !$0.submenu.isEmpty }
         let chrome = KnotContextMenuMetrics.panelPadding * 2
             + KnotContextMenuMetrics.rowHorizontalPadding * 2
             + KnotContextMenuMetrics.iconColumnWidth
             + KnotContextMenuMetrics.iconSpacing
             + 8
+            + (hasSubmenu ? 12 : 0)
         return min(
             KnotContextMenuMetrics.maximumWidth,
             max(KnotContextMenuMetrics.minimumWidth, ceil(maxTextWidth) + chrome)
@@ -363,6 +569,8 @@ private struct KnotContextMenuView: View {
     let width: CGFloat
     let maxContentHeight: CGFloat?
     let onSelect: (KnotContextMenuItem) -> Void
+    let onItemHover: ((KnotContextMenuItem, Bool) -> Void)?
+    let onPanelHover: ((Bool) -> Void)?
 
     var body: some View {
         Group {
@@ -390,6 +598,7 @@ private struct KnotContextMenuView: View {
             .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.8)
         )
         .shadow(color: KnotTheme.Elevation.popupShadow, radius: KnotTheme.Elevation.menuRadius, x: 0, y: KnotTheme.Elevation.menuY)
+        .onHover { hovering in onPanelHover?(hovering) }
         .padding(KnotContextMenuMetrics.shadowMargin)
     }
 
@@ -405,9 +614,13 @@ private struct KnotContextMenuView: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(group.items) { item in
-                        KnotContextMenuItemView(item: item) {
-                            onSelect(item)
-                        }
+                        KnotContextMenuItemView(
+                            item: item,
+                            onSelect: { onSelect(item) },
+                            onHoverChanged: onItemHover.map { callback in
+                                { hovering in callback(item, hovering) }
+                            }
+                        )
                     }
                 }
             }
@@ -419,11 +632,12 @@ private struct KnotContextMenuView: View {
 private struct KnotContextMenuItemView: View {
     let item: KnotContextMenuItem
     let onSelect: () -> Void
+    let onHoverChanged: ((Bool) -> Void)?
     @State private var isHovered = false
 
     var body: some View {
         Button {
-            guard item.isEnabled else { return }
+            guard item.isEnabled, item.submenu.isEmpty else { return }
             onSelect()
         } label: {
             HStack(spacing: KnotContextMenuMetrics.iconSpacing) {
@@ -440,6 +654,11 @@ private struct KnotContextMenuItemView: View {
                     .foregroundStyle(foregroundStyle)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if !item.submenu.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(foregroundStyle.opacity(item.isEnabled ? 0.85 : 0.45))
+                }
             }
             .padding(.horizontal, KnotContextMenuMetrics.rowHorizontalPadding)
             .frame(height: KnotContextMenuMetrics.rowHeight)
@@ -461,8 +680,10 @@ private struct KnotContextMenuItemView: View {
         .buttonStyle(.plain)
         .disabled(!item.isEnabled)
         .onHover { hovering in
-            guard item.isEnabled else { return }
-            isHovered = hovering
+            if item.isEnabled {
+                isHovered = hovering
+            }
+            onHoverChanged?(hovering)
         }
         .knotHoverAnimation(isHovered)
     }

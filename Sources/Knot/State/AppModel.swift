@@ -1719,6 +1719,9 @@ final class AppModel: ObservableObject {
             updated.removeValue(forKey: key)
         }
         guard updated != projectGroupAssignments else { return }
+        if let groupID, collapsedProjectGroupIDs.contains(groupID) {
+            collapsedProjectGroupIDs.remove(groupID)
+        }
         projectGroupAssignments = updated
         self.persistProjectGroups()
     }

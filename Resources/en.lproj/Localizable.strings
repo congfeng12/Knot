@@ -1093,7 +1093,7 @@
 "项目组用于把同一需求下的多个项目归在项目列中，仅影响分组展示，不会移动或修改磁盘上的项目。" = "Project groups collect multiple projects for the same requirement in the project column. Grouping only affects display and never moves or modifies projects on disk.";
 "保存后会将“%@”加入该项目组。" = "Saving will add “%@” to this project group.";
 "移出项目组“%@”" = "Remove from Group “%@”";
-"加入项目组“%@”" = "Add to Group “%@”";
+"添加到项目组" = "Add to Project Group";
 "项目组：%@" = "Group: %@";
 "未分组" = "Ungrouped";
 "%@ · %d 个项目 · 点击展开或收起，右键管理" = "%@ · %d projects · click to expand/collapse, right-click to manage";

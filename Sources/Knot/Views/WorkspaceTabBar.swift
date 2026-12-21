@@ -29,10 +29,67 @@ struct WorkspaceTabBar: View {
         let insertAfter: Bool
     }
 
-    private static let projectGroupSystemImage = "square.stack.3d.up.fill"
-
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
+    }
+
+    private enum ProjectColumnRow: Identifiable {
+        case home
+        case groupHeader(UUID, ProjectGroup)
+        case groupedTab(UUID, AppModel.RepoTab)
+        case ungroupedHeader
+        case ungroupedTab(AppModel.RepoTab)
+
+        var id: String {
+            switch self {
+            case .home:
+                return "home"
+            case .groupHeader(let groupID, _):
+                return "group-\(groupID.uuidString)"
+            case .groupedTab(let groupID, let tab):
+                return "group-\(groupID.uuidString)-tab-\(tab.id.uuidString)"
+            case .ungroupedHeader:
+                return "ungrouped-header"
+            case .ungroupedTab(let tab):
+                return "ungrouped-tab-\(tab.id.uuidString)"
+            }
+        }
+    }
+
+    private var projectColumnRows: [ProjectColumnRow] {
+        var rows: [ProjectColumnRow] = [.home]
+        for group in appModel.projectGroups {
+            rows.append(.groupHeader(group.id, group))
+            if !appModel.isProjectGroupCollapsed(group.id) {
+                for tab in appModel.tabs where appModel.projectGroupID(for: tab.url) == group.id {
+                    rows.append(.groupedTab(group.id, tab))
+                }
+            }
+        }
+        let ungrouped = appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == nil }
+        if !appModel.projectGroups.isEmpty, !ungrouped.isEmpty {
+            rows.append(.ungroupedHeader)
+        }
+        for tab in ungrouped {
+            rows.append(.ungroupedTab(tab))
+        }
+        return rows
+    }
+
+    @ViewBuilder
+    private func projectColumnRow(_ row: ProjectColumnRow) -> some View {
+        switch row {
+        case .home:
+            homeRow
+        case .groupHeader(_, let group):
+            groupHeaderRow(group)
+        case .groupedTab(_, let tab):
+            tabRow(tab, isGrouped: true)
+        case .ungroupedHeader:
+            ungroupedSectionHeader
+        case .ungroupedTab(let tab):
+            tabRow(tab, isGrouped: false)
+        }
     }
 
     var body: some View {
@@ -45,23 +102,8 @@ struct WorkspaceTabBar: View {
 
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    homeRow
-
-                    ForEach(appModel.projectGroups) { group in
-                        groupHeaderRow(group)
-                        if !appModel.isProjectGroupCollapsed(group.id) {
-                            ForEach(self.memberTabs(for: group)) { tab in
-                                tabRow(tab, isGrouped: true)
-                            }
-                        }
-                    }
-
-                    if !appModel.projectGroups.isEmpty, !ungroupedTabs.isEmpty {
-                        ungroupedSectionHeader
-                    }
-
-                    ForEach(ungroupedTabs) { tab in
-                        tabRow(tab, isGrouped: false)
+                    ForEach(projectColumnRows) { row in
+                        projectColumnRow(row)
                     }
                 }
                 .padding(.horizontal, 7)
@@ -88,7 +130,7 @@ struct WorkspaceTabBar: View {
                 }
                 ProjectColumnFooterButton(
                     title: L10n.t("新建项目组"),
-                    systemImage: Self.projectGroupSystemImage,
+                    systemImage: ProjectGroup.systemImage,
                     help: L10n.t("新建项目组")
                 ) {
                     appModel.beginCreatingProjectGroup()
@@ -172,10 +214,6 @@ struct WorkspaceTabBar: View {
         appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == group.id }
     }
 
-    private var ungroupedTabs: [AppModel.RepoTab] {
-        appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == nil }
-    }
-
     private var ungroupedSectionHeader: some View {
         HStack(spacing: 4) {
             Text(L10n.t("未分组"))
@@ -203,7 +241,7 @@ struct WorkspaceTabBar: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
-                Image(systemName: Self.projectGroupSystemImage)
+                Image(systemName: ProjectGroup.systemImage)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 Text(verbatim: group.name)
@@ -474,18 +512,26 @@ struct WorkspaceTabBar: View {
                 }
             )
         }
-        for group in appModel.projectGroups where group.id != currentGroup?.id {
-            groupItems.append(
+        let availableGroups = appModel.projectGroups.filter { $0.id != currentGroup?.id }
+        if !availableGroups.isEmpty {
+            let submenu = availableGroups.map { group in
                 KnotContextMenuItem(
-                    L10n.tFormat("加入项目组“%@”", group.name),
-                    systemImage: "folder"
+                    group.name,
+                    systemImage: ProjectGroup.systemImage
                 ) {
                     appModel.assignProject(tab.url, toGroup: group.id)
                 }
+            }
+            groupItems.append(
+                KnotContextMenuItem(
+                    L10n.t("添加到项目组"),
+                    systemImage: ProjectGroup.systemImage,
+                    submenu: submenu
+                )
             )
         }
         groupItems.append(
-            KnotContextMenuItem(L10n.t("新建项目组…"), systemImage: Self.projectGroupSystemImage) {
+            KnotContextMenuItem(L10n.t("新建项目组…"), systemImage: ProjectGroup.systemImage) {
                 appModel.beginCreatingProjectGroup(assignProjectURL: tab.url)
             }
         )
