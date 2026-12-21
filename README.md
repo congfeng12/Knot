@@ -34,27 +34,27 @@
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/changes.png" alt="变更列表与 Diff"><br>
-      <sub><b>变更与提交</b> · 文件状态标签、Diff 语法高亮、Markdown 预览与提交说明推断</sub>
+      <sub><b>变更与提交</b> · 未暂存 / 已暂存列表、文件状态标签、Diff 语法高亮与提交框</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/history.png" alt="提交历史与分支图"><br>
-      <sub><b>历史与分支图</b> · 彩色泳道、内联标签、未推送/未拉取标记、搜索与筛选</sub>
+      <sub><b>历史与分支图</b> · 彩色泳道、内联标签、未推送/未拉取标记、作者筛选与提交搜索</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/commit.png" alt="提交详情"><br>
-      <sub><b>提交详情</b> · 所属分支、作者、时间、文件与行统计、智能协助标签</sub>
+      <sub><b>提交详情</b> · 所属分支、SHA / 父提交、作者与时间、文件与行统计、智能协助标签</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/project.png" alt="项目详情"><br>
-      <sub><b>项目详情</b> · 远端的公共/私有类型、语言占比与贡献者统计</sub>
+      <sub><b>项目详情</b> · 远端公共 / 私有类型、工作树入口与语言占比，下方可滚动查看贡献者统计</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/branch-detail.png" alt="分支详情"><br>
-      <sub><b>分支详情</b> · 切出分支/提交/时间、远端统计、合并关系</sub>
+      <sub><b>分支详情</b> · 切出分支 / 提交 / 时间、远端分支统计与合并关系</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/main-sync.png" alt="更新主分支并合并到当前分支"><br>
@@ -65,12 +65,12 @@
 
 <p align="center">
   <img src="docs/screenshots/merge-review.png" width="1160" alt="合并代码评审与 AI 智能协助"><br>
-  <sub><b>合并代码评审</b> · 默认代码块对比并平铺全部文件，左侧文件列表锚点跳转；按关联整理方法与修改，并可调用 AI 生成评审结论</sub>
+  <sub><b>合并代码评审</b> · 默认「引用树」本地分析修改文件引用拓扑与修改方法引用树，正交连线与层级配色；可切换「代码差异」按关联整理并调用 AI 生成评审结论</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshots/ai-settings.png" width="820" alt="AI 设置与额度面板"><br>
-  <sub><b>AI 设置</b> · 绑定 OpenCode GO / DeepSeek 官方 Key，四项智能协助开关，5 分钟自动刷新额度</sub>
+  <sub><b>AI 设置</b> · 绑定 OpenCode GO / DeepSeek 官方 Key，查看额度面板与四项智能协助开关，5 分钟自动刷新额度</sub>
 </p>
 
 ---
@@ -82,7 +82,7 @@
 - **多项目与 Worktree**：左侧项目列保留多个仓库会话；支持 Git worktree 列表、创建、打开、移除与失效清理，并与项目标签和分支占用提示联动；重启、更新或替换应用后仍恢复之前的项目列与最近项目记录。
 - **菜单栏 Quick Commit**：菜单栏面板复用当前活动项目状态，支持暂存、提交说明与提交 / 提交并推送，冲突文件与冲突标记统一走安全预检。
 - **可验证分发就绪**：正式发布流水线已接入 Developer ID Application 签名、Hardened Runtime、Apple 公证与 stapling；应用内更新在替换前使用 Security framework 校验签名、Team ID、bundle id 与版本号，异常时 fail-closed；当前 Beta 在未配置签名凭据时按 ad-hoc 渠道打包。
-- **代码评审加强**：合并前预览分支差异，默认代码块对比平铺全部文件，左侧文件列表仅显示文件名并支持锚点跳转；代码文件始终排在文本类文件之前，预览窗口可拖动放大缩小。
+- **代码评审加强**：合并前预览分支差异，默认进入本地「引用树」展示修改文件引用拓扑与修改方法引用树，也可切换「代码差异」按代码块平铺对比全部文件；左侧文件列表仅显示文件名并支持锚点跳转，代码文件始终排在文本类文件之前，预览窗口可双向拖动缩放。
 - **精致右键菜单**：所有右键弹窗统一为圆角分组样式，带语义图标、组间分割线与蓝色/红色悬浮反馈。
 - **AI 智能协助**：OpenCode GO 与 DeepSeek 官方双服务商，覆盖合并分支、合并评审、分支详情、提交详情四类场景，并实时展示额度。
 - **本地优先与安全**：无账号、无遥测、无云端代理；AI Key 与 GitHub 令牌保存在 macOS 钥匙串，发送给 AI 的 diff 会先做凭据脱敏。
