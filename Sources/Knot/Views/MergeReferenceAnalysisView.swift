@@ -61,24 +61,84 @@ struct MergeReferenceAnalysisView: View {
         return names
     }
 
+    private static let topologyHeaderHeight: CGFloat = 30
+    private static let splitDividerThickness: CGFloat = 12
+    private static let minimumTreeSectionHeight: CGFloat = 160
+
     var body: some View {
         let layouts = layoutCache.layouts(for: analysis)
         let diffMap = layoutCache.fileDiffMap(for: fileDiffs)
-        VStack(spacing: 0) {
-            if !analysis.fileTopology.isEmpty {
+        referenceContent(layouts: layouts, diffMap: diffMap)
+            .background(KnotTheme.Colors.nimbleBackground)
+            .onChange(of: highlightedFilePath) { _, newValue in
+                if selectedTopologyFile != newValue {
+                    selectedTopologyFile = nil
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func referenceContent(
+        layouts: (tree: ReferenceTreeLayout, topology: FileTopologyLayout),
+        diffMap: [String: FileDiff]
+    ) -> some View {
+        if analysis.fileTopology.isEmpty {
+            treeSection(layout: layouts.tree)
+        } else if isTopologyExpanded {
+            splitReferenceSections(layouts: layouts, diffMap: diffMap)
+        } else {
+            VStack(spacing: 0) {
                 topologySection(layout: layouts.topology, fileDiffByPath: diffMap)
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 1)
-            }
-            treeSection(layout: layouts.tree)
-        }
-        .background(KnotTheme.Colors.nimbleBackground)
-        .onChange(of: highlightedFilePath) { _, newValue in
-            if selectedTopologyFile != newValue {
-                selectedTopologyFile = nil
+                treeSection(layout: layouts.tree)
             }
         }
+    }
+
+    /// Topology over reference tree, separated by a vertical drag handle.
+    /// Both panes share the available pane height (window size is untouched):
+    /// dragging down grows the topology while shrinking the tree below.
+    private func splitReferenceSections(
+        layouts: (tree: ReferenceTreeLayout, topology: FileTopologyLayout),
+        diffMap: [String: FileDiff]
+    ) -> some View {
+        GeometryReader { proxy in
+            let totalHeight = max(proxy.size.height, 1)
+            let initialTop = initialTopologySectionHeight(layout: layouts.topology)
+            let initialTree = max(
+                Self.minimumTreeSectionHeight,
+                totalHeight - initialTop - Self.splitDividerThickness
+            )
+            ResizableSplitView(
+                axis: .horizontal,
+                primary: topologySection(
+                    layout: layouts.topology,
+                    fileDiffByPath: diffMap
+                ),
+                secondary: treeSection(layout: layouts.tree),
+                initialSecondarySize: initialTree,
+                minimumSecondarySize: Self.minimumTreeSectionHeight,
+                maximumSecondarySize: .greatestFiniteMagnitude,
+                primaryMinimumSize: minimumTopologySectionHeight,
+                showsResizeHandle: true
+            )
+            .frame(width: proxy.size.width, height: totalHeight)
+        }
+    }
+
+    private var minimumTopologySectionHeight: CGFloat {
+        let canvasHeight: CGFloat = selectedTopologyFile == nil ? 96 : 236
+        return Self.topologyHeaderHeight + canvasHeight
+    }
+
+    private func initialTopologySectionHeight(layout: FileTopologyLayout) -> CGFloat {
+        let graphHeight = min(max(layout.containerSize.height + 4, 96), 202)
+        let canvasHeight = selectedTopologyFile == nil
+            ? graphHeight
+            : max(graphHeight, 236)
+        return Self.topologyHeaderHeight + canvasHeight
     }
 
     // MARK: - File topology
@@ -141,7 +201,7 @@ struct MergeReferenceAnalysisView: View {
             .help(L10n.t(isTopologyExpanded ? "收起文件引用拓扑" : "展开文件引用拓扑"))
         }
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: Self.topologyHeaderHeight)
         .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
     }
 
@@ -150,8 +210,6 @@ struct MergeReferenceAnalysisView: View {
         fileDiffByPath: [String: FileDiff]
     ) -> some View {
         let selectedPath = selectedTopologyFile
-        let graphHeight = min(max(layout.containerSize.height + 4, 96), 202)
-        let sectionHeight = selectedPath == nil ? graphHeight : max(graphHeight, 236)
         return HStack(spacing: 0) {
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 ZStack(alignment: .topLeading) {
@@ -219,7 +277,7 @@ struct MergeReferenceAnalysisView: View {
                 .frame(width: 356)
             }
         }
-        .frame(height: sectionHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(KnotTheme.Colors.nimbleBackground)
     }
 
