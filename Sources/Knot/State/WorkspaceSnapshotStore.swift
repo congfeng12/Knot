@@ -28,6 +28,9 @@ enum WorkspaceSnapshotStore {
         "knot.recentRepositories",
         "knot.recentRepositoriesOpenedAt",
         ProjectRemarkStore.storageKey,
+        ProjectGroupStore.groupsKey,
+        ProjectGroupStore.assignmentsKey,
+        ProjectGroupStore.collapsedKey,
     ]
 
     /// Workspace keys must survive a "reset all settings" pass; otherwise the
@@ -40,6 +43,9 @@ enum WorkspaceSnapshotStore {
         "knot.recentRepositories",
         "knot.recentRepositoriesOpenedAt",
         ProjectRemarkStore.storageKey,
+        ProjectGroupStore.groupsKey,
+        ProjectGroupStore.assignmentsKey,
+        ProjectGroupStore.collapsedKey,
     ]
 
     static func isWorkspaceKey(_ key: String) -> Bool {

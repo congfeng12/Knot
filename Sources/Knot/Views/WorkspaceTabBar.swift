@@ -17,7 +17,9 @@ struct WorkspaceTabBar: View {
     // discard toolbar identity and accessibility labels.)
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @State private var hoveredTabID: UUID?
+    @State private var hoveredGroupID: UUID?
     @State private var isHomeHovered = false
+    @State private var pendingGroupDeletion: ProjectGroup?
     @State private var draggingTabID: UUID?
     @State private var dropTarget: TabDropTarget?
     @State private var languageRevision = 0
@@ -43,8 +45,21 @@ struct WorkspaceTabBar: View {
                 LazyVStack(spacing: 2) {
                     homeRow
 
-                    ForEach(appModel.tabs) { tab in
-                        tabRow(tab)
+                    ForEach(appModel.projectGroups) { group in
+                        groupHeaderRow(group)
+                        if !appModel.isProjectGroupCollapsed(group.id) {
+                            ForEach(self.memberTabs(for: group)) { tab in
+                                tabRow(tab, isGrouped: true)
+                            }
+                        }
+                    }
+
+                    if !appModel.projectGroups.isEmpty, !ungroupedTabs.isEmpty {
+                        ungroupedSectionHeader
+                    }
+
+                    ForEach(ungroupedTabs) { tab in
+                        tabRow(tab, isGrouped: false)
                     }
                 }
                 .padding(.horizontal, 7)
@@ -69,12 +84,44 @@ struct WorkspaceTabBar: View {
                 ) {
                     appModel.showCloneSheet = true
                 }
+                ProjectColumnFooterButton(
+                    title: L10n.t("新建项目组"),
+                    systemImage: "folder.badge.plus",
+                    help: L10n.t("新建项目组")
+                ) {
+                    appModel.beginCreatingProjectGroup()
+                }
             }
             .padding(.horizontal, 7)
             .padding(.bottom, 8)
         }
         .background(KnotTheme.Colors.nimbleProjectColumn)
         .environment(\.locale, appLocale)
+        .confirmationDialog(
+            L10n.t("删除项目组？"),
+            isPresented: Binding(
+                get: { pendingGroupDeletion != nil },
+                set: { if !$0 { pendingGroupDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let group = pendingGroupDeletion {
+                Button(L10n.t("删除项目组"), role: .destructive) {
+                    pendingGroupDeletion = nil
+                    appModel.deleteProjectGroup(group.id)
+                }
+                Button(L10n.t("取消"), role: .cancel) {
+                    pendingGroupDeletion = nil
+                }
+            }
+        } message: {
+            if let group = pendingGroupDeletion {
+                Text(L10n.tFormat(
+                    "将删除项目组“%@”。组内项目会恢复为未分组，不会删除项目或磁盘文件。",
+                    group.name
+                ))
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1
         }
@@ -119,7 +166,96 @@ struct WorkspaceTabBar: View {
         .help(L10n.t("进入软件首页"))
     }
 
-    private func tabRow(_ tab: AppModel.RepoTab) -> some View {
+    private func memberTabs(for group: ProjectGroup) -> [AppModel.RepoTab] {
+        appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == group.id }
+    }
+
+    private var ungroupedTabs: [AppModel.RepoTab] {
+        appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == nil }
+    }
+
+    private var ungroupedSectionHeader: some View {
+        HStack(spacing: 4) {
+            Text(L10n.t("未分组"))
+                .font(KnotTheme.Fonts.microMedium)
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
+        .frame(height: 20)
+    }
+
+    private func groupHeaderRow(_ group: ProjectGroup) -> some View {
+        let collapsed = appModel.isProjectGroupCollapsed(group.id)
+        let memberCount = memberTabs(for: group).count
+        let isHovered = hoveredGroupID == group.id
+        return Button {
+            KnotMotion.withMotion(KnotMotion.quick) {
+                appModel.toggleProjectGroupCollapsed(group.id)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(verbatim: group.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(verbatim: "\(memberCount)")
+                    .font(KnotTheme.Fonts.microMedium)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 16)
+                    .frame(height: 15)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(rowBackground(isSelected: false, isHovered: isHovered))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredGroupID = hovering ? group.id : (hoveredGroupID == group.id ? nil : hoveredGroupID)
+        }
+        .knotHoverAnimation(isHovered)
+        .knotContextMenu(groupMenuGroups(for: group))
+        .help(L10n.tFormat("%@ · %d 个项目 · 点击展开或收起，右键管理", group.name, memberCount))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: group.name))
+        .accessibilityValue(Text(verbatim: "\(memberCount)"))
+    }
+
+    private func groupMenuGroups(for group: ProjectGroup) -> [KnotContextMenuGroup] {
+        [
+            KnotContextMenuGroup([
+                KnotContextMenuItem(L10n.t("重命名项目组…"), systemImage: "square.and.pencil") {
+                    appModel.beginRenamingProjectGroup(group)
+                }
+            ]),
+            KnotContextMenuGroup([
+                KnotContextMenuItem(
+                    L10n.t("删除项目组"),
+                    systemImage: "trash",
+                    role: .destructive
+                ) {
+                    pendingGroupDeletion = group
+                }
+            ])
+        ]
+    }
+
+    private func tabRow(_ tab: AppModel.RepoTab, isGrouped: Bool = false) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
         let names = appModel.projectDisplayNames(
@@ -130,7 +266,7 @@ struct WorkspaceTabBar: View {
 
         return tabRowContent(isSelected: isSelected, names: names, tab: tab)
             .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
-            .padding(.leading, 8)
+            .padding(.leading, isGrouped ? 20 : 8)
             .padding(.trailing, 24)
             .frame(height: names.secondary == nil ? 30 : 42)
             .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
@@ -294,6 +430,9 @@ struct WorkspaceTabBar: View {
             parts.append(secondary)
         }
         parts.append(tab.url.path)
+        if let group = appModel.projectGroup(for: tab.url) {
+            parts.append(L10n.tFormat("项目组：%@", group.name))
+        }
         if tab.model.isLinkedWorktree {
             parts.append(L10n.t("工作树"))
         }
@@ -321,8 +460,36 @@ struct WorkspaceTabBar: View {
                 }
             )
         }
+        var groupItems: [KnotContextMenuItem] = []
+        let currentGroup = appModel.projectGroup(for: tab.url)
+        if let currentGroup {
+            groupItems.append(
+                KnotContextMenuItem(
+                    L10n.tFormat("移出项目组“%@”", currentGroup.name),
+                    systemImage: "folder.badge.minus"
+                ) {
+                    appModel.removeProjectFromGroup(tab.url)
+                }
+            )
+        }
+        for group in appModel.projectGroups where group.id != currentGroup?.id {
+            groupItems.append(
+                KnotContextMenuItem(
+                    L10n.tFormat("加入项目组“%@”", group.name),
+                    systemImage: "folder"
+                ) {
+                    appModel.assignProject(tab.url, toGroup: group.id)
+                }
+            )
+        }
+        groupItems.append(
+            KnotContextMenuItem(L10n.t("新建项目组…"), systemImage: "folder.badge.plus") {
+                appModel.beginCreatingProjectGroup(assignProjectURL: tab.url)
+            }
+        )
         return [
             KnotContextMenuGroup(projectItems),
+            KnotContextMenuGroup(groupItems),
             KnotContextMenuGroup([
                 KnotContextMenuItem(L10n.t("在访达中显示"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([tab.url])
@@ -371,6 +538,9 @@ struct WorkspaceTabBar: View {
                 dropTarget = nil
                 draggingTabID = nil
                 guard draggedID != targetID,
+                      let draggedTab = appModel.tabs.first(where: { $0.id == draggedID }),
+                      let targetTab = appModel.tabs.first(where: { $0.id == targetID }),
+                      appModel.projectGroupID(for: draggedTab.url) == appModel.projectGroupID(for: targetTab.url),
                       let targetIndex = appModel.tabs.firstIndex(where: { $0.id == targetID }) else {
                     return
                 }

@@ -93,6 +93,15 @@ final class AppModel: ObservableObject {
         let initialName: String
     }
 
+    /// New-group or rename-group editor request. When `assignProjectURL` is
+    /// present the project is assigned to the created group on save.
+    struct ProjectGroupEditor: Identifiable {
+        let id = UUID()
+        let groupID: UUID?
+        let initialName: String
+        let assignProjectURL: URL?
+    }
+
     /// 菜单只需少量派生状态；避免把 RepoViewModel 的每次发布（例如 commitMessage
     /// 逐字输入）全量转发给 AppModel，从而重建根视图与整个菜单树。
     struct MenuSnapshot: Equatable {
@@ -109,6 +118,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var projectRemarks: [String: String] = [:]
     /// Non-nil while the custom project name sheet is open.
     @Published var projectRemarkEditor: ProjectRemarkEditor?
+    /// Project column grouping state, keyed by canonical project location.
+    @Published private(set) var projectGroups: [ProjectGroup] = []
+    @Published private(set) var projectGroupAssignments: [String: UUID] = [:]
+    @Published private(set) var collapsedProjectGroupIDs: Set<UUID> = []
+    @Published var projectGroupEditor: ProjectGroupEditor?
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
     @Published var cloneError: String?
@@ -197,6 +211,7 @@ final class AppModel: ObservableObject {
 
     private var store = RecentRepositoriesStore()
     private var remarkStore = ProjectRemarkStore()
+    private var groupStore = ProjectGroupStore()
     private var standaloneProjectDetailTask: Task<Void, Never>?
 
     /// Preview/debug launches (any `KNOT_*` environment flag) are isolated
@@ -224,6 +239,10 @@ final class AppModel: ObservableObject {
         }
         recentRepositories = store.load()
         projectRemarks = remarkStore.load()
+        let groupState = groupStore.load()
+        projectGroups = groupState.groups
+        projectGroupAssignments = groupState.assignments
+        collapsedProjectGroupIDs = groupState.collapsedGroupIDs
     }
 
     static var gitMissingMessage: String { L10n.t("GitNotAvailable") }
@@ -1621,6 +1640,121 @@ final class AppModel: ObservableObject {
         projectRemarks = updated
         guard !isEphemeralWorkspace else { return }
         remarkStore.save(updated)
+        saveWorkspaceSnapshot()
+    }
+
+    // MARK: - Project groups
+
+    /// Project group assigned to `url`, if any. Assignments survive closing
+    /// the tab so reopening the project restores its group membership.
+    func projectGroup(for url: URL) -> ProjectGroup? {
+        guard let groupID = projectGroupAssignments[self.locationKey(url)] else { return nil }
+        return projectGroups.first(where: { $0.id == groupID })
+    }
+
+    func projectGroupID(for url: URL) -> UUID? {
+        self.projectGroup(for: url)?.id
+    }
+
+    func isProjectGroupCollapsed(_ id: UUID) -> Bool {
+        collapsedProjectGroupIDs.contains(id)
+    }
+
+    func beginCreatingProjectGroup(assignProjectURL: URL? = nil) {
+        projectGroupEditor = ProjectGroupEditor(
+            groupID: nil,
+            initialName: "",
+            assignProjectURL: assignProjectURL
+        )
+    }
+
+    func beginRenamingProjectGroup(_ group: ProjectGroup) {
+        projectGroupEditor = ProjectGroupEditor(
+            groupID: group.id,
+            initialName: group.name,
+            assignProjectURL: nil
+        )
+    }
+
+    func dismissProjectGroupEditor() {
+        projectGroupEditor = nil
+    }
+
+    func saveProjectGroup(name: String, editor: ProjectGroupEditor) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var updatedGroups = projectGroups
+        let targetID: UUID
+        if let existingID = editor.groupID {
+            guard let index = updatedGroups.firstIndex(where: { $0.id == existingID }) else {
+                projectGroupEditor = nil
+                return
+            }
+            updatedGroups[index].name = trimmed
+            targetID = existingID
+        } else {
+            let group = ProjectGroup(name: trimmed)
+            updatedGroups.append(group)
+            targetID = group.id
+        }
+        var updatedAssignments = projectGroupAssignments
+        if let url = editor.assignProjectURL {
+            updatedAssignments[self.locationKey(url)] = targetID
+        }
+        projectGroups = updatedGroups
+        projectGroupAssignments = updatedAssignments
+        projectGroupEditor = nil
+        self.persistProjectGroups()
+    }
+
+    /// Assigns or removes a project's group. Passing nil removes the project
+    /// from its current group; unknown group identifiers are ignored.
+    func assignProject(_ url: URL, toGroup groupID: UUID?) {
+        let key = self.locationKey(url)
+        var updated = projectGroupAssignments
+        if let groupID {
+            guard projectGroups.contains(where: { $0.id == groupID }) else { return }
+            updated[key] = groupID
+        } else {
+            updated.removeValue(forKey: key)
+        }
+        guard updated != projectGroupAssignments else { return }
+        projectGroupAssignments = updated
+        self.persistProjectGroups()
+    }
+
+    func removeProjectFromGroup(_ url: URL) {
+        self.assignProject(url, toGroup: nil)
+    }
+
+    func deleteProjectGroup(_ id: UUID) {
+        guard projectGroups.contains(where: { $0.id == id }) else { return }
+        projectGroups.removeAll { $0.id == id }
+        projectGroupAssignments = projectGroupAssignments.filter { $0.value != id }
+        collapsedProjectGroupIDs.remove(id)
+        if projectGroupEditor?.groupID == id {
+            projectGroupEditor = nil
+        }
+        self.persistProjectGroups()
+    }
+
+    func toggleProjectGroupCollapsed(_ id: UUID) {
+        guard projectGroups.contains(where: { $0.id == id }) else { return }
+        if collapsedProjectGroupIDs.contains(id) {
+            collapsedProjectGroupIDs.remove(id)
+        } else {
+            collapsedProjectGroupIDs.insert(id)
+        }
+        self.persistProjectGroups()
+    }
+
+    private func persistProjectGroups() {
+        guard !isEphemeralWorkspace else { return }
+        groupStore.save(ProjectGroupState(
+            groups: projectGroups,
+            assignments: projectGroupAssignments,
+            collapsedGroupIDs: collapsedProjectGroupIDs
+        ))
         saveWorkspaceSnapshot()
     }
 

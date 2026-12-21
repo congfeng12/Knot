@@ -539,6 +539,50 @@ private extension GitWriteChecks {
             let afterDelete = try await branchNames(fixture)
             c.check("deleteBranch 删除已合并分支", !afterDelete.contains("topic"))
 
+            // A branch merged into HEAD must still be deletable when its
+            // configured upstream is behind (the safe -d refusal case).
+            try await fixture.gitChecked(["remote", "add", "origin", "/nonexistent/knot-test-origin.git"])
+            try await repo.createBranch("merged-tracking", startPoint: "main", checkout: false)
+            try await fixture.gitChecked(["checkout", "-q", "merged-tracking"])
+            try fixture.write("merged-tracking.txt", "merged\n")
+            try await fixture.commitAll("merged tracking feature")
+            let mergedFeatureOID = try await output(fixture, ["rev-parse", "HEAD"])
+            try await fixture.gitChecked(["checkout", "-q", "main"])
+            try await fixture.gitChecked(["merge", "-q", "--ff-only", "merged-tracking"])
+            let baseBeforeBranch = try await output(fixture, ["rev-parse", "main~1"])
+            try await fixture.gitChecked(["update-ref", "refs/remotes/origin/merged-tracking", baseBeforeBranch])
+            try await fixture.gitChecked(["branch", "--set-upstream-to=origin/merged-tracking", "merged-tracking"])
+            let trackingRefusal = try await repo.run(
+                ["branch", "-d", "--", "merged-tracking"]
+            )
+            c.check(
+                "git branch -d 复现 upstream 未合并但 HEAD 已合并失败",
+                trackingRefusal.exitCode != 0
+                    && trackingRefusal.diagnosticText.contains("not yet merged to")
+            )
+            try await repo.deleteBranch("merged-tracking")
+            let afterTrackingDelete = try await branchNames(fixture)
+            c.check("deleteBranch 删除已合并到 HEAD 但 upstream 未合并的分支", !afterTrackingDelete.contains("merged-tracking"))
+            let headAfterTrackingDelete = try await output(fixture, ["rev-parse", "HEAD"])
+            c.equal("删除后 HEAD 提交不变", headAfterTrackingDelete, mergedFeatureOID)
+
+            // The upstream-only fallback must not force-delete a truly unmerged branch.
+            try await repo.createBranch("unmerged-tracking", startPoint: "main", checkout: false)
+            try await fixture.gitChecked(["checkout", "-q", "unmerged-tracking"])
+            try fixture.write("unmerged-tracking.txt", "not merged\n")
+            try await fixture.commitAll("unmerged tracking feature")
+            try await fixture.gitChecked(["checkout", "-q", "main"])
+            try await fixture.gitChecked(["update-ref", "refs/remotes/origin/unmerged-tracking", baseBeforeBranch])
+            try await fixture.gitChecked(["branch", "--set-upstream-to=origin/unmerged-tracking", "unmerged-tracking"])
+            await c.expectThrows(
+                "upstream 未合并且 HEAD 未合并的分支普通删除仍失败",
+                { try await repo.deleteBranch("unmerged-tracking") },
+                matching: isCommandFailed
+            )
+            let afterUnmergedTracking = try await branchNames(fixture)
+            c.check("未合并分支未被误删", afterUnmergedTracking.contains("unmerged-tracking"))
+            try await repo.deleteBranch("unmerged-tracking", force: true)
+
             // The primary branch stays protected even after checking out another
             // branch, so neither normal nor forced deletion can remove it.
             try await repo.createBranch("safe-landing", startPoint: "main")

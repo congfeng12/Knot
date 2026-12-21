@@ -17,6 +17,7 @@ struct SelfTestRunner {
         await UpdateValidationChecks.run(checker)
         await PlatformKitChecks.run(checker)
         await ProjectRemarksChecks.run(checker)
+        await ProjectGroupChecks.run(checker)
         await MergeReviewChecks.run(checker)
         await MergeReferenceChecks.run(checker)
         await AIChecks.run(checker)

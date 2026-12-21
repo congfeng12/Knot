@@ -284,7 +284,44 @@ extension GitRepository {
             throw GitError.protectedBranch(name: name)
         }
         try Task.checkCancellation()
-        try await runChecked(["branch", force ? "-D" : "-d", "--", name])
+        if force {
+            try await runChecked(["branch", "-D", "--", name])
+            return
+        }
+
+        let deleteArguments = ["branch", "-d", "--", name]
+        let result = try await run(deleteArguments)
+        guard result.exitCode == 0 else {
+            // Git refuses `branch -d` when a branch is not merged into its
+            // configured upstream, even when it is already merged into HEAD
+            // (e.g. a merged PR whose remote-tracking ref still points to an
+            // older or rewritten commit). Verify the branch tip is reachable
+            // from HEAD before using -D; truly unmerged branches still fail.
+            if result.exitCode == 1,
+               Self.isUpstreamOnlyMergeRefusal(result.diagnosticText),
+               try await isAncestorForFastForward("refs/heads/\(name)", "HEAD") {
+                try Task.checkCancellation()
+                try await runChecked(["branch", "-D", "--", name])
+                return
+            }
+            throw GitError.commandFailed(
+                arguments: deleteArguments,
+                exitCode: result.exitCode,
+                message: result.diagnosticText.isEmpty ? result.stderrString : result.diagnosticText
+            )
+        }
+    }
+
+    /// Detects Git's safe-delete refusal caused only by the branch's upstream
+    /// not yet containing the branch tip.
+    private static func isUpstreamOnlyMergeRefusal(_ message: String) -> Bool {
+        let lowercased = message.lowercased()
+        let mentionsUpstreamRefusal = lowercased.contains("not yet merged to")
+            || lowercased.contains("not fully merged")
+        let mentionsHeadMerge = lowercased.contains("even though it is merged to head")
+            || lowercased.contains("merged to head")
+            || lowercased.contains("refs/remotes/")
+        return mentionsUpstreamRefusal && mentionsHeadMerge
     }
 
     /// Reads the remote's default branch.

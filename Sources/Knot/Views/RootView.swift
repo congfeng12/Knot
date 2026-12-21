@@ -123,6 +123,9 @@ struct RootView: View {
         .sheet(item: $appModel.projectRemarkEditor) { editor in
             ProjectRemarkSheet(editor: editor)
         }
+        .sheet(item: $appModel.projectGroupEditor) { editor in
+            ProjectGroupEditorSheet(editor: editor)
+        }
         .sheet(isPresented: $appModel.showNewTabSheet) {
             NewTabSheet()
         }
