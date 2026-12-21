@@ -309,6 +309,7 @@ private struct BranchMenuContent: View {
 /// local tracking branch.
 struct SidebarBranchRow: View {
     @ObservedObject var model: RepoViewModel
+    @EnvironmentObject private var appModel: AppModel
     let branch: RefInfo
     /// Leaf name inside the folder tree (the full branch name is used for actions).
     let displayName: String
@@ -430,6 +431,11 @@ struct SidebarBranchRow: View {
             .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
     }
 
+    private var occupiedWorktree: GitWorktree? {
+        guard !isRemote, !isCurrent else { return nil }
+        return model.worktree(forBranch: branch.shortName)
+    }
+
     private var rowHelp: String {
         var lines = [isRemote ? L10n.tFormat("远端分支 %@", branch.shortName) : branch.shortName]
         if branch.ahead > 0 {
@@ -437,6 +443,9 @@ struct SidebarBranchRow: View {
         }
         if branch.behind > 0 {
             lines.append(L10n.tFormat("远端领先本地 %d 个提交", branch.behind))
+        }
+        if let occupiedWorktree {
+            lines.append(L10n.tFormat("已在工作树中检出：%@", occupiedWorktree.path))
         }
         return lines.joined(separator: "\n")
     }
@@ -457,6 +466,11 @@ struct SidebarBranchRow: View {
             Spacer(minLength: 4)
             if isRemote {
                 remoteBadge
+            } else if let occupiedWorktree {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .help(L10n.tFormat("已在工作树 %@ 中检出", occupiedWorktree.path))
             } else if hasTrackingDivergence {
                 trackingBadges
             }
@@ -469,6 +483,10 @@ struct SidebarBranchRow: View {
         .knotHoverAnimation(hovered)
         .onTapGesture(count: 2) {
             guard !isCurrent, !NSEvent.modifierFlags.contains(.command) else { return }
+            if let occupiedWorktree = model.worktree(forBranch: branch.shortName) {
+                Task { await appModel.openWorktree(path: occupiedWorktree.path) }
+                return
+            }
             showCheckoutConfirmation = true
         }
         .alert(Text(checkoutAlertTitle), isPresented: $showCheckoutConfirmation) {
@@ -545,11 +563,30 @@ struct SidebarBranchRow: View {
             }
         ]
         if !isCurrent {
-            viewItems.append(
-                KnotContextMenuItem(L10n.t("切换到此分支"), systemImage: "arrow.left.arrow.right") {
-                    Task { await model.checkout(branch: branch.shortName) }
-                }
-            )
+            if let occupiedWorktree = model.worktree(forBranch: branch.shortName) {
+                viewItems.append(
+                    KnotContextMenuItem(
+                        L10n.t("打开所在工作树"),
+                        systemImage: "square.stack.3d.up"
+                    ) {
+                        Task { await appModel.openWorktree(path: occupiedWorktree.path) }
+                    }
+                )
+            } else {
+                viewItems.append(
+                    KnotContextMenuItem(L10n.t("切换到此分支"), systemImage: "arrow.left.arrow.right") {
+                        Task { await model.checkout(branch: branch.shortName) }
+                    }
+                )
+                viewItems.append(
+                    KnotContextMenuItem(
+                        L10n.t("在新的工作树中检出…"),
+                        systemImage: "square.stack.3d.up"
+                    ) {
+                        appModel.presentWorktreeCreateSheet(presetBranch: branch.shortName)
+                    }
+                )
+            }
         }
 
         var syncItems: [KnotContextMenuItem] = []

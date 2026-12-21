@@ -144,6 +144,19 @@ final class AppModel: ObservableObject {
     @Published var showCloneSheet = false
     @Published var showNewBranchSheet = false
     @Published var showMergeSheet = false
+    /// Worktree management sheet and its create sub-flow.
+    @Published var showWorktreeSheet = false
+    @Published var showWorktreeCreateSheet = false
+    @Published var worktreeCreatePresetBranch: String?
+    @Published private(set) var worktreeCreateFromList = false
+    @Published private(set) var worktreeActionError: String?
+    @Published private(set) var isWorktreeOperationRunning = false
+    /// Tabs whose working directory disappeared externally. They are marked
+    /// for a closable/manual-refresh state and stop automatic monitoring.
+    @Published private(set) var missingWorkspacePaths: Set<String> = []
+    /// Ensures closing and reopening the main window never replays launch
+    /// workspace restoration.
+    private var hasRestoredLaunchWorkspace = false
     /// Modal progress card shown while a selected parent folder's child
     /// repositories are being opened into project tabs.
     @Published private(set) var batchOpenProgress: BatchOpenProgress?
@@ -489,6 +502,7 @@ final class AppModel: ObservableObject {
     /// before batch opening.
     func openRepositorySelection(at urls: [URL]) async {
         guard !urls.isEmpty else { return }
+        hasRestoredLaunchWorkspace = true
         guard let executor = await resolvedExecutor() else { return }
 
         var discovered: [URL] = []
@@ -680,6 +694,7 @@ final class AppModel: ObservableObject {
     }
 
     func openRepository(at url: URL, selectAfterOpen: Bool = true) async {
+        hasRestoredLaunchWorkspace = true
         let key = self.locationKey(url)
         if let existing = inFlightOpens[key] {
             await existing.value
@@ -1027,6 +1042,7 @@ final class AppModel: ObservableObject {
         tabs[index].model.dismissTransientSheets()
         tabs.remove(at: index)
         fetchOnOpenTriggeredTabs.remove(id)
+        missingWorkspacePaths.remove(locationKey(closedURL))
         KnotLog.info(.app, "repository tab closed: \(closedURL.path)")
         if wasActive {
             stopActiveMonitoring()
@@ -1057,6 +1073,10 @@ final class AppModel: ObservableObject {
     private func dismissRepositorySheets() {
         showNewBranchSheet = false
         showMergeSheet = false
+        showWorktreeSheet = false
+        showWorktreeCreateSheet = false
+        worktreeCreatePresetBranch = nil
+        worktreeCreateFromList = false
         dismissStandaloneProjectDetail()
     }
 
@@ -1083,7 +1103,286 @@ final class AppModel: ObservableObject {
         recentRepositories = addRecent(tab.url)
         recordLastRepository(tab.url)
         startMonitoring(for: tab)
+        // Only the active tab owns a watcher, so activating a tab performs a
+        // local, non-network refresh to pick up refs changed while inactive.
+        scheduleRefresh(gitChanged: true, worktreeChanged: true, forceLocal: true)
         persistTabState()
+    }
+
+    // MARK: - Worktree coordination
+
+    /// Opens the worktree management sheet for the active repository.
+    func presentWorktreeSheet() {
+        worktreeActionError = nil
+        worktreeCreatePresetBranch = nil
+        worktreeCreateFromList = false
+        showWorktreeCreateSheet = false
+        showWorktreeSheet = true
+        if let model = viewModel {
+            Task { await model.refreshWorktrees(showError: true) }
+        }
+    }
+
+    /// Opens the create-worktree form, optionally preselecting a branch from
+    /// the branch context menu.
+    func presentWorktreeCreateSheet(presetBranch: String? = nil) {
+        worktreeActionError = nil
+        worktreeCreatePresetBranch = presetBranch
+        worktreeCreateFromList = false
+        showWorktreeCreateSheet = true
+        showWorktreeSheet = true
+        if let model = viewModel {
+            Task { await model.refreshWorktrees(showError: true) }
+        }
+    }
+
+    /// Opens the create form from the worktree list; cancel returns to list.
+    func presentWorktreeCreateSheetFromList() {
+        worktreeActionError = nil
+        worktreeCreatePresetBranch = nil
+        worktreeCreateFromList = true
+        showWorktreeCreateSheet = true
+        showWorktreeSheet = true
+        if let model = viewModel {
+            Task { await model.refreshWorktrees(showError: true) }
+        }
+    }
+
+    func dismissWorktreeCreateSheet() {
+        showWorktreeCreateSheet = false
+        worktreeCreatePresetBranch = nil
+        worktreeCreateFromList = false
+        worktreeActionError = nil
+    }
+
+    func dismissWorktreeSheet() {
+        showWorktreeSheet = false
+        showWorktreeCreateSheet = false
+        worktreeCreatePresetBranch = nil
+        worktreeCreateFromList = false
+        worktreeActionError = nil
+    }
+
+    /// True when the path belongs to an open project tab (symlink-aware).
+    func isTabOpen(forPath path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        return tabs.contains { self.sameLocation($0.url, url) }
+    }
+
+    /// Symlink-aware location comparison shared by worktree UI.
+    func sameRepositoryLocation(_ lhs: URL, _ rhs: URL) -> Bool {
+        self.sameLocation(lhs, rhs)
+    }
+
+    /// Returns the active repository model only when it matches `url`.
+    func activeModel(matching url: URL) -> RepoViewModel? {
+        guard let model = viewModel,
+              self.sameLocation(model.repositoryURL, url) else { return nil }
+        return model
+    }
+
+    func clearWorktreeActionError() {
+        worktreeActionError = nil
+    }
+
+    func refreshWorktreesForActiveTab() async {
+        await viewModel?.refreshWorktrees(showError: true)
+    }
+
+    /// True while any open tab sharing the common Git directory is running a
+    /// Git operation. Checked before write operations and again before removal.
+    private func hasBusyWorkspace(inCommonDirectory common: URL) -> Bool {
+        for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, common) {
+            if tab.model.isBusy || tab.model.activeSyncOperation != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func isPath(_ path: String, inside target: String) -> Bool {
+        let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        let normalizedTarget = URL(fileURLWithPath: target).standardizedFileURL.path
+        return normalizedPath == normalizedTarget || normalizedPath.hasPrefix(normalizedTarget + "/")
+    }
+
+    /// Creates a linked worktree from the active repository's session. The
+    /// returned entry is nil on failure and `worktreeActionError` explains it.
+    @discardableResult
+    func createWorktree(
+        path: String,
+        branch: String,
+        createBranch: Bool,
+        startPoint: String?,
+        openAfterCreate: Bool
+    ) async -> GitWorktree? {
+        guard !isWorktreeOperationRunning else {
+            worktreeActionError = L10n.t("当前有工作树操作正在进行，请稍候。")
+            return nil
+        }
+        guard let model = viewModel else {
+            worktreeActionError = L10n.t("当前没有打开的项目。")
+            return nil
+        }
+        if hasBusyWorkspace(inCommonDirectory: model.commonGitDirectoryURL) {
+            worktreeActionError = L10n.t("有项目正在执行 Git 操作，请等待完成后再创建工作树。")
+            return nil
+        }
+        isWorktreeOperationRunning = true
+        worktreeActionError = nil
+        defer { isWorktreeOperationRunning = false }
+        do {
+            let created = try await model.session.addWorktree(
+                path: path,
+                branch: branch,
+                createBranch: createBranch,
+                startPoint: startPoint
+            )
+            await model.refreshWorktrees(showError: false)
+            if openAfterCreate {
+                showWorktreeSheet = false
+                showWorktreeCreateSheet = false
+                await openRepository(at: URL(fileURLWithPath: created.path))
+            }
+            return created
+        } catch {
+            worktreeActionError = describe(error)
+            return nil
+        }
+    }
+
+    /// Opens an existing worktree path as a project tab (reusing an already
+    /// open tab). Closes the worktree sheet when called from its list.
+    func openWorktree(path: String) async {
+        let url = URL(fileURLWithPath: path)
+        showWorktreeSheet = false
+        showWorktreeCreateSheet = false
+        worktreeActionError = nil
+        if let existing = tabs.first(where: { self.sameLocation($0.url, url) }) {
+            selectTab(existing.id)
+            return
+        }
+        await openRepository(at: url)
+    }
+
+    /// Safely removes a clean, unlocked linked worktree. The target tab (if
+    /// open) is closed only after Git succeeds; failures keep all state.
+    @discardableResult
+    func removeWorktree(path: String) async -> Bool {
+        guard !isWorktreeOperationRunning else {
+            worktreeActionError = L10n.t("当前有工作树操作正在进行，请稍候。")
+            return false
+        }
+        guard let model = viewModel else {
+            worktreeActionError = L10n.t("当前没有打开的项目。")
+            return false
+        }
+        let targetURL = URL(fileURLWithPath: path)
+        guard let target = model.worktrees.first(where: { self.sameLocation(URL(fileURLWithPath: $0.path), targetURL) }) else {
+            worktreeActionError = L10n.t("工作树列表已过期，请刷新后重试。")
+            return false
+        }
+        guard !target.isMain else {
+            worktreeActionError = L10n.t("主工作区不能移除。")
+            return false
+        }
+        guard !target.isLocked else {
+            worktreeActionError = L10n.t("工作树已锁定，无法移除。")
+            return false
+        }
+        let common = model.commonGitDirectoryURL
+        if hasBusyWorkspace(inCommonDirectory: common) {
+            worktreeActionError = L10n.t("有项目正在执行 Git 操作，请等待完成后再移除工作树。")
+            return false
+        }
+        isWorktreeOperationRunning = true
+        worktreeActionError = nil
+        defer { isWorktreeOperationRunning = false }
+        do {
+            let anchor = try await self.anchorRepository(
+                forRemoving: target.path,
+                commonDirectory: common,
+                activeModel: model
+            )
+            if hasBusyWorkspace(inCommonDirectory: common) {
+                worktreeActionError = L10n.t("有项目正在执行 Git 操作，请等待完成后再移除工作树。")
+                return false
+            }
+            try await anchor.removeWorktree(path: target.path)
+            if let tab = tabs.first(where: { self.sameLocation($0.url, targetURL) }) {
+                closeTab(tab.id)
+            }
+            for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, common) {
+                await tab.model.refreshWorktrees(showError: false)
+            }
+            await model.refreshWorktrees(showError: false)
+            return true
+        } catch {
+            worktreeActionError = describe(error)
+            return false
+        }
+    }
+
+    private func anchorRepository(
+        forRemoving targetPath: String,
+        commonDirectory: URL,
+        activeModel: RepoViewModel
+    ) async throws -> GitRepository {
+        for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, commonDirectory) {
+            if self.isPath(tab.url.path, inside: targetPath) { continue }
+            return tab.model.session.repository
+        }
+        if let main = activeModel.worktrees.first(where: { $0.isMain }),
+           !self.isPath(main.path, inside: targetPath),
+           FileManager.default.fileExists(atPath: main.path) {
+            return try await GitRepository.open(
+                at: URL(fileURLWithPath: main.path),
+                executor: activeModel.session.repository.executor
+            )
+        }
+        for worktree in activeModel.worktrees where !worktree.isPrunable {
+            if self.isPath(worktree.path, inside: targetPath) { continue }
+            if FileManager.default.fileExists(atPath: worktree.path) {
+                return try await GitRepository.open(
+                    at: URL(fileURLWithPath: worktree.path),
+                    executor: activeModel.session.repository.executor
+                )
+            }
+        }
+        throw GitError.invalidOutput(
+            command: "worktree remove",
+            detail: L10n.t("没有可用的锚点工作区来移除该工作树，请打开主工作区或从终端处理。")
+        )
+    }
+
+    @discardableResult
+    func pruneWorktrees() async -> Bool {
+        guard !isWorktreeOperationRunning else {
+            worktreeActionError = L10n.t("当前有工作树操作正在进行，请稍候。")
+            return false
+        }
+        guard let model = viewModel else {
+            worktreeActionError = L10n.t("当前没有打开的项目。")
+            return false
+        }
+        if hasBusyWorkspace(inCommonDirectory: model.commonGitDirectoryURL) {
+            worktreeActionError = L10n.t("有项目正在执行 Git 操作，请等待完成后再清理失效记录。")
+            return false
+        }
+        isWorktreeOperationRunning = true
+        worktreeActionError = nil
+        defer { isWorktreeOperationRunning = false }
+        do {
+            _ = try await model.session.pruneWorktrees()
+            for tab in tabs where self.sameLocation(tab.model.commonGitDirectoryURL, model.commonGitDirectoryURL) {
+                await tab.model.refreshWorktrees(showError: false)
+            }
+            await model.refreshWorktrees(showError: false)
+            return true
+        } catch {
+            worktreeActionError = describe(error)
+            return false
+        }
     }
 
     /// Saves the ordered tab list, the active tab and whether the home screen
@@ -1158,7 +1457,8 @@ final class AppModel: ObservableObject {
     /// `lastRepositoryPath` fallback stays for older data and for users who
     /// disabled the tab bar.
     func restoreLastRepositoryIfNeeded() async {
-        guard !isEphemeralWorkspace else { return }
+        guard !isEphemeralWorkspace, !hasRestoredLaunchWorkspace else { return }
+        hasRestoredLaunchWorkspace = true
         let defaults = UserDefaults.standard
         let behaviour = defaults.string(forKey: "settings.startupBehavior")
             ?? StartupBehavior.restoreLast.rawValue
@@ -1532,48 +1832,54 @@ final class AppModel: ObservableObject {
 
     private func startMonitoring(for tab: RepoTab) {
         let repository = tab.model.session.repository
+        let rootPath = self.normalizedPath(repository.rootURL)
         let gitRoot = self.normalizedPath(repository.gitDirectoryURL)
+        let commonRoot = self.normalizedPath(repository.commonGitDirectoryURL)
+        guard FileManager.default.fileExists(atPath: repository.rootURL.path) else {
+            self.markWorkspaceMissing(repository.rootURL)
+            return
+        }
+        self.missingWorkspacePaths.remove(self.locationKey(repository.rootURL))
+        let watchPaths = RepoWatchClassifier.effectiveWatchPaths(
+            root: rootPath,
+            gitDirectory: gitRoot,
+            commonGitDirectory: commonRoot
+        ).map { URL(fileURLWithPath: $0) }
         let watcher = RepoWatcher(
-            watchPaths: [repository.rootURL, repository.gitDirectoryURL],
+            watchPaths: watchPaths,
             pathsHandler: { [weak self] paths in
                 let normalized = paths.map {
-                    Self.normalizedPath(URL(fileURLWithPath: $0))
+                    Self.canonicalWatchPath($0)
                 }
-                // Git's own short-lived lock files are noisy and never
-                // represent committed state; ignore lock-only bursts.
-                let relevant = normalized.filter { path in
-                    guard path == gitRoot || path.hasPrefix(gitRoot + "/") else {
-                        return true
-                    }
-                    let relative = path == gitRoot
-                        ? ""
-                        : String(path.dropFirst(gitRoot.count + 1))
-                    return !relative.hasSuffix(".lock")
-                }
-                if !normalized.isEmpty, relevant.isEmpty {
-                    return
-                }
-                let gitChanged: Bool
-                let worktreeChanged: Bool
-                if normalized.isEmpty {
-                    gitChanged = true
-                    worktreeChanged = true
-                } else {
-                    gitChanged = relevant.contains { path in
-                        path == gitRoot || path.hasPrefix(gitRoot + "/")
-                    }
-                    worktreeChanged = relevant.contains { path in
-                        !(path == gitRoot || path.hasPrefix(gitRoot + "/"))
-                    }
-                }
+                let classification = RepoWatchClassifier.classify(
+                    paths: normalized,
+                    worktreeRoot: rootPath,
+                    gitDirectory: gitRoot,
+                    commonGitDirectory: commonRoot
+                )
+                guard classification.gitChanged
+                    || classification.worktreeChanged
+                    || classification.worktreeListChanged else { return }
                 Task { @MainActor [weak self] in
-                    self?.scheduleRefresh(gitChanged: gitChanged, worktreeChanged: worktreeChanged)
+                    guard let self else { return }
+                    if self.markWorkspaceMissingIfNeeded() { return }
+                    self.scheduleRefresh(
+                        gitChanged: classification.gitChanged,
+                        worktreeChanged: classification.worktreeChanged
+                    )
+                    if classification.worktreeListChanged, let model = self.viewModel {
+                        Task { await model.refreshWorktrees(showError: false) }
+                    }
                 }
             }
         )
         self.watcher = watcher
         watcher.start()
         startPeriodicRefresh()
+        let tabModel = tab.model
+        Task {
+            await tabModel.refreshWorktrees(showError: false)
+        }
 
         let firstOpenOpportunity = fetchOnOpenTriggeredTabs.insert(tab.id).inserted
         if firstOpenOpportunity,
@@ -1584,6 +1890,48 @@ final class AppModel: ObservableObject {
                 guard let model else { return }
                 await model.periodicRefresh()
             }
+        }
+    }
+
+    private nonisolated static func canonicalWatchPath(_ rawPath: String) -> String {
+        URL(fileURLWithPath: rawPath)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+    }
+
+    private func markWorkspaceMissingIfNeeded() -> Bool {
+        guard let model = viewModel else { return false }
+        let root = model.repositoryURL
+        guard !FileManager.default.fileExists(atPath: root.path) else { return false }
+        self.markWorkspaceMissing(root)
+        return true
+    }
+
+    private func markWorkspaceMissing(_ root: URL) {
+        let key = self.locationKey(root)
+        if self.missingWorkspacePaths.insert(key).inserted {
+            KnotLog.warning(.app, "workspace directory missing: \(root.path)")
+        }
+        stopActiveMonitoring()
+    }
+
+    /// True when the tab's working directory disappeared externally. Such a
+    /// tab stops automatic refresh and waits for manual refresh or close.
+    func isWorkspaceMissing(_ url: URL) -> Bool {
+        self.missingWorkspacePaths.contains(self.locationKey(url))
+    }
+
+    func retryMissingWorkspace() async {
+        guard let model = viewModel else { return }
+        if FileManager.default.fileExists(atPath: model.repositoryURL.path) {
+            self.missingWorkspacePaths.remove(self.locationKey(model.repositoryURL))
+            await model.refresh()
+            if let tab = tabs.first(where: { $0.model === model }) {
+                startMonitoring(for: tab)
+            }
+        } else if let tab = tabs.first(where: { $0.model === model }) {
+            startMonitoring(for: tab)
         }
     }
 
@@ -1643,6 +1991,7 @@ final class AppModel: ObservableObject {
                     forKey: "settings.autoRefresh"
                 ) as? Bool ?? true
                 guard autoRefresh else { continue }
+                if self?.markWorkspaceMissingIfNeeded() == true { return }
                 await self?.viewModel?.periodicRefresh()
             }
         }
@@ -1692,11 +2041,11 @@ final class AppModel: ObservableObject {
     }
     #endif
 
-    private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool) {
+    private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool, forceLocal: Bool = false) {
         let autoRefresh = UserDefaults.standard.object(
             forKey: "settings.autoRefresh"
         ) as? Bool ?? true
-        guard autoRefresh else { return }
+        guard autoRefresh || forceLocal else { return }
 
         pendingRefreshGit = pendingRefreshGit || gitChanged
         pendingRefreshWorktree = pendingRefreshWorktree || worktreeChanged
@@ -1716,6 +2065,7 @@ final class AppModel: ObservableObject {
     /// flight (cancelling `git diff` would otherwise surface as an error).
     private func startPendingRefreshIfNeeded() {
         guard refreshExecutionTask == nil, let model = viewModel else { return }
+        if markWorkspaceMissingIfNeeded() { return }
         guard !model.isBusy else {
             scheduledRefresh?.cancel()
             scheduledRefresh = Task { @MainActor [weak self] in

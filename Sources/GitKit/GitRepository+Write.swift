@@ -901,23 +901,8 @@ extension GitRepository {
     /// Returns the worktree path where `branch` is checked out, if any.
     public func worktreeBranchCheckout(branch: String) async throws -> String? {
         try BranchName.validate(branch)
-        let result = try await runChecked(["worktree", "list", "--porcelain"])
-        var currentPath: String?
-        for rawLine in result.stdoutString.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(rawLine)
-            if line.isEmpty {
-                currentPath = nil
-                continue
-            }
-            if line.hasPrefix("worktree ") {
-                currentPath = String(line.dropFirst("worktree ".count))
-                continue
-            }
-            if line == "branch refs/heads/\(branch)" {
-                return currentPath
-            }
-        }
-        return nil
+        let worktrees = try await self.listWorktrees()
+        return worktrees.first(where: { $0.branchName == branch })?.path
     }
 
     private func configValue(_ key: String) async throws -> String? {

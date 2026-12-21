@@ -792,6 +792,51 @@ public actor RepoSession {
         }
     }
 
+    // MARK: - Worktrees
+
+    /// Lists all worktrees sharing this repository's common Git directory.
+    /// Read-only and does not take the mutation gate.
+    public func listWorktrees() async throws -> [GitWorktree] {
+        try await self.repository.listWorktrees()
+    }
+
+    /// Creates a linked worktree. Serialized with other repository writes by
+    /// the session mutation gate; failed Git operations never delete user
+    /// directories or retry automatically.
+    @discardableResult
+    public func addWorktree(
+        path: String,
+        branch: String?,
+        createBranch: Bool,
+        startPoint: String?,
+        lock: Bool = false
+    ) async throws -> GitWorktree {
+        try await withMutation {
+            try await self.repository.addWorktree(
+                path: path,
+                branch: branch,
+                createBranch: createBranch,
+                startPoint: startPoint,
+                lock: lock
+            )
+        }
+    }
+
+    /// Removes a clean, unlocked linked worktree (never `--force`).
+    public func removeWorktree(path: String) async throws {
+        try await withMutation {
+            try await self.repository.removeWorktree(path: path)
+        }
+    }
+
+    /// Prunes stale worktree metadata and returns the refreshed list.
+    @discardableResult
+    public func pruneWorktrees() async throws -> [GitWorktree] {
+        try await withMutation {
+            try await self.repository.pruneWorktrees()
+        }
+    }
+
     public func unstage(paths: [String]) async throws -> RepoSnapshot {
         try await withMutation {
             try await self.repository.unstage(paths: paths)

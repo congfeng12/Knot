@@ -12,6 +12,8 @@ struct ProjectDetailSheet: View {
     let onRetry: () -> Void
     let onClose: () -> Void
 
+    @EnvironmentObject private var appModel: AppModel
+
     static let contentWidth: CGFloat = 560
     static let contentHeight: CGFloat = 620
     static let compactHeight: CGFloat = 240
@@ -125,6 +127,7 @@ struct ProjectDetailSheet: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 remoteSection
+                worktreeSection
                 languageSection
                 contributorSection
             }
@@ -200,6 +203,53 @@ struct ProjectDetailSheet: View {
             return (L10n.t("私有仓库"), "lock.fill", KnotTheme.Colors.nimbleGroupOrange)
         case .unknown, .none:
             return (L10n.t("无法判断"), "questionmark.circle", Color(nsColor: .secondaryLabelColor))
+        }
+    }
+
+    @ViewBuilder
+    private var worktreeSection: some View {
+        if let model = appModel.activeModel(matching: state.repositoryURL) {
+            detailCard(icon: "square.stack.3d.up", title: L10n.t("工作树")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    infoRow(label: L10n.t("当前工作区")) {
+                        Text(model.isLinkedWorktree ? L10n.t("Linked 工作树") : L10n.t("主工作区"))
+                            .font(KnotTheme.Fonts.bodyLarge)
+                            .foregroundStyle(
+                                model.isLinkedWorktree
+                                    ? KnotTheme.Colors.nimbleModified
+                                    : KnotTheme.Colors.nimblePositive
+                            )
+                    }
+                    if let main = model.worktrees.first(where: \.isMain) {
+                        infoRow(label: L10n.t("主工作区路径")) {
+                            Text(verbatim: main.path)
+                                .font(KnotTheme.Fonts.footnoteMono)
+                                .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                                .help(main.path)
+                        }
+                    }
+                    infoRow(label: L10n.t("工作树数量")) {
+                        Text(verbatim: model.isLoadingWorktrees && model.worktrees.isEmpty
+                            ? L10n.t("读取中…")
+                            : L10n.tFormat("%d 个", model.worktrees.count))
+                            .font(KnotTheme.Fonts.bodyLarge)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Spacer()
+                        Button(L10n.t("管理工作树…")) {
+                            onClose()
+                            DispatchQueue.main.async {
+                                appModel.presentWorktreeSheet()
+                            }
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    }
+                }
+            }
         }
     }
 

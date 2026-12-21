@@ -114,6 +114,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1
         }
+        .sheet(isPresented: $appModel.showWorktreeSheet) {
+            WorktreeSheet()
+        }
         .sheet(isPresented: $appModel.showCloneSheet) {
             CloneSheet()
         }

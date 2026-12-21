@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CONFIG: release
     steps:
@@ -37,10 +37,48 @@ jobs:
       - name: Show toolchain
         run: swift --version
 
+      - name: Validate signing secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          DEVELOPER_ID_APPLICATION_IDENTITY: ${{ secrets.DEVELOPER_ID_APPLICATION_IDENTITY }}
+          DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          APPSTORE_CONNECT_API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+          APPSTORE_CONNECT_API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
+          APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64 }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_APP_SPECIFIC_PASSWORD: ${{ secrets.NOTARY_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${APPLE_TEAM_ID:-}" ]] || missing+=("APPLE_TEAM_ID")
+          [[ -n "${SIGN_IDENTITY:-}" || -n "${DEVELOPER_ID_APPLICATION_IDENTITY:-}" ]] || missing+=("DEVELOPER_ID_APPLICATION_IDENTITY")
+          [[ -n "${DEVELOPER_ID_APPLICATION_P12_BASE64:-}" ]] || missing+=("DEVELOPER_ID_APPLICATION_P12_BASE64")
+          [[ -n "${DEVELOPER_ID_APPLICATION_P12_PASSWORD:-}" ]] || missing+=("DEVELOPER_ID_APPLICATION_P12_PASSWORD")
+          api_ready=0
+          if [[ -n "${APPSTORE_CONNECT_API_KEY_ID:-}" && -n "${APPSTORE_CONNECT_API_ISSUER_ID:-}" && -n "${APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64:-}" ]]; then
+            api_ready=1
+          fi
+          apple_id_ready=0
+          if [[ -n "${NOTARY_APPLE_ID:-}" && -n "${NOTARY_APP_SPECIFIC_PASSWORD:-}" ]]; then
+            apple_id_ready=1
+          fi
+          if [[ "$api_ready" != "1" && "$apple_id_ready" != "1" ]]; then
+            missing+=("APPSTORE_CONNECT_API_KEY_ID+APPSTORE_CONNECT_API_ISSUER_ID+APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64 (or NOTARY_APPLE_ID+NOTARY_APP_SPECIFIC_PASSWORD)")
+          fi
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            for name in "${missing[@]}"; do
+              echo "::error title=Missing release signing secrets::Required secret is not configured: ${name}"
+            done
+            exit 1
+          fi
+          echo "Signing credentials are configured (values not printed)."
+
       - name: Build
         run: |
           set -o pipefail
-          make build 2>&1 | tee build.log || {
+          CONFIG=release make build 2>&1 | tee build.log || {
             python3 - <<'PY'
           log = open("build.log", errors="ignore").read()
           lines = [line.strip() for line in log.splitlines()
@@ -55,7 +93,7 @@ jobs:
           }
 
       - name: Self tests
-        run: make test
+        run: CONFIG=debug make test
 
       - name: Style hygiene
         run: python3 scripts/check-style.py
@@ -63,18 +101,21 @@ jobs:
       - name: Localization audit
         run: python3 scripts/check-localization.py
 
-      - name: Assemble app bundle
-        run: make app
-
-      - name: Package release artifacts
+      - name: Sign, notarize, staple and package
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          DEVELOPER_ID_APPLICATION_IDENTITY: ${{ secrets.DEVELOPER_ID_APPLICATION_IDENTITY }}
+          DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          APPSTORE_CONNECT_API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+          APPSTORE_CONNECT_API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
+          APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64 }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_APP_SPECIFIC_PASSWORD: ${{ secrets.NOTARY_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          ditto -c -k --sequesterRsrc --keepParent build/Knot.app "build/Knot-${VERSION}-macOS.zip"
-          bash scripts/build-dmg.sh build/Knot.app "build/Knot-${VERSION}.dmg"
-          cd build
-          shasum -a 256 "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" > SHA256SUMS.txt
-          ls -lh "Knot-${VERSION}-macOS.zip" "Knot-${VERSION}.dmg" SHA256SUMS.txt
+          bash scripts/sign-and-notarize.sh
 
       - name: Create GitHub Release
         env:

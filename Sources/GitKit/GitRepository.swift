@@ -6,6 +6,13 @@ public final class GitRepository: @unchecked Sendable {
     static let stdinRootThreshold = 256
     public let rootURL: URL
     public let gitDirectoryURL: URL
+    /// Shared Git directory (`git rev-parse --git-common-dir`). For a main
+    /// worktree this equals `gitDirectoryURL`; linked worktrees point at the
+    /// main repository's `.git` directory so refs/objects are shared.
+    public let commonGitDirectoryURL: URL
+    /// True when this handle was opened from a linked worktree rather than the
+    /// main working tree or a bare repository.
+    public let isLinkedWorktree: Bool
     public let executor: GitExecutor
     public let isBare: Bool
     /// Bounded per-repository detail cache; cleared when the repository handle
@@ -13,10 +20,21 @@ public final class GitRepository: @unchecked Sendable {
     let detailCache = CommitDetailCache()
     let graphCache = CommitGraphCache()
 
-    public init(executor: GitExecutor, rootURL: URL, gitDirectoryURL: URL, isBare: Bool = false) {
+    public init(
+        executor: GitExecutor,
+        rootURL: URL,
+        gitDirectoryURL: URL,
+        commonGitDirectoryURL: URL? = nil,
+        isLinkedWorktree: Bool? = nil,
+        isBare: Bool = false
+    ) {
         self.executor = executor
         self.rootURL = rootURL
         self.gitDirectoryURL = gitDirectoryURL
+        let common = (commonGitDirectoryURL ?? gitDirectoryURL).standardizedFileURL
+        self.commonGitDirectoryURL = common
+        self.isLinkedWorktree = isLinkedWorktree
+            ?? (common.path != gitDirectoryURL.standardizedFileURL.path)
         self.isBare = isBare
     }
 
@@ -45,15 +63,39 @@ public final class GitRepository: @unchecked Sendable {
         do {
             let topLevel = try await resolvedExecutor.output(["rev-parse", "--show-toplevel"], in: directory)
             let root = URL(fileURLWithPath: topLevel).standardizedFileURL
-            let gitDirRaw = try await resolvedExecutor.output(["rev-parse", "--git-dir"], in: directory)
-            let gitDir = GitRepository.absoluteURL(forGitPath: gitDirRaw, relativeTo: root)
-            return GitRepository(executor: resolvedExecutor, rootURL: root, gitDirectoryURL: gitDir, isBare: false)
+            // Resolve git paths from the repository root rather than the
+            // user-supplied directory. In a subdirectory `--git-dir` can be
+            // reported relative to that subdirectory (e.g. `../.git`), which
+            // would otherwise be resolved against `root` incorrectly.
+            let gitDir = try await GitRepository.resolveGitDirectory(
+                executor: resolvedExecutor,
+                root: root
+            )
+            let commonDir = try await GitRepository.resolveCommonGitDirectory(
+                executor: resolvedExecutor,
+                root: root,
+                fallback: gitDir
+            )
+            return GitRepository(
+                executor: resolvedExecutor,
+                rootURL: root,
+                gitDirectoryURL: gitDir,
+                commonGitDirectoryURL: commonDir,
+                isBare: false
+            )
         } catch {
             // Bare repositories have no work tree; fall back to the git directory itself.
             if let gitDirPath = try? await resolvedExecutor.output(["rev-parse", "--absolute-git-dir"], in: directory) {
                 let gitDir = URL(fileURLWithPath: gitDirPath).standardizedFileURL
                 let bare = (try? await resolvedExecutor.output(["rev-parse", "--is-bare-repository"], in: directory)) == "true"
-                return GitRepository(executor: resolvedExecutor, rootURL: gitDir, gitDirectoryURL: gitDir, isBare: bare)
+                return GitRepository(
+                    executor: resolvedExecutor,
+                    rootURL: gitDir,
+                    gitDirectoryURL: gitDir,
+                    commonGitDirectoryURL: gitDir,
+                    isLinkedWorktree: false,
+                    isBare: bare
+                )
             }
 
             // Only a genuine "not a repository" response becomes
@@ -191,5 +233,43 @@ public final class GitRepository: @unchecked Sendable {
     private static func absoluteURL(forGitPath path: String, relativeTo root: URL) -> URL {
         if path.hasPrefix("/") { return URL(fileURLWithPath: path).standardizedFileURL }
         return root.appendingPathComponent(path).standardizedFileURL
+    }
+
+    /// Resolves the current worktree's git dir. Prefer Git's absolute output
+    /// and fall back to running inside `root` so relative output is anchored
+    /// correctly.
+    private static func resolveGitDirectory(
+        executor: GitExecutor,
+        root: URL
+    ) async throws -> URL {
+        if let absolute = try? await executor.output(
+            ["rev-parse", "--path-format=absolute", "--git-dir"],
+            in: root
+        ), !absolute.isEmpty {
+            return URL(fileURLWithPath: absolute).standardizedFileURL
+        }
+        let raw = try await executor.output(["rev-parse", "--git-dir"], in: root)
+        return absoluteURL(forGitPath: raw, relativeTo: root)
+    }
+
+    /// Resolves the shared git dir. Always run at `root` (never the original
+    /// subdirectory), because Git may print a path relative to the cwd such as
+    /// `../.git`; resolving that against the repository root would be wrong.
+    private static func resolveCommonGitDirectory(
+        executor: GitExecutor,
+        root: URL,
+        fallback: URL
+    ) async throws -> URL {
+        if let absolute = try? await executor.output(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            in: root
+        ), !absolute.isEmpty {
+            return URL(fileURLWithPath: absolute).standardizedFileURL
+        }
+        if let raw = try? await executor.output(["rev-parse", "--git-common-dir"], in: root),
+           !raw.isEmpty {
+            return absoluteURL(forGitPath: raw, relativeTo: root)
+        }
+        return fallback
     }
 }

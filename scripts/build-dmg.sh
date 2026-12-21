@@ -68,7 +68,8 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$STAGE/.background"
-cp -R "$APP_PATH" "$STAGE/$APP_NAME.app"
+# Preserve signature/notarization tickets and bundle metadata when staging.
+ditto "$APP_PATH" "$STAGE/$APP_NAME.app"
 ln -s /Applications "$STAGE/Applications"
 cp "$BACKGROUND" "$STAGE/.background/background.png"
 find "$STAGE" -name '.DS_Store' -delete 2>/dev/null || true
@@ -147,4 +148,13 @@ rm -f "$OUTPUT_PATH"
 echo "Compressing DMG..."
 hdiutil convert "$TEMP_DMG" -quiet -format UDZO -imagekey zlib-level=9 -o "$OUTPUT_PATH" >/dev/null
 hdiutil verify "$OUTPUT_PATH" >/dev/null
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+  DMG_SIGN_ARGS=(--force --timestamp --sign "$SIGN_IDENTITY")
+  if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+    DMG_SIGN_ARGS+=(--keychain "$SIGNING_KEYCHAIN")
+  fi
+  codesign "${DMG_SIGN_ARGS[@]}" "$OUTPUT_PATH"
+  codesign --verify --strict --verbose=2 "$OUTPUT_PATH"
+  echo "Signed $OUTPUT_PATH"
+fi
 echo "Built $OUTPUT_PATH"

@@ -41,6 +41,13 @@ struct CommitDiffSummary: Sendable, Equatable {
     }
 }
 
+private struct CommitStepResult: Sendable {
+    let committed: Bool
+    let oid: String?
+    let errorMessage: String?
+    let refreshWarning: String?
+}
+
 /// Per-repository UI state: snapshot, selection, diff loading and user actions.
 @MainActor
 final class RepoViewModel: ObservableObject {
@@ -341,6 +348,11 @@ final class RepoViewModel: ObservableObject {
     @Published var isBusy = false
     private var busyCount = 0
     private var stageOperationsInFlight: Set<String> = []
+    /// Worktree entries are read from Git on demand; never persisted.
+    @Published private(set) var worktrees: [GitWorktree] = []
+    @Published private(set) var isLoadingWorktrees = false
+    @Published private(set) var worktreeError: String?
+    private var worktreeRefreshGeneration: UInt64 = 0
 
     private func beginBusy() {
         busyCount += 1
@@ -496,6 +508,47 @@ final class RepoViewModel: ObservableObject {
         !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !stagedEntries.isEmpty
             && conflicts.isEmpty
+    }
+
+    // MARK: - Worktree state
+
+    var isLinkedWorktree: Bool { session.repository.isLinkedWorktree }
+    var commonGitDirectoryURL: URL { session.repository.commonGitDirectoryURL }
+
+    /// Branch name -> worktree entry for quick occupancy checks.
+    var worktreesByBranch: [String: GitWorktree] {
+        var result: [String: GitWorktree] = [:]
+        for worktree in worktrees {
+            if let branch = worktree.branchName, result[branch] == nil {
+                result[branch] = worktree
+            }
+        }
+        return result
+    }
+
+    func worktree(forBranch name: String) -> GitWorktree? {
+        worktrees.first(where: { $0.branchName == name })
+    }
+
+    /// Refreshes the worktree list with request-generation protection: a
+    /// slower earlier response never overwrites a newer list.
+    func refreshWorktrees(showError: Bool = true) async {
+        worktreeRefreshGeneration &+= 1
+        let generation = worktreeRefreshGeneration
+        if !isLoadingWorktrees { isLoadingWorktrees = true }
+        do {
+            let list = try await session.listWorktrees()
+            guard generation == worktreeRefreshGeneration, !Task.isCancelled else { return }
+            worktrees = list
+            worktreeError = nil
+            isLoadingWorktrees = false
+        } catch {
+            guard generation == worktreeRefreshGeneration else { return }
+            isLoadingWorktrees = false
+            if showError {
+                worktreeError = describe(error)
+            }
+        }
     }
 
     /// Commits rendered in History. The current-branch filter is applied by
@@ -1109,6 +1162,26 @@ final class RepoViewModel: ObservableObject {
         !stagedEntries.isEmpty && unstagedEntries.isEmpty
     }
 
+    /// Shared conflict-marker precheck. Both the main staging flow and the
+    /// menu bar Quick Commit panel must call this before staging; scanning
+    /// happens off the main actor so large files never block the UI.
+    func stageConflictPrecheck(path: String) async -> StageConflictPrecheck {
+        let url = repositoryURL.appendingPathComponent(path)
+        let scanResult = await Task.detached(priority: .userInitiated) {
+            ConflictMarkerScanner.scan(url: url)
+        }.value
+        switch scanResult {
+        case .markersFound(let line, _):
+            return .needsConfirmation(
+                message: L10n.tFormat("文件第 %d 行仍包含冲突标记，是否仍然标记为已解决？", line)
+            )
+        case .unknown(let reason):
+            return .needsConfirmation(message: reason)
+        case .clean, .binary, .missing:
+            return .allowed
+        }
+    }
+
     func toggleStage(_ entry: StatusEntry) async {
         guard !isBusy, !stageOperationsInFlight.contains(entry.path) else { return }
         stageOperationsInFlight.insert(entry.path)
@@ -1118,30 +1191,102 @@ final class RepoViewModel: ObservableObject {
             self.endBusy()
         }
         if entry.kind == .unmerged && !entry.isStaged {
-            let url = repositoryURL.appendingPathComponent(entry.path)
-            // Conflict files can be several megabytes; scan off the main actor
-            // so staging a file never blocks the UI.
-            let scanResult = await Task.detached(priority: .userInitiated) {
-                ConflictMarkerScanner.scan(url: url)
-            }.value
-            switch scanResult {
-            case .markersFound(let line, _):
+            let precheck = await self.stageConflictPrecheck(path: entry.path)
+            if case .needsConfirmation(let message) = precheck {
                 conflictMarkerPrompt = ConflictMarkerPrompt(
                     entry: entry,
-                    message: L10n.tFormat("文件第 %d 行仍包含冲突标记，是否仍然标记为已解决？", line)
+                    message: message
                 )
                 return
-            case .unknown(let reason):
-                conflictMarkerPrompt = ConflictMarkerPrompt(
-                    entry: entry,
-                    message: reason
-                )
-                return
-            case .clean, .binary, .missing:
-                break
             }
         }
         await applyStageToggle(entry)
+    }
+
+    /// Menu-bar staging entry point. Unmerged files and files that still
+    /// contain conflict markers are not staged here; the panel directs the
+    /// user back to the main window instead of bypassing safety checks.
+    func quickToggleStage(_ entry: StatusEntry) async -> QuickStageOutcome {
+        guard !isBusy, !stageOperationsInFlight.contains(entry.path) else {
+            return .failed(L10n.t("当前有操作正在进行，请稍后再试。"))
+        }
+        if !entry.isStaged {
+            let precheck = await self.stageConflictPrecheck(path: entry.path)
+            if case .needsConfirmation(let message) = precheck {
+                return .needsMainWindow(message)
+            }
+            if entry.kind == .unmerged {
+                return .needsMainWindow(L10n.t("冲突文件请回到主窗口确认解决状态。"))
+            }
+        }
+        stageOperationsInFlight.insert(entry.path)
+        self.beginBusy()
+        defer {
+            stageOperationsInFlight.remove(entry.path)
+            self.endBusy()
+        }
+        do {
+            let refreshed = try await session.stage(paths: [entry.path])
+            snapshot = refreshed
+            await reconcileSelectionAfterMutation()
+            await refreshSuggestedCommitMessage()
+            return .completed
+        } catch {
+            await adoptConflictFailure()
+            return .failed(describe(error))
+        }
+    }
+
+    /// Menu-bar "stage all": refuses to mass-stage when conflicts exist or any
+    /// unstaged file still contains conflict markers.
+    func quickStageAll() async -> QuickStageOutcome {
+        guard !isBusy else {
+            return .failed(L10n.t("当前有操作正在进行，请稍后再试。"))
+        }
+        guard conflicts.isEmpty else {
+            return .needsMainWindow(L10n.t("请先回到主窗口解决冲突文件。"))
+        }
+        let paths = unstagedEntries.map(\.path)
+        guard !paths.isEmpty else { return .completed }
+        for path in paths {
+            guard !Task.isCancelled else { return .failed(L10n.t("操作已取消")) }
+            let precheck = await self.stageConflictPrecheck(path: path)
+            if case .needsConfirmation(let message) = precheck {
+                return .needsMainWindow(message)
+            }
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            let refreshed = try await session.stage(paths: paths)
+            snapshot = refreshed
+            await reconcileSelectionAfterMutation()
+            await refreshSuggestedCommitMessage()
+            return .completed
+        } catch {
+            await adoptConflictFailure()
+            return .failed(describe(error))
+        }
+    }
+
+    /// Menu-bar "unstage all" shares the same busy semantics without scanning.
+    func quickUnstageAll() async -> QuickStageOutcome {
+        guard !isBusy else {
+            return .failed(L10n.t("当前有操作正在进行，请稍后再试。"))
+        }
+        let paths = stagedEntries.map(\.path)
+        guard !paths.isEmpty else { return .completed }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            let refreshed = try await session.unstage(paths: paths)
+            snapshot = refreshed
+            await reconcileSelectionAfterMutation()
+            await refreshSuggestedCommitMessage()
+            return .completed
+        } catch {
+            return .failed(describe(error))
+        }
     }
 
     func confirmMarkConflictResolved() async {
@@ -1389,16 +1534,9 @@ final class RepoViewModel: ObservableObject {
 
     // MARK: - Commit / sync / branches
 
-    @discardableResult
-    func commit() async -> Bool {
-        let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !isBusy else { return false }
-        guard conflicts.isEmpty else {
-            errorMessage = L10n.t("请先解决所有冲突文件再提交。")
-            return false
-        }
-        self.beginBusy()
-        defer { self.endBusy() }
+    /// Shared commit step used by both the main Commit button and the menu
+    /// bar Quick Commit flow. Callers own the busy scope and error channel.
+    private func commitStep(message: String) async -> CommitStepResult {
         do {
             let outcome = try await session.commitOutcome(
                 message: message,
@@ -1419,18 +1557,140 @@ final class RepoViewModel: ObservableObject {
             amendLastCommit = false
             clearSelectedDiffSelection()
             reconcileHistorySelection()
-            if let refreshError = outcome.refreshError {
-                errorMessage = L10n.tFormat(
+            let warning = outcome.refreshError.map {
+                L10n.tFormat(
                     "提交已创建，但界面刷新失败：%@",
-                    SecretRedactor.redact(refreshError)
+                    SecretRedactor.redact($0)
                 )
-            } else {
-                errorMessage = nil
             }
-            return outcome.committed
+            return CommitStepResult(
+                committed: outcome.committed,
+                oid: outcome.oid,
+                errorMessage: outcome.committed ? nil : L10n.t("提交失败"),
+                refreshWarning: warning
+            )
         } catch {
-            errorMessage = describe(error)
+            return CommitStepResult(
+                committed: false,
+                oid: nil,
+                errorMessage: describe(error),
+                refreshWarning: nil
+            )
+        }
+    }
+
+    @discardableResult
+    func commit() async -> Bool {
+        let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !isBusy else { return false }
+        guard conflicts.isEmpty else {
+            errorMessage = L10n.t("请先解决所有冲突文件再提交。")
             return false
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        let result = await self.commitStep(message: message)
+        guard result.committed else {
+            errorMessage = result.errorMessage
+            return false
+        }
+        errorMessage = result.refreshWarning
+        return true
+    }
+
+    /// Menu bar Quick Commit in one busy scope covering commit and optional
+    /// push. Errors are returned in the outcome instead of writing the shared
+    /// `errorMessage` (which would trigger the main window alert).
+    @discardableResult
+    func performQuickCommit(pushAfterCommit: Bool) async -> QuickCommitOutcome {
+        guard !isBusy else {
+            return .commitFailure(L10n.t("当前有操作正在进行，请稍后再试。"))
+        }
+        let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else {
+            return .commitFailure(L10n.t("请输入提交说明。"))
+        }
+        guard conflicts.isEmpty else {
+            return .commitFailure(L10n.t("请先解决所有冲突文件再提交。"))
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+
+        let result = await self.commitStep(message: message)
+        guard result.committed else {
+            return .commitFailure(result.errorMessage ?? L10n.t("提交失败"))
+        }
+        guard pushAfterCommit else {
+            return .committed(
+                oid: result.oid,
+                pushAttempted: false,
+                pushed: nil,
+                errorMessage: nil
+            )
+        }
+        let pushError = await self.quickPushStep()
+        return .committed(
+            oid: result.oid,
+            pushAttempted: true,
+            pushed: pushError == nil,
+            errorMessage: pushError
+        )
+    }
+
+    /// Retries only the push after a Quick Commit succeeded but its push
+    /// failed. Never re-runs the commit step.
+    @discardableResult
+    func retryQuickPush() async -> QuickCommitOutcome {
+        guard !isBusy else {
+            return .commitFailure(L10n.t("当前有操作正在进行，请稍后再试。"))
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        let pushError = await self.quickPushStep()
+        return .committed(
+            oid: nil,
+            pushAttempted: true,
+            pushed: pushError == nil,
+            errorMessage: pushError
+        )
+    }
+
+    private func quickPushStep() async -> String? {
+        beginSyncPanel(.push, heading: L10n.t("Push"))
+        activeSyncOperation = .push
+        defer { activeSyncOperation = nil }
+        let panelID = syncPanel?.id
+        let generation = syncGeneration
+        await Task.yield()
+
+        let progress: @Sendable (String) -> Void = { [weak self] line in
+            Task { @MainActor [weak self] in
+                self?.appendSyncProgress(line, panelID: panelID)
+            }
+        }
+        do {
+            let refreshed: RepoSnapshot
+            do {
+                refreshed = try await session.push(progress: progress)
+            } catch {
+                guard isMissingUpstream(error) else { throw error }
+                refreshed = try await session.push(setUpstream: true, progress: progress)
+            }
+            snapshot = refreshed
+            await reconcileSelectionAfterMutation()
+            if syncGeneration == generation {
+                completeSyncPanel(L10n.tFormat("%@ complete", L10n.t("Push")))
+            }
+            return nil
+        } catch {
+            await adoptSnapshot()
+            let message = describe(error)
+            if isCancellation(error) {
+                if syncGeneration == generation { cancelSyncPanel() }
+            } else if syncGeneration == generation {
+                failSyncPanel(message)
+            }
+            return message
         }
     }
 
@@ -1501,6 +1761,14 @@ final class RepoViewModel: ObservableObject {
     }
 
     func checkout(branch name: String) async {
+        if let existing = worktree(forBranch: name) {
+            errorMessage = L10n.tFormat(
+                "分支 %@ 已在工作树（%@）中检出，请打开该工作树。",
+                name,
+                existing.path
+            )
+            return
+        }
         let ok = await perform { try await session.checkout(branch: name) }
         if ok {
             clearSelectedDiffSelection()

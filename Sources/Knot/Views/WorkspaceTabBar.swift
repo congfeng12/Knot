@@ -128,7 +128,7 @@ struct WorkspaceTabBar: View {
             serviceName: tab.serviceName
         )
 
-        return tabRowContent(isSelected: isSelected, names: names)
+        return tabRowContent(isSelected: isSelected, names: names, tab: tab)
             .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
             .padding(.leading, 8)
             .padding(.trailing, 24)
@@ -172,13 +172,26 @@ struct WorkspaceTabBar: View {
 
     private func tabRowContent(
         isSelected: Bool,
-        names: ProjectDisplayNames
+        names: ProjectDisplayNames,
+        tab: AppModel.RepoTab
     ) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: "folder")
+            Image(systemName: appModel.isWorkspaceMissing(tab.url) ? "folder.badge.questionmark" : "folder")
                 .font(KnotTheme.Fonts.bodyMedium)
                 .frame(width: 16)
             tabTitleBlock(isSelected: isSelected, names: names)
+            if appModel.isWorkspaceMissing(tab.url) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .help(L10n.t("工作区目录已被移除，请手动刷新或关闭标签"))
+            }
+            if tab.model.isLinkedWorktree {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .help(L10n.t("工作树"))
+            }
             Spacer(minLength: 0)
         }
     }
@@ -281,6 +294,12 @@ struct WorkspaceTabBar: View {
             parts.append(secondary)
         }
         parts.append(tab.url.path)
+        if tab.model.isLinkedWorktree {
+            parts.append(L10n.t("工作树"))
+        }
+        if appModel.isWorkspaceMissing(tab.url) {
+            parts.append(L10n.t("工作区目录已被移除"))
+        }
         return parts.joined(separator: " · ")
     }
 

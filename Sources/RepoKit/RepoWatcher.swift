@@ -1,6 +1,197 @@
 import Foundation
 import CoreServices
 
+/// Classification of a batch of FSEvents paths for repository watching.
+///
+/// Only active tabs hold a watcher. Events under the shared common Git
+/// directory are filtered so `objects/**`, `logs/**`, hook/info/module/LFS
+/// noise and temporary `knot-merge-*` worktree metadata do not cause refresh
+/// storms. Ref changes and worktree registration changes still refresh the
+/// active snapshot.
+public struct RepoWatchClassification: Equatable, Sendable {
+    public var gitChanged: Bool
+    public var worktreeChanged: Bool
+    public var worktreeListChanged: Bool
+
+    public init(gitChanged: Bool = false, worktreeChanged: Bool = false, worktreeListChanged: Bool = false) {
+        self.gitChanged = gitChanged
+        self.worktreeChanged = worktreeChanged
+        self.worktreeListChanged = worktreeListChanged
+    }
+}
+
+public enum RepoWatchClassifier {
+    private static let ignoredCommonDirectories: [String] = [
+        "objects",
+        "logs",
+        "hooks",
+        "info",
+        "modules",
+        "lfs",
+        "rr-cache",
+        "rebase-merge",
+        "rebase-apply",
+    ]
+
+    /// Classifies event paths against the active worktree root, its own git
+    /// dir, and the shared common git dir. Paths are expected to be
+    /// standardized; callers should normalize symlink-resolved prefixes.
+    public static func classify(
+        paths: [String],
+        worktreeRoot: String,
+        gitDirectory: String,
+        commonGitDirectory: String
+    ) -> RepoWatchClassification {
+        if paths.isEmpty {
+            return RepoWatchClassification(
+                gitChanged: true,
+                worktreeChanged: true,
+                worktreeListChanged: true
+            )
+        }
+        let root = normalized(worktreeRoot)
+        let gitDir = normalized(gitDirectory)
+        let commonDir = normalized(commonGitDirectory)
+        let sharedWithMain = gitDir == commonDir
+        var result = RepoWatchClassification()
+
+        for rawPath in paths {
+            let path = normalized(rawPath)
+            if path.hasSuffix(".lock") { continue }
+
+            // The per-worktree git dir wins over the common dir: for a linked
+            // worktree it lives under commonDir/worktrees/<name> and contains
+            // that worktree's own index/HEAD. For the main worktree it equals
+            // commonDir, so shared noise filters below still apply.
+            if isInside(path, root: gitDir) {
+                if sharedWithMain {
+                    let relative = relativePath(path, root: commonDir)
+                    if isIgnoredCommonPath(relative) || isTemporaryMergePath(relative) {
+                        continue
+                    }
+                    if isImportantGitPath(relative, includeWorktreeMetadata: true) {
+                        result.gitChanged = true
+                        if isWorktreeMetadataPath(relative) {
+                            result.worktreeListChanged = true
+                        }
+                    }
+                } else if !isTemporaryMergePath(relativePath(path, root: commonDir)) {
+                    result.gitChanged = true
+                }
+                continue
+            }
+
+            if isInside(path, root: commonDir) {
+                let relative = relativePath(path, root: commonDir)
+                if isTemporaryMergePath(relative) || isIgnoredCommonPath(relative) {
+                    continue
+                }
+                if isImportantGitPath(relative, includeWorktreeMetadata: true) {
+                    result.gitChanged = true
+                    if isWorktreeMetadataPath(relative) {
+                        result.worktreeListChanged = true
+                    }
+                }
+                continue
+            }
+
+            if isInside(path, root: root) {
+                result.worktreeChanged = true
+            }
+        }
+        return result
+    }
+
+    /// Produces normalized, deduplicated FSEvents watch paths. When the common
+    /// git directory is an ancestor of the per-worktree git directory (linked
+    /// worktrees), watching the common directory already covers it.
+    public static func effectiveWatchPaths(
+        root: String,
+        gitDirectory: String,
+        commonGitDirectory: String
+    ) -> [String] {
+        let rootPath = normalized(root)
+        let gitPath = normalized(gitDirectory)
+        let commonPath = normalized(commonGitDirectory)
+        let gitCoveredByCommon = gitPath == commonPath || gitPath.hasPrefix(commonPath + "/")
+
+        var result: [String] = []
+        func appendUnique(_ path: String) {
+            if result.contains(path) == false {
+                result.append(path)
+            }
+        }
+        appendUnique(rootPath)
+        if !gitCoveredByCommon {
+            appendUnique(gitPath)
+        }
+        appendUnique(commonPath)
+        return result
+    }
+
+    private static func normalized(_ path: String) -> String {
+        var value = URL(fileURLWithPath: path).standardizedFileURL.path
+        while value.count > 1, value.hasSuffix("/") { value.removeLast() }
+        return value
+    }
+
+    private static func isInside(_ path: String, root: String) -> Bool {
+        path == root || path.hasPrefix(root + "/")
+    }
+
+    private static func relativePath(_ path: String, root: String) -> String {
+        if path == root { return "" }
+        if path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
+        return path
+    }
+
+    private static func isIgnoredCommonPath(_ relative: String) -> Bool {
+        guard !relative.isEmpty else { return false }
+        for directory in ignoredCommonDirectories {
+            if relative == directory || relative.hasPrefix(directory + "/") { return true }
+        }
+        if relative == "shallow" || relative.hasPrefix("shallow.") { return true }
+        return false
+    }
+
+    private static func isTemporaryMergePath(_ relative: String) -> Bool {
+        guard relative.hasPrefix("worktrees/") else { return false }
+        let remainder = relative.dropFirst("worktrees/".count)
+        let name = remainder.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return name.hasPrefix("knot-merge-")
+    }
+
+    private static func isWorktreeMetadataPath(_ relative: String) -> Bool {
+        relative == "worktrees" || relative.hasPrefix("worktrees/")
+    }
+
+    private static func isImportantGitPath(
+        _ relative: String,
+        includeWorktreeMetadata: Bool
+    ) -> Bool {
+        if relative.isEmpty { return true }
+        if relative == "packed-refs" || relative == "refs" || relative.hasPrefix("refs/") {
+            return true
+        }
+        if relative == "HEAD" || relative == "FETCH_HEAD" || relative == "ORIG_HEAD" {
+            return true
+        }
+        if relative == "index" || relative == "MERGE_HEAD" || relative == "CHERRY_PICK_HEAD"
+            || relative == "REVERT_HEAD" || relative == "BISECT_LOG"
+            || relative == "COMMIT_EDITMSG" {
+            return true
+        }
+        if relative == "reftable" || relative.hasPrefix("reftable/") {
+            return true
+        }
+        if includeWorktreeMetadata,
+           relative == "worktrees" || relative.hasPrefix("worktrees/") {
+            return true
+        }
+        return false
+    }
+}
+
 /// Recursive file-system watcher for a repository.
 ///
 /// Uses CoreServices FSEvents (`FSEventStreamCreate`) so a single stream covers

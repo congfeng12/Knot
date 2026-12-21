@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.6.1--beta-purple" alt="0.6.1-beta">
+  <img src="https://img.shields.io/badge/version-1.0.0-purple" alt="1.0.0">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.6.1 Beta 已发布**。本次版本将合并代码评审引用分析改为本地 Git 生成，支持拓扑与引用树节点弹窗查看修改详情，新增克隆实时进度弹窗、项目备注名与右键项目详情，修复引用关系计数与最小窗口项目列裁切等问题。
+> **状态：1.0.0 开发完成（待配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签发布）**。1.0.0 新增原生 Worktree 管理、菜单栏 Quick Commit，以及 Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路。
 
 ---
 
@@ -79,7 +79,9 @@
 
 - **100% 原生体验**：Swift 6 + SwiftUI / AppKit，无 Electron、无内嵌浏览器，启动快、内存占用低。
 - **完整 Git 能力**：所有读写统一走系统 `git` 子进程，天然支持 hooks、LFS、submodule、签名与 credential helper。
-- **多项目工作流**：左侧项目列保留多个仓库会话；重启、更新或替换应用后仍恢复之前的项目列与最近项目记录。
+- **多项目与 Worktree**：左侧项目列保留多个仓库会话；支持 Git worktree 列表、创建、打开、移除与失效清理，并与项目标签和分支占用提示联动；重启、更新或替换应用后仍恢复之前的项目列与最近项目记录。
+- **菜单栏 Quick Commit**：菜单栏面板复用当前活动项目状态，支持暂存、提交说明与提交 / 提交并推送，冲突文件与冲突标记统一走安全预检。
+- **可验证分发**：Release 流水线使用 Developer ID Application 签名、Hardened Runtime、Apple 公证与 stapling；应用内更新在替换前使用 Security framework 校验签名、Team ID、bundle id 与版本号，异常时 fail-closed。
 - **代码评审加强**：合并前预览分支差异，默认代码块对比平铺全部文件，左侧文件列表仅显示文件名并支持锚点跳转；代码文件始终排在文本类文件之前，预览窗口可拖动放大缩小。
 - **精致右键菜单**：所有右键弹窗统一为圆角分组样式，带语义图标、组间分割线与蓝色/红色悬浮反馈。
 - **AI 智能协助**：OpenCode GO 与 DeepSeek 官方双服务商，覆盖合并分支、合并评审、分支详情、提交详情四类场景，并实时展示额度。
@@ -144,7 +146,10 @@
   - DeepSeek 官方：剩余费用、今日消耗费用、今日消耗 token 量（本地账本 + 公开单价估算，界面标注口径）。
 - 发送给 AI 的 prompt 会先经 `SecretRedactor` 脱敏（GitHub / OpenAI / OpenCode `oc_sk_` / AWS / Slack / JWT / PEM / `.env` 等凭据形状）；AI HTTP 请求使用独立会话，串行超时上限并拒绝重定向，避免 Key 被转发。
 
-### 多项目、标签页与同步
+### 多项目、Worktree、菜单栏与同步
+- **Worktree 管理**：Repository 菜单 / 项目详情 / 分支右键可打开「工作树」弹窗，列出主工作区与 linked worktree 的分支、路径、锁定、分离 HEAD、bare 与缺失状态；支持从现有本地分支或新建分支（可选起点）创建 linked worktree 并打开为项目标签；支持安全移除干净、未锁定工作树（不传 `--force`，不删除分支）与清理失效记录（`git worktree prune`）。分支已在其他 worktree 检出时显示占用标记并可一键打开所在工作树；项目标签显示 linked 标记；外部删除工作区后停止自动刷新并提示手动刷新或关闭。
+- **监听与刷新**：活动标签同时监听当前 worktree root、per-worktree git dir 与共享 common git dir，并过滤 `objects` / `logs` / hooks / 临时 `knot-merge-*` 等噪声事件；切回非活动标签时执行一次本地无网络刷新，避免陈旧 refs/History。
+- **菜单栏 Quick Commit**：菜单栏图标可开关（默认开启）；面板直接共享当前项目 `RepoViewModel` 的暂存、提交草稿与 Amend 状态，支持提交、提交并推送、推送失败后单独重试推送；提交与推送处于同一忙碌作用域，菜单栏错误独立展示不触发主窗口弹窗；冲突文件与冲突标记文件走共享预检并引导回主窗口；关闭主窗口后仍可操作，重新打开不会重复恢复工作区。
 - 左侧项目列展示所有已打开项目；支持拖动排序并显示插入指示线；直观展示当前活动项目；默认优先展示文件夹名称，当文件夹名与远端项目真实名称不一致时显示两行（下方真实项目名为更淡的次级色）；设置自定义备注名后备注名优先展示；项目列与项目详情标题同时展示根据 Git 远端地址解析出的原服务名称，便于区分 `cf_2026_q4_056` 等工作区目录。
 - 项目列与首页最近项目支持右键「查看项目详情」「设置/修改备注名」「清除备注名」；备注名按规范化仓库路径持久化并随工作区快照保留。
 - 项目列「新建标签页」下方新增「克隆仓库」按钮，系统菜单栏「文件」菜单同步提供「克隆仓库…」入口。
@@ -155,7 +160,7 @@
 - 最小窗口布局：主窗口缩至 1080×680 时项目列保持固定宽度且内容完整；首页与仓库视图共享剩余宽度，不再因子视图最小宽度将项目列挤出裁切。
 - Fetch / Pull / Push 工具栏按钮带进度浮窗，Git 进度通过流式 stderr 实时更新；克隆仓库同样显示带阶段、百分比、当前进度行、取消/重试与成功/失败动效的进度弹窗；后台自动刷新与外部文件变化快速感知（`.git` 变化触发全量刷新，工作区变化轻量 status 刷新）；离线回退保留已加载 History 分页，历史更新时显示刷新提示。
 - 拉取支持 Merge / Rebase / Fast-forward only 策略选择；非当前分支拉取先更新远端跟踪引用，避免 non-fast-forward 失败。
-- 应用内更新：自动/手动检查 GitHub Releases，弹窗提示、进度条下载、解压校验并自动重启；更新前显式保存项目会话快照；GitHub API 限流时自动回退到 Releases Atom 源，避免 403 导致检查失败。
+- 应用内更新：自动/手动检查 GitHub Releases，弹窗提示、进度条下载、解压校验并自动重启；更新前显式保存项目会话快照；GitHub API 限流时自动回退到 Releases Atom 源，避免 403 导致检查失败；替换应用前使用 Security framework 校验 Developer ID 签名、Team ID、bundle id 与版本号，任何缺失或异常均 fail-closed 拒绝安装，并提示打开发布页面手动安装。
 
 ### 外观、设置与安全
 - 浅色 / 深色 / 跟随系统外观；项目列与分支列、Changes、Diff 统一浅蓝灰视觉与柔和分割线。
@@ -170,13 +175,13 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
+前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新版本（发布前需在仓库配置 Apple Developer 签名与公证 secrets）：
 
-- `Knot-0.6.1-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.6.1-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-1.0.0-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-1.0.0.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前发布包为本地 ad-hoc 签名版本；若首次打开被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。
+> 正式发布包使用 Developer ID Application 证书签名、启用 Hardened Runtime，并经过 Apple 公证与 stapling。首次启动不需要绕过 Gatekeeper。从旧版 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问 TCC 权限或钥匙串访问；如凭据访问被拒绝，请在设置中重新授权或重新输入，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -188,15 +193,19 @@
 # 构建调试产物
 make build
 
-# 运行 986 项自检（无 XCTest 依赖）
+# 运行 1149 项自检（无 XCTest 依赖）
 make test
 
-# 组装 build/Knot.app
+# 组装本地开发用 ad-hoc 签名 build/Knot.app
 make app
 
 # 构建并打开应用
 make run
 ```
+
+> 本地 `make app` 未设置 `SIGN_IDENTITY` 时使用 ad-hoc 签名，仅供开发使用，不用于正式发布。正式发布由 `scripts/sign-and-notarize.sh` 在临时 keychain 中导入 Developer ID 证书与公证凭据，按 Release 配置构建、签名（Hardened Runtime + timestamp + `Resources/Knot.entitlements`）、公证并 stapling `.app` 与 `.dmg`，最后生成 zip 与 `SHA256SUMS.txt`；缺少凭据时 fail-closed，不降级发布 ad-hoc 包。
+>
+> Release workflow 需要配置的 GitHub Actions secrets（值仅保存在仓库/环境 secrets 中）：`APPLE_TEAM_ID`、`DEVELOPER_ID_APPLICATION_IDENTITY`、`DEVELOPER_ID_APPLICATION_P12_BASE64`、`DEVELOPER_ID_APPLICATION_P12_PASSWORD`，以及 App Store Connect API Key 三元组 `APPSTORE_CONNECT_API_KEY_ID` / `APPSTORE_CONNECT_API_ISSUER_ID` / `APPSTORE_CONNECT_API_PRIVATE_KEY_BASE64`（或 `NOTARY_APPLE_ID` / `NOTARY_APP_SPECIFIC_PASSWORD`）。
 
 > 项目统一使用 `--build-system native`（`Makefile` 与 `scripts/build-app.sh` 内已固化），避免部分仅安装 Command Line Tools 的环境解析 SwiftPM 配置异常。
 
@@ -217,17 +226,17 @@ OPENCODE_GO_API_KEY=... make test                                  # 额外运�
 ```text
 Knot/
 ├── Sources/
-│   ├── GitKit/            # git 子进程、状态/日志/Diff/Ref 解析、写操作、分支详情、合并评审重排、仓库摘要
-│   ├── RepoKit/           # RepoSession actor、快照、FSEvents 监听、提交图、提交说明推断与分页
-│   ├── PlatformKit/       # Keychain、敏感信息脱敏、AI HTTP 客户端与响应限额读取
+│   ├── GitKit/            # git 子进程、状态/日志/Diff/Ref 解析、写操作、Worktree、分支详情、合并评审重排、仓库摘要
+│   ├── RepoKit/           # RepoSession actor、快照、FSEvents 监听、提交图、Quick Commit 结果模型、提交说明推断与分页
+│   ├── PlatformKit/       # Keychain、敏感信息脱敏、更新签名校验、AI HTTP 客户端与响应限额读取
 │   ├── DesignSystem/      # 颜色、字体、动效、圆角、阴影与胶囊按钮等设计令牌
 │   ├── Knot/
 │   │   ├── State/         # AppModel、RepoViewModel、AI 协助、项目会话备份、最近项目、更新检查
-│   │   └── Views/         # 侧栏、Changes、History、合并评审与各类详情弹窗、AI 设置与浮层
+│   │   └── Views/         # 侧栏、Changes、History、合并评审、Worktree、菜单栏 Quick Commit 与各类详情弹窗、AI 设置与浮层
 │   └── KnotSelfTests/     # 无 XCTest 依赖的可执行自检套件
-├── Resources/             # Info.plist、AppIcon.icns、中英文本地化资源
+├── Resources/             # Info.plist、AppIcon.icns、Knot.entitlements、中英文本地化资源
 ├── docs/screenshots/      # README 界面截图
-├── scripts/               # 打包、本地化检查、样式检查与 UI 像素比对脚本
+├── scripts/               # 打包、Developer ID 签名/公证、本地化检查、样式检查与 UI 像素比对脚本
 ├── .github/workflows/     # CI 与 Release 流水线
 ├── Package.swift
 ├── Makefile
@@ -243,11 +252,11 @@ Knot/
 | 语言 / UI | Swift 6，SwiftUI 搭壳 + AppKit 承载高密度视图与原生窗口行为 |
 | Git 引擎 | 系统 `git` CLI 子进程（唯一读写引擎），继承 hooks / LFS / 签名与 credential helper |
 | 会话与并发 | 每个仓库一个 `RepoSession` actor；读操作并行，写操作经 `AsyncGate` 串行化并支持取消 |
-| 文件监听 | FSEvents + 路径分类：工作区轻量 `git status` 刷新，`.git` 变化触发全量刷新 |
+| 文件监听 | FSEvents + 路径分类：活动标签监听当前工作区、per-worktree git dir 与共享 common git dir；工作区轻量 `git status` 刷新，关键 Git 元数据变化触发 metadata 刷新，过滤 objects/logs/临时 merge worktree 噪声 |
 | 数据与统计 | `RepositorySummary` 并发读取；分支详情基于 reflog 与图距离推断；磁盘摘要缓存按 HEAD 键控 |
 | AI 能力 | `AIClient`（OpenCode GO / DeepSeek 官方）+ Keychain 密钥 + 凭据脱敏 + 额度解析 + 本地用量账本 |
-| 凭据与安全 | 系统 credential helper / ssh-agent；GitHub 与 AI 令牌存 Keychain；Git/AI 日志统一脱敏 |
-| 分发 | `scripts/build-app.sh` 组装 `.app`；`scripts/build-dmg.sh` 生成拖拽安装 DMG；GitHub Actions 发布 zip/dmg |
+| 凭据与安全 | 系统 credential helper / ssh-agent；GitHub 与 AI 令牌存 Keychain；Git/AI 日志统一脱敏；更新包换包前 Security framework 静态签名/Team ID fail-closed 校验 |
+| 分发 | `scripts/build-app.sh` 组装并签名 `.app`；`scripts/build-dmg.sh` 生成拖拽安装 DMG；`scripts/sign-and-notarize.sh` 完成 Release 配置构建、Developer ID 签名、公证、stapling、zip/DMG 与校验和 |
 
 ### 设计要点
 - **Git 只走子进程**：与终端行为一致，兼容自定义 Git 配置与 hooks。
@@ -261,9 +270,9 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 986 项自测：Git / 会话 / 解析器 / 合并评审 / AI 协议与溢出安全
+make test                              # 1149 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
-python3 scripts/check-localization.py  # 737 个用户文案键的中英文覆盖检查
+python3 scripts/check-localization.py  # 868 个用户文案键的中英文覆盖检查
 ```
 
 - 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查。
@@ -289,7 +298,7 @@ python3 scripts/check-localization.py  # 737 个用户文案键的中英文覆�
 - [x] **0.6.0 Beta**：全局 UI 一致性与动效体系重构、DesignSystem 语义令牌与 Reduce Motion、详情浮层/错误态/表单统一、跨标签页状态隔离与功能逻辑加固
 - [x] **0.6.1 Beta**：合并评审引用拓扑/引用树本地分析、节点修改详情弹窗、引用关系与计数修复、预览窗口与分栏缩放、克隆实时进度弹窗、项目列备注与项目详情、最小窗口布局修复
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
-- [ ] **1.0**：Worktree、菜单栏 Quick Commit、Developer ID 签名与公证分发
+- **1.0 进行中**：Worktree、菜单栏 Quick Commit 与签名/公证/更新校验代码已完成；配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成正式签名发布与干净机验收
 
 ---
 

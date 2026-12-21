@@ -8,6 +8,7 @@ struct KnotApp: App {
     @StateObject private var appModel = AppModel()
     @StateObject private var shortcutStore = ShortcutStore()
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage("settings.menuBarQuickCommit") private var menuBarQuickCommit = true
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -24,6 +25,18 @@ struct KnotApp: App {
         .commands {
             KnotCommands(appModel: appModel, shortcutStore: shortcutStore)
         }
+
+        MenuBarExtra(
+            "Knot Quick Commit",
+            systemImage: "arrow.triangle.branch",
+            isInserted: $menuBarQuickCommit
+        ) {
+            QuickCommitMenuView()
+                .environmentObject(appModel)
+                .environmentObject(shortcutStore)
+                .environment(\.locale, appLocale)
+        }
+        .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()
@@ -190,6 +203,8 @@ struct KnotCommands: Commands {
 
             Button(L10n.t("Branch")) { appModel.showNewBranchSheet = true }
                 .knotKeyboardShortcut(shortcutStore.shortcut(for: .newBranch))
+                .disabled(!hasRepo)
+            Button(L10n.t("工作树…")) { appModel.presentWorktreeSheet() }
                 .disabled(!hasRepo)
             Button(L10n.t("Copy Branch Name")) {
                 _ = model?.copyBranchName()

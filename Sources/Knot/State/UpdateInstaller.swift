@@ -187,57 +187,57 @@ enum AppUpdateInstaller {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func verifySignature(at appURL: URL) async throws {
+    /// Resolves the expected Team ID for update verification. Release builds
+    /// are fail-closed: a missing injected Team ID or a mismatch with the
+    /// running app's signature rejects the update. Only Debug builds support
+    /// the explicit `KNOT_ALLOW_UNSIGNED_UPDATE=1` local simulation switch.
+    private static func expectedTeamIdentifier() throws -> String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KNOT_ALLOW_UNSIGNED_UPDATE"] == "1" {
+            return nil
+        }
+        #endif
+        let injected = Bundle.main.object(forInfoDictionaryKey: "KnotTeamIdentifier") as? String
+        let current = UpdateSignatureValidator.currentAppTeamIdentifier()
         do {
-            try await runProcess(
-                executablePath: "/usr/bin/codesign",
-                arguments: ["--verify", "--deep", "--strict", appURL.path],
-                failure: { UpdateInstallError.invalidSignature($0) }
+            return try UpdateSignatureValidator.resolveExpectedTeamIdentifier(
+                injected: injected,
+                current: current
             )
-            let details = try await runProcess(
-                executablePath: "/usr/bin/codesign",
-                arguments: ["-dv", "--verbose=4", appURL.path],
-                failure: { UpdateInstallError.invalidSignature($0) }
-            )
-            let expectedBundleID = Bundle.main.bundleIdentifier ?? "com.knot.gitclient"
-            guard Self.codesignField("Identifier", in: details) == expectedBundleID else {
-                throw UpdateInstallError.invalidSignature("签名 Identifier 与当前应用不一致")
-            }
-            let candidateTeam = Self.codesignTeamIdentifier(in: details)
-            let currentDetails = try? await runProcess(
-                executablePath: "/usr/bin/codesign",
-                arguments: ["-dv", "--verbose=4", Bundle.main.bundleURL.path],
-                failure: { UpdateInstallError.invalidSignature($0) }
-            )
-            if let currentDetails,
-               let currentTeam = Self.codesignTeamIdentifier(in: currentDetails),
-               candidateTeam != currentTeam {
-                throw UpdateInstallError.invalidSignature("签名 TeamIdentifier 与当前应用不一致")
-            }
-        } catch let error as UpdateInstallError {
-            throw error
+        } catch let error as UpdateSignatureValidationError {
+            throw UpdateInstallError.invalidSignature(Self.signatureErrorMessage(error))
         } catch {
             throw UpdateInstallError.invalidSignature(error.localizedDescription)
         }
     }
 
-    private static func codesignField(_ key: String, in details: String) -> String? {
-        let prefix = key + "="
-        for line in details.split(whereSeparator: \.isNewline) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix(prefix) {
-                return String(trimmed.dropFirst(prefix.count))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+    private static func signatureErrorMessage(_ error: UpdateSignatureValidationError) -> String {
+        switch error {
+        case .missingTeamIdentifier:
+            return L10n.t("缺少构建时注入的 Team ID（KnotTeamIdentifier），无法验证更新包签名。")
+        case .invalidTeamIdentifier(let value):
+            return L10n.tFormat("Team ID 格式无效：%@", value)
+        case .currentTeamMismatch(let current, let expected):
+            return L10n.tFormat("当前应用签名 Team ID（%@）与 KnotTeamIdentifier（%@）不一致。", current, expected)
+        case .requirementCreateFailed(let status):
+            return L10n.tFormat("无法创建签名校验要求（%d）。", Int(status))
+        case .staticCodeCreateFailed(let status):
+            return L10n.tFormat("无法读取更新包代码签名（%d）。", Int(status))
+        case .staticCodeCheckFailed(let status):
+            return L10n.tFormat("更新包代码签名校验未通过（%d）。", Int(status))
+        case .signingInfoUnavailable(let status):
+            return L10n.tFormat("无法读取更新包签名信息（%d）。", Int(status))
+        case .identifierMismatch(let expected, let actual):
+            return L10n.tFormat(
+                "签名 Identifier 与期望不一致：期望 %@，实际 %@。",
+                expected,
+                actual ?? L10n.t("缺失")
+            )
+        case .missingSignatureTeamIdentifier:
+            return L10n.t("更新包签名缺少 Team ID。")
+        case .teamMismatch(let expected, let actual):
+            return L10n.tFormat("签名 Team ID 与期望不一致：期望 %@，实际 %@。", expected, actual)
         }
-        return nil
-    }
-
-    private static func codesignTeamIdentifier(in details: String) -> String? {
-        guard let value = codesignField("TeamIdentifier", in: details),
-              value != "not set",
-              !value.isEmpty else { return nil }
-        return value
     }
 
     static func extractApp(from zipURL: URL, expectedVersion: String) async throws -> URL {
@@ -262,7 +262,6 @@ enum AppUpdateInstaller {
             throw UpdateInstallError.invalidBundle
         }
         try validateApp(at: appURL, expectedVersion: expectedVersion)
-        try await verifySignature(at: appURL)
         return appURL
     }
 
@@ -333,6 +332,7 @@ enum AppUpdateInstaller {
     }
 
     static func validateApp(at appURL: URL, expectedVersion: String) throws {
+        let expectedBundleID = Bundle.main.bundleIdentifier ?? "com.knot.gitclient"
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: infoURL),
               let plist = try? PropertyListSerialization.propertyList(
@@ -341,13 +341,27 @@ enum AppUpdateInstaller {
                   format: nil
               ) as? [String: Any],
               let bundleID = plist["CFBundleIdentifier"] as? String,
-              bundleID == (Bundle.main.bundleIdentifier ?? "com.knot.gitclient") else {
+              bundleID == expectedBundleID else {
             throw UpdateInstallError.invalidBundle
         }
         let actualVersion = plist["CFBundleShortVersionString"] as? String ?? ""
         guard UpdateChecker.normalizedVersion(actualVersion)
             == UpdateChecker.normalizedVersion(expectedVersion) else {
             throw UpdateInstallError.versionMismatch(expected: expectedVersion, actual: actualVersion)
+        }
+        // Any missing Team ID or signature validation failure is fail-closed:
+        // the candidate bundle must never replace the running app.
+        guard let expectedTeamID = try expectedTeamIdentifier() else { return }
+        do {
+            try UpdateSignatureValidator.validateApp(
+                at: appURL,
+                expectedTeamID: expectedTeamID,
+                expectedBundleID: expectedBundleID
+            )
+        } catch let error as UpdateSignatureValidationError {
+            throw UpdateInstallError.invalidSignature(Self.signatureErrorMessage(error))
+        } catch {
+            throw UpdateInstallError.invalidSignature(error.localizedDescription)
         }
     }
 
