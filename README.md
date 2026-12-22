@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.7.5--beta-purple" alt="0.7.5-beta">
+  <img src="https://img.shields.io/badge/version-0.7.6--beta-purple" alt="0.7.6-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.7.5 Beta 已发布**。本次 Beta 在分支删除确认弹窗中新增「强制删除未合并分支」选项与失败重试流程：未完全合并到当前分支或 upstream 的本地分支默认继续安全拒绝，勾选后可使用强制删除，同时保留主分支、当前分支与有效 worktree 占用分支的保护。包含 0.7.4 的 worktree 自动分组、项目列最近文件变动排序、分支批量操作与一键拉取、Markdown 预览页宽切换、失效 worktree 批量删除修复，以及 0.7.3 的合并评审独立窗口与 ad-hoc Beta 更新校验等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.7.6 Beta 已发布**。本次 Beta 修复合并代码评审中修改方法引用树在纵向/横向滚动后连线被裁剪缺失、下方节点不显示的问题：改用 AppKit 滚动视图偏移同步 Canvas 视口与节点裁剪范围，滚动后连线与节点完整显示。包含 0.7.5 的未合并分支强制删除选项与弹窗重试、0.7.4 的 worktree 自动分组、项目列最近文件变动排序、分支批量操作与 Markdown 预览页宽切换等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -184,11 +184,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.7.5-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.7.5-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.7.6-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.7.6-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.7.5 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
+> 当前 0.7.6 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -310,6 +310,7 @@ python3 scripts/check-localization.py  # 909 个用户文案键的中英文覆�
 - [x] **0.7.3 Beta**：合并评审左右对比等宽填充与同步横向滑动、独立可移动缩放评审窗口（修复预览约束崩溃）、ad-hoc Beta 更新校验与失效 worktree 占用清理
 - [x] **0.7.4 Beta**：同仓库 worktree 项目自动分组与设置开关、项目列按最近文件变动排序、分支批量操作与一键拉取所有本地分支、Markdown 预览页宽（常规/超宽/全宽）、失效 worktree 批量删除修复
 - [x] **0.7.5 Beta**：本地分支删除确认新增「强制删除未合并分支」选项与失败后弹窗内重试，保留主分支、当前分支与有效 worktree 保护
+- [x] **0.7.6 Beta**：修改方法引用树滚动视口跟随真实滚动偏移，修复滚动后连线被裁剪缺失与下方节点不显示
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
