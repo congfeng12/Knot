@@ -256,6 +256,8 @@ struct MarkdownPreviewView: View {
 private struct MarkdownDocumentView: View {
     let blocks: [MarkdownBlock]
     let width: MarkdownPreviewWidth
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -311,9 +313,13 @@ private struct MarkdownDocumentView: View {
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
                 }
-                Text(verbatim: code)
+                Text(SyntaxHighlighter.highlightedCode(
+                    code,
+                    language: SyntaxLanguage(fenceLanguage: language),
+                    enabled: syntaxHighlighting,
+                    appearance: colorScheme == .dark ? "dark" : "light"
+                ))
                     .font(KnotTheme.Fonts.bodyLargeMono)
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

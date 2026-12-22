@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import GitKit
 import SwiftUI
@@ -21,31 +22,261 @@ struct MergeReferenceDetailRequest: Identifiable, Equatable {
     let modifiedMethods: [String]
 }
 
-/// Modal modification detail card shown above the merge-review preview.
-/// Sized responsively so it remains usable at the minimum preview height.
-struct MergeReferenceDetailOverlay: View {
-    let request: MergeReferenceDetailRequest
+/// 将修改方法与引用节点的详情呈现在独立的可拖动、可缩放窗口中。
+/// 与合并代码评审窗口保持一致的独立窗口体验，可从任意边缘调整大小，
+/// 并通过标题区域拖动位置。
+struct MergeReferenceDetailWindowPresenter: NSViewRepresentable {
+    let request: MergeReferenceDetailRequest?
     let file: FileDiff?
     let onOpenDiff: (() -> Void)?
     let onClose: () -> Void
 
-    var body: some View {
-        GeometryReader { proxy in
-            let availableHeight = max(proxy.size.height - 88, 240)
-            let height = min(540, availableHeight)
-            KnotDetailOverlayContainer(height: height, onDismiss: onClose) {
-                MergeReferenceDetailCard(
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = HostView()
+        context.coordinator.attach(hostView: view)
+        context.coordinator.update(
+            request: request,
+            file: file,
+            onOpenDiff: onOpenDiff,
+            onClose: onClose
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.attach(hostView: nsView)
+        context.coordinator.update(
+            request: request,
+            file: file,
+            onOpenDiff: onOpenDiff,
+            onClose: onClose
+        )
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.tearDown()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSWindowDelegate {
+        private final class Actions {
+            var openDiff: (() -> Void)?
+            var close: (() -> Void)?
+        }
+
+        private weak var hostView: NSView?
+        private var window: NSWindow?
+        private var hosting: NSHostingView<MergeReferenceDetailCard>?
+        private var presentedRequest: MergeReferenceDetailRequest?
+        private var presentedFile: FileDiff?
+        private var presentedCanOpenDiff = false
+        private let actions = Actions()
+
+        func attach(hostView: NSView) {
+            self.hostView = hostView
+        }
+
+        func update(
+            request: MergeReferenceDetailRequest?,
+            file: FileDiff?,
+            onOpenDiff: (() -> Void)?,
+            onClose: @escaping () -> Void
+        ) {
+            actions.openDiff = onOpenDiff
+            actions.close = onClose
+            guard let request else {
+                closeWindow()
+                return
+            }
+            let canOpenDiff = onOpenDiff != nil
+            if let window,
+               presentedRequest == request,
+               presentedFile == file,
+               presentedCanOpenDiff == canOpenDiff {
+                if !window.isVisible {
+                    window.makeKeyAndOrderFront(nil)
+                }
+                return
+            }
+            if let window, let hosting {
+                // 已打开详情窗口时切换节点，复用当前窗口与用户调整后的位置/尺寸。
+                hosting.rootView = makeRootView(
                     request: request,
                     file: file,
-                    onOpenDiff: onOpenDiff,
-                    onClose: onClose
+                    canOpenDiff: canOpenDiff
                 )
+                window.title = request.detailTitle
+                presentedRequest = request
+                presentedFile = file
+                presentedCanOpenDiff = canOpenDiff
+                window.makeKeyAndOrderFront(nil)
+                return
             }
+            showWindow(request: request, file: file, canOpenDiff: canOpenDiff)
+        }
+
+        func tearDown() {
+            actions.openDiff = nil
+            actions.close = nil
+            closeWindow()
+            hostView = nil
+        }
+
+        private func makeRootView(
+            request: MergeReferenceDetailRequest,
+            file: FileDiff?,
+            canOpenDiff: Bool
+        ) -> MergeReferenceDetailCard {
+            let actions = self.actions
+            return MergeReferenceDetailCard(
+                request: request,
+                file: file,
+                onOpenDiff: canOpenDiff ? { actions.openDiff?() } : nil,
+                onClose: { actions.close?() }
+            )
+        }
+
+        private func showWindow(
+            request: MergeReferenceDetailRequest,
+            file: FileDiff?,
+            canOpenDiff: Bool
+        ) {
+            let initialSize = self.initialWindowSize()
+            let hosting = NSHostingView(
+                rootView: makeRootView(
+                    request: request,
+                    file: file,
+                    canOpenDiff: canOpenDiff
+                )
+            )
+            // 使用 frame-based 的 NSHostingView，避免嵌套宿主视图触发窗口约束更新循环。
+            hosting.sizingOptions = []
+            hosting.translatesAutoresizingMaskIntoConstraints = true
+            hosting.autoresizingMask = [.width, .height]
+            hosting.frame = NSRect(origin: .zero, size: initialSize)
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: initialSize),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = request.detailTitle
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+            window.isMovableByWindowBackground = true
+            window.isReleasedWhenClosed = false
+            window.minSize = MergeReferenceDetailWindowPresenter.minimumSize
+            window.delegate = self
+            for button in [
+                NSWindow.ButtonType.closeButton,
+                .miniaturizeButton,
+                .zoomButton,
+            ] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+            window.contentView = hosting
+            window.setFrame(NSRect(origin: .zero, size: initialSize), display: false)
+            self.window = window
+            self.hosting = hosting
+            presentedRequest = request
+            presentedFile = file
+            presentedCanOpenDiff = canOpenDiff
+            position(window: window, size: initialSize)
+            window.makeKeyAndOrderFront(nil)
+        }
+
+        private func initialWindowSize() -> NSSize {
+            let screen = hostView?.window?.screen ?? NSScreen.main
+            guard let visible = screen?.visibleFrame else { return MergeReferenceDetailWindowPresenter.defaultSize }
+            return NSSize(
+                width: max(
+                    MergeReferenceDetailWindowPresenter.minimumSize.width,
+                    min(MergeReferenceDetailWindowPresenter.defaultSize.width, visible.width - 40)
+                ),
+                height: max(
+                    MergeReferenceDetailWindowPresenter.minimumSize.height,
+                    min(MergeReferenceDetailWindowPresenter.defaultSize.height, visible.height - 40)
+                )
+            )
+        }
+
+        private func position(window: NSWindow, size: NSSize) {
+            guard let host = hostView?.window, host !== window else {
+                window.center()
+                return
+            }
+            let screen = host.screen ?? window.screen ?? NSScreen.main
+            let visible = screen?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            var origin = NSPoint(
+                x: host.frame.midX - size.width / 2,
+                y: host.frame.midY - size.height / 2
+            )
+            origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
+            origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+            window.setFrame(NSRect(origin: origin, size: size), display: true)
+        }
+
+        func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+            guard sender === window else { return frameSize }
+            return NSSize(
+                width: max(frameSize.width, MergeReferenceDetailWindowPresenter.minimumSize.width),
+                height: max(frameSize.height, MergeReferenceDetailWindowPresenter.minimumSize.height)
+            )
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            guard let closed = notification.object as? NSWindow, closed === window else { return }
+            window = nil
+            hosting = nil
+            presentedRequest = nil
+            presentedFile = nil
+            presentedCanOpenDiff = false
+            actions.close?()
+        }
+
+        private func closeWindow() {
+            guard let window else { return }
+            window.delegate = nil
+            window.close()
+            self.window = nil
+            hosting = nil
+            presentedRequest = nil
+            presentedFile = nil
+            presentedCanOpenDiff = false
+        }
+    }
+
+    private static let defaultSize = NSSize(width: 840, height: 560)
+    private static let minimumSize = NSSize(width: 520, height: 360)
+}
+
+private extension MergeReferenceDetailWindowPresenter {
+    final class HostView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
         }
     }
 }
 
-private struct MergeReferenceDetailCard: View {
+private extension MergeReferenceDetailRequest {
+    var detailTitle: String {
+        if kind == .method, let symbol {
+            if let line = symbol.lineLabel {
+                return "\(symbol.name) · \(symbol.filePath):\(line)"
+            }
+            return "\(symbol.name) · \(symbol.filePath)"
+        }
+        return (filePath as NSString).lastPathComponent
+    }
+}
+
+struct MergeReferenceDetailCard: View {
     let request: MergeReferenceDetailRequest
     let file: FileDiff?
     let onOpenDiff: (() -> Void)?
@@ -79,6 +310,10 @@ private struct MergeReferenceDetailCard: View {
         return KnotTheme.Colors.nimbleModified
     }
 
+    private var syntaxLanguage: SyntaxLanguage {
+        SyntaxLanguage(pathExtension: (request.filePath as NSString).pathExtension)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -93,46 +328,49 @@ private struct MergeReferenceDetailCard: View {
                 footer
             }
         }
-        .frame(maxWidth: 800, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Header
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(accent.opacity(0.12))
-                    .frame(width: 34, height: 34)
-                if request.kind == .file {
-                    FileTypeIcon(path: request.filePath, size: 17)
-                } else if let symbol = request.symbol {
-                    Image(systemName: symbolIcon(symbol.kind))
-                        .font(KnotTheme.Fonts.bodySemibold)
-                        .foregroundStyle(accent)
-                } else {
-                    Image(systemName: "doc.text")
-                        .font(KnotTheme.Fonts.bodySemibold)
-                        .foregroundStyle(accent)
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(0.12))
+                        .frame(width: 34, height: 34)
+                    if request.kind == .file {
+                        FileTypeIcon(path: request.filePath, size: 17)
+                    } else if let symbol = request.symbol {
+                        Image(systemName: symbolIcon(symbol.kind))
+                            .font(KnotTheme.Fonts.bodySemibold)
+                            .foregroundStyle(accent)
+                    } else {
+                        Image(systemName: "doc.text")
+                            .font(KnotTheme.Fonts.bodySemibold)
+                            .foregroundStyle(accent)
+                    }
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(verbatim: title)
-                        .font(KnotTheme.Fonts.sheetTitle)
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: title)
+                            .font(KnotTheme.Fonts.sheetTitle)
+                            .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        headerBadges
+                    }
+                    Text(verbatim: subtitle)
+                        .font(KnotTheme.Fonts.footnoteMono)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    headerBadges
+                        .help(subtitle)
                 }
-                Text(verbatim: subtitle)
-                    .font(KnotTheme.Fonts.footnoteMono)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(subtitle)
             }
+            .overlay(MergeReviewWindowDragArea())
 
             Spacer(minLength: 8)
 
@@ -365,7 +603,10 @@ private struct MergeReferenceDetailCard: View {
                     let item = preview.hunks[index]
                     hunkHeader(item.hunk)
                     ForEach(item.lineIndices, id: \.self) { lineIndex in
-                        MergeModificationDiffLine(line: item.hunk.lines[lineIndex])
+                        MergeModificationDiffLine(
+                            line: item.hunk.lines[lineIndex],
+                            language: syntaxLanguage
+                        )
                     }
                 }
             }
@@ -462,6 +703,9 @@ private struct MergeReferenceDetailCard: View {
 /// instead of truncating so modified content stays readable.
 private struct MergeModificationDiffLine: View {
     let line: DiffLine
+    let language: SyntaxLanguage
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
 
     private var lineNumber: String {
         let number = line.kind == .deletion
@@ -486,13 +730,6 @@ private struct MergeModificationDiffLine: View {
         }
     }
 
-    private var textColor: Color {
-        switch line.kind {
-        case .addition, .deletion: return KnotTheme.Colors.nimbleTextPrimary
-        case .context: return KnotTheme.Colors.nimbleTextSecondary
-        }
-    }
-
     private var background: Color {
         switch line.kind {
         case .addition: return KnotTheme.Colors.nimblePositive.opacity(0.08)
@@ -511,9 +748,13 @@ private struct MergeModificationDiffLine: View {
                 .font(KnotTheme.Fonts.footnoteSemiboldMono)
                 .foregroundStyle(markerColor)
                 .frame(width: 16, alignment: .center)
-            Text(verbatim: line.text.isEmpty ? " " : line.text)
+            Text(SyntaxHighlighter.highlighted(
+                line.text.isEmpty ? " " : line.text,
+                language: language,
+                enabled: syntaxHighlighting,
+                appearance: colorScheme == .dark ? "dark" : "light"
+            ))
                 .font(KnotTheme.Fonts.footnoteMono)
-                .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)

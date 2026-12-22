@@ -18,6 +18,16 @@ enum SyntaxLanguage: String {
     case go
     case rust
     case cFamily
+    case csharp
+    case json
+    case yaml
+    case markup
+    case css
+    case sql
+    case php
+    case dart
+    case scala
+    case lua
     case shell
     case plain
 
@@ -26,16 +36,72 @@ enum SyntaxLanguage: String {
         case "swift": self = .swift
         case "java": self = .java
         case "kt", "kts": self = .kotlin
-        case "js", "mjs", "cjs", "jsx": self = .javascript
+        case "js", "mjs", "cjs", "jsx", "vue", "svelte": self = .javascript
         case "ts", "tsx": self = .typescript
         case "py", "pyi": self = .python
         case "rb": self = .ruby
         case "go": self = .go
         case "rs": self = .rust
         case "c", "h", "cc", "cpp", "hpp", "m", "mm": self = .cFamily
+        case "cs": self = .csharp
+        case "json", "jsonc", "json5": self = .json
+        case "yaml", "yml": self = .yaml
+        case "xml", "html", "htm", "xhtml", "svg", "plist", "storyboard", "xib":
+            self = .markup
+        case "css", "scss", "sass", "less": self = .css
+        case "sql": self = .sql
+        case "php": self = .php
+        case "dart": self = .dart
+        case "scala", "sc": self = .scala
+        case "lua": self = .lua
+        case "gradle": self = .kotlin
         case "sh", "bash", "zsh", "fish": self = .shell
         default: self = .plain
         }
+    }
+
+    /// Maps fenced code-block language names (e.g. ```swift) to the same
+    /// lightweight highlighter used by the diff panes.
+    init(fenceLanguage: String?) {
+        let normalized = fenceLanguage?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        switch normalized {
+        case "swift": self = .swift
+        case "java": self = .java
+        case "kotlin", "kt": self = .kotlin
+        case "js", "javascript", "jsx", "node": self = .javascript
+        case "ts", "typescript", "tsx": self = .typescript
+        case "py", "python": self = .python
+        case "rb", "ruby": self = .ruby
+        case "go", "golang": self = .go
+        case "rs", "rust": self = .rust
+        case "c", "h", "cpp", "c++", "cc", "cxx", "objc", "objective-c":
+            self = .cFamily
+        case "cs", "csharp", "c#": self = .csharp
+        case "json", "jsonc": self = .json
+        case "yaml", "yml": self = .yaml
+        case "xml", "html", "xhtml", "svg", "markup": self = .markup
+        case "css", "scss", "sass", "less": self = .css
+        case "sql": self = .sql
+        case "php": self = .php
+        case "dart": self = .dart
+        case "scala": self = .scala
+        case "lua": self = .lua
+        case "sh", "bash", "zsh", "shell", "console": self = .shell
+        default: self = .plain
+        }
+    }
+
+    /// SQL 等语言的关键字不区分大小写。
+    var caseInsensitiveKeywords: Bool {
+        self == .sql
+    }
+
+    func isKeyword(_ word: String) -> Bool {
+        self.caseInsensitiveKeywords
+            ? keywords.contains(word.lowercased())
+            : keywords.contains(word)
     }
 
     var keywords: Set<String> {
@@ -114,6 +180,84 @@ enum SyntaxLanguage: String {
                 "typedef", "typename", "union", "unsigned", "using", "virtual", "void",
                 "volatile", "while",
             ]
+        case .csharp:
+            return [
+                "abstract", "and", "as", "async", "await", "base", "bool", "break", "byte",
+                "case", "catch", "char", "checked", "class", "const", "continue", "decimal",
+                "default", "delegate", "do", "double", "dynamic", "else", "enum", "event",
+                "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach",
+                "get", "goto", "if", "implicit", "in", "init", "int", "interface", "internal",
+                "is", "lock", "long", "nameof", "namespace", "new", "not", "null", "object",
+                "operator", "or", "out", "override", "params", "partial", "private",
+                "protected", "public", "readonly", "record", "ref", "required", "return",
+                "sbyte", "sealed", "set", "short", "sizeof", "stackalloc", "static", "string",
+                "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong",
+                "unchecked", "unsafe", "ushort", "using", "value", "var", "virtual", "void",
+                "volatile", "when", "where", "while", "with", "yield",
+            ]
+        case .json:
+            return ["false", "null", "true"]
+        case .yaml:
+            return ["false", "no", "null", "off", "on", "true", "yes"]
+        case .markup:
+            return []
+        case .css:
+            return [
+                "absolute", "auto", "block", "bold", "border-box", "bottom", "center",
+                "column", "dashed", "dotted", "fixed", "flex", "grid", "hidden", "inherit",
+                "initial", "inline", "inline-block", "italic", "left", "none", "normal",
+                "nowrap", "pointer", "relative", "right", "row", "solid", "sticky",
+                "stretch", "top", "transparent", "unset", "visible", "wrap",
+            ]
+        case .sql:
+            return [
+                "add", "all", "alter", "and", "as", "asc", "between", "by", "case", "check",
+                "column", "constraint", "create", "database", "default", "delete", "desc",
+                "distinct", "drop", "else", "end", "exists", "foreign", "from", "full",
+                "grant", "group", "having", "in", "index", "inner", "insert", "into", "is",
+                "join", "key", "left", "like", "limit", "not", "null", "offset", "on", "or",
+                "order", "outer", "primary", "references", "replace", "returning", "right",
+                "select", "set", "table", "then", "unique", "update", "using", "values",
+                "view", "when", "where", "with",
+            ]
+        case .php:
+            return [
+                "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class",
+                "clone", "const", "continue", "declare", "default", "do", "echo", "else",
+                "elseif", "empty", "enddeclare", "endfor", "endforeach", "endif", "endswitch",
+                "endwhile", "eval", "exit", "extends", "false", "final", "finally", "fn", "for",
+                "foreach", "function", "global", "goto", "if", "implements", "include",
+                "include_once", "instanceof", "insteadof", "interface", "isset", "list",
+                "match", "namespace", "new", "null", "or", "print", "private", "protected",
+                "public", "readonly", "require", "require_once", "return", "static", "switch",
+                "throw", "trait", "true", "try", "unset", "use", "var", "while", "xor", "yield",
+            ]
+        case .dart:
+            return [
+                "abstract", "as", "assert", "async", "await", "base", "break", "case", "catch",
+                "class", "const", "continue", "covariant", "default", "do", "dynamic", "else",
+                "enum", "export", "extends", "extension", "factory", "false", "final", "finally",
+                "for", "get", "if", "implements", "import", "in", "interface", "is", "late",
+                "library", "mixin", "new", "null", "on", "operator", "part", "required",
+                "return", "sealed", "set", "show", "static", "super", "switch", "this", "throw",
+                "true", "try", "typedef", "var", "void", "when", "while", "with", "yield",
+            ]
+        case .scala:
+            return [
+                "abstract", "case", "catch", "class", "def", "derives", "do", "else", "end",
+                "enum", "export", "extends", "extension", "false", "final", "finally", "for",
+                "given", "if", "implicit", "import", "infix", "inline", "lazy", "match", "new",
+                "null", "object", "opaque", "open", "override", "package", "private",
+                "protected", "return", "sealed", "super", "then", "this", "throw", "trait",
+                "transparent", "true", "try", "type", "using", "val", "var", "while", "with",
+                "yield",
+            ]
+        case .lua:
+            return [
+                "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
+                "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then",
+                "true", "until", "while",
+            ]
         case .shell:
             return [
                 "case", "do", "done", "elif", "else", "esac", "fi", "for", "function",
@@ -127,7 +271,12 @@ enum SyntaxLanguage: String {
     /// Line-comment prefixes for the language (`//`, `#`, `--`).
     var lineCommentPrefixes: [String] {
         switch self {
-        case .python, .shell, .ruby: return ["#"]
+        case .python, .shell, .ruby, .yaml: return ["#"]
+        case .sql, .lua: return ["--"]
+        case .php: return ["//", "#"]
+        case .markup: return ["<!--"]
+        case .css: return ["/*"]
+        case .json: return []
         case .plain: return []
         default: return ["//"]
         }
@@ -135,13 +284,16 @@ enum SyntaxLanguage: String {
 }
 
 enum SyntaxHighlighter {
-    // Sampled from Nimble 0.0.49's diff rendering, with a brighter dark-mode
-    // variant so code stays readable on the dark diff background.
-    static let keywordColor = adaptive(0xC855A6, 0xFF7AC6)
-    static let numberColor = adaptive(0xB0733C, 0xE0A46A)
-    static let stringColor = adaptive(0xC04A3F, 0xFF8A7A)
-    static let typeColor = adaptive(0x1B72FC, 0x6FA8FF)
-    static let commentColor = adaptive(0x878B91, 0x8E9299)
+    // IDEA / JetBrains 风格配色：关键词、字符串、数字、类型、方法、注解与注释
+    // 分别着色，并保留适合深浅色背景的对比度。
+    static let keywordColor = adaptive(0x0033B3, 0xCC7832)
+    static let numberColor = adaptive(0x1750EB, 0x6897BB)
+    static let stringColor = adaptive(0x067D17, 0x6A8759)
+    static let typeColor = adaptive(0x00627A, 0x4EC9B0)
+    static let functionColor = adaptive(0x7A3E9D, 0xDCDCAA)
+    static let propertyColor = adaptive(0x660E7A, 0x9876AA)
+    static let annotationColor = adaptive(0x9E7B00, 0xBBB529)
+    static let commentColor = adaptive(0x8C8C8C, 0x7A7E85)
     static let baseColor = adaptive(0x272A2F, 0xF2F2F7)
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> NSColor {
@@ -163,6 +315,21 @@ enum SyntaxHighlighter {
     private static let typeRegex = try? NSRegularExpression(
         pattern: #"\b[A-Z][A-Za-z0-9_]*\b"#
     )
+    private static let annotationRegex = try? NSRegularExpression(
+        pattern: #"@[A-Za-z_][A-Za-z0-9_]*"#
+    )
+    private static let functionRegex = try? NSRegularExpression(
+        pattern: #"\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()"#
+    )
+    private static let propertyRegex = try? NSRegularExpression(
+        pattern: #"\b[A-Za-z_][A-Za-z0-9_.-]*(?=\s*[:=])"#
+    )
+    private static let markupTagRegex = try? NSRegularExpression(
+        pattern: #"</?[A-Za-z][A-Za-z0-9:_-]*|/?>"#
+    )
+    private static let hexColorRegex = try? NSRegularExpression(
+        pattern: #"#[0-9A-Fa-f]{3,8}\b"#
+    )
     private static let stringRegex = try? NSRegularExpression(
         pattern: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#
     )
@@ -172,7 +339,8 @@ enum SyntaxHighlighter {
         var compiled: [SyntaxLanguage: NSRegularExpression] = [:]
         for language in [
             SyntaxLanguage.swift, .java, .kotlin, .javascript, .typescript,
-            .python, .ruby, .go, .rust, .cFamily, .shell,
+            .python, .ruby, .go, .rust, .cFamily, .csharp, .json, .yaml,
+            .markup, .css, .sql, .php, .dart, .scala, .lua, .shell,
         ] {
             let keywords = language.keywords
             guard !keywords.isEmpty else { continue }
@@ -180,7 +348,13 @@ enum SyntaxHighlighter {
                 .sorted()
                 .map(NSRegularExpression.escapedPattern(for:))
                 .joined(separator: "|")
-            if let regex = try? NSRegularExpression(pattern: "\\b(?:\(escaped))\\b") {
+            let options: NSRegularExpression.Options = language.caseInsensitiveKeywords
+                ? [.caseInsensitive]
+                : []
+            if let regex = try? NSRegularExpression(
+                pattern: "\\b(?:\(escaped))\\b",
+                options: options
+            ) {
                 compiled[language] = regex
             }
         }
@@ -291,19 +465,102 @@ enum SyntaxHighlighter {
             }
         }
 
+        // Annotations / attributes (e.g. @MainActor, @Override).
+        for match in annotationRegex?.matches(in: text, range: fullRange) ?? [] {
+            guard !reserved.intersects(
+                integersIn: match.range.location..<(match.range.location + match.range.length)
+            ) else { continue }
+            result.addAttribute(.foregroundColor, value: annotationColor, range: match.range)
+            reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+        }
+
         // Capitalised type names (only outside comments/strings/keywords).
         for match in typeRegex?.matches(in: text, range: fullRange) ?? [] {
             guard !reserved.intersects(
                 integersIn: match.range.location..<(match.range.location + match.range.length)
             ) else { continue }
             let word = ns.substring(with: match.range)
-            guard !language.keywords.contains(word) else { continue }
+            guard !language.isKeyword(word) else { continue }
             result.addAttribute(.foregroundColor, value: typeColor, range: match.range)
+            reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+        }
+
+        // Function/method names immediately before an opening parenthesis.
+        for match in functionRegex?.matches(in: text, range: fullRange) ?? [] {
+            guard !reserved.intersects(
+                integersIn: match.range.location..<(match.range.location + match.range.length)
+            ) else { continue }
+            let word = ns.substring(with: match.range)
+            guard !language.isKeyword(word) else { continue }
+            result.addAttribute(.foregroundColor, value: functionColor, range: match.range)
+            reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+        }
+
+        // Markup tag names and angle brackets.
+        if language == .markup {
+            for match in markupTagRegex?.matches(in: text, range: fullRange) ?? [] {
+                guard !reserved.intersects(
+                    integersIn: match.range.location..<(match.range.location + match.range.length)
+                ) else { continue }
+                result.addAttribute(.foregroundColor, value: keywordColor, range: match.range)
+                reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+            }
+        }
+
+        // Keys / property names before `:` or `=` (JSON, YAML, CSS, markup).
+        if [.json, .yaml, .css, .markup].contains(language) {
+            for match in propertyRegex?.matches(in: text, range: fullRange) ?? [] {
+                guard !reserved.intersects(
+                    integersIn: match.range.location..<(match.range.location + match.range.length)
+                ) else { continue }
+                result.addAttribute(.foregroundColor, value: propertyColor, range: match.range)
+                reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+            }
+        }
+
+        // CSS hex colors (#fff / #aabbcc).
+        if language == .css {
+            for match in hexColorRegex?.matches(in: text, range: fullRange) ?? [] {
+                guard !reserved.intersects(
+                    integersIn: match.range.location..<(match.range.location + match.range.length)
+                ) else { continue }
+                result.addAttribute(.foregroundColor, value: numberColor, range: match.range)
+                reserved.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+            }
         }
 
         let immutable = NSAttributedString(attributedString: result)
         cache.setObject(immutable, forKey: cacheKey, cost: text.utf8.count)
         return AttributedString(immutable)
+    }
+
+    /// Highlights a multi-line code block line by line so comments and strings
+    /// do not leak across lines; used by fenced code blocks in Markdown preview.
+    static func highlightedCode(
+        _ text: String,
+        language: SyntaxLanguage,
+        enabled: Bool = true,
+        appearance: String = ""
+    ) -> AttributedString {
+        guard enabled, language != .plain, text.contains("\n") else {
+            return highlighted(text, language: language, enabled: enabled, appearance: appearance)
+        }
+        let lines = text.components(separatedBy: "\n")
+        var output = AttributedString()
+        for (index, line) in lines.enumerated() {
+            if index > 0 {
+                output += AttributedString("\n")
+            }
+            if !line.isEmpty {
+                output += highlighted(
+                    line,
+                    language: language,
+                    enabled: enabled,
+                    appearance: appearance
+                )
+            }
+        }
+        return output
     }
 
     private static func styledPlain(_ text: String) -> NSAttributedString {

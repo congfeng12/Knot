@@ -326,13 +326,16 @@ struct MergeReferenceAnalysisView: View {
             layerColorByPath[placement.node.filePath] = KnotTheme.Colors.nimbleGraphColor(placement.node.layer)
         }
         let edgeCount = analysis.fileTopology.edges.count
+        let obstacles = layout.placements.map(\.frame)
         for edge in analysis.fileTopology.edges {
             guard let fromFrame = layout.frames[edge.fromFile],
                   let toFrame = layout.frames[edge.toFile] else { continue }
-            let connection = referenceConnection(
+            let connection = topologyConnection(
                 fromFrame: fromFrame,
                 toFrame: toFrame,
-                containerWidth: layout.containerSize.width
+                obstacles: obstacles,
+                containerWidth: layout.containerSize.width,
+                containerHeight: layout.containerSize.height
             )
             let path = connection.path
             let start = connection.start
@@ -370,10 +373,7 @@ struct MergeReferenceAnalysisView: View {
             context.stroke(path, with: shading, style: style)
 
             if edgeCount <= 24, edge.referenceCount > 1 {
-                let labelPoint = CGPoint(
-                    x: (start.x + tip.x) / 2,
-                    y: (start.y + tip.y) / 2 - 5
-                )
+                let labelPoint = connection.labelPoint
                 let labelAlpha: Double = focusActive
                     ? (related ? 0.35 + 0.65 * Double(strength) : 0.18)
                     : 0.80
@@ -670,6 +670,222 @@ private struct MergeReferenceTreeCanvas: View {
             )
         }
     }
+}
+
+private struct TopologyConnection {
+    let path: Path
+    let start: CGPoint
+    let end: CGPoint
+    let labelPoint: CGPoint
+}
+
+/// 引用拓扑连线避障路由。
+/// 先尝试现有最短正交路径；如果它穿过非端点卡片（跨多层时的中间列卡片），
+/// 则改走源/目标列间隙的竖直通道与行间隙的横向通道，确保连线不压在块上。
+private func topologyConnection(
+    fromFrame: CGRect,
+    toFrame: CGRect,
+    obstacles: [CGRect],
+    containerWidth: CGFloat,
+    containerHeight: CGFloat
+) -> TopologyConnection {
+    let y1 = fromFrame.midY
+    let y2 = toFrame.midY
+    let others = obstacles.filter { $0 != fromFrame && $0 != toFrame }
+    let directPoints = topologyDirectPoints(
+        fromFrame: fromFrame,
+        toFrame: toFrame,
+        containerWidth: containerWidth
+    )
+    if !topologyPolyline(directPoints, intersects: others, clearance: 2) {
+        let start = directPoints.first ?? CGPoint(x: fromFrame.midX, y: y1)
+        let end = directPoints.last ?? CGPoint(x: toFrame.midX, y: y2)
+        return TopologyConnection(
+            path: roundedOrthogonalPath(points: directPoints),
+            start: start,
+            end: end,
+            labelPoint: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 5)
+        )
+    }
+
+    let forward = toFrame.minX > fromFrame.maxX + 1
+    let backward = fromFrame.minX > toFrame.maxX + 1
+    guard forward || backward else {
+        // 同列或重叠列直接走右侧绕行通道。
+        let connection = referenceConnection(
+            fromFrame: fromFrame,
+            toFrame: toFrame,
+            containerWidth: containerWidth
+        )
+        let midpoint = CGPoint(
+            x: (connection.start.x + connection.end.x) / 2,
+            y: (connection.start.y + connection.end.y) / 2 - 5
+        )
+        return TopologyConnection(
+            path: connection.path,
+            start: connection.start,
+            end: connection.end,
+            labelPoint: midpoint
+        )
+    }
+
+    let start: CGPoint
+    let end: CGPoint
+    let sourceLaneX: CGFloat
+    let targetLaneX: CGFloat
+    if forward {
+        start = CGPoint(x: fromFrame.maxX, y: y1)
+        end = CGPoint(x: toFrame.minX, y: y2)
+        let gap = max(toFrame.minX - fromFrame.maxX, 1)
+        let offset = min(14, max(gap * 0.3, 3))
+        sourceLaneX = fromFrame.maxX + offset
+        targetLaneX = max(sourceLaneX, toFrame.minX - offset)
+    } else {
+        start = CGPoint(x: fromFrame.minX, y: y1)
+        end = CGPoint(x: toFrame.maxX, y: y2)
+        let gap = max(fromFrame.minX - toFrame.maxX, 1)
+        let offset = min(14, max(gap * 0.3, 3))
+        sourceLaneX = max(2, fromFrame.minX - offset)
+        targetLaneX = min(containerWidth - 2, max(sourceLaneX, toFrame.maxX + offset))
+    }
+
+    let corridorCandidates = topologyCorridorCandidates(
+        obstacles: obstacles,
+        sourceMidY: y1,
+        targetMidY: y2,
+        containerHeight: containerHeight
+    )
+    var best: (points: [CGPoint], y: CGFloat, cost: CGFloat)?
+    for corridorY in corridorCandidates {
+        let points: [CGPoint] = [
+            start,
+            CGPoint(x: sourceLaneX, y: y1),
+            CGPoint(x: sourceLaneX, y: corridorY),
+            CGPoint(x: targetLaneX, y: corridorY),
+            CGPoint(x: targetLaneX, y: y2),
+            end,
+        ]
+        guard !topologyPolyline(points, intersects: others, clearance: 2) else { continue }
+        let cost = abs(corridorY - y1) + abs(corridorY - y2)
+        if best == nil || cost < best!.cost {
+            best = (points, corridorY, cost)
+        }
+    }
+
+    if let best {
+        return TopologyConnection(
+            path: roundedOrthogonalPath(points: best.points),
+            start: start,
+            end: end,
+            labelPoint: CGPoint(
+                x: (sourceLaneX + targetLaneX) / 2,
+                y: best.y - 5
+            )
+        )
+    }
+
+    // 理论上行间隙始终可用；若仍找不到，退化为原始路径保证连线不丢失。
+    let startPoint = directPoints.first ?? start
+    let endPoint = directPoints.last ?? end
+    return TopologyConnection(
+        path: roundedOrthogonalPath(points: directPoints),
+        start: startPoint,
+        end: endPoint,
+        labelPoint: CGPoint(
+            x: (startPoint.x + endPoint.x) / 2,
+            y: (startPoint.y + endPoint.y) / 2 - 5
+        )
+    )
+}
+
+private func topologyDirectPoints(
+    fromFrame: CGRect,
+    toFrame: CGRect,
+    containerWidth: CGFloat
+) -> [CGPoint] {
+    let y1 = fromFrame.midY
+    let y2 = toFrame.midY
+    let forwardGap = toFrame.minX - fromFrame.maxX
+    let backwardGap = fromFrame.minX - toFrame.maxX
+    if forwardGap > 1 {
+        let start = CGPoint(x: fromFrame.maxX, y: y1)
+        let end = CGPoint(x: toFrame.minX, y: y2)
+        if abs(y2 - y1) <= 0.5 { return [start, end] }
+        let middleX = start.x + forwardGap * 0.55
+        return [start, CGPoint(x: middleX, y: y1), CGPoint(x: middleX, y: y2), end]
+    }
+    if backwardGap > 1 {
+        let start = CGPoint(x: fromFrame.minX, y: y1)
+        let end = CGPoint(x: toFrame.maxX, y: y2)
+        if abs(y2 - y1) <= 0.5 { return [start, end] }
+        let middleX = start.x - backwardGap * 0.55
+        return [start, CGPoint(x: middleX, y: y1), CGPoint(x: middleX, y: y2), end]
+    }
+    let columnMaxX = max(fromFrame.maxX, toFrame.maxX)
+    let laneX = min(columnMaxX + 16, max(containerWidth - 3, columnMaxX + 2))
+    let start = CGPoint(x: fromFrame.maxX, y: y1)
+    let end = CGPoint(x: toFrame.maxX, y: y2)
+    if abs(y2 - y1) <= 0.5 { return [start, end] }
+    return [start, CGPoint(x: laneX, y: y1), CGPoint(x: laneX, y: y2), end]
+}
+
+/// 生成可横向穿越整个画布的行间隙候选纵坐标（顶部、底部与每两行卡片之间）。
+private func topologyCorridorCandidates(
+    obstacles: [CGRect],
+    sourceMidY: CGFloat,
+    targetMidY: CGFloat,
+    containerHeight: CGFloat
+) -> [CGFloat] {
+    var intervals: [(CGFloat, CGFloat)] = []
+    for frame in obstacles {
+        intervals.append((frame.minY, frame.maxY))
+    }
+    intervals.sort { $0.0 < $1.0 }
+    var merged: [(CGFloat, CGFloat)] = []
+    for interval in intervals {
+        if let last = merged.last, interval.0 <= last.1 + 1 {
+            merged[merged.count - 1].1 = max(last.1, interval.1)
+        } else {
+            merged.append(interval)
+        }
+    }
+    let topClearance: CGFloat = 30
+    var candidates: [CGFloat] = [sourceMidY, targetMidY]
+    var cursor: CGFloat = topClearance
+    for (top, bottom) in merged {
+        if top - cursor > 2 {
+            candidates.append((cursor + top) / 2)
+        }
+        cursor = max(cursor, bottom)
+    }
+    if containerHeight - 2 - cursor > 2 {
+        candidates.append((cursor + containerHeight - 2) / 2)
+    }
+    if candidates.isEmpty {
+        candidates.append(topClearance)
+    }
+    return candidates
+}
+
+private func topologyPolyline(
+    _ points: [CGPoint],
+    intersects obstacles: [CGRect],
+    clearance: CGFloat
+) -> Bool {
+    guard points.count >= 2 else { return false }
+    for index in 0..<(points.count - 1) {
+        let a = points[index]
+        let b = points[index + 1]
+        let minX = min(a.x, b.x) - clearance
+        let maxX = max(a.x, b.x) + clearance
+        let minY = min(a.y, b.y) - clearance
+        let maxY = max(a.y, b.y) + clearance
+        let segment = CGRect(x: minX, y: minY, width: max(maxX - minX, 0.01), height: max(maxY - minY, 0.01))
+        if obstacles.contains(where: { $0.intersects(segment) }) {
+            return true
+        }
+    }
+    return false
 }
 
 private struct ReferenceConnection {

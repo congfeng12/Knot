@@ -82,7 +82,11 @@ public struct KeychainStore: Sendable {
                     return value
                 }
             } catch let error as KeychainError {
-                firstError = firstError ?? error
+                // 无 Data Protection 权限属于预期降级场景：应使用旧版登录钥匙串的结果，
+                // 不应把 -34018/errSecParam 当作真实读取失败抛给界面。
+                if !(dataProtection && Self.isUnavailableDataProtectionStatus(error.status)) {
+                    firstError = firstError ?? error
+                }
             }
         }
         if let firstError { throw firstError }
@@ -115,9 +119,18 @@ public struct KeychainStore: Sendable {
             let query = baseQuery(account: account, dataProtection: dataProtection)
             let status = SecItemDelete(query as CFDictionary)
             if status == errSecSuccess || status == errSecItemNotFound { continue }
+            // 未签入 Data Protection 权限的构建无法访问该钥匙串；旧版登录钥匙串
+            // 删除成功（或本就不存在）时应视为删除成功，不能残留 -34018 报错。
+            if dataProtection && Self.isUnavailableDataProtectionStatus(status) { continue }
             lastError = KeychainError(status: status, operation: "删除")
         }
         if let lastError { throw lastError }
+    }
+
+    /// `kSecUseDataProtectionKeychain` 在无钥匙串权限的构建上会直接返回
+    /// -34018（errSecMissingEntitlement）或参数错误；这种情况需要回退旧版钥匙串。
+    private static func isUnavailableDataProtectionStatus(_ status: OSStatus) -> Bool {
+        status == errSecMissingEntitlement || status == errSecParam
     }
 
     // MARK: - Internals

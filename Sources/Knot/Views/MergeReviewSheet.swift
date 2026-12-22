@@ -192,23 +192,28 @@ struct MergeReviewSheet: View {
         // 这里只填满窗口，避免 SwiftUI ideal size 反向驱动窗口缩放。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(KnotTheme.Colors.nimbleBackground)
-        .overlay { referenceDetailOverlay }
+        .background(referenceDetailWindowPresenter)
     }
 
-    @ViewBuilder
-    private var referenceDetailOverlay: some View {
-        if phase == .preview, let detail = referenceDetail {
-            let detailFile = displayedFiles.first { displayPath($0) == detail.filePath }
-            MergeReferenceDetailOverlay(
-                request: detail,
-                file: detailFile,
-                onOpenDiff: detailFile == nil
-                    ? nil
-                    : { openReferenceFileDiffFromDetail(detail.filePath) },
-                onClose: closeReferenceDetail
-            )
-            .transition(.opacity)
+    /// 节点修改详情使用独立可拖动、可缩放的窗口展示，避免遮挡评审内容。
+    private var referenceDetailWindowPresenter: some View {
+        let detail = phase == .preview ? referenceDetail : nil
+        let detailFile = detail.flatMap { request in
+            displayedFiles.first { displayPath($0) == request.filePath }
         }
+        let filePath = detail?.filePath
+        return MergeReferenceDetailWindowPresenter(
+            request: detail,
+            file: detailFile,
+            onOpenDiff: detailFile == nil || filePath == nil
+                ? nil
+                : {
+                    if let filePath {
+                        openReferenceFileDiffFromDetail(filePath)
+                    }
+                },
+            onClose: closeReferenceDetail
+        )
     }
 
     private var contentWithLifecycle: some View {
@@ -1766,7 +1771,7 @@ private struct MergeReviewFileRow: View {
 // MARK: - 独立窗口拖动
 
 /// 仅拦截非交互标题区域的按下事件并交给窗口执行拖动，保证按钮等控件仍可正常点击。
-private struct MergeReviewWindowDragArea: NSViewRepresentable {
+struct MergeReviewWindowDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> MergeReviewWindowDragView {
         MergeReviewWindowDragView()
     }
@@ -1774,7 +1779,7 @@ private struct MergeReviewWindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: MergeReviewWindowDragView, context: Context) {}
 }
 
-private final class MergeReviewWindowDragView: NSView {
+final class MergeReviewWindowDragView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
