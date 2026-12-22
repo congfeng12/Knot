@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import GitKit
 import SwiftUI
@@ -550,24 +551,7 @@ private struct MergeReferenceTreeCanvas: View {
                     }
                 }
                 .frame(width: layout.containerSize.width, height: layout.containerSize.height, alignment: .topLeading)
-                .background(
-                    GeometryReader { inner in
-                        let frame = inner.frame(in: .named("referenceTreeScroll"))
-                        Color.clear.preference(
-                            key: ReferenceCanvasViewportKey.self,
-                            value: ReferenceCanvasViewport(
-                                contentMinX: frame.minX,
-                                contentMinY: frame.minY
-                            )
-                        )
-                    }
-                )
-            }
-            .coordinateSpace(name: "referenceTreeScroll")
-            .onPreferenceChange(ReferenceCanvasViewportKey.self) { newViewport in
-                if newViewport != viewport {
-                    viewport = newViewport
-                }
+                .background(ReferenceScrollOffsetObserver(viewport: $viewport))
             }
         }
         .background(KnotTheme.Colors.nimbleBackground)
@@ -1143,19 +1127,110 @@ private struct MergeFileTopologyCard: View {
     }
 }
 
-// MARK: - Canvas viewport
+// MARK: - Canvas 视口
+
+/// 通过 AppKit 的 NSScrollView clip view 跟踪外层 SwiftUI ScrollView 的滚动偏移。
+/// 当前宿主中命名坐标空间内的 GeometryReader 偏好不会随滚动更新，会使视口大小的
+/// Canvas 固定在内容原点，首屏之外的连线被裁剪，较低位置的节点也不会被物化；
+/// 监听 clip view 的 bounds 变化可让 Canvas 窗口与节点裁剪范围跟随真实滚动偏移。
+private struct ReferenceScrollOffsetObserver: NSViewRepresentable {
+    @Binding var viewport: ReferenceCanvasViewport
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onOffsetChange = makeOffsetHandler()
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onOffsetChange = makeOffsetHandler()
+        nsView.attachIfNeeded()
+    }
+
+    private func makeOffsetHandler() -> (CGPoint) -> Void {
+        let binding = _viewport
+        return { origin in
+            let next = ReferenceCanvasViewport(
+                contentMinX: -origin.x,
+                contentMinY: -origin.y
+            )
+            if binding.wrappedValue != next {
+                binding.wrappedValue = next
+            }
+        }
+    }
+
+    final class ObserverView: NSView {
+        var onOffsetChange: ((CGPoint) -> Void)?
+        private weak var scrollView: NSScrollView?
+        private var boundsObserver: NSObjectProtocol?
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            attachIfNeeded()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                self?.attachIfNeeded()
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                detach()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        deinit {
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+            }
+        }
+
+        func attachIfNeeded() {
+            var current: NSView? = superview
+            while let view = current, !(view is NSScrollView) {
+                current = view.superview
+            }
+            guard let found = current as? NSScrollView else { return }
+            if found === scrollView {
+                emit()
+                return
+            }
+            detach()
+            scrollView = found
+            found.contentView.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: found.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.emit()
+            }
+            emit()
+        }
+
+        private func detach() {
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+            }
+            boundsObserver = nil
+            scrollView = nil
+        }
+
+        private func emit() {
+            guard let scrollView else { return }
+            onOffsetChange?(scrollView.contentView.bounds.origin)
+        }
+    }
+}
 
 private struct ReferenceCanvasViewport: Equatable {
     var contentMinX: CGFloat = 0
     var contentMinY: CGFloat = 0
-}
-
-private struct ReferenceCanvasViewportKey: PreferenceKey {
-    static var defaultValue = ReferenceCanvasViewport()
-
-    static func reduce(value: inout ReferenceCanvasViewport, nextValue: () -> ReferenceCanvasViewport) {
-        value = nextValue()
-    }
 }
 
 private final class ReferenceLayoutCache: ObservableObject {
