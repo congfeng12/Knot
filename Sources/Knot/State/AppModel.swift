@@ -125,6 +125,10 @@ final class AppModel: ObservableObject {
     @Published var projectGroupEditor: ProjectGroupEditor?
     /// Collapsed automatic worktree groups, keyed by canonical common Git dir.
     @Published private(set) var collapsedWorktreeGroupKeys: Set<String> = []
+    /// Latest observed file-change timestamp per open project, keyed by
+    /// canonical repository path. Used when sorting the project column by
+    /// recent file activity.
+    @Published private(set) var projectLastFileChangeDates: [String: Date] = [:]
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
     @Published var cloneError: String?
@@ -228,6 +232,7 @@ final class AppModel: ObservableObject {
     private var pendingRefreshGit = false
     private var pendingRefreshWorktree = false
     private var periodicRefresh: Task<Void, Never>?
+    private var projectLastFileChangeTasks: [String: Task<Void, Never>] = [:]
     /// While restoring saved tabs, intermediate opens must not overwrite the
     /// persisted tab list or start monitoring/fetch work for every tab.
     private var isRestoringTabs = false
@@ -1067,6 +1072,10 @@ final class AppModel: ObservableObject {
         tabs.remove(at: index)
         fetchOnOpenTriggeredTabs.remove(id)
         missingWorkspacePaths.remove(locationKey(closedURL))
+        let closedKey = locationKey(closedURL)
+        projectLastFileChangeTasks[closedKey]?.cancel()
+        projectLastFileChangeTasks.removeValue(forKey: closedKey)
+        projectLastFileChangeDates.removeValue(forKey: closedKey)
         KnotLog.info(.app, "repository tab closed: \(closedURL.path)")
         if wasActive {
             stopActiveMonitoring()
@@ -1791,6 +1800,52 @@ final class AppModel: ObservableObject {
         saveWorkspaceSnapshot()
     }
 
+    // MARK: - Project column ordering
+
+    private var projectColumnSortOrder: ProjectColumnSortOrder {
+        ProjectColumnSortOrder(
+            rawValue: UserDefaults.standard.string(forKey: ProjectColumnSortOrder.settingKey) ?? ""
+        ) ?? .openOrder
+    }
+
+    func lastFileChangeDate(for url: URL) -> Date? {
+        projectLastFileChangeDates[locationKey(url)]
+    }
+
+    /// Re-scans open projects for recent file activity. Called when the
+    /// project-column sort setting switches to recent-file-change ordering and
+    /// when the app returns to the foreground.
+    func refreshAllProjectLastFileChangeDates() {
+        guard projectColumnSortOrder == .recentFileChange else { return }
+        for tab in tabs {
+            self.scheduleProjectLastFileChangeRefresh(for: tab)
+        }
+    }
+
+    /// Records an observed working-tree/metadata change for a project while
+    /// recent-file-change ordering is active.
+    func recordProjectFileChange(at url: URL, date: Date = Date()) {
+        guard projectColumnSortOrder == .recentFileChange else { return }
+        let key = locationKey(url)
+        if let existing = projectLastFileChangeDates[key], existing >= date { return }
+        projectLastFileChangeDates[key] = date
+    }
+
+    private func scheduleProjectLastFileChangeRefresh(for tab: RepoTab) {
+        let key = locationKey(tab.url)
+        projectLastFileChangeTasks[key]?.cancel()
+        let repository = tab.model.session.repository
+        let commitDate = tab.model.snapshot.commits.first?.authorDate
+        projectLastFileChangeTasks[key] = Task { [weak self] in
+            let fileDate = await repository.latestWorkingTreeModificationDate()
+            guard !Task.isCancelled, let self else { return }
+            self.projectLastFileChangeTasks[key] = nil
+            guard let latest = [fileDate, commitDate].compactMap({ $0 }).max() else { return }
+            if let existing = self.projectLastFileChangeDates[key], existing >= latest { return }
+            self.projectLastFileChangeDates[key] = latest
+        }
+    }
+
     // MARK: - Project details for project column and Home
 
     /// Opens project details for a project in the project column: switches to
@@ -2027,6 +2082,9 @@ final class AppModel: ObservableObject {
         }
         let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model, serviceName: model.repositoryServiceName)
         tabs.append(tab)
+        if self.projectColumnSortOrder == .recentFileChange {
+            self.scheduleProjectLastFileChangeRefresh(for: tab)
+        }
         if selectAfterOpen {
             selectTab(tab.id)
             #if DEBUG
@@ -2052,6 +2110,7 @@ final class AppModel: ObservableObject {
         ).map { URL(fileURLWithPath: $0) }
         let knownWatchPrefixes = watchPaths.map(\.path)
         let watchedTabID = tab.id
+        let watchedURL = tab.url
         let watcher = RepoWatcher(
             watchPaths: watchPaths,
             pathsHandler: { [weak self] paths in
@@ -2070,6 +2129,12 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.activeTabID == watchedTabID else { return }
                     if self.markWorkspaceMissingIfNeeded() { return }
+                    // Only working-tree edits/checkouts count as file changes;
+                    // Git metadata refreshes (fetch/index) must not bump a
+                    // project above recently edited ones.
+                    if classification.worktreeChanged {
+                        self.recordProjectFileChange(at: watchedURL)
+                    }
                     self.scheduleRefresh(
                         gitChanged: classification.gitChanged,
                         worktreeChanged: classification.worktreeChanged
@@ -2263,6 +2328,8 @@ final class AppModel: ObservableObject {
         scheduleRefresh(gitChanged: true, worktreeChanged: true, forceLocal: true)
         // 外部增删工作树目录或 Git 元数据后，回到前台时同步侧栏的占用标记。
         viewModel?.scheduleWorktreeRefresh(showError: false)
+        // 外部编辑文件后回到前台，刷新最近文件变动排序所需的时间戳。
+        refreshAllProjectLastFileChangeDates()
     }
 
     private func scheduleRefresh(gitChanged: Bool, worktreeChanged: Bool, forceLocal: Bool = false) {

@@ -3,6 +3,34 @@ import Foundation
 import GitKit
 import SwiftUI
 
+/// Page width choices for the native Markdown preview.
+enum MarkdownPreviewWidth: String, CaseIterable, Identifiable {
+    case regular
+    case wide
+    case full
+
+    static let settingKey = "settings.markdownPreviewWidth"
+    static let defaultWidth: MarkdownPreviewWidth = .regular
+
+    var id: String { rawValue }
+
+    var maxContentWidth: CGFloat? {
+        switch self {
+        case .regular: return 720
+        case .wide: return 1080
+        case .full: return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .regular: return L10n.t("常规")
+        case .wide: return L10n.t("超宽")
+        case .full: return L10n.t("全宽")
+        }
+    }
+}
+
 /// Native Markdown preview used in the Changes diff pane, the staged pane and
 /// the commit detail drawer. It loads the file at the relevant snapshot
 /// (working tree, index or commit) and renders common Markdown blocks without
@@ -12,6 +40,7 @@ struct MarkdownPreviewView: View {
     let path: String
     let source: FileContentSource
     let version: UInt64
+    let pageWidth: MarkdownPreviewWidth
 
     @State private var state: LoadState
     @State private var reloadToken = 0
@@ -39,11 +68,18 @@ struct MarkdownPreviewView: View {
         return cache
     }()
 
-    init(model: RepoViewModel, path: String, source: FileContentSource, version: UInt64) {
+    init(
+        model: RepoViewModel,
+        path: String,
+        source: FileContentSource,
+        version: UInt64,
+        pageWidth: MarkdownPreviewWidth = .regular
+    ) {
         self.model = model
         self.path = path
         self.source = source
         self.version = version
+        self.pageWidth = pageWidth
         // File stat/read happens in the async task below; constructing a
         // preview view must never block the main thread on a slow volume.
         _state = State(initialValue: .loading)
@@ -106,7 +142,7 @@ struct MarkdownPreviewView: View {
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     emptyPreview(L10n.t("文件为空"))
                 } else {
-                    MarkdownDocumentView(blocks: blocks)
+                    MarkdownDocumentView(blocks: blocks, width: pageWidth)
                 }
             case .unavailable(let message):
                 emptyPreview(message)
@@ -219,6 +255,7 @@ struct MarkdownPreviewView: View {
 
 private struct MarkdownDocumentView: View {
     let blocks: [MarkdownBlock]
+    let width: MarkdownPreviewWidth
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -229,7 +266,8 @@ private struct MarkdownDocumentView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: width.maxContentWidth ?? .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(KnotTheme.Colors.nimbleBackground)
     }

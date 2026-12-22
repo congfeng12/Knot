@@ -1109,3 +1109,11 @@
 "Pulling %d branches…" = "Pulling %d branches…";
 "Pulled %d branches" = "Pulled %d branches";
 "Delete" = "Delete";
+"Project column order" = "Project column order";
+"Markdown preview width" = "Markdown preview width";
+"Markdown 预览页宽" = "Markdown preview width";
+"打开顺序" = "Open order";
+"最近文件变动" = "Recent file changes";
+"常规" = "Regular";
+"超宽" = "Wide";
+"全宽" = "Full width";

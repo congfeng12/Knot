@@ -18,6 +18,8 @@ struct WorkspaceTabBar: View {
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @AppStorage(WorktreeProjectGrouping.settingKey) private var groupWorktreesByRepository =
         WorktreeProjectGrouping.defaultEnabled
+    @AppStorage(ProjectColumnSortOrder.settingKey) private var projectColumnSortOrderRaw =
+        ProjectColumnSortOrder.openOrder.rawValue
     @State private var hoveredTabID: UUID?
     @State private var hoveredGroupID: UUID?
     @State private var hoveredWorktreeGroupKey: String?
@@ -65,17 +67,42 @@ struct WorkspaceTabBar: View {
         }
     }
 
+    private var projectSortOrder: ProjectColumnSortOrder {
+        ProjectColumnSortOrder(rawValue: projectColumnSortOrderRaw) ?? .openOrder
+    }
+
+    private var allowsTabReordering: Bool {
+        projectSortOrder == .openOrder
+    }
+
+    /// Project tabs in display order. Open order is the persisted manual tab
+    /// order; recent-file-change order sorts descending by the latest file
+    /// modification timestamp observed for each repository.
+    private var displayedTabs: [AppModel.RepoTab] {
+        guard projectSortOrder == .recentFileChange else { return appModel.tabs }
+        let entries = appModel.tabs.map { tab in
+            ProjectColumnSortOrder.Entry(
+                id: tab.id,
+                lastFileChange: appModel.lastFileChangeDate(for: tab.url)
+                    ?? tab.model.snapshot.commits.first?.authorDate
+            )
+        }
+        let orderedIDs = ProjectColumnSortOrder.ordered(entries, order: projectSortOrder)
+        let tabsByID = Dictionary(uniqueKeysWithValues: appModel.tabs.map { ($0.id, $0) })
+        return orderedIDs.compactMap { tabsByID[$0] }
+    }
+
     private var projectColumnRows: [ProjectColumnRow] {
         var rows: [ProjectColumnRow] = [.home]
         for group in appModel.projectGroups {
             rows.append(.groupHeader(group.id, group))
             if !appModel.isProjectGroupCollapsed(group.id) {
-                for tab in appModel.tabs where appModel.projectGroupID(for: tab.url) == group.id {
+                for tab in displayedTabs where appModel.projectGroupID(for: tab.url) == group.id {
                     rows.append(.groupedTab(group.id, tab))
                 }
             }
         }
-        let ungrouped = appModel.tabs.filter { appModel.projectGroupID(for: $0.url) == nil }
+        let ungrouped = displayedTabs.filter { appModel.projectGroupID(for: $0.url) == nil }
         if !appModel.projectGroups.isEmpty, !ungrouped.isEmpty {
             rows.append(.ungroupedHeader)
         }
@@ -401,6 +428,7 @@ struct WorkspaceTabBar: View {
         .accessibilityValue(Text(verbatim: "\(memberCount)"))
     }
 
+    @ViewBuilder
     private func tabRow(
         _ tab: AppModel.RepoTab,
         isGrouped: Bool = false,
@@ -408,21 +436,9 @@ struct WorkspaceTabBar: View {
     ) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
-        let baseNames = appModel.projectDisplayNames(
-            for: tab.url,
-            folderName: tab.title,
-            serviceName: tab.serviceName
-        )
-        let names: ProjectDisplayNames
-        if let groupTitle,
-           let secondary = baseNames.secondary,
-           secondary.caseInsensitiveCompare(groupTitle) == .orderedSame {
-            names = ProjectDisplayNames(primary: baseNames.primary, secondary: nil)
-        } else {
-            names = baseNames
-        }
+        let names = self.displayNames(for: tab, groupTitle: groupTitle)
 
-        return tabRowContent(isSelected: isSelected, names: names, tab: tab)
+        let base = tabRowContent(isSelected: isSelected, names: names, tab: tab)
             .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
             .padding(.leading, isGrouped ? 20 : 8)
             .padding(.trailing, 24)
@@ -447,16 +463,42 @@ struct WorkspaceTabBar: View {
             .knotHoverAnimation(isHovered)
             .knotContextMenu(tabMenuGroups(for: tab))
             .help(tabHelpText(tab))
-            .onDrag {
-                draggingTabID = tab.id
-                return NSItemProvider(object: tab.id.uuidString as NSString)
-            } preview: {
-                tabDragPreview(tab)
-            }
-            .onDrop(
-                of: [UTType.plainText],
-                delegate: tabDropDelegate(for: tab)
-            )
+
+        if allowsTabReordering {
+            base
+                .onDrag {
+                    draggingTabID = tab.id
+                    return NSItemProvider(object: tab.id.uuidString as NSString)
+                } preview: {
+                    tabDragPreview(tab)
+                }
+                .onDrop(
+                    of: [UTType.plainText],
+                    delegate: tabDropDelegate(for: tab)
+                )
+        } else {
+            base
+        }
+    }
+
+    /// Computes the visible title pair and hides a redundant secondary remote
+    /// name when the row already sits inside an automatic worktree group with
+    /// that same repository name as its header.
+    private func displayNames(
+        for tab: AppModel.RepoTab,
+        groupTitle: String?
+    ) -> ProjectDisplayNames {
+        let baseNames = appModel.projectDisplayNames(
+            for: tab.url,
+            folderName: tab.title,
+            serviceName: tab.serviceName
+        )
+        if let groupTitle,
+           let secondary = baseNames.secondary,
+           secondary.caseInsensitiveCompare(groupTitle) == .orderedSame {
+            return ProjectDisplayNames(primary: baseNames.primary, secondary: nil)
+        }
+        return baseNames
     }
 
     private func accessibilityTitle(_ names: ProjectDisplayNames) -> String {
@@ -582,7 +624,9 @@ struct WorkspaceTabBar: View {
             folderName: tab.title,
             serviceName: tab.serviceName
         )
-        var parts = [L10n.t("拖动可调整项目顺序"), names.primary]
+        var parts = allowsTabReordering
+            ? [L10n.t("拖动可调整项目顺序"), names.primary]
+            : [names.primary]
         if let secondary = names.secondary {
             parts.append(secondary)
         }

@@ -68,6 +68,8 @@ struct FileDiffView: View {
     /// commit OID). Never use the path-only `FileDiff.id` as the cache key.
     var presentationKey: String = ""
     @AppStorage("settings.syntaxHighlighting") private var syntaxHighlighting = true
+    @AppStorage(MarkdownPreviewWidth.settingKey) private var markdownPreviewWidthRaw =
+        MarkdownPreviewWidth.defaultWidth.rawValue
 
     @State private var hunkToDiscard: DiffHunk?
     @State private var viewMode: FileViewMode = .diff
@@ -188,8 +190,34 @@ struct FileDiffView: View {
 
     // MARK: Markdown preview toolbar
 
+    private var markdownPreviewWidth: MarkdownPreviewWidth {
+        MarkdownPreviewWidth(rawValue: markdownPreviewWidthRaw) ?? MarkdownPreviewWidth.defaultWidth
+    }
+
+    private var markdownPreviewWidthSelection: Binding<MarkdownPreviewWidth> {
+        Binding(
+            get: { markdownPreviewWidth },
+            set: { markdownPreviewWidthRaw = $0.rawValue }
+        )
+    }
+
     private var markdownToolbar: some View {
         HStack(spacing: 8) {
+            if viewMode == .preview {
+                KnotSegmentedControl(
+                    options: MarkdownPreviewWidth.allCases.map { option in
+                        KnotSegmentedOption(
+                            value: option,
+                            title: option.title,
+                            help: option.title
+                        )
+                    },
+                    selection: markdownPreviewWidthSelection,
+                    fontSize: 10.5,
+                    horizontalPadding: 8
+                )
+                .help(Text(L10n.t("Markdown 预览页宽")))
+            }
             Spacer(minLength: 0)
             KnotSegmentedControl(
                 options: [
@@ -227,7 +255,8 @@ struct FileDiffView: View {
                 model: model,
                 path: previewPath,
                 source: source,
-                version: model.selectedDiffVersion
+                version: model.selectedDiffVersion,
+                pageWidth: markdownPreviewWidth
             )
         } else if file.kind == .binary {
             unavailable(

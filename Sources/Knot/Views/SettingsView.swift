@@ -66,6 +66,9 @@ struct SettingsView: View {
         .onChange(of: historyPageSize) { _, newValue in
             Task { await appModel.applyHistoryPageSize(newValue) }
         }
+        .onChange(of: projectColumnSortOrderRaw) { _, _ in
+            appModel.refreshAllProjectLastFileChangeDates()
+        }
         .onChange(of: sideBySideDefault) { _, _ in
             Task { await appModel.applyDiffPreferencesToAllTabs() }
         }
@@ -181,6 +184,15 @@ struct SettingsView: View {
                     description: "Automatically merge a repository and its linked worktrees into one collapsible project-column group.",
                     isOn: $groupWorktreesByRepository
                 )
+                SettingsPickerRow(
+                    title: "Project column order",
+                    value: $projectColumnSortOrderRaw,
+                    options: ProjectColumnSortOrder.allCases.map(\.rawValue),
+                    labels: [
+                        ProjectColumnSortOrder.openOrder.rawValue: L10n.t("打开顺序"),
+                        ProjectColumnSortOrder.recentFileChange.rawValue: L10n.t("最近文件变动")
+                    ]
+                )
                 SettingsCard(
                     "Show Quick Commit in menu bar",
                     description: "Keep a menu bar icon for staging and committing the active project without switching windows.",
@@ -207,6 +219,16 @@ struct SettingsView: View {
                     "Side by side diffs",
                     description: "Show the old file on the left and the new file on the right.",
                     isOn: $sideBySideDefault
+                )
+                SettingsPickerRow(
+                    title: "Markdown preview width",
+                    value: $markdownPreviewWidthRaw,
+                    options: MarkdownPreviewWidth.allCases.map(\.rawValue),
+                    labels: Dictionary(
+                        uniqueKeysWithValues: MarkdownPreviewWidth.allCases.map {
+                            ($0.rawValue, $0.title)
+                        }
+                    )
                 )
                 SettingsHistoryPageSizeRow(
                     value: $historyPageSize,
@@ -853,6 +875,10 @@ struct SettingsView: View {
     @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage(WorktreeProjectGrouping.settingKey) private var groupWorktreesByRepository =
         WorktreeProjectGrouping.defaultEnabled
+    @AppStorage(ProjectColumnSortOrder.settingKey) private var projectColumnSortOrderRaw =
+        ProjectColumnSortOrder.openOrder.rawValue
+    @AppStorage(MarkdownPreviewWidth.settingKey) private var markdownPreviewWidthRaw =
+        MarkdownPreviewWidth.defaultWidth.rawValue
     @AppStorage("settings.startupBehavior") private var startupBehavior = StartupBehavior.restoreLast.rawValue
     @AppStorage("settings.autoCheckUpdates") private var autoCheckUpdates = true
     @AppStorage("settings.tooltips") private var tooltips = true

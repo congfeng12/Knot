@@ -1253,3 +1253,11 @@
 "Pull %d branches" = "拉取 %d 个分支";
 "Pulling %d branches…" = "正在拉取 %d 个分支…";
 "Pulled %d branches" = "已拉取 %d 个分支";
+"Project column order" = "项目列排序";
+"Markdown preview width" = "Markdown 预览页宽";
+"Markdown 预览页宽" = "Markdown 预览页宽";
+"打开顺序" = "打开顺序";
+"最近文件变动" = "最近文件变动";
+"常规" = "常规";
+"超宽" = "超宽";
+"全宽" = "全宽";

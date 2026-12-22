@@ -108,5 +108,42 @@ public enum ProjectGroupChecks {
                 WorktreeProjectGrouping.systemImage != ProjectGroup.systemImage
             )
         }
+
+        await c.run("ProjectColumnSortOrder") {
+            let a = UUID()
+            let b = UUID()
+            let cID = UUID()
+            let d = UUID()
+            let old = Date(timeIntervalSince1970: 100)
+            let recent = Date(timeIntervalSince1970: 300)
+            let middle = Date(timeIntervalSince1970: 200)
+            let entries = [
+                ProjectColumnSortOrder.Entry(id: a, lastFileChange: old),
+                ProjectColumnSortOrder.Entry(id: b, lastFileChange: nil),
+                ProjectColumnSortOrder.Entry(id: cID, lastFileChange: recent),
+                ProjectColumnSortOrder.Entry(id: d, lastFileChange: middle),
+            ]
+            c.equal(
+                "打开顺序保持输入顺序",
+                ProjectColumnSortOrder.ordered(entries, order: .openOrder),
+                [a, b, cID, d]
+            )
+            c.equal(
+                "最近文件变动按时间倒序且无时间置底",
+                ProjectColumnSortOrder.ordered(entries, order: .recentFileChange),
+                [cID, d, a, b]
+            )
+            let tieEntries = [
+                ProjectColumnSortOrder.Entry(id: a, lastFileChange: recent),
+                ProjectColumnSortOrder.Entry(id: b, lastFileChange: recent),
+                ProjectColumnSortOrder.Entry(id: cID, lastFileChange: nil),
+                ProjectColumnSortOrder.Entry(id: d, lastFileChange: nil),
+            ]
+            c.equal(
+                "相同时间与无时间项目保持原始顺序",
+                ProjectColumnSortOrder.ordered(tieEntries, order: .recentFileChange),
+                [a, b, cID, d]
+            )
+        }
     }
 }
