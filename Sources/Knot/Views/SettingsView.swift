@@ -143,6 +143,8 @@ struct SettingsView: View {
         case .shortcuts: shortcutsPane
         case .author: authorPane
         case .github: githubPane
+        case .release: ReleaseSettingsPane()
+        case .review: ReviewSettingsPane()
         case .ai: AISettingsPane()
         case .diagnostics: diagnosticsPane
         case .about: aboutPane
@@ -1227,12 +1229,13 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         return .appearance
     }
 
-    case appearance, behaviour, shortcuts, author, github, ai, diagnostics, about
+    case appearance, behaviour, shortcuts, author, github, release, review, ai, diagnostics, about
 
     /// Ship only panes whose settings have a real consumer. Panes without a
     /// backend were removed rather than left as no-op switches.
     static let visibleCases: [SettingsPane] = [
-        .appearance, .behaviour, .shortcuts, .author, .github, .ai, .diagnostics, .about,
+        .appearance, .behaviour, .shortcuts, .author, .github, .release, .review, .ai,
+        .diagnostics, .about,
     ]
 
     var id: String { rawValue }
@@ -1244,6 +1247,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "Shortcuts"
         case .author: return "Git identity"
         case .github: return "GitHub"
+        case .release: return "发布"
+        case .review: return "评审分析"
         case .ai: return "AI 协助"
         case .diagnostics: return "Diagnostics"
         case .about: return "About"
@@ -1257,6 +1262,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .author: return "person.crop.circle"
         case .github: return "chevron.left.forwardslash.chevron.right"
+        case .release: return "shippingbox"
+        case .review: return "arrow.triangle.branch"
         case .ai: return "sparkles"
         case .diagnostics: return "gauge"
         case .about: return "info.circle"

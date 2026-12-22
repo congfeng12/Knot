@@ -11,6 +11,7 @@ struct SelfTestRunner {
         await RepositoryScannerChecks.run(checker)
         await GitReadChecks.run(checker)
         await GitWriteChecks.run(checker)
+        await ReleaseAutomationChecks.run(checker)
         await RepoKitChecks.run(checker)
         await QuickCommitChecks.run(checker)
         await WorktreeChecks.run(checker)

@@ -64,6 +64,8 @@ struct MergeReviewSheet: View {
     @State private var referenceAnalysisLoading = false
     @State private var referenceAnalysisTask: Task<Void, Never>?
     @State private var referenceAnalysisToken = 0
+    @AppStorage(ReferenceAnalysisSettings.concurrencyKey)
+    private var referenceAnalysisConcurrency = ReferenceAnalysisSettings.defaultConcurrency
     @State private var presentations: [String: DiffPresentation] = [:]
     @State private var flatRows: [MergeReviewFlatRow] = []
     @State private var renderGeneration = 0
@@ -851,7 +853,10 @@ struct MergeReviewSheet: View {
         let repository = model.session.repository
         referenceAnalysisTask = Task {
             do {
-                let analysis = try await repository.mergeReferenceAnalysis(for: diff)
+                let analysis = try await repository.mergeReferenceAnalysis(
+                    for: diff,
+                    maxConcurrency: ReferenceAnalysisSettings.normalized(referenceAnalysisConcurrency)
+                )
                 try Task.checkCancellation()
                 guard token == referenceAnalysisToken else { return }
                 referenceAnalysis = analysis

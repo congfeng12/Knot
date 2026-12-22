@@ -1,0 +1,258 @@
+import Foundation
+import GitKit
+
+/// 发布分支合并与版本号规则自检。
+public enum ReleaseAutomationChecks {
+    public static func run(_ c: Checker) async {
+        await c.run("ReleaseVersionFileRule") {
+            let json = """
+            {
+              "name": "demo",
+              "version": "1.0.0"
+            }
+            """
+            let jsonRule = ReleaseVersionFileRule(
+                filePath: "package.json",
+                kind: .json,
+                fieldOrPattern: "version"
+            )
+            let updatedJSON = try jsonRule.applying(to: json, version: "1.2.3")
+            c.check("JSON 版本号被替换", updatedJSON.contains("\"version\": \"1.2.3\""))
+            c.check("JSON 其他字段保持不变", updatedJSON.contains("\"name\": \"demo\""))
+
+            let plist = """
+            <plist version="1.0">
+            <dict>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0.0</string>
+              <key>CFBundleVersion</key>
+              <string>10</string>
+            </dict>
+            </plist>
+            """
+            let plistRule = ReleaseVersionFileRule(
+                filePath: "Info.plist",
+                kind: .plist,
+                fieldOrPattern: "CFBundleShortVersionString"
+            )
+            let updatedPlist = try plistRule.applying(to: plist, version: "1.2.3")
+            c.check("Plist 版本号被替换", updatedPlist.contains("<string>1.2.3</string>"))
+            c.check("Plist 构建号保持不变", updatedPlist.contains("<string>10</string>"))
+
+            let regexRule = ReleaseVersionFileRule(
+                filePath: "version.txt",
+                kind: .regex,
+                fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+            )
+            let updatedText = try regexRule.applying(to: "version = \"1.0.0\"\n", version: "2.0.0")
+            c.equal("正则捕获组被替换", updatedText, "version = \"2.0.0\"\n")
+
+            await c.expectThrows("缺失字段抛错") {
+                _ = try jsonRule.applying(to: "{\"name\": \"demo\"}", version: "1.2.3")
+            }
+        }
+
+        await c.run("GitWrite mergeIntoReleaseBranch") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let repo = try await fixture.repository()
+
+            try fixture.write(
+                "package.json",
+                "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n"
+            )
+            try fixture.write(
+                "Resources/Info.plist",
+                """
+                <plist version="1.0">
+                <dict>
+                  <key>CFBundleShortVersionString</key>
+                  <string>1.0.0</string>
+                </dict>
+                </plist>
+                """
+            )
+            try fixture.write("feature.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseMain = try await output(fixture, ["rev-parse", "main"])
+
+            _ = try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("feature.txt", "feature one\n")
+            try await fixture.commitAll("feature one")
+
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("main.txt", "main work\n")
+            try await fixture.commitAll("main work")
+            let mainAfterWork = try await output(fixture, ["rev-parse", "main"])
+
+            let rules = [
+                ReleaseVersionFileRule(
+                    filePath: "package.json",
+                    kind: .json,
+                    fieldOrPattern: "version"
+                ),
+                ReleaseVersionFileRule(
+                    filePath: "Resources/Info.plist",
+                    kind: .plist,
+                    fieldOrPattern: "CFBundleShortVersionString"
+                ),
+            ]
+            let result = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/1.1.0",
+                baseBranch: "main",
+                version: "1.1.0",
+                versionRules: rules,
+                commitMessage: "chore(release): 1.1.0"
+            )
+            c.check("创建发布分支", result.createdBranch)
+            c.equal("发布分支名", result.releaseBranch, "release/1.1.0")
+            c.equal(
+                "更新文件列表",
+                Set(result.updatedFiles),
+                Set(["package.json", "Resources/Info.plist"])
+            )
+            let mainAfter = try await output(fixture, ["rev-parse", "main"])
+            c.equal("发布操作不修改当前主分支", mainAfter, mainAfterWork)
+            let current = try await output(fixture, ["symbolic-ref", "--short", "HEAD"])
+            c.equal("发布操作不切换当前分支", current, "main")
+            let status = try await output(fixture, ["status", "--porcelain"])
+            c.check("发布操作不污染当前工作区", status.isEmpty)
+            let packageAtRelease = try await output(
+                fixture,
+                ["show", "release/1.1.0:package.json"]
+            )
+            c.check("发布分支版本号已更新", packageAtRelease.contains("\"version\": \"1.1.0\""))
+            let plistAtRelease = try await output(
+                fixture,
+                ["show", "release/1.1.0:Resources/Info.plist"]
+            )
+            c.check("发布分支 Plist 版本号已更新", plistAtRelease.contains("<string>1.1.0</string>"))
+            let subject = try await output(
+                fixture,
+                ["log", "-1", "--format=%s", "release/1.1.0"]
+            )
+            c.equal("发布提交说明", subject, "chore(release): 1.1.0")
+            let containsFeature = try await fixture.git([
+                "merge-base", "--is-ancestor", "feature", "release/1.1.0"
+            ])
+            c.equal("发布分支包含来源分支", containsFeature.exitCode, 0)
+            let containsMain = try await fixture.git([
+                "merge-base", "--is-ancestor", "main", "release/1.1.0"
+            ])
+            c.equal("发布分支基于基线分支", containsMain.exitCode, 0)
+
+            // 再次合并到已有发布分支（不修改版本）应保留已有提交并复用分支。
+            _ = try await fixture.gitChecked(["switch", "feature"])
+            try fixture.write("feature2.txt", "feature two\n")
+            try await fixture.commitAll("feature two")
+            _ = try await fixture.gitChecked(["switch", "main"])
+            let updateResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/1.1.0",
+                baseBranch: "main"
+            )
+            c.check("已有发布分支不重复创建", !updateResult.createdBranch)
+            let containsFeature2 = try await fixture.git([
+                "merge-base", "--is-ancestor", "feature", "release/1.1.0"
+            ])
+            c.equal("已有发布分支追加上游提交", containsFeature2.exitCode, 0)
+            let mainStill = try await output(fixture, ["rev-parse", "main"])
+            c.equal("追加发布不修改主分支", mainStill, mainAfterWork)
+
+            // 版本号规则失败时，已有发布分支必须保持不变。
+            let releaseBeforeFailure = try await output(
+                fixture,
+                ["rev-parse", "release/1.1.0"]
+            )
+            await c.expectThrows("版本号字段缺失导致失败") {
+                _ = try await repo.mergeIntoReleaseBranch(
+                    source: "feature",
+                    releaseBranch: "release/1.1.0",
+                    baseBranch: "main",
+                    version: "9.9.9",
+                    versionRules: [
+                        ReleaseVersionFileRule(
+                            filePath: "package.json",
+                            kind: .json,
+                            fieldOrPattern: "missingVersionField"
+                        )
+                    ]
+                )
+            }
+            let releaseAfterFailure = try await output(
+                fixture,
+                ["rev-parse", "release/1.1.0"]
+            )
+            c.equal("版本号失败不移动发布分支", releaseAfterFailure, releaseBeforeFailure)
+
+            // 选择远端跟踪分支作为起点创建本地发布分支。
+            _ = try await fixture.gitChecked([
+                "update-ref", "refs/remotes/origin/release/2.0", baseMain
+            ])
+            let remoteStartResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/2.0",
+                baseBranch: "main",
+                startPoint: "refs/remotes/origin/release/2.0"
+            )
+            c.check("远端分支起点创建本地发布分支", remoteStartResult.createdBranch)
+            let containsRemoteBase = try await fixture.git([
+                "merge-base", "--is-ancestor", baseMain, "release/2.0"
+            ])
+            c.equal("远端起点祖先保留", containsRemoteBase.exitCode, 0)
+        }
+
+        await runConcurrencyCheck(c)
+    }
+
+    public static func runConcurrencyCheck(_ c: Checker) async {
+        await c.run("MergeReference concurrency") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            try fixture.write(
+                "Sources/Target.swift",
+                "func target() {\n    print(\"old\")\n}\n"
+            )
+            try fixture.write(
+                "Sources/Caller.swift",
+                "func caller() {\n    target()\n}\n"
+            )
+            try await fixture.commitAll("base")
+            _ = try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write(
+                "Sources/Target.swift",
+                "func target() {\n    print(\"new\")\n}\n"
+            )
+            try fixture.write(
+                "Sources/Caller.swift",
+                "func caller() {\n    print(\"changed\")\n    target()\n}\n"
+            )
+            try await fixture.commitAll("feature")
+            let repo = try await fixture.repository()
+            let review = try await repo.mergeReviewDiff(source: "feature", target: "main")
+            let single = try await repo.mergeReferenceAnalysis(
+                for: review,
+                maxConcurrency: 1
+            )
+            let parallel = try await repo.mergeReferenceAnalysis(
+                for: review,
+                maxConcurrency: 4
+            )
+            c.check("并发分析产生引用树", !parallel.tree.isEmpty)
+            c.equal("并发与串行分析结果一致", parallel, single)
+        }
+    }
+
+    private static func output(_ fixture: GitFixture, _ args: [String]) async throws -> String {
+        let result = try await fixture.git(args)
+        guard result.exitCode == 0 else {
+            throw GitError.commandFailed(
+                arguments: args,
+                exitCode: result.exitCode,
+                message: result.stderrString
+            )
+        }
+        return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

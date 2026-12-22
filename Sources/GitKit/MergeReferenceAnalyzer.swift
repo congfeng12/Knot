@@ -7,11 +7,22 @@ public extension GitRepository {
     /// read-only; no AI request is made.
     func mergeReferenceAnalysis(
         for review: MergeReviewDiff,
-        maxDepth: Int = 16
+        maxDepth: Int = 16,
+        maxConcurrency: Int = ReferenceAnalysisConcurrency.defaultValue
     ) async throws -> MergeReferenceAnalysis {
-        let analyzer = MergeReferenceAnalyzer(repository: self)
+        let analyzer = MergeReferenceAnalyzer(
+            repository: self,
+            maxConcurrency: maxConcurrency
+        )
         return try await analyzer.analyze(review: review, maxDepth: maxDepth)
     }
+}
+
+/// 合并代码评审引用分析的并发配置。
+public enum ReferenceAnalysisConcurrency {
+    public static let minimumValue = 1
+    public static let maximumValue = 8
+    public static let defaultValue = min(4, max(1, ProcessInfo.processInfo.activeProcessorCount))
 }
 
 /// Static source analyzer behind the AI-assisted merge-review reference tree.
@@ -30,13 +41,14 @@ actor MergeReferenceAnalyzer {
     static let maxFileTopologyEdges = 320
     static let maxDeclaringFilesPerName = 64
     static let maxTopologyScanOperations = 1_000_000
-    static let maxGrepNamesPerCall = 18
+    static let maxGrepNamesPerCall = 48
     static let maxGrepOutputBytes = 4_000_000
     static let maxFileBytes = 1_500_000
     static let maxGrepMatchesPerScan = 18_000
     static let maxParsedCacheBytes = 64 * 1024 * 1024
 
     private let repository: GitRepository
+    private let maxConcurrency: Int
     private var parsedCache: [String: SourceReferenceParser.ParsedFile] = [:]
     private var parsedCacheBytes = 0
     private var missingParsed: Set<String> = []
@@ -46,8 +58,9 @@ actor MergeReferenceAnalyzer {
     /// must not abort traversal of the remaining files.
     private var stopTraversal = false
 
-    init(repository: GitRepository) {
+    init(repository: GitRepository, maxConcurrency: Int = ReferenceAnalysisConcurrency.defaultValue) {
         self.repository = repository
+        self.maxConcurrency = min(max(maxConcurrency, 1), ReferenceAnalysisConcurrency.maximumValue)
     }
 
     /// Index-based edge key used while scanning modified files. Integer keys
@@ -57,9 +70,21 @@ actor MergeReferenceAnalyzer {
         let to: Int
     }
 
-    struct GrepMatch: Hashable {
+    struct GrepMatch: Hashable, Sendable {
         let path: String
         let line: Int
+    }
+
+    private struct GrepBatchResult: Sendable {
+        let matches: [GrepMatch]
+        let truncated: Bool
+    }
+
+    private struct LoadedParsedFile: Sendable {
+        let path: String
+        let parsed: SourceReferenceParser.ParsedFile?
+        let textBytes: Int
+        let truncated: Bool
     }
 
     func analyze(
@@ -159,6 +184,26 @@ actor MergeReferenceAnalyzer {
             symbolsByID[id] = symbol
             rootOrder.append(id)
             rootIDByCanonical[canonical] = id
+        }
+
+        // 预热所有修改文件的旧/新版本解析，避免逐个 git show 串行阻塞。
+        var sourceParsePaths: [String] = []
+        var oldParsePaths: [String] = []
+        sourceParsePaths.reserveCapacity(modifiedFiles.count)
+        oldParsePaths.reserveCapacity(modifiedFiles.count)
+        for file in modifiedFiles where Self.isTextFile(file) {
+            let sourcePath = Self.primaryPath(file)
+            if !file.isDeletedFile, SourceReferenceParser.isAnalyzableFile(path: sourcePath) {
+                sourceParsePaths.append(sourcePath)
+            }
+            let oldPath = file.oldPath.isEmpty ? sourcePath : file.oldPath
+            if !file.isNewFile, SourceReferenceParser.isAnalyzableFile(path: oldPath) {
+                oldParsePaths.append(oldPath)
+            }
+        }
+        try await preloadParsedFiles(sourceParsePaths, revision: sourceRevision)
+        if !stopTraversal {
+            try await preloadParsedFiles(oldParsePaths, revision: baseRevision)
         }
 
         // MARK: Modified declaration extraction
@@ -268,12 +313,31 @@ actor MergeReferenceAnalyzer {
             var discoveredSet = Set<String>()
             var matchBudget = Self.maxGrepMatchesPerScan
 
-            for batchStart in stride(from: 0, to: uniqueNames.count, by: Self.maxGrepNamesPerCall) {
-                try Task.checkCancellation()
+            let batches: [[String]] = stride(
+                from: 0,
+                to: uniqueNames.count,
+                by: Self.maxGrepNamesPerCall
+            ).map { batchStart in
                 let batchEnd = min(batchStart + Self.maxGrepNamesPerCall, uniqueNames.count)
-                let batch = Array(uniqueNames[batchStart..<batchEnd])
-                let matches = try await grepReferences(names: batch, revision: sourceRevision)
-                for match in matches {
+                return Array(uniqueNames[batchStart..<batchEnd])
+            }
+            let batchResults = try await runGrepBatches(batches, revision: sourceRevision)
+            let candidatePaths = Set(
+                batchResults
+                    .flatMap(\.matches)
+                    .prefix(matchBudget)
+                    .compactMap { match -> String? in
+                        guard SourceReferenceParser.isAnalyzableFile(path: match.path) else { return nil }
+                        return match.path
+                    }
+            )
+            try await preloadParsedFiles(Array(candidatePaths), revision: sourceRevision)
+            for batchResult in batchResults {
+                if batchResult.truncated {
+                    isTruncated = true
+                    stopTraversal = true
+                }
+                for match in batchResult.matches {
                     if matchBudget <= 0 {
                         isTruncated = true
                         stopTraversal = true
@@ -874,8 +938,52 @@ actor MergeReferenceAnalyzer {
 
     // MARK: - Git reads and grep
 
-    private func grepReferences(names: [String], revision: String) async throws -> [GrepMatch] {
-        guard !names.isEmpty else { return [] }
+    /// 并发执行 grep 批次；每批结果保持原有顺序，并发度受 `maxConcurrency` 限制。
+    private func runGrepBatches(
+        _ batches: [[String]],
+        revision: String
+    ) async throws -> [GrepBatchResult] {
+        guard !batches.isEmpty else { return [] }
+        let width = maxConcurrency
+        let repository = self.repository
+        var results: [GrepBatchResult] = []
+        results.reserveCapacity(batches.count)
+        for chunkStart in stride(from: 0, to: batches.count, by: width) {
+            try Task.checkCancellation()
+            let chunkEnd = min(chunkStart + width, batches.count)
+            let chunk = Array(batches[chunkStart..<chunkEnd])
+            let chunkResults = try await withThrowingTaskGroup(
+                of: (Int, GrepBatchResult).self
+            ) { group in
+                for (offset, batch) in chunk.enumerated() {
+                    group.addTask {
+                        let result = try await Self.grepMatches(
+                            repository: repository,
+                            names: batch,
+                            revision: revision
+                        )
+                        return (offset, result)
+                    }
+                }
+                var items: [(Int, GrepBatchResult)] = []
+                items.reserveCapacity(chunk.count)
+                for try await item in group {
+                    items.append(item)
+                }
+                return items.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            results.append(contentsOf: chunkResults)
+        }
+        return results
+    }
+
+    private nonisolated static func grepMatches(
+        repository: GitRepository,
+        names: [String],
+        revision: String
+    ) async throws -> GrepBatchResult {
+        guard !names.isEmpty else { return GrepBatchResult(matches: [], truncated: false) }
+        try Task.checkCancellation()
         var arguments = ["-c", "core.quotePath=false", "grep", "-n", "-F", "-w", "--no-color", "-I"]
         for name in names {
             guard !name.isEmpty, !name.contains("\n"), !name.contains("\u{0}") else { continue }
@@ -887,15 +995,14 @@ actor MergeReferenceAnalyzer {
             arguments,
             options: GitRunOptions(
                 timeout: 45,
-                maxOutputBytes: Self.maxGrepOutputBytes,
+                maxOutputBytes: maxGrepOutputBytes,
                 outputLimitPolicy: .truncate
             )
         )
         if result.truncated {
-            isTruncated = true
-            stopTraversal = true
+            return GrepBatchResult(matches: [], truncated: true)
         }
-        if result.exitCode == 1 { return [] }
+        if result.exitCode == 1 { return GrepBatchResult(matches: [], truncated: false) }
         guard result.exitCode == 0 else {
             throw GitError.commandFailed(
                 arguments: arguments,
@@ -912,10 +1019,10 @@ actor MergeReferenceAnalyzer {
             let line = String(rawLine)
             guard line.hasPrefix(prefix) else { continue }
             let rest = String(line.dropFirst(prefix.count))
-            guard let match = Self.parseGrepPathAndLine(rest) else { continue }
+            guard let match = parseGrepPathAndLine(rest) else { continue }
             matches.append(match)
         }
-        return matches
+        return GrepBatchResult(matches: matches, truncated: false)
     }
 
     private static let grepLocationRegex = try? NSRegularExpression(
@@ -938,15 +1045,111 @@ actor MergeReferenceAnalyzer {
         return GrepMatch(path: path, line: lineNumber)
     }
 
-    private func loadText(path: String, revision: String) async throws -> String? {
-        guard path.contains("\n") == false, path.contains("\u{0}") == false else { return nil }
+    /// 并发预热并解析一组文件，解析在校验取消后一次性合并进 actor 缓存。
+    private func preloadParsedFiles(_ paths: [String], revision: String) async throws {
+        var unique: [String] = []
+        var seen = Set<String>()
+        for path in paths {
+            guard !path.isEmpty, seen.insert(path).inserted else { continue }
+            let key = "\(revision)|\(path)"
+            if parsedCache[key] == nil, !missingParsed.contains(key) {
+                unique.append(path)
+            }
+        }
+        guard !unique.isEmpty else { return }
+        let width = maxConcurrency
+        let repository = self.repository
+        for chunkStart in stride(from: 0, to: unique.count, by: width) {
+            try Task.checkCancellation()
+            let chunkEnd = min(chunkStart + width, unique.count)
+            let chunk = Array(unique[chunkStart..<chunkEnd])
+            let loaded = try await withThrowingTaskGroup(of: LoadedParsedFile.self) { group in
+                for path in chunk {
+                    group.addTask {
+                        try await Self.loadParsedFileDetached(
+                            repository: repository,
+                            path: path,
+                            revision: revision
+                        )
+                    }
+                }
+                var items: [LoadedParsedFile] = []
+                items.reserveCapacity(chunk.count)
+                for try await item in group {
+                    items.append(item)
+                }
+                return items.sorted { $0.path < $1.path }
+            }
+            for item in loaded {
+                let key = "\(revision)|\(item.path)"
+                if item.truncated { isTruncated = true }
+                guard let parsed = item.parsed else {
+                    missingParsed.insert(key)
+                    continue
+                }
+                let cost = item.textBytes
+                    + Self.estimatedBufferBytes(
+                        lines: parsed.sanitizedLines,
+                        declarationCount: parsed.declarations.count
+                    )
+                    + parsed.declarations.count * 64
+                if parsedCache[key] == nil {
+                    if parsedCacheBytes + cost <= Self.maxParsedCacheBytes {
+                        parsedCache[key] = parsed
+                        parsedCacheBytes += cost
+                    } else {
+                        isTruncated = true
+                        stopTraversal = true
+                    }
+                }
+            }
+            if stopTraversal { break }
+        }
+    }
+
+    private nonisolated static func loadParsedFileDetached(
+        repository: GitRepository,
+        path: String,
+        revision: String
+    ) async throws -> LoadedParsedFile {
+        let outcome = try await loadTextDetached(
+            repository: repository,
+            path: path,
+            revision: revision
+        )
+        guard let text = outcome.text else {
+            return LoadedParsedFile(
+                path: path,
+                parsed: nil,
+                textBytes: 0,
+                truncated: outcome.truncated
+            )
+        }
+        let parsed = SourceReferenceParser.parseFile(text: text, path: path)
+        return LoadedParsedFile(
+            path: path,
+            parsed: parsed,
+            textBytes: text.utf8.count,
+            truncated: false
+        )
+    }
+
+    private nonisolated static func loadTextDetached(
+        repository: GitRepository,
+        path: String,
+        revision: String
+    ) async throws -> (text: String?, truncated: Bool) {
+        guard path.contains("\n") == false, path.contains("\u{0}") == false else {
+            return (nil, false)
+        }
+        try Task.checkCancellation()
         let result: GitProcessResult
         do {
             result = try await repository.run(
                 ["show", "\(revision):\(path)"],
                 options: GitRunOptions(
                     timeout: 20,
-                    maxOutputBytes: Self.maxFileBytes,
+                    maxOutputBytes: maxFileBytes,
                     outputLimitPolicy: .truncate
                 )
             )
@@ -956,24 +1159,29 @@ actor MergeReferenceAnalyzer {
             }
             throw error
         }
-        if result.truncated {
+        if result.truncated { return (nil, true) }
+        guard result.exitCode == 0, !result.stderrString.contains("does not exist") else {
+            return (nil, false)
+        }
+        let data = result.stdout
+        if data.prefix(8 * 1024).contains(0) { return (nil, false) }
+        guard let text = String(data: data, encoding: .utf8) else { return (nil, false) }
+        return (text, false)
+    }
+
+    private func loadText(path: String, revision: String) async throws -> String? {
+        let outcome = try await Self.loadTextDetached(
+            repository: repository,
+            path: path,
+            revision: revision
+        )
+        if outcome.truncated {
             // Treat an over-limit file as unavailable for reference analysis.
             // This is a per-file condition and must not abort the remaining
             // traversal (stopTraversal stays false).
             isTruncated = true
-            return nil
         }
-        guard result.exitCode == 0, !result.stderrString.contains("does not exist") else {
-            return nil
-        }
-        let data = result.stdout
-        if data.prefix(8 * 1024).contains(0) {
-            return nil
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return text
+        return outcome.text
     }
 
     private func loadParsedFile(

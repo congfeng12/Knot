@@ -1,0 +1,847 @@
+import AppKit
+import DesignSystem
+import GitKit
+import SwiftUI
+
+/// 分支右键「合并到发布分支」与「一键创建发布」弹窗。
+/// 默认展示符合前缀规则的本地分支，也可切换远端分支搜索；
+/// 目标不存在时自动从基线分支创建，再合并、修改版本并推送。
+struct ReleaseBranchSheet: View {
+    @ObservedObject var model: RepoViewModel
+    let request: RepoViewModel.ReleaseBranchRequest
+    @Environment(\.dismiss) private var dismiss
+
+    @AppStorage(ReleaseAutomationSettings.prefixesKey)
+    private var branchPrefixesRaw = ReleaseAutomationSettings.defaultPrefixes
+    @AppStorage(ReleaseAutomationSettings.baseBranchKey)
+    private var configuredBaseBranch = ""
+    @AppStorage(ReleaseAutomationSettings.updateVersionKey)
+    private var updateVersionEnabled = ReleaseAutomationSettings.defaultUpdateVersion
+    @AppStorage(ReleaseAutomationSettings.pushKey)
+    private var pushEnabled = ReleaseAutomationSettings.defaultPush
+    @AppStorage(ReleaseAutomationSettings.createPullRequestKey)
+    private var createPullRequestEnabled = ReleaseAutomationSettings.defaultCreatePullRequest
+    @AppStorage(ReleaseAutomationSettings.commitMessageKey)
+    private var commitMessageTemplate = ReleaseAutomationSettings.defaultCommitMessage
+    @AppStorage(ReleaseAutomationSettings.pullRequestTitleKey)
+    private var pullRequestTitleTemplate = ReleaseAutomationSettings.defaultPullRequestTitle
+
+    private enum BranchSource: String, CaseIterable, Hashable {
+        case local
+        case remote
+    }
+
+    private enum StepID: String, CaseIterable, Hashable {
+        case merge
+        case version
+        case push
+        case pullRequest
+
+        var titleKey: String {
+            switch self {
+            case .merge: return "合并到发布分支"
+            case .version: return "更新版本号文件"
+            case .push: return "推送发布分支"
+            case .pullRequest: return "创建合并请求"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .merge: return "arrow.triangle.merge"
+            case .version: return "number"
+            case .push: return "arrow.up.to.line"
+            case .pullRequest: return "arrow.triangle.pull"
+            }
+        }
+    }
+
+    private enum StepState: Equatable {
+        case pending
+        case running
+        case succeeded(String)
+        case skipped(String)
+        case failed(String)
+
+        var isFailure: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+
+        var isTerminalSuccess: Bool {
+            switch self {
+            case .succeeded, .skipped: return true
+            case .pending, .running, .failed: return false
+            }
+        }
+    }
+
+    @State private var branchSource: BranchSource = .local
+    @State private var query = ""
+    @State private var releaseBranchName = ""
+    @State private var remoteStartPoint: String?
+    @State private var version = ""
+    @State private var baseBranchOverride = ""
+    @State private var stepStates: [StepID: StepState] = [:]
+    @State private var running = false
+    @State private var started = false
+    @State private var validationMessage: String?
+    @State private var pullRequestURL: URL?
+    @State private var workTask: Task<Void, Never>?
+
+    private var sourceBranch: String { request.sourceBranch }
+    private var isCreateRelease: Bool { request.mode == .createRelease }
+
+    private var effectiveBaseBranch: String {
+        let override = baseBranchOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !override.isEmpty { return override }
+        let configured = configuredBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configured.isEmpty { return configured }
+        return model.primaryMainBranchName ?? "master"
+    }
+
+    private var resolvedReleaseBranch: String {
+        let typed = releaseBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        let trimmedVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isCreateRelease, !trimmedVersion.isEmpty else { return "" }
+        return "release/\(trimmedVersion)"
+    }
+
+    private var versionRules: [ReleaseVersionFileRule] {
+        ReleaseAutomationSettings.loadVersionRules()
+    }
+
+    private var activeSteps: [StepID] {
+        if !isCreateRelease {
+            return [.merge, .push]
+        }
+        var steps: [StepID] = [.merge]
+        if updateVersionEnabled { steps.append(.version) }
+        if pushEnabled { steps.append(.push) }
+        if createPullRequestEnabled { steps.append(.pullRequest) }
+        return steps
+    }
+
+    private var localBranches: [RefInfo] {
+        model.snapshot.refs
+            .filter { $0.kind == .branch && $0.shortName != sourceBranch }
+            .filter {
+                ReleaseAutomationSettings.matchesBranch(
+                    $0.shortName,
+                    prefixesRaw: branchPrefixesRaw
+                ) && matchesQuery($0.shortName)
+            }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+    }
+
+    private var remoteBranches: [RefInfo] {
+        model.snapshot.refs
+            .filter {
+                $0.kind == .remoteBranch
+                    && !$0.shortName.hasSuffix("/HEAD")
+                    && $0.shortName != sourceBranch
+            }
+            .filter {
+                let localName = localName(forRemote: $0)
+                return ReleaseAutomationSettings.matchesBranch(
+                    localName,
+                    prefixesRaw: branchPrefixesRaw
+                ) && matchesQuery($0.shortName)
+            }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+    }
+
+    private func matchesQuery(_ name: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return true }
+        return name.localizedCaseInsensitiveContains(needle)
+    }
+
+    private func localName(forRemote ref: RefInfo) -> String {
+        let parts = ref.shortName.split(separator: "/", maxSplits: 1)
+        guard parts.count > 1 else { return ref.shortName }
+        return String(parts[1])
+    }
+
+    private var releaseBranchExistsLocally: Bool {
+        let name = resolvedReleaseBranch
+        guard !name.isEmpty else { return false }
+        return model.snapshot.refs.contains {
+            $0.kind == .branch && $0.shortName == name
+        }
+    }
+
+    private var targetStatusText: String {
+        let name = resolvedReleaseBranch
+        guard !name.isEmpty else {
+            return L10n.t("请选择或输入目标发布分支。")
+        }
+        if releaseBranchExistsLocally {
+            return L10n.tFormat("将合并到已有本地发布分支 %@。", name)
+        }
+        if let remoteStartPoint {
+            let display = remoteStartPoint
+                .replacingOccurrences(of: "refs/remotes/", with: "")
+            return L10n.tFormat("本地不存在 %@，将基于远端分支 %@ 创建。", name, display)
+        }
+        return L10n.tFormat("本地不存在 %@，将从 %@ 创建发布分支。", name, effectiveBaseBranch)
+    }
+
+    private var canRun: Bool {
+        !running
+            && !resolvedReleaseBranch.isEmpty
+            && !(isCreateRelease && version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && resolvedReleaseBranch != sourceBranch
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            sourceFlowCard
+            branchPickerSection
+            releaseOptionsSection
+            stepsSection
+            if let validationMessage {
+                Text(verbatim: validationMessage)
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            KnotDivider()
+            footer
+        }
+        .padding(20)
+        .frame(width: 580)
+        .knotSheetSurface()
+        .onAppear {
+            started = true
+        }
+        .onDisappear {
+            workTask?.cancel()
+            workTask = nil
+        }
+        .interactiveDismissDisabled(running)
+    }
+
+    // MARK: - Header & flow
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: isCreateRelease ? "shippingbox" : "arrow.triangle.branch")
+                    .font(KnotTheme.Fonts.sheetTitle)
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(L10n.t(isCreateRelease ? "一键创建发布" : "合并到发布分支"))
+                    .font(KnotTheme.Fonts.largeTitle)
+            }
+            Text(L10n.t(isCreateRelease
+                ? "合并来源分支到发布分支，按规则修改版本号并推送，再创建回归主分支的合并请求。"
+                : "选择本地或远端发布分支；不存在时可输入名称并从基线分支创建，随后合并并推送。"))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var sourceFlowCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                branchColumn(title: L10n.t("合并来源"), name: sourceBranch)
+                Image(systemName: "arrow.right")
+                    .font(KnotTheme.Fonts.calloutSemibold)
+                    .foregroundStyle(.secondary)
+                branchColumn(
+                    title: L10n.t("发布分支"),
+                    name: resolvedReleaseBranch.isEmpty
+                        ? L10n.t("待选择或输入")
+                        : resolvedReleaseBranch
+                )
+            }
+            Text(verbatim: targetStatusText)
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.78),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+        )
+    }
+
+    private func branchColumn(title: String, name: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title)
+                .font(KnotTheme.Fonts.caption)
+                .foregroundStyle(.tertiary)
+            Text(verbatim: name)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(name)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Branch picker
+
+    private var branchPickerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(L10n.t("目标发布分支"))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
+                Spacer(minLength: 8)
+                KnotSegmentedControl(
+                    options: [
+                        KnotSegmentedOption(
+                            value: BranchSource.local,
+                            title: L10n.t("本地分支"),
+                            help: L10n.t("本地分支")
+                        ),
+                        KnotSegmentedOption(
+                            value: BranchSource.remote,
+                            title: L10n.t("远端分支"),
+                            help: L10n.t("远端分支")
+                        )
+                    ],
+                    selection: $branchSource,
+                    fontSize: 11,
+                    horizontalPadding: 10
+                )
+            }
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(.tertiary)
+                TextField("", text: $query, prompt: Text(L10n.t("搜索分支")))
+                    .textFieldStyle(.plain)
+                    .font(KnotTheme.Fonts.body)
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(KnotTheme.Fonts.small)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("清除搜索"))
+                }
+            }
+            .knotFieldSurface()
+
+            branchList
+
+            HStack(spacing: 8) {
+                Text(L10n.t("发布分支名"))
+                    .font(KnotTheme.Fonts.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 74, alignment: .leading)
+                TextField(
+                    "",
+                    text: Binding(
+                        get: { releaseBranchName },
+                        set: {
+                            releaseBranchName = $0
+                            remoteStartPoint = nil
+                        }
+                    ),
+                    prompt: Text(
+                        isCreateRelease && !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "release/\(version.trimmingCharacters(in: .whitespacesAndNewlines))"
+                            : L10n.t("输入或选择发布分支")
+                    )
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .knotFieldSurface()
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+        )
+    }
+
+    @ViewBuilder
+    private var branchList: some View {
+        let items = branchSource == .local ? localBranches : remoteBranches
+        if items.isEmpty {
+            Text(L10n.t(branchSource == .local
+                ? "没有匹配的本地发布分支，可直接输入新分支名从基线分支创建。"
+                : "没有匹配的远端发布分支，可切换本地分支或直接输入新分支名。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+        } else {
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(spacing: 3) {
+                    ForEach(items) { ref in
+                        branchRow(ref)
+                    }
+                }
+            }
+            .frame(maxHeight: 150)
+        }
+    }
+
+    private func branchRow(_ ref: RefInfo) -> some View {
+        let localName = ref.kind == .remoteBranch ? localName(forRemote: ref) : ref.shortName
+        let isSelected: Bool = {
+            if ref.kind == .remoteBranch {
+                return remoteStartPoint == ref.fullName && releaseBranchName == localName
+            }
+            return releaseBranchName == ref.shortName && remoteStartPoint == nil
+        }()
+        return Button {
+            releaseBranchName = localName
+            remoteStartPoint = ref.kind == .remoteBranch ? ref.fullName : nil
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: ref.kind == .remoteBranch ? "cloud" : "arrow.triangle.branch")
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(
+                        isSelected ? KnotTheme.Colors.nimbleModified : .secondary
+                    )
+                    .frame(width: 14)
+                Text(verbatim: ref.kind == .remoteBranch ? ref.shortName : ref.shortName)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if ref.kind == .branch, ref.isHead {
+                    badge(L10n.t("当前"), color: KnotTheme.Colors.nimblePositive)
+                }
+                Spacer(minLength: 4)
+                if ref.kind == .remoteBranch, localName != ref.shortName {
+                    Text(verbatim: localName)
+                        .font(KnotTheme.Fonts.captionMono)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? KnotTheme.Colors.nimbleSelection
+                            : KnotTheme.Colors.nimbleControlFill.opacity(0.35)
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .frame(height: 15)
+            .background(color.opacity(0.12), in: Capsule())
+            .lineLimit(1)
+    }
+
+    // MARK: - Release options
+
+    @ViewBuilder
+    private var releaseOptionsSection: some View {
+        if isCreateRelease {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("发布版本号"))
+                        .font(KnotTheme.Fonts.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 74, alignment: .leading)
+                    TextField(
+                        "",
+                        text: $version,
+                        prompt: Text("例如 1.2.3 或 0.8.0-beta")
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .knotFieldSurface()
+                }
+                HStack(spacing: 8) {
+                    Text(L10n.t("基线分支"))
+                        .font(KnotTheme.Fonts.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 74, alignment: .leading)
+                    TextField(
+                        "",
+                        text: $baseBranchOverride,
+                        prompt: Text(effectiveBaseBranch)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .knotFieldSurface()
+                }
+                Text(L10n.tFormat(
+                    "版本文件规则 %d 条；可在 设置 → 发布 中配置文件路径、字段与步骤开关。",
+                    versionRules.count
+                ))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                    .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+            )
+        }
+    }
+
+    // MARK: - Steps
+
+    private var stepsSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "list.number")
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(.secondary)
+                Text(L10n.t("执行步骤"))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
+            }
+            VStack(spacing: 6) {
+                ForEach(Array(activeSteps.enumerated()), id: \.element) { index, step in
+                    stepRow(number: index + 1, step: step, state: stepStates[step] ?? .pending)
+                }
+            }
+        }
+    }
+
+    private func stepRow(number: Int, step: StepID, state: StepState) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            stepIndicator(number: number, state: state)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: step.systemImage)
+                        .font(KnotTheme.Fonts.captionMedium)
+                        .foregroundStyle(.secondary)
+                    Text(L10n.t(step.titleKey))
+                        .font(KnotTheme.Fonts.bodyMedium)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                }
+                Text(verbatim: stepDescription(step: step, state: state))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(stepDescriptionColor(state))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+        )
+    }
+
+    private func stepIndicator(number: Int, state: StepState) -> some View {
+        Group {
+            switch state {
+            case .running:
+                ProgressView().controlSize(.small)
+            case .succeeded:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(KnotTheme.Colors.nimblePositive)
+            case .skipped:
+                Image(systemName: "minus.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+            case .failed:
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+            case .pending:
+                Text(verbatim: "\(number)")
+                    .font(KnotTheme.Fonts.smallSemibold)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 19, height: 19)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Circle())
+            }
+        }
+        .frame(width: 19, height: 19)
+    }
+
+    private func stepDescription(step: StepID, state: StepState) -> String {
+        switch state {
+        case .running:
+            switch step {
+            case .merge: return L10n.t("正在合并来源分支并准备发布分支…")
+            case .version: return L10n.t("正在更新版本号文件…")
+            case .push: return L10n.t("正在推送发布分支…")
+            case .pullRequest: return L10n.t("正在创建合并请求…")
+            }
+        case .succeeded(let detail), .skipped(let detail):
+            return detail
+        case .failed(let message):
+            return message
+        case .pending:
+            switch step {
+            case .merge:
+                let target = resolvedReleaseBranch.isEmpty
+                    ? L10n.t("发布分支")
+                    : resolvedReleaseBranch
+                return L10n.tFormat("将 %@ 合并到 %@", sourceBranch, target)
+            case .version:
+                let rules = versionRules
+                if rules.isEmpty {
+                    return L10n.t("未配置版本号文件规则，将跳过文件修改。")
+                }
+                return L10n.tFormat("将按 %d 条规则替换版本号为 %@。", rules.count, version.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .push:
+                return L10n.tFormat("将推送 %@ 到远端。", resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch)
+            case .pullRequest:
+                if !pushEnabled {
+                    return L10n.t("未推送发布分支，将跳过合并请求。")
+                }
+                return L10n.tFormat("将创建 %@ → %@ 的合并请求。", resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch, effectiveBaseBranch)
+            }
+        }
+    }
+
+    private func stepDescriptionColor(_ state: StepState) -> Color {
+        switch state {
+        case .failed: return KnotTheme.Colors.nimbleNegative
+        case .succeeded: return KnotTheme.Colors.nimbleTextSecondary
+        case .skipped: return KnotTheme.Colors.nimbleTextTertiary
+        case .pending, .running: return .secondary
+        }
+    }
+
+    // MARK: - Footer
+
+    private var isFinishedSuccessfully: Bool {
+        guard !activeSteps.isEmpty else { return false }
+        return activeSteps.allSatisfy { (stepStates[$0] ?? .pending).isTerminalSuccess }
+    }
+
+    private var hasFailedStep: Bool {
+        activeSteps.contains { (stepStates[$0] ?? .pending).isFailure }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if running {
+                ProgressView().controlSize(.small)
+            }
+            Spacer(minLength: 0)
+            if let pullRequestURL {
+                Button(L10n.t("打开合并请求")) {
+                    NSWorkspace.shared.open(pullRequestURL)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+            }
+            Button(L10n.t("取消")) {
+                workTask?.cancel()
+                workTask = nil
+                dismiss()
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+            .keyboardShortcut(.cancelAction)
+            .disabled(running)
+            if !running && hasFailedStep {
+                Button(L10n.t("重试")) {
+                    startReleaseFlow()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                .keyboardShortcut(.defaultAction)
+            } else if started && isFinishedSuccessfully {
+                Button(L10n.t("完成")) {
+                    dismiss()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                .keyboardShortcut(.defaultAction)
+            } else {
+                Button(L10n.t(isCreateRelease ? "开始创建发布" : "合并并推送")) {
+                    startReleaseFlow()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canRun)
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func startReleaseFlow() {
+        guard !running else { return }
+        validationMessage = nil
+        let branch = resolvedReleaseBranch
+        let trimmedVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try BranchName.validate(branch)
+        } catch {
+            validationMessage = model.describe(error)
+            return
+        }
+        guard branch != sourceBranch else {
+            validationMessage = L10n.t("来源分支与发布分支不能相同。")
+            return
+        }
+        if isCreateRelease && trimmedVersion.isEmpty {
+            validationMessage = L10n.t("请输入发布版本号。")
+            return
+        }
+        let rules = updateVersionEnabled ? versionRules : []
+        let steps = activeSteps
+        for step in StepID.allCases {
+            stepStates[step] = nil
+        }
+        for step in steps {
+            stepStates[step] = .pending
+        }
+        pullRequestURL = nil
+        running = true
+        let base = effectiveBaseBranch
+        let startPoint = remoteStartPoint
+        let commitTemplate = commitMessageTemplate
+        let titleTemplate = pullRequestTitleTemplate
+        let shouldUpdateVersion = isCreateRelease && updateVersionEnabled
+        let shouldPush = !isCreateRelease || pushEnabled
+        let shouldCreatePR = isCreateRelease && createPullRequestEnabled
+        workTask = Task { @MainActor in
+            defer {
+                running = false
+                workTask = nil
+            }
+            // 第 1 步：合并（一键创建发布时同时按规则修改版本并提交）。
+            stepStates[.merge] = .running
+            let commitMessage = ReleaseAutomationSettings.applyTemplate(
+                commitTemplate,
+                version: trimmedVersion,
+                branch: branch,
+                base: base,
+                source: sourceBranch
+            )
+            let prepared: ReleaseBranchOperationResult
+            do {
+                prepared = try await model.prepareReleaseBranch(
+                    source: sourceBranch,
+                    releaseBranch: branch,
+                    baseBranch: base,
+                    startPoint: startPoint,
+                    version: shouldUpdateVersion ? trimmedVersion : nil,
+                    versionRules: shouldUpdateVersion ? rules : [],
+                    commitMessage: commitMessage.isEmpty ? nil : commitMessage
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                stepStates[.merge] = .failed(model.describe(error))
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let createdFrom = startPoint?
+                .replacingOccurrences(of: "refs/remotes/", with: "") ?? base
+            let mergeDetail: String = prepared.createdBranch
+                ? L10n.tFormat("已从 %@ 创建 %@ 并合并 %@。", createdFrom, branch, sourceBranch)
+                : L10n.tFormat("已将 %@ 合并到 %@。", sourceBranch, branch)
+            stepStates[.merge] = .succeeded(mergeDetail)
+
+            // 第 2 步：版本号文件（已在准备发布分支时原子提交）。
+            if shouldUpdateVersion {
+                if rules.isEmpty {
+                    stepStates[.version] = .skipped(L10n.t("未配置版本号文件规则，已跳过版本修改。"))
+                } else if prepared.updatedFiles.isEmpty {
+                    stepStates[.version] = .succeeded(L10n.t("版本号无需变化，未产生新提交。"))
+                } else {
+                    stepStates[.version] = .succeeded(
+                        L10n.tFormat("已更新 %d 个版本号文件：%@", prepared.updatedFiles.count, prepared.updatedFiles.joined(separator: "、"))
+                    )
+                }
+            }
+
+            // 第 3 步：推送。
+            if shouldPush {
+                stepStates[.push] = .running
+                do {
+                    _ = try await model.pushReleaseBranch(branch)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    stepStates[.push] = .failed(model.describe(error))
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", branch))
+            } else {
+                stepStates[.push] = .skipped(L10n.t("设置中已关闭推送步骤。"))
+            }
+
+            // 第 4 步：创建合并请求。
+            if shouldCreatePR {
+                guard shouldPush else {
+                    stepStates[.pullRequest] = .skipped(L10n.t("未推送发布分支，已跳过合并请求。"))
+                    return
+                }
+                stepStates[.pullRequest] = .running
+                let remote = model.snapshot.remotes.first(where: { $0.name == "origin" })
+                    ?? model.snapshot.remotes.first
+                guard let remoteURL = remote?.fetchURL else {
+                    stepStates[.pullRequest] = .failed(L10n.t("当前仓库没有可用的远端地址。"))
+                    return
+                }
+                let title = ReleaseAutomationSettings.applyTemplate(
+                    titleTemplate,
+                    version: trimmedVersion,
+                    branch: branch,
+                    base: base,
+                    source: sourceBranch
+                )
+                let resolvedTitle = title.isEmpty ? "Release \(branch)" : title
+                let body = L10n.tFormat("合并发布分支 %@ 到 %@。", branch, base)
+                do {
+                    let summary = try await GitHubPullRequestService.createOrReusePullRequest(
+                        remoteURL: remoteURL,
+                        headBranch: branch,
+                        baseBranch: base,
+                        title: resolvedTitle,
+                        body: body
+                    )
+                    guard !Task.isCancelled else { return }
+                    pullRequestURL = summary.url
+                    stepStates[.pullRequest] = .succeeded(
+                        L10n.tFormat("已创建或复用合并请求 #%d。", summary.number)
+                    )
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    stepStates[.pullRequest] = .failed(model.describe(error))
+                }
+            }
+        }
+    }
+}

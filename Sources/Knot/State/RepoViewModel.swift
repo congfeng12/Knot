@@ -257,6 +257,18 @@ final class RepoViewModel: ObservableObject {
         var isBatch: Bool { targetBranches.count > 1 }
     }
 
+    /// 分支右键的发布分支操作请求。
+    struct ReleaseBranchRequest: Identifiable {
+        enum Mode {
+            case mergeToRelease
+            case createRelease
+        }
+
+        let id = UUID()
+        let sourceBranch: String
+        let mode: Mode
+    }
+
     /// Pending merge code-review dialog. The sheet first lets the person
     /// confirm the source/target branches, then expands into the diff preview.
     struct MergeReviewRequest: Identifiable {
@@ -414,6 +426,8 @@ final class RepoViewModel: ObservableObject {
     @Published var copyNotice: CopyNotice?
     @Published var undoNotice: UndoNotice?
     @Published var mainBranchSyncRequest: MainBranchSyncRequest?
+    /// 分支右键的发布分支合并/一键创建发布弹窗状态。
+    @Published var releaseBranchRequest: ReleaseBranchRequest?
     /// Merge code-review dialog state opened from the current branch's menu.
     @Published var mergeReviewRequest: MergeReviewRequest?
     private var undoNoticeTask: Task<Void, Never>?
@@ -1965,6 +1979,110 @@ final class RepoViewModel: ObservableObject {
         return nil
     }
 
+    /// 打开「合并到发布分支」弹窗。
+    func requestReleaseBranchMerge(sourceBranch name: String) {
+        requestReleaseBranch(sourceBranch: name, mode: .mergeToRelease)
+    }
+
+    /// 打开「一键创建发布」弹窗。
+    func requestCreateRelease(sourceBranch name: String) {
+        requestReleaseBranch(sourceBranch: name, mode: .createRelease)
+    }
+
+    private func requestReleaseBranch(
+        sourceBranch name: String,
+        mode: ReleaseBranchRequest.Mode
+    ) {
+        guard !isBusy else { return }
+        guard operation.isIdle else {
+            errorMessage = L10n.t("当前有进行中的操作，请先完成或中止后再执行。")
+            return
+        }
+        guard localBranchExists(named: name) else {
+            errorMessage = L10n.t("来源分支不存在或已被删除。")
+            return
+        }
+        errorMessage = nil
+        releaseBranchRequest = ReleaseBranchRequest(sourceBranch: name, mode: mode)
+    }
+
+    func dismissReleaseBranchRequest() {
+        releaseBranchRequest = nil
+    }
+
+    /// 准备发布分支：在临时 detached worktree 中合并来源分支、按规则修改
+    /// 版本号并提交，然后更新本地发布分支引用；不会触碰当前工作区。
+    @discardableResult
+    func prepareReleaseBranch(
+        source: String,
+        releaseBranch: String,
+        baseBranch: String,
+        startPoint: String? = nil,
+        version: String? = nil,
+        versionRules: [ReleaseVersionFileRule] = [],
+        commitMessage: String? = nil
+    ) async throws -> ReleaseBranchOperationResult {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "release",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            let result = try await session.repository.mergeIntoReleaseBranch(
+                source: source,
+                releaseBranch: releaseBranch,
+                baseBranch: baseBranch,
+                startPoint: startPoint,
+                version: version,
+                versionRules: versionRules,
+                commitMessage: commitMessage
+            )
+            let refreshed = try await session.refresh()
+            snapshot = refreshed
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
+            errorMessage = nil
+            return result
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                await reconcileSelectionAfterMutation()
+            }
+            throw error
+        }
+    }
+
+    /// 推送准备好的发布分支（推送步骤失败时可单独重试）。
+    @discardableResult
+    func pushReleaseBranch(_ branch: String) async throws -> RepoSnapshot {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "push",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            let refreshed = try await session.push(branch: branch, setUpstream: true)
+            snapshot = refreshed
+            await reconcileSelectionAfterMutation()
+            errorMessage = nil
+            return refreshed
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                await reconcileSelectionAfterMutation()
+            }
+            throw error
+        }
+    }
+
     /// Opens the two-step main-branch sync sheet without touching Git yet.
     func requestMainBranchSyncMerge() {
         guard !isBusy else { return }
@@ -2606,6 +2724,7 @@ final class RepoViewModel: ObservableObject {
     func dismissTransientSheets() {
         mergeReviewRequest = nil
         mainBranchSyncRequest = nil
+        releaseBranchRequest = nil
         branchDeletionRequest = nil
         pullConfirmation = nil
         conflictMarkerPrompt = nil
