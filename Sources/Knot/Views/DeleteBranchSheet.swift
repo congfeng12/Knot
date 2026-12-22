@@ -12,6 +12,7 @@ struct DeleteBranchSheet: View {
     @State private var typedName = ""
     @State private var isDeleting = false
     @State private var errorText = ""
+    @State private var forceUnmerged = false
     @FocusState private var isNameFocused: Bool
 
     private var isRemote: Bool { request.remoteName != nil }
@@ -70,6 +71,32 @@ struct DeleteBranchSheet: View {
                 .font(KnotTheme.Fonts.bodyLarge)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if !isRemote {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle(isOn: $forceUnmerged) {
+                        Text(L10n.t("强制删除未合并分支"))
+                            .font(KnotTheme.Fonts.bodyMedium)
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(isDeleting)
+
+                    Text(L10n.t("尚未合并到当前分支或 upstream 的本地分支将使用强制删除，未合并的提交可能丢失。"))
+                        .font(KnotTheme.Fonts.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    KnotTheme.Colors.nimbleCardBackground.opacity(0.58),
+                    in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                        .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.5)
+                )
+            }
 
             if isBatchLocal {
                 ScrollView {
@@ -163,6 +190,7 @@ struct DeleteBranchSheet: View {
         .knotSheetSurface()
         .onAppear {
             errorText = ""
+            forceUnmerged = false
             if isRemote {
                 isNameFocused = true
             }
@@ -174,12 +202,15 @@ struct DeleteBranchSheet: View {
         isDeleting = true
         errorText = ""
         Task {
-            await model.confirmBranchDeletion(request)
+            let message = await model.confirmBranchDeletion(
+                request,
+                forceUnmerged: !isRemote && forceUnmerged
+            )
             isDeleting = false
             if model.branchDeletionRequest == nil {
                 dismiss()
             } else {
-                errorText = model.errorMessage ?? L10n.t("删除分支失败。")
+                errorText = message ?? model.errorMessage ?? L10n.t("删除分支失败。")
             }
         }
     }

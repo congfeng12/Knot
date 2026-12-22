@@ -1117,3 +1117,8 @@
 "常规" = "Regular";
 "超宽" = "Wide";
 "全宽" = "Full width";
+"强制删除未合并分支" = "Force delete unmerged branches";
+"尚未合并到当前分支或 upstream 的本地分支将使用强制删除，未合并的提交可能丢失。" = "Local branches not merged into the current branch or upstream will be force-deleted; unmerged commits may be lost.";
+"以下分支尚未完全合并，未执行删除：%@。勾选“强制删除未合并分支”后可重试。" = "These branches are not fully merged and were not deleted: %@. Enable “Force delete unmerged branches” and retry.";
+"该分支尚未完全合并，未执行删除。勾选“强制删除未合并分支”后可重试。" = "This branch is not fully merged and was not deleted. Enable “Force delete unmerged branches” and retry.";
+"删除远端分支失败。" = "Failed to delete remote branch.";

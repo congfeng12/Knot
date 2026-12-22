@@ -2210,44 +2210,89 @@ final class RepoViewModel: ObservableObject {
         )
     }
 
-    func confirmBranchDeletion(_ request: BranchDeletionRequest) async {
-        guard branchDeletionRequest?.id == request.id else { return }
+    /// Confirms local or remote branch deletion. Local branches use Git's
+    /// safe `-d` unless `forceUnmerged` is explicitly enabled in the sheet.
+    /// Returns a message when branches remain; successful deletion clears
+    /// `branchDeletionRequest`.
+    @discardableResult
+    func confirmBranchDeletion(
+        _ request: BranchDeletionRequest,
+        forceUnmerged: Bool = false
+    ) async -> String? {
+        guard branchDeletionRequest?.id == request.id else { return nil }
         if let remote = request.remoteName, let remoteBranch = request.remoteBranchName {
             let success = await perform {
                 try await session.deleteRemoteBranch(remote: remote, branch: remoteBranch)
             }
-            if success { branchDeletionRequest = nil }
-            return
+            if success {
+                branchDeletionRequest = nil
+                return nil
+            }
+            return errorMessage ?? L10n.t("删除远端分支失败。")
         }
+        guard !isBusy else { return L10n.t("当前有操作正在进行，请稍后再试。") }
+        self.beginBusy()
+        defer { self.endBusy() }
+
+        let names: [String]
         if request.isBatchLocal {
-            self.beginBusy()
-            defer { self.endBusy() }
-            var failures: [String] = []
-            for name in request.localBranchNames {
-                do {
-                    let refreshed = try await session.deleteBranch(name: name)
-                    snapshot = refreshed
-                    reconcileBranchSelection()
-                    reconcileHistorySelection()
-                } catch {
-                    if isCancellation(error) { break }
+            let existing = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
+            names = request.localBranchNames.filter { existing.contains($0) }
+        } else {
+            names = [request.localBranchName]
+        }
+
+        var unmerged: [String] = []
+        var failures: [String] = []
+        var deletedCount = 0
+        for name in names {
+            do {
+                let refreshed = try await session.deleteBranch(name: name, force: forceUnmerged)
+                snapshot = refreshed
+                reconcileBranchSelection()
+                reconcileHistorySelection()
+                deletedCount += 1
+            } catch {
+                if isCancellation(error) { break }
+                if isUnmergedBranchFailure(error) {
+                    unmerged.append(name)
+                } else {
                     failures.append("\(name)：\(describe(error))")
                 }
             }
+        }
+        if deletedCount > 0 {
             await refreshWorktrees(showError: false)
+        }
+        if failures.isEmpty && unmerged.isEmpty {
             branchDeletionRequest = nil
-            errorMessage = failures.isEmpty
-                ? nil
-                : L10n.tFormat("部分分支删除失败：%@", failures.joined(separator: "；"))
-            return
+            errorMessage = nil
+            return nil
         }
-        let success = await perform {
-            try await session.deleteBranch(name: request.localBranchName)
+
+        var messages: [String] = []
+        if !unmerged.isEmpty {
+            if request.isBatchLocal {
+                messages.append(L10n.tFormat(
+                    "以下分支尚未完全合并，未执行删除：%@。勾选“强制删除未合并分支”后可重试。",
+                    unmerged.joined(separator: "、")
+                ))
+            } else {
+                messages.append(L10n.t("该分支尚未完全合并，未执行删除。勾选“强制删除未合并分支”后可重试。"))
+            }
         }
-        if success {
-            await refreshWorktrees(showError: false)
-            branchDeletionRequest = nil
+        if !failures.isEmpty {
+            messages.append(L10n.tFormat(
+                "部分分支删除失败：%@",
+                failures.joined(separator: "；")
+            ))
         }
+        return messages.joined(separator: "\n")
+    }
+
+    private func isUnmergedBranchFailure(_ error: Error) -> Bool {
+        let text = describe(error).lowercased()
+        return text.contains("not fully merged") || text.contains("not yet merged")
     }
 
     func dismissBranchDeletion() {
