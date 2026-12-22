@@ -1244,3 +1244,12 @@
 "%@ · %d 个项目 · 点击展开或收起，右键管理" = "%@ · %d 个项目 · 点击展开或收起，右键管理";
 "将删除项目组“%@”。组内项目会恢复为未分组，不会删除项目或磁盘文件。" = "将删除项目组“%@”。组内项目会恢复为未分组，不会删除项目或磁盘文件。";
 "左右滑动查看完整代码" = "左右滑动查看完整代码";
+"Group worktrees by repository" = "按仓库合并工作树";
+"Automatically merge a repository and its linked worktrees into one collapsible project-column group." = "自动将同一仓库的主项目与链接工作树整合为一个可折叠的项目列分组。";
+"工作树分组 %@ · %d 个项目 · 点击展开或收起" = "工作树分组 %@ · %d 个项目 · 点击展开或收起";
+"批量操作" = "批量操作";
+"退出批量操作" = "退出批量操作";
+"拉取所有本地分支" = "拉取所有本地分支";
+"Pull %d branches" = "拉取 %d 个分支";
+"Pulling %d branches…" = "正在拉取 %d 个分支…";
+"Pulled %d branches" = "已拉取 %d 个分支";

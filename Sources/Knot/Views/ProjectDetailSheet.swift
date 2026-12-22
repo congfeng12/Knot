@@ -209,7 +209,7 @@ struct ProjectDetailSheet: View {
     @ViewBuilder
     private var worktreeSection: some View {
         if let model = appModel.activeModel(matching: state.repositoryURL) {
-            detailCard(icon: "square.stack.3d.up", title: L10n.t("工作树")) {
+            detailCard(icon: WorktreeProjectGrouping.systemImage, title: L10n.t("工作树")) {
                 VStack(alignment: .leading, spacing: 8) {
                     infoRow(label: L10n.t("当前工作区")) {
                         Text(model.isLinkedWorktree ? L10n.t("Linked 工作树") : L10n.t("主工作区"))

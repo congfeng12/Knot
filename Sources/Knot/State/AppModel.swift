@@ -123,6 +123,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var projectGroupAssignments: [String: UUID] = [:]
     @Published private(set) var collapsedProjectGroupIDs: Set<UUID> = []
     @Published var projectGroupEditor: ProjectGroupEditor?
+    /// Collapsed automatic worktree groups, keyed by canonical common Git dir.
+    @Published private(set) var collapsedWorktreeGroupKeys: Set<String> = []
     /// Clone failures shown inside the clone sheet instead of only in the
     /// repository window's global alert.
     @Published var cloneError: String?
@@ -243,6 +245,9 @@ final class AppModel: ObservableObject {
         projectGroups = groupState.groups
         projectGroupAssignments = groupState.assignments
         collapsedProjectGroupIDs = groupState.collapsedGroupIDs
+        collapsedWorktreeGroupKeys = Set(
+            UserDefaults.standard.stringArray(forKey: WorktreeProjectGrouping.collapsedDefaultsKey) ?? []
+        )
     }
 
     static var gitMissingMessage: String { L10n.t("GitNotAvailable") }
@@ -1758,6 +1763,31 @@ final class AppModel: ObservableObject {
             assignments: projectGroupAssignments,
             collapsedGroupIDs: collapsedProjectGroupIDs
         ))
+        saveWorkspaceSnapshot()
+    }
+
+    // MARK: - Automatic worktree groups
+
+    func isWorktreeGroupCollapsed(_ key: String) -> Bool {
+        collapsedWorktreeGroupKeys.contains(key)
+    }
+
+    func toggleWorktreeGroupCollapsed(_ key: String) {
+        guard !key.isEmpty else { return }
+        if collapsedWorktreeGroupKeys.contains(key) {
+            collapsedWorktreeGroupKeys.remove(key)
+        } else {
+            collapsedWorktreeGroupKeys.insert(key)
+        }
+        self.persistWorktreeGroupCollapsed()
+    }
+
+    private func persistWorktreeGroupCollapsed() {
+        guard !isEphemeralWorkspace else { return }
+        UserDefaults.standard.set(
+            collapsedWorktreeGroupKeys.sorted(),
+            forKey: WorktreeProjectGrouping.collapsedDefaultsKey
+        )
         saveWorkspaceSnapshot()
     }
 

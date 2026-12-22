@@ -177,6 +177,11 @@ struct SettingsView: View {
                     isOn: $showTabBar
                 )
                 SettingsCard(
+                    "Group worktrees by repository",
+                    description: "Automatically merge a repository and its linked worktrees into one collapsible project-column group.",
+                    isOn: $groupWorktreesByRepository
+                )
+                SettingsCard(
                     "Show Quick Commit in menu bar",
                     description: "Keep a menu bar icon for staging and committing the active project without switching windows.",
                     isOn: Binding(
@@ -846,6 +851,8 @@ struct SettingsView: View {
     @AppStorage("settings.showWholeFile") private var showWholeFileDefault = false
     @AppStorage("settings.sideBySide") private var sideBySideDefault = false
     @AppStorage("settings.showTabBar") private var showTabBar = true
+    @AppStorage(WorktreeProjectGrouping.settingKey) private var groupWorktreesByRepository =
+        WorktreeProjectGrouping.defaultEnabled
     @AppStorage("settings.startupBehavior") private var startupBehavior = StartupBehavior.restoreLast.rawValue
     @AppStorage("settings.autoCheckUpdates") private var autoCheckUpdates = true
     @AppStorage("settings.tooltips") private var tooltips = true

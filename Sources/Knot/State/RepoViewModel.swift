@@ -443,6 +443,10 @@ final class RepoViewModel: ObservableObject {
     @Published var selectedBranchName: String?
     /// Command-click additions to the sidebar selection, used by batch Push.
     @Published var selectedBranchNames: Set<String> = []
+    /// Sidebar batch mode: local branch rows show checkboxes and the batch
+    /// action bar operates on `batchSelectedBranchNames`.
+    @Published var isBranchBatchSelectionActive = false
+    @Published var batchSelectedBranchNames: Set<String> = []
     /// History-only filter: show commits reachable from the checked-out branch.
     @Published var historyCurrentBranchOnly = UserDefaults.standard.bool(
         forKey: "settings.historyCurrentBranchOnly"
@@ -1155,6 +1159,38 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    func setBranchBatchSelectionActive(_ active: Bool) {
+        guard isBranchBatchSelectionActive != active else { return }
+        isBranchBatchSelectionActive = active
+        batchSelectedBranchNames.removeAll()
+    }
+
+    func toggleBranchBatchSelection(_ name: String) {
+        guard snapshot.refs.contains(where: { $0.kind == .branch && $0.shortName == name }) else {
+            return
+        }
+        if batchSelectedBranchNames.contains(name) {
+            batchSelectedBranchNames.remove(name)
+        } else {
+            batchSelectedBranchNames.insert(name)
+        }
+    }
+
+    func toggleSelectAllBranchBatchSelection() {
+        let names = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
+        guard !names.isEmpty else { return }
+        if names.isSubset(of: batchSelectedBranchNames) {
+            batchSelectedBranchNames.removeAll()
+        } else {
+            batchSelectedBranchNames = names
+        }
+    }
+
+    func reconcileBatchBranchSelection() {
+        let localNames = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
+        batchSelectedBranchNames.formIntersection(localNames)
+    }
+
     /// A right-click acts on the whole multi-selection only when the clicked
     /// row is part of it; otherwise it behaves like a normal single-row menu.
     func branchContextSelection(for name: String) -> [String] {
@@ -1167,6 +1203,7 @@ final class RepoViewModel: ObservableObject {
     private func reconcileBranchSelection() {
         let localNames = snapshot.refs.filter { $0.kind == .branch }.map(\.shortName)
         selectedBranchNames.formIntersection(Set(localNames))
+        batchSelectedBranchNames.formIntersection(Set(localNames))
         if selectedBranchNames.isEmpty {
             let fallback = snapshot.status.branch.headline.flatMap { localNames.contains($0) ? $0 : nil }
                 ?? localNames.first
@@ -1814,6 +1851,12 @@ final class RepoViewModel: ObservableObject {
     func startPull() { startSyncTask { await $0.pull() } }
     func startPush() { startSyncTask { await $0.push() } }
     func startPull(branch name: String) { startSyncTask { await $0.pull(branch: name) } }
+    func startPull(branches names: [String]) { startSyncTask { await $0.pull(branches: names) } }
+    func startPullAllBranches() {
+        let names = snapshot.refs.filter { $0.kind == .branch }.map(\.shortName)
+        guard !names.isEmpty else { return }
+        self.startPull(branches: names)
+    }
     func startPush(branches names: [String]) { startSyncTask { await $0.push(branches: names) } }
 
     func cancelActiveSync() {
@@ -2191,6 +2234,7 @@ final class RepoViewModel: ObservableObject {
                     failures.append("\(name)：\(describe(error))")
                 }
             }
+            await refreshWorktrees(showError: false)
             branchDeletionRequest = nil
             errorMessage = failures.isEmpty
                 ? nil
@@ -2200,7 +2244,10 @@ final class RepoViewModel: ObservableObject {
         let success = await perform {
             try await session.deleteBranch(name: request.localBranchName)
         }
-        if success { branchDeletionRequest = nil }
+        if success {
+            await refreshWorktrees(showError: false)
+            branchDeletionRequest = nil
+        }
     }
 
     func dismissBranchDeletion() {
@@ -2348,6 +2395,68 @@ final class RepoViewModel: ObservableObject {
                 strategy: pullStrategy,
                 progress: progress
             )
+        }
+    }
+
+    /// Batch Pull for the current project: the checked-out branch merges with
+    /// the configured pull strategy, while every other branch fast-forwards
+    /// from its upstream without touching the working tree. Failures are
+    /// collected per branch so one failure does not hide other results.
+    func pull(branches names: [String]) async {
+        let branches = Array(Set(names)).sorted()
+        guard !branches.isEmpty, !isBusy else { return }
+
+        let heading = L10n.tFormat("Pull %d branches", branches.count)
+        beginSyncPanel(
+            .pull,
+            heading: heading,
+            message: L10n.tFormat("Pulling %d branches…", branches.count)
+        )
+        activeSyncOperation = .pull
+        self.beginBusy()
+        defer {
+            self.endBusy()
+            activeSyncOperation = nil
+        }
+
+        var failures: [String] = []
+        var completed = 0
+        var cancelled = false
+        let panelID = syncPanel?.id
+        for branch in branches {
+            if Task.isCancelled {
+                cancelled = true
+                break
+            }
+            let progress: @Sendable (String) -> Void = { [weak self] line in
+                Task { @MainActor [weak self] in
+                    self?.appendSyncProgress("\(branch) · \(line)", panelID: panelID)
+                }
+            }
+            do {
+                _ = try await session.pull(
+                    branch: branch,
+                    strategy: pullStrategy,
+                    progress: progress
+                )
+                completed += 1
+            } catch {
+                if isCancellation(error) {
+                    cancelled = true
+                    break
+                }
+                failures.append("\(branch)：\(describe(error))")
+            }
+        }
+
+        await adoptSnapshot()
+        reconcileBranchSelection()
+        if cancelled {
+            cancelSyncPanel(message: L10n.tFormat("已取消，已完成 %d 个分支", completed))
+        } else if failures.isEmpty {
+            completeSyncPanel(L10n.tFormat("Pulled %d branches", branches.count))
+        } else {
+            failSyncPanel(failures.joined(separator: "\n\n"))
         }
     }
 

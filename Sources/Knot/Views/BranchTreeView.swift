@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
 // MARK: - Tree model
@@ -322,14 +323,26 @@ struct SidebarBranchRow: View {
     private var isCurrent: Bool { branch.isHead }
     private var isRemote: Bool { branch.kind == .remoteBranch }
     private var isSelected: Bool { model.selectedBranchNames.contains(branch.shortName) }
-    private var isRowSelected: Bool { isRemote ? remoteSelected : isSelected }
+    private var isBatchSelectable: Bool { !isRemote && model.isBranchBatchSelectionActive }
+    private var isBatchSelected: Bool { model.batchSelectedBranchNames.contains(branch.shortName) }
+    private var isRowSelected: Bool {
+        if isRemote { return remoteSelected }
+        if isBatchSelectable { return isBatchSelected }
+        return isSelected
+    }
     private var remoteLocalName: String? { model.localBranchName(forRemoteBranch: branch) }
     private var remoteLocalExists: Bool {
         guard let remoteLocalName else { return false }
         return model.localBranchExists(named: remoteLocalName)
     }
     private var contextBranchNames: [String] {
-        model.branchContextSelection(for: branch.shortName)
+        if model.isBranchBatchSelectionActive {
+            if isBatchSelected, model.batchSelectedBranchNames.count > 1 {
+                return model.batchSelectedBranchNames.sorted()
+            }
+            return [branch.shortName]
+        }
+        return model.branchContextSelection(for: branch.shortName)
     }
 
     private var isProtectedForDeletion: Bool {
@@ -392,13 +405,13 @@ struct SidebarBranchRow: View {
     }
 
     /// 已由其他工作树占用的分支显示为可点击的工作树徽标；点击直接打开对应工作树。
-    /// 使用带文字的胶囊并以 `square.stack.3d.up` 描边图标区分项目组图标。
+    /// 使用带文字的胶囊并以工作树专用图标区分项目组图标。
     private func worktreeBadge(for worktree: GitWorktree) -> some View {
         Button {
             Task { await appModel.openWorktree(path: worktree.path) }
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "square.stack.3d.up")
+                Image(systemName: WorktreeProjectGrouping.systemImage)
                     .font(.system(size: 8.5, weight: .semibold))
                 Text(L10n.t("工作树"))
                     .font(.system(size: 9, weight: .semibold))
@@ -486,6 +499,9 @@ struct SidebarBranchRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            if isBatchSelectable {
+                SelectionCheckbox(isOn: isBatchSelected, size: 15)
+            }
             branchRowIcon
             Text(displayName)
                 .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
@@ -507,7 +523,9 @@ struct SidebarBranchRow: View {
         .onHover { hovered = $0 }
         .knotHoverAnimation(hovered)
         .onTapGesture(count: 2) {
-            guard !isCurrent, !NSEvent.modifierFlags.contains(.command) else { return }
+            guard !model.isBranchBatchSelectionActive,
+                  !isCurrent,
+                  !NSEvent.modifierFlags.contains(.command) else { return }
             if let occupiedWorktree = model.worktree(forBranch: branch.shortName) {
                 Task { await appModel.openWorktree(path: occupiedWorktree.path) }
                 return
@@ -531,6 +549,10 @@ struct SidebarBranchRow: View {
         .onTapGesture {
             if isRemote {
                 remoteSelected.toggle()
+                return
+            }
+            if model.isBranchBatchSelectionActive {
+                model.toggleBranchBatchSelection(branch.shortName)
                 return
             }
             if NSEvent.modifierFlags.contains(.command) {
@@ -592,7 +614,7 @@ struct SidebarBranchRow: View {
                 viewItems.append(
                     KnotContextMenuItem(
                         L10n.t("打开所在工作树"),
-                        systemImage: "square.stack.3d.up"
+                        systemImage: WorktreeProjectGrouping.systemImage
                     ) {
                         Task { await appModel.openWorktree(path: occupiedWorktree.path) }
                     }
@@ -606,7 +628,7 @@ struct SidebarBranchRow: View {
                 viewItems.append(
                     KnotContextMenuItem(
                         L10n.t("在新的工作树中检出…"),
-                        systemImage: "square.stack.3d.up"
+                        systemImage: WorktreeProjectGrouping.systemImage
                     ) {
                         appModel.presentWorktreeCreateSheet(presetBranch: branch.shortName)
                     }
@@ -646,11 +668,22 @@ struct SidebarBranchRow: View {
                 }
             )
         }
-        syncItems.append(
-            KnotContextMenuItem(L10n.t("Pull"), systemImage: "arrow.down.to.line") {
-                model.startPull(branch: branch.shortName)
-            }
-        )
+        if contextBranchNames.count > 1 {
+            syncItems.append(
+                KnotContextMenuItem(
+                    L10n.tFormat("Pull %d branches", contextBranchNames.count),
+                    systemImage: "arrow.down.to.line"
+                ) {
+                    model.startPull(branches: contextBranchNames)
+                }
+            )
+        } else {
+            syncItems.append(
+                KnotContextMenuItem(L10n.t("Pull"), systemImage: "arrow.down.to.line") {
+                    model.startPull(branch: branch.shortName)
+                }
+            )
+        }
         syncItems.append(
             KnotContextMenuItem(pushActionTitle, systemImage: "arrow.up.to.line") {
                 model.startPush(branches: contextBranchNames)

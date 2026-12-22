@@ -1099,3 +1099,13 @@
 "%@ · %d 个项目 · 点击展开或收起，右键管理" = "%@ · %d projects · click to expand/collapse, right-click to manage";
 "将删除项目组“%@”。组内项目会恢复为未分组，不会删除项目或磁盘文件。" = "Project group “%@” will be deleted. Its projects return to Ungrouped; projects and files on disk are not deleted.";
 "左右滑动查看完整代码" = "Scroll horizontally to view the full code";
+"Group worktrees by repository" = "Group worktrees by repository";
+"Automatically merge a repository and its linked worktrees into one collapsible project-column group." = "Automatically merge a repository and its linked worktrees into one collapsible project-column group.";
+"工作树分组 %@ · %d 个项目 · 点击展开或收起" = "Worktree group %@ · %d projects · Click to expand or collapse";
+"批量操作" = "Batch Actions";
+"退出批量操作" = "Exit Batch Actions";
+"拉取所有本地分支" = "Pull all local branches";
+"Pull %d branches" = "Pull %d branches";
+"Pulling %d branches…" = "Pulling %d branches…";
+"Pulled %d branches" = "Pulled %d branches";
+"Delete" = "Delete";

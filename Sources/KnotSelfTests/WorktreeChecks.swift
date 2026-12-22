@@ -493,6 +493,51 @@ private extension WorktreeChecks {
             c.equal("为失效分支重新创建工作树成功", recreated.branchName, "stale-add")
             c.check("重新创建的工作树目录存在", FileManager.default.fileExists(atPath: newPath))
             _ = try? await repo.removeWorktree(path: newPath)
+
+            // 被失效 worktree 记录占用的分支删除时应自动清理失效元数据后成功。
+            try await fixture.gitChecked(["branch", "stale-delete"])
+            let staleDeletePath = worktreePath(fixture, "wt-stale-delete")
+            try await repo.addWorktree(
+                path: staleDeletePath,
+                branch: "stale-delete",
+                createBranch: false,
+                startPoint: nil
+            )
+            try FileManager.default.removeItem(atPath: staleDeletePath)
+            try await repo.deleteBranch("stale-delete")
+            let deletedBranch = try await fixture.git(["branch", "--list", "stale-delete"])
+            c.equal(
+                "失效 worktree 分支删除后分支不存在",
+                deletedBranch.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
+                ""
+            )
+            let afterDeleteList = try await repo.listWorktrees()
+            c.check(
+                "删除分支同步清理失效 worktree 记录",
+                !afterDeleteList.contains(where: { $0.branchName == "stale-delete" || $0.isPrunable })
+            )
+
+            // 有效 worktree 占用的分支仍必须拒绝删除，避免破坏工作区。
+            try await fixture.gitChecked(["branch", "active-delete"])
+            let activeDeletePath = worktreePath(fixture, "wt-active-delete")
+            try await repo.addWorktree(
+                path: activeDeletePath,
+                branch: "active-delete",
+                createBranch: false,
+                startPoint: nil
+            )
+            await c.expectThrows(
+                "有效 worktree 占用的分支拒绝删除",
+                { try await repo.deleteBranch("active-delete") },
+                matching: isCommandFailed
+            )
+            let activeBranch = try await fixture.git(["branch", "--list", "active-delete"])
+            c.check(
+                "拒绝删除后分支仍存在",
+                activeBranch.stdoutString.contains("active-delete")
+            )
+            c.check("拒绝删除后有效 worktree 仍在", FileManager.default.fileExists(atPath: activeDeletePath))
+            _ = try? await repo.removeWorktree(path: activeDeletePath)
         }
     }
 

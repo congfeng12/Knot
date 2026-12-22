@@ -16,8 +16,11 @@ struct WorkspaceTabBar: View {
     // rebuild the tab titles when it changes. (No `.id` reset: that would
     // discard toolbar identity and accessibility labels.)
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
+    @AppStorage(WorktreeProjectGrouping.settingKey) private var groupWorktreesByRepository =
+        WorktreeProjectGrouping.defaultEnabled
     @State private var hoveredTabID: UUID?
     @State private var hoveredGroupID: UUID?
+    @State private var hoveredWorktreeGroupKey: String?
     @State private var isHomeHovered = false
     @State private var pendingGroupDeletion: ProjectGroup?
     @State private var draggingTabID: UUID?
@@ -38,6 +41,8 @@ struct WorkspaceTabBar: View {
         case groupHeader(UUID, ProjectGroup)
         case groupedTab(UUID, AppModel.RepoTab)
         case ungroupedHeader
+        case worktreeGroupHeader(String, [AppModel.RepoTab])
+        case worktreeGroupedTab(String, AppModel.RepoTab)
         case ungroupedTab(AppModel.RepoTab)
 
         var id: String {
@@ -50,6 +55,10 @@ struct WorkspaceTabBar: View {
                 return "group-\(groupID.uuidString)-tab-\(tab.id.uuidString)"
             case .ungroupedHeader:
                 return "ungrouped-header"
+            case .worktreeGroupHeader(let key, _):
+                return "worktree-group-\(key)"
+            case .worktreeGroupedTab(let key, let tab):
+                return "worktree-group-\(key)-tab-\(tab.id.uuidString)"
             case .ungroupedTab(let tab):
                 return "ungrouped-tab-\(tab.id.uuidString)"
             }
@@ -70,10 +79,48 @@ struct WorkspaceTabBar: View {
         if !appModel.projectGroups.isEmpty, !ungrouped.isEmpty {
             rows.append(.ungroupedHeader)
         }
-        for tab in ungrouped {
-            rows.append(.ungroupedTab(tab))
+        let tabsByID = Dictionary(uniqueKeysWithValues: ungrouped.map { ($0.id, $0) })
+        let descriptors = ungrouped.map { tab in
+            WorktreeProjectGrouping.Tab(
+                id: tab.id,
+                commonGitDirectoryPath: tab.model.commonGitDirectoryURL.path,
+                isLinkedWorktree: tab.model.isLinkedWorktree
+            )
+        }
+        let entries = WorktreeProjectGrouping.ungroupedEntries(
+            descriptors,
+            enabled: groupWorktreesByRepository
+        )
+        for entry in entries {
+            switch entry {
+            case .tab(let id):
+                if let tab = tabsByID[id] {
+                    rows.append(.ungroupedTab(tab))
+                }
+            case .group(let key, let memberIDs):
+                let tabs = memberIDs.compactMap { tabsByID[$0] }
+                guard !tabs.isEmpty else { continue }
+                rows.append(.worktreeGroupHeader(key, tabs))
+                if !appModel.isWorktreeGroupCollapsed(key) {
+                    for tab in tabs {
+                        rows.append(.worktreeGroupedTab(key, tab))
+                    }
+                }
+            }
         }
         return rows
+    }
+
+    private func worktreeGroupTitle(key: String, tabs: [AppModel.RepoTab]) -> String {
+        if let main = tabs.first(where: { !$0.model.isLinkedWorktree }) {
+            return appModel.projectDisplayNames(
+                for: main.url,
+                folderName: main.title,
+                serviceName: main.serviceName
+            ).primary
+        }
+        let derived = WorktreeProjectGrouping.repositoryName(fromCommonGitDirectoryPath: key)
+        return derived.isEmpty ? L10n.t("工作树") : derived
     }
 
     @ViewBuilder
@@ -87,6 +134,14 @@ struct WorkspaceTabBar: View {
             tabRow(tab, isGrouped: true)
         case .ungroupedHeader:
             ungroupedSectionHeader
+        case .worktreeGroupHeader(let key, let tabs):
+            worktreeGroupHeaderRow(key: key, tabs: tabs)
+        case .worktreeGroupedTab(let key, let tab):
+            tabRow(
+                tab,
+                isGrouped: true,
+                groupTitle: worktreeGroupTitle(key: key, tabs: appModel.tabs)
+            )
         case .ungroupedTab(let tab):
             tabRow(tab, isGrouped: false)
         }
@@ -295,14 +350,77 @@ struct WorkspaceTabBar: View {
         ]
     }
 
-    private func tabRow(_ tab: AppModel.RepoTab, isGrouped: Bool = false) -> some View {
+    private func worktreeGroupHeaderRow(key: String, tabs: [AppModel.RepoTab]) -> some View {
+        let collapsed = appModel.isWorktreeGroupCollapsed(key)
+        let title = self.worktreeGroupTitle(key: key, tabs: tabs)
+        let memberCount = tabs.count
+        let isHovered = hoveredWorktreeGroupKey == key
+        return Button {
+            KnotMotion.withMotion(KnotMotion.quick) {
+                appModel.toggleWorktreeGroupCollapsed(key)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                Image(systemName: WorktreeProjectGrouping.systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(verbatim: title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(verbatim: "\(memberCount)")
+                    .font(KnotTheme.Fonts.microMedium)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 16)
+                    .frame(height: 15)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(rowBackground(isSelected: false, isHovered: isHovered))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredWorktreeGroupKey = hovering
+                ? key
+                : (hoveredWorktreeGroupKey == key ? nil : hoveredWorktreeGroupKey)
+        }
+        .knotHoverAnimation(isHovered)
+        .help(L10n.tFormat("工作树分组 %@ · %d 个项目 · 点击展开或收起", title, memberCount))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: "\(memberCount)"))
+    }
+
+    private func tabRow(
+        _ tab: AppModel.RepoTab,
+        isGrouped: Bool = false,
+        groupTitle: String? = nil
+    ) -> some View {
         let isSelected = appModel.activeTabID == tab.id && !appModel.isShowingHome
         let isHovered = hoveredTabID == tab.id
-        let names = appModel.projectDisplayNames(
+        let baseNames = appModel.projectDisplayNames(
             for: tab.url,
             folderName: tab.title,
             serviceName: tab.serviceName
         )
+        let names: ProjectDisplayNames
+        if let groupTitle,
+           let secondary = baseNames.secondary,
+           secondary.caseInsensitiveCompare(groupTitle) == .orderedSame {
+            names = ProjectDisplayNames(primary: baseNames.primary, secondary: nil)
+        } else {
+            names = baseNames
+        }
 
         return tabRowContent(isSelected: isSelected, names: names, tab: tab)
             .foregroundStyle(isSelected ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
@@ -352,7 +470,7 @@ struct WorkspaceTabBar: View {
         tab: AppModel.RepoTab
     ) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: appModel.isWorkspaceMissing(tab.url) ? "folder.badge.questionmark" : "folder")
+            Image(systemName: tabIconName(for: tab))
                 .font(KnotTheme.Fonts.bodyMedium)
                 .frame(width: 16)
             tabTitleBlock(isSelected: isSelected, names: names)
@@ -362,14 +480,13 @@ struct WorkspaceTabBar: View {
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .help(L10n.t("工作区目录已被移除，请手动刷新或关闭标签"))
             }
-            if tab.model.isLinkedWorktree {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .help(L10n.t("工作树"))
-            }
             Spacer(minLength: 0)
         }
+    }
+
+    private func tabIconName(for tab: AppModel.RepoTab) -> String {
+        if appModel.isWorkspaceMissing(tab.url) { return "folder.badge.questionmark" }
+        return tab.model.isLinkedWorktree ? WorktreeProjectGrouping.systemImage : "folder"
     }
 
     private func tabTitleBlock(
@@ -562,7 +679,7 @@ struct WorkspaceTabBar: View {
             serviceName: tab.serviceName
         )
         return HStack(spacing: 6) {
-            Image(systemName: "folder")
+            Image(systemName: tab.model.isLinkedWorktree ? WorktreeProjectGrouping.systemImage : "folder")
                 .font(KnotTheme.Fonts.bodyMedium)
             Text(verbatim: names.primary)
                 .font(KnotTheme.Fonts.bodyLargeMedium)

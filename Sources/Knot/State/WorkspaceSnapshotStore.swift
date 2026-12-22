@@ -31,6 +31,7 @@ enum WorkspaceSnapshotStore {
         ProjectGroupStore.groupsKey,
         ProjectGroupStore.assignmentsKey,
         ProjectGroupStore.collapsedKey,
+        WorktreeProjectGrouping.collapsedDefaultsKey,
     ]
 
     /// Workspace keys must survive a "reset all settings" pass; otherwise the
@@ -46,6 +47,7 @@ enum WorkspaceSnapshotStore {
         ProjectGroupStore.groupsKey,
         ProjectGroupStore.assignmentsKey,
         ProjectGroupStore.collapsedKey,
+        WorktreeProjectGrouping.collapsedDefaultsKey,
     ]
 
     static func isWorkspaceKey(_ key: String) -> Bool {

@@ -64,5 +64,49 @@ public enum ProjectGroupChecks {
             c.check("saving empty state removes assignments key", defaults.object(forKey: ProjectGroupStore.assignmentsKey) == nil)
             c.check("saving empty state removes collapsed key", defaults.object(forKey: ProjectGroupStore.collapsedKey) == nil)
         }
+
+        await c.run("WorktreeProjectGrouping") {
+            let a = UUID()
+            let b = UUID()
+            let cID = UUID()
+            let d = UUID()
+            let e = UUID()
+            let repoKey = WorktreeProjectGrouping.normalizedKey("/repo/.git")
+            let otherKey = WorktreeProjectGrouping.normalizedKey("/other/.git")
+            let tabs = [
+                WorktreeProjectGrouping.Tab(id: a, commonGitDirectoryPath: "/repo/.git", isLinkedWorktree: false),
+                WorktreeProjectGrouping.Tab(id: b, commonGitDirectoryPath: "/repo/.git", isLinkedWorktree: true),
+                WorktreeProjectGrouping.Tab(id: cID, commonGitDirectoryPath: "/other/.git", isLinkedWorktree: true),
+                WorktreeProjectGrouping.Tab(id: d, commonGitDirectoryPath: "/repo/.git", isLinkedWorktree: true),
+                WorktreeProjectGrouping.Tab(id: e, commonGitDirectoryPath: "/other/.git", isLinkedWorktree: false),
+            ]
+            let disabled = WorktreeProjectGrouping.ungroupedEntries(tabs, enabled: false)
+            c.equal("关闭合并时保持全部标签顺序", disabled, [.tab(a), .tab(b), .tab(cID), .tab(d), .tab(e)])
+            let grouped = WorktreeProjectGrouping.ungroupedEntries(tabs, enabled: true)
+            c.equal(
+                "开启合并时同仓库 worktree 在主项目位置聚合",
+                grouped,
+                [
+                    .group(key: repoKey, members: [a, b, d]),
+                    .group(key: otherKey, members: [cID, e]),
+                ]
+            )
+            let loneLinked = WorktreeProjectGrouping.ungroupedEntries(
+                [WorktreeProjectGrouping.Tab(id: cID, commonGitDirectoryPath: "/other/.git", isLinkedWorktree: true)],
+                enabled: true
+            )
+            c.equal("单个 worktree 不生成分组", loneLinked, [.tab(cID)])
+            let mainOnly = WorktreeProjectGrouping.ungroupedEntries([tabs[0]], enabled: true)
+            c.equal("仅有主项目时不分组", mainOnly, [.tab(a)])
+            c.equal(
+                "由 common git dir 推导主仓库名称",
+                WorktreeProjectGrouping.repositoryName(fromCommonGitDirectoryPath: "/path/main/.git"),
+                "main"
+            )
+            c.check(
+                "工作树图标与项目组图标不同",
+                WorktreeProjectGrouping.systemImage != ProjectGroup.systemImage
+            )
+        }
     }
 }

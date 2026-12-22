@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
 /// Form for creating a linked worktree from an existing local branch or a new
@@ -264,7 +265,7 @@ struct WorktreeCreateSheet: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
                     .frame(width: 32, height: 32)
-                Image(systemName: "square.stack.3d.up.fill")
+                Image(systemName: WorktreeProjectGrouping.systemImage)
                     .font(KnotTheme.Fonts.bodyMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
             }

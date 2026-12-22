@@ -32,7 +32,7 @@ extension GitRepository {
     /// exist. Git still refuses branch checkout or worktree creation while a
     /// stale registration remains, so clearing missing entries is safe and only
     /// removes Git metadata (never user files).
-    private func listWorktreesPruningStale() async throws -> [GitWorktree] {
+    func listWorktreesPruningStale() async throws -> [GitWorktree] {
         let current = try await self.listWorktrees()
         guard current.contains(where: \.isPrunable) else { return current }
         return try await self.pruneWorktrees()

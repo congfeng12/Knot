@@ -138,7 +138,15 @@ struct SidebarView: View {
                             icon: .branches,
                             isExpanded: branchesExpanded,
                             onCollapseFolders: collapseAllFolders,
-                            onExpandFolders: expandAllFolders
+                            onExpandFolders: expandAllFolders,
+                            onPullAllBranches: { model.startPullAllBranches() },
+                            canPullAllBranches: !localBranches.isEmpty && !model.isBusy,
+                            isBatchModeActive: model.isBranchBatchSelectionActive,
+                            onToggleBatchMode: {
+                                model.setBranchBatchSelectionActive(
+                                    !model.isBranchBatchSelectionActive
+                                )
+                            }
                         ) {
                             KnotMotion.withMotion(KnotMotion.quick) {
                                 branchesExpanded.toggle()
@@ -147,6 +155,9 @@ struct SidebarView: View {
                         .id("sidebar-branches")
 
                         if branchesExpanded {
+                            if model.isBranchBatchSelectionActive {
+                                branchBatchActionBar
+                            }
                             if filteredBranches.isEmpty {
                                 emptyBranchState
                             } else {
@@ -462,6 +473,69 @@ struct SidebarView: View {
         }
     }
 
+    private var allBatchBranchesSelected: Bool {
+        !localBranches.isEmpty
+            && localBranches.allSatisfy {
+                model.batchSelectedBranchNames.contains($0.shortName)
+            }
+    }
+
+    private var branchBatchActionBar: some View {
+        let selected = model.batchSelectedBranchNames.sorted()
+        let disabled = selected.isEmpty || model.isBusy
+        return HStack(spacing: 5) {
+            Button {
+                model.toggleSelectAllBranchBatchSelection()
+            } label: {
+                SelectionCheckbox(isOn: allBatchBranchesSelected, size: 15)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t(allBatchBranchesSelected ? "Clear selection" : "Select all"))
+            .accessibilityLabel(Text(L10n.t(allBatchBranchesSelected ? "Clear selection" : "Select all")))
+
+            Spacer(minLength: 2)
+
+            Button {
+                model.startPull(branches: selected)
+            } label: {
+                Text(L10n.t("Pull"))
+                    .lineLimit(1)
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            .disabled(disabled)
+            .help(L10n.tFormat("Pull %d branches", selected.count))
+
+            Button {
+                model.startPush(branches: selected)
+            } label: {
+                Text(L10n.t("Push"))
+                    .lineLimit(1)
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            .disabled(disabled)
+            .help(L10n.tFormat("Push %d branches", selected.count))
+
+            Button {
+                model.requestDeleteBranches(names: selected)
+            } label: {
+                Text(L10n.t("Delete"))
+                    .lineLimit(1)
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
+            .disabled(disabled)
+            .help(L10n.tFormat("删除 %d 个分支", selected.count))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+        )
+        .padding(.horizontal, 7)
+        .padding(.bottom, 4)
+    }
+
     private func emptyHint(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(KnotTheme.Fonts.bodyLarge)
@@ -514,10 +588,14 @@ private struct SidebarSectionRow: View {
     let isExpanded: Bool
     let onCollapseFolders: (() -> Void)?
     let onExpandFolders: (() -> Void)?
+    let onPullAllBranches: (() -> Void)?
+    let canPullAllBranches: Bool
+    let isBatchModeActive: Bool
+    let onToggleBatchMode: (() -> Void)?
     let action: () -> Void
 
     @State private var hovered = false
-    @State private var hoveredControl: SidebarFolderControl?
+    @State private var hoveredControl: SidebarHeaderControl?
 
     init(
         title: LocalizedStringKey,
@@ -526,6 +604,10 @@ private struct SidebarSectionRow: View {
         isExpanded: Bool,
         onCollapseFolders: (() -> Void)? = nil,
         onExpandFolders: (() -> Void)? = nil,
+        onPullAllBranches: (() -> Void)? = nil,
+        canPullAllBranches: Bool = true,
+        isBatchModeActive: Bool = false,
+        onToggleBatchMode: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -534,12 +616,18 @@ private struct SidebarSectionRow: View {
         self.isExpanded = isExpanded
         self.onCollapseFolders = onCollapseFolders
         self.onExpandFolders = onExpandFolders
+        self.onPullAllBranches = onPullAllBranches
+        self.canPullAllBranches = canPullAllBranches
+        self.isBatchModeActive = isBatchModeActive
+        self.onToggleBatchMode = onToggleBatchMode
         self.action = action
     }
 
-    private enum SidebarFolderControl {
+    private enum SidebarHeaderControl {
         case collapse
         case expand
+        case pullAll
+        case batch
     }
 
     var body: some View {
@@ -572,14 +660,32 @@ private struct SidebarSectionRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(title))
 
+            if let onPullAllBranches {
+                headerControlButton(
+                    control: .pullAll,
+                    systemImage: "arrow.down.to.line",
+                    help: L10n.t("拉取所有本地分支"),
+                    isEnabled: canPullAllBranches,
+                    action: onPullAllBranches
+                )
+            }
+            if let onToggleBatchMode {
+                headerControlButton(
+                    control: .batch,
+                    systemImage: "checklist",
+                    help: L10n.t(isBatchModeActive ? "退出批量操作" : "批量操作"),
+                    isActive: isBatchModeActive,
+                    action: onToggleBatchMode
+                )
+            }
             if let onCollapseFolders, let onExpandFolders {
-                folderControlButton(
+                headerControlButton(
                     control: .collapse,
                     systemImage: "rectangle.compress.vertical",
                     help: L10n.t("全部关闭"),
                     action: onCollapseFolders
                 )
-                folderControlButton(
+                headerControlButton(
                     control: .expand,
                     systemImage: "rectangle.expand.vertical",
                     help: L10n.t("全部打开"),
@@ -592,24 +698,36 @@ private struct SidebarSectionRow: View {
         .knotHoverAnimation(hovered)
     }
 
-    private func folderControlButton(
-        control: SidebarFolderControl,
+    private func headerControlButton(
+        control: SidebarHeaderControl,
         systemImage: String,
         help: String,
+        isActive: Bool = false,
+        isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(KnotTheme.Fonts.captionMedium)
-                .foregroundStyle(hoveredControl == control ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+                .foregroundStyle(
+                    isActive
+                        ? KnotTheme.Colors.nimbleModified
+                        : (hoveredControl == control ? KnotTheme.Colors.nimbleTextPrimary : .secondary)
+                )
                 .frame(width: 20, height: 20)
                 .background(
                     RoundedRectangle(cornerRadius: KnotTheme.Radii.micro, style: .continuous)
-                        .fill(hoveredControl == control ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                        .fill(
+                            isActive
+                                ? KnotTheme.Colors.nimbleModified.opacity(0.12)
+                                : (hoveredControl == control ? KnotTheme.Colors.nimbleHoverFill : Color.clear)
+                        )
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.35)
         .onHover { isHovered in
             hoveredControl = isHovered ? control : (hoveredControl == control ? nil : hoveredControl)
         }

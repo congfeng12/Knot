@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
 /// Worktree management sheet for the active repository. Lists Git worktrees
@@ -176,7 +177,7 @@ private struct WorktreeSheetContent: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
                     .frame(width: 32, height: 32)
-                Image(systemName: "square.stack.3d.up")
+                Image(systemName: WorktreeProjectGrouping.systemImage)
                     .font(KnotTheme.Fonts.bodyMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
             }

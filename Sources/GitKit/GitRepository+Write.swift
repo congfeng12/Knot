@@ -284,6 +284,9 @@ extension GitRepository {
             throw GitError.protectedBranch(name: name)
         }
         try Task.checkCancellation()
+        // 目录已缺失的失效 worktree 记录仍会让 git branch -d 误判分支被占用；
+        // 删除分支前先清理这类元数据，有效工作树目录不会被触碰。
+        try await self.pruneStaleWorktreesBeforeBranchMutation()
         if force {
             try await runChecked(["branch", "-D", "--", name])
             return
@@ -412,11 +415,21 @@ extension GitRepository {
     public func switchTo(branch name: String) async throws {
         try BranchName.validate(name)
         // 失效工作树记录会让 Git 误判分支已被占用，检出前先清理指向不存在目录的元数据。
-        if let existing = try? await self.listWorktrees(),
-           existing.contains(where: \.isPrunable) {
-            _ = try? await self.pruneWorktrees()
-        }
+        try await self.pruneStaleWorktreesBeforeBranchMutation()
         try await runChecked(["switch", "--", name])
+    }
+
+    /// Best-effort cleanup of stale worktree registrations before branch
+    /// mutations. Failures from older Git without worktree support are ignored,
+    /// while cancellation is always propagated.
+    private func pruneStaleWorktreesBeforeBranchMutation() async throws {
+        try Task.checkCancellation()
+        do {
+            _ = try await self.listWorktreesPruningStale()
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            if let gitError = error as? GitError, case .cancelled = gitError { throw error }
+        }
     }
 
     /// Merges `source` into any local branch without changing the user's
