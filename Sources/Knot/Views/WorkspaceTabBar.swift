@@ -498,6 +498,7 @@ struct WorkspaceTabBar: View {
         if allowsTabReordering {
             base
                 .onDrag {
+                    dropTarget = nil
                     draggingTabID = tab.id
                     return NSItemProvider(object: tab.id.uuidString as NSString)
                 } preview: {
@@ -629,8 +630,10 @@ struct WorkspaceTabBar: View {
             tabID: tab.id,
             rowHeight: names.secondary == nil ? 30 : 42,
             onHover: { targetID, insertAfter in
-                guard targetID != draggingTabID else {
-                    dropTarget = nil
+                // 拖放结束后 SwiftUI 仍可能补发 dropUpdated/dropEntered；
+                // 没有活动拖拽时只清理，避免残留插入位置线。
+                guard let activeDragID = draggingTabID, targetID != activeDragID else {
+                    if dropTarget != nil { dropTarget = nil }
                     return
                 }
                 let target = TabDropTarget(tabID: targetID, insertAfter: insertAfter)
@@ -770,13 +773,15 @@ struct WorkspaceTabBar: View {
         insertAfter: Bool,
         providers: [NSItemProvider]
     ) -> Bool {
+        // 放置时立即结束拖拽态并清除位置线，不等待异步数据加载；
+        // 防止项目组内重排后补发的 dropUpdated 重新写入 dropTarget。
+        dropTarget = nil
+        draggingTabID = nil
         guard let provider = providers.first else { return false }
         provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let raw = object as? String,
                   let draggedID = UUID(uuidString: raw) else { return }
             Task { @MainActor in
-                dropTarget = nil
-                draggingTabID = nil
                 guard draggedID != targetID,
                       let draggedTab = appModel.tabs.first(where: { $0.id == draggedID }),
                       let targetTab = appModel.tabs.first(where: { $0.id == targetID }),
