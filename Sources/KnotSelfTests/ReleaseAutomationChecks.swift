@@ -42,7 +42,58 @@ public enum ReleaseAutomationChecks {
             c.check("未登记项目默认无版本规则", ReleaseProjectProfileStore.profile(
                 for: perfSSH,
                 defaults: defaults
-            ).versionRules.isEmpty)
+            ).workflowNodes.first(where: { $0.kind == .modifyVersion })?.versionRules.isEmpty == true)
+            let defaultNodes = ReleaseProjectProfile().workflowNodes
+            c.equal(
+                "默认流程节点包含版本修改与当前项目合并请求",
+                defaultNodes.map(\.kind),
+                [.modifyVersion, .createPullRequest]
+            )
+            c.equal(
+                "默认合并请求节点使用当前项目并支持分支占位符",
+                defaultNodes.last?.sourceBranch,
+                "{branch}"
+            )
+            c.equal("默认合并请求目标分支占位符", defaultNodes.last?.targetBranch, "{base}")
+
+            let legacyJSON = """
+            {
+              "branchPrefixes": "release/",
+              "updateVersionEnabled": true,
+              "createPullRequestEnabled": true,
+              "versionRules": [
+                {
+                  "id": "\(UUID().uuidString)",
+                  "filePath": "pom.xml",
+                  "kind": "regex",
+                  "fieldOrPattern": "<version>([^<]+)</version>"
+                }
+              ]
+            }
+            """
+            let legacyProfile = try JSONDecoder().decode(
+                ReleaseProjectProfile.self,
+                from: Data(legacyJSON.utf8)
+            )
+            c.equal(
+                "旧版发布配置迁移为流程节点",
+                legacyProfile.workflowNodes.map(\.kind),
+                [.modifyVersion, .createPullRequest]
+            )
+            c.equal(
+                "旧版版本规则迁移到版本节点",
+                legacyProfile.workflowNodes.first?.versionRules.first?.filePath,
+                "pom.xml"
+            )
+            c.equal(
+                "发布流程节点上限为 10",
+                ReleaseAutomationSettings.maximumWorkflowNodes,
+                10
+            )
+            let cappedProfile = ReleaseProjectProfile(
+                workflowNodes: (0..<12).map { _ in .createPullRequest() }
+            )
+            c.equal("创建发布配置时截断超出上限的节点", cappedProfile.workflowNodes.count, 10)
 
             var perfProfile = ReleaseProjectProfile()
             perfProfile.branchPrefixes = "release/, hotfix/"
@@ -51,22 +102,31 @@ public enum ReleaseAutomationChecks {
             perfProfile.droneServerURL = "https://drone-inc.dingteam.com"
             perfProfile.droneRepository = "perf/dingteam-apps-perf"
             perfProfile.dronePromoteTarget = "prod"
-            perfProfile.versionRules = [
-                ReleaseVersionFileRule(
-                    filePath: "pom.xml",
-                    kind: .regex,
-                    fieldOrPattern: "<version>([^<]+)</version>"
+            perfProfile.workflowNodes = [
+                .modifyVersion(versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: "pom.xml",
+                        kind: .regex,
+                        fieldOrPattern: "<version>([^<]+)</version>"
+                    )
+                ]),
+                .createPullRequest(
+                    targetProjectKey: "",
+                    sourceBranch: "{branch}",
+                    targetBranch: "{base}"
                 )
             ]
             ReleaseProjectProfileStore.save(perfProfile, for: perfSSH, defaults: defaults)
 
             var mcpProfile = ReleaseProjectProfile()
-            mcpProfile.versionRules = [
-                ReleaseVersionFileRule(
-                    filePath: "package.json",
-                    kind: .json,
-                    fieldOrPattern: "version"
-                )
+            mcpProfile.workflowNodes = [
+                .modifyVersion(versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: "package.json",
+                        kind: .json,
+                        fieldOrPattern: "version"
+                    )
+                ])
             ]
             ReleaseProjectProfileStore.save(mcpProfile, for: mcp, defaults: defaults)
 

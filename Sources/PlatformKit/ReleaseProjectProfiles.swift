@@ -156,16 +156,92 @@ public struct ReleaseProjectMetadata: Codable, Hashable, Identifiable, Sendable 
     }
 }
 
+/// 一键创建发布流程中的单个节点。
+public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case modifyVersion
+        case createPullRequest
+    }
+
+    public let id: UUID
+    public var kind: Kind
+    /// `modifyVersion` 节点使用的版本号文件规则。
+    public var versionRules: [ReleaseVersionFileRule]
+    /// `createPullRequest` 节点目标项目；空字符串表示当前发布项目。
+    public var targetProjectKey: String
+    /// 合并请求来源分支，支持 `{branch}`、`{base}`、`{version}`、`{source}` 占位符。
+    public var sourceBranch: String
+    /// 合并请求目标分支，支持 `{branch}`、`{base}`、`{version}`、`{source}` 占位符。
+    public var targetBranch: String
+
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        versionRules: [ReleaseVersionFileRule] = [],
+        targetProjectKey: String = "",
+        sourceBranch: String = "{branch}",
+        targetBranch: String = "{base}"
+    ) {
+        self.id = id
+        self.kind = kind
+        self.versionRules = versionRules
+        self.targetProjectKey = targetProjectKey
+        self.sourceBranch = sourceBranch
+        self.targetBranch = targetBranch
+    }
+
+    public static func modifyVersion(
+        id: UUID = UUID(),
+        versionRules: [ReleaseVersionFileRule] = []
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .modifyVersion, versionRules: versionRules)
+    }
+
+    public static func createPullRequest(
+        id: UUID = UUID(),
+        targetProjectKey: String = "",
+        sourceBranch: String = "{branch}",
+        targetBranch: String = "{base}"
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(
+            id: id,
+            kind: .createPullRequest,
+            targetProjectKey: targetProjectKey,
+            sourceBranch: sourceBranch,
+            targetBranch: targetBranch
+        )
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .modifyVersion
+        versionRules = try container.decodeIfPresent(
+            [ReleaseVersionFileRule].self,
+            forKey: .versionRules
+        ) ?? []
+        targetProjectKey = try container.decodeIfPresent(
+            String.self,
+            forKey: .targetProjectKey
+        ) ?? ""
+        sourceBranch = try container.decodeIfPresent(
+            String.self,
+            forKey: .sourceBranch
+        ) ?? "{branch}"
+        targetBranch = try container.decodeIfPresent(
+            String.self,
+            forKey: .targetBranch
+        ) ?? "{base}"
+    }
+}
+
 /// 单个项目的一键发布/发布分支配置。
 public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public var branchPrefixes: String
     public var baseBranch: String
-    public var updateVersionEnabled: Bool
-    public var pushEnabled: Bool
-    public var createPullRequestEnabled: Bool
     public var commitMessageTemplate: String
     public var pullRequestTitleTemplate: String
-    public var versionRules: [ReleaseVersionFileRule]
+    public var workflowNodes: [ReleaseWorkflowNode]
     public var testBranch: String
     public var droneEnabled: Bool
     public var droneServerURL: String
@@ -175,12 +251,9 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public init(
         branchPrefixes: String = ReleaseAutomationSettings.defaultPrefixes,
         baseBranch: String = "",
-        updateVersionEnabled: Bool = ReleaseAutomationSettings.defaultUpdateVersion,
-        pushEnabled: Bool = ReleaseAutomationSettings.defaultPush,
-        createPullRequestEnabled: Bool = ReleaseAutomationSettings.defaultCreatePullRequest,
         commitMessageTemplate: String = ReleaseAutomationSettings.defaultCommitMessage,
         pullRequestTitleTemplate: String = ReleaseAutomationSettings.defaultPullRequestTitle,
-        versionRules: [ReleaseVersionFileRule] = [],
+        workflowNodes: [ReleaseWorkflowNode] = ReleaseAutomationSettings.defaultWorkflowNodes,
         testBranch: String = ReleaseAutomationSettings.defaultTestBranch,
         droneEnabled: Bool = false,
         droneServerURL: String = ReleaseAutomationSettings.defaultDroneServerURL,
@@ -189,12 +262,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     ) {
         self.branchPrefixes = branchPrefixes
         self.baseBranch = baseBranch
-        self.updateVersionEnabled = updateVersionEnabled
-        self.pushEnabled = pushEnabled
-        self.createPullRequestEnabled = createPullRequestEnabled
         self.commitMessageTemplate = commitMessageTemplate
         self.pullRequestTitleTemplate = pullRequestTitleTemplate
-        self.versionRules = versionRules
+        self.workflowNodes = Array(
+            workflowNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+        )
         self.testBranch = testBranch
         self.droneEnabled = droneEnabled
         self.droneServerURL = droneServerURL
@@ -202,19 +274,27 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         self.dronePromoteTarget = dronePromoteTarget
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case branchPrefixes
+        case baseBranch
+        case commitMessageTemplate
+        case pullRequestTitleTemplate
+        case workflowNodes
+        case testBranch
+        case droneEnabled
+        case droneServerURL
+        case droneRepository
+        case dronePromoteTarget
+        case updateVersionEnabled
+        case createPullRequestEnabled
+        case versionRules
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         branchPrefixes = try container.decodeIfPresent(String.self, forKey: .branchPrefixes)
             ?? ReleaseAutomationSettings.defaultPrefixes
         baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch) ?? ""
-        updateVersionEnabled = try container.decodeIfPresent(Bool.self, forKey: .updateVersionEnabled)
-            ?? ReleaseAutomationSettings.defaultUpdateVersion
-        pushEnabled = try container.decodeIfPresent(Bool.self, forKey: .pushEnabled)
-            ?? ReleaseAutomationSettings.defaultPush
-        createPullRequestEnabled = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .createPullRequestEnabled
-        ) ?? ReleaseAutomationSettings.defaultCreatePullRequest
         commitMessageTemplate = try container.decodeIfPresent(
             String.self,
             forKey: .commitMessageTemplate
@@ -223,10 +303,38 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
             String.self,
             forKey: .pullRequestTitleTemplate
         ) ?? ReleaseAutomationSettings.defaultPullRequestTitle
-        versionRules = try container.decodeIfPresent(
-            [ReleaseVersionFileRule].self,
-            forKey: .versionRules
-        ) ?? []
+        if let storedNodes = try container.decodeIfPresent(
+            [ReleaseWorkflowNode].self,
+            forKey: .workflowNodes
+        ) {
+            workflowNodes = Array(
+                storedNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+            )
+        } else {
+            // 兼容旧版独立步骤开关与版本规则配置，自动迁移为流程节点。
+            let legacyUpdateVersion = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .updateVersionEnabled
+            ) ?? ReleaseAutomationSettings.defaultUpdateVersion
+            let legacyCreatePullRequest = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .createPullRequestEnabled
+            ) ?? ReleaseAutomationSettings.defaultCreatePullRequest
+            let legacyRules = try container.decodeIfPresent(
+                [ReleaseVersionFileRule].self,
+                forKey: .versionRules
+            ) ?? []
+            var migrated: [ReleaseWorkflowNode] = []
+            if legacyUpdateVersion {
+                migrated.append(.modifyVersion(versionRules: legacyRules))
+            }
+            if legacyCreatePullRequest {
+                migrated.append(.createPullRequest())
+            }
+            workflowNodes = Array(
+                migrated.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+            )
+        }
         testBranch = try container.decodeIfPresent(String.self, forKey: .testBranch)
             ?? ReleaseAutomationSettings.defaultTestBranch
         droneEnabled = try container.decodeIfPresent(Bool.self, forKey: .droneEnabled) ?? false
@@ -235,6 +343,20 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         droneRepository = try container.decodeIfPresent(String.self, forKey: .droneRepository) ?? ""
         dronePromoteTarget = try container.decodeIfPresent(String.self, forKey: .dronePromoteTarget)
             ?? ReleaseAutomationSettings.defaultDronePromoteTarget
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(branchPrefixes, forKey: .branchPrefixes)
+        try container.encode(baseBranch, forKey: .baseBranch)
+        try container.encode(commitMessageTemplate, forKey: .commitMessageTemplate)
+        try container.encode(pullRequestTitleTemplate, forKey: .pullRequestTitleTemplate)
+        try container.encode(workflowNodes, forKey: .workflowNodes)
+        try container.encode(testBranch, forKey: .testBranch)
+        try container.encode(droneEnabled, forKey: .droneEnabled)
+        try container.encode(droneServerURL, forKey: .droneServerURL)
+        try container.encode(droneRepository, forKey: .droneRepository)
+        try container.encode(dronePromoteTarget, forKey: .dronePromoteTarget)
     }
 }
 
@@ -330,6 +452,12 @@ public enum ReleaseAutomationSettings {
     public static let defaultTestBranch = "test"
     public static let defaultDroneServerURL = "https://drone-inc.dingteam.com"
     public static let defaultDronePromoteTarget = "production"
+    /// 一键创建发布流程最多支持的节点数。
+    public static let maximumWorkflowNodes = 10
+
+    public static var defaultWorkflowNodes: [ReleaseWorkflowNode] {
+        [.modifyVersion(), .createPullRequest()]
+    }
 
     public static func normalizedPrefixes(_ raw: String) -> [String] {
         raw.components(separatedBy: CharacterSet(charactersIn: ",\n"))

@@ -21,27 +21,18 @@ struct ReleaseBranchSheet: View {
         case remote
     }
 
-    private enum StepID: String, CaseIterable, Hashable {
+    private enum StepID: Hashable {
         case merge
-        case version
+        case version(UUID)
         case push
-        case pullRequest
+        case pullRequest(UUID)
 
-        var titleKey: String {
+        var id: String {
             switch self {
-            case .merge: return "合并到发布分支"
-            case .version: return "更新版本号文件"
-            case .push: return "推送发布分支"
-            case .pullRequest: return "创建合并请求"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .merge: return "arrow.triangle.merge"
-            case .version: return "number"
-            case .push: return "arrow.up.to.line"
-            case .pullRequest: return "arrow.triangle.pull"
+            case .merge: return "merge"
+            case .version(let id): return "version-\(id.uuidString)"
+            case .push: return "push"
+            case .pullRequest(let id): return "pullRequest-\(id.uuidString)"
             }
         }
     }
@@ -76,7 +67,8 @@ struct ReleaseBranchSheet: View {
     @State private var running = false
     @State private var started = false
     @State private var validationMessage: String?
-    @State private var pullRequestURL: URL?
+    @State private var pullRequestURLs: [UUID: URL] = [:]
+    @State private var releaseProjects: [ReleaseProjectMetadata] = []
     @State private var workTask: Task<Void, Never>?
 
     private var sourceBranch: String { request.sourceBranch }
@@ -98,23 +90,28 @@ struct ReleaseBranchSheet: View {
         return "release/\(trimmedVersion)"
     }
 
+    private var versionNode: ReleaseWorkflowNode? {
+        profile.workflowNodes.first { $0.kind == .modifyVersion }
+    }
+
     private var versionRules: [ReleaseVersionFileRule] {
-        profile.versionRules
+        versionNode?.versionRules ?? []
     }
 
     private var branchPrefixesRaw: String { profile.branchPrefixes }
-    private var updateVersionEnabled: Bool { profile.updateVersionEnabled }
-    private var pushEnabled: Bool { profile.pushEnabled }
-    private var createPullRequestEnabled: Bool { profile.createPullRequestEnabled }
 
     private var activeSteps: [StepID] {
         if !isCreateRelease {
             return [.merge, .push]
         }
         var steps: [StepID] = [.merge]
-        if updateVersionEnabled { steps.append(.version) }
-        if pushEnabled { steps.append(.push) }
-        if createPullRequestEnabled { steps.append(.pullRequest) }
+        if let versionNode {
+            steps.append(.version(versionNode.id))
+        }
+        steps.append(.push)
+        for node in profile.workflowNodes where node.kind == .createPullRequest {
+            steps.append(.pullRequest(node.id))
+        }
         return steps
     }
 
@@ -189,6 +186,7 @@ struct ReleaseBranchSheet: View {
             let identity = ReleaseProjectProfileStore.identity(for: model)
             projectIdentity = identity
             profile = ReleaseProjectProfileStore.profile(for: identity)
+            releaseProjects = ReleaseProjectProfileStore.allProjects()
             profileLoaded = true
         }
         .onChange(of: query) { _, newValue in
@@ -285,7 +283,7 @@ struct ReleaseBranchSheet: View {
                     .font(KnotTheme.Fonts.largeTitle)
             }
             Text(L10n.t(isCreateRelease
-                ? "合并来源分支到发布分支，按规则修改版本号并推送，再创建回归主分支的合并请求。"
+                ? "合并来源分支到发布分支，按发布流程节点修改版本号、推送并创建合并请求。"
                 : "选择本地或远端发布分支；不存在时可输入名称并从基线分支创建，随后合并并推送。"))
                 .font(KnotTheme.Fonts.body)
                 .foregroundStyle(.secondary)
@@ -555,8 +553,8 @@ struct ReleaseBranchSheet: View {
                     .knotFieldSurface()
                 }
                 Text(L10n.tFormat(
-                    "版本文件规则 %d 条；可在 设置 → 发布 中配置文件路径、字段与步骤开关。",
-                    versionRules.count
+                    "发布流程节点 %d 个；可在 设置 → 发布 中配置版本号与合并请求节点。",
+                    profile.workflowNodes.count
                 ))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
@@ -587,7 +585,7 @@ struct ReleaseBranchSheet: View {
                     .font(KnotTheme.Fonts.calloutLargeSemibold)
             }
             VStack(spacing: 6) {
-                ForEach(Array(activeSteps.enumerated()), id: \.element) { index, step in
+                ForEach(Array(activeSteps.enumerated()), id: \.element.id) { index, step in
                     stepRow(number: index + 1, step: step, state: stepStates[step] ?? .pending)
                 }
             }
@@ -600,10 +598,10 @@ struct ReleaseBranchSheet: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Image(systemName: step.systemImage)
+                    Image(systemName: stepSystemImage(step))
                         .font(KnotTheme.Fonts.captionMedium)
                         .foregroundStyle(.secondary)
-                    Text(L10n.t(step.titleKey))
+                    Text(verbatim: stepTitle(step))
                         .font(KnotTheme.Fonts.bodyMedium)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                 }
@@ -614,6 +612,15 @@ struct ReleaseBranchSheet: View {
                     .textSelection(.enabled)
             }
             Spacer(minLength: 0)
+            if case .pullRequest(let nodeID) = step,
+               let url = pullRequestURLs[nodeID],
+               !running {
+                Button(L10n.t("打开合并请求")) {
+                    NSWorkspace.shared.open(url)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .padding(.top, 1)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -656,6 +663,51 @@ struct ReleaseBranchSheet: View {
         .frame(width: 19, height: 19)
     }
 
+    private func stepTitle(_ step: StepID) -> String {
+        switch step {
+        case .merge: return L10n.t("合并到发布分支")
+        case .version: return L10n.t("修改版本号并保存")
+        case .push: return L10n.t("推送发布分支")
+        case .pullRequest: return L10n.t("创建合并请求")
+        }
+    }
+
+    private func stepSystemImage(_ step: StepID) -> String {
+        switch step {
+        case .merge: return "arrow.triangle.merge"
+        case .version: return "number"
+        case .push: return "arrow.up.to.line"
+        case .pullRequest: return "arrow.triangle.pull"
+        }
+    }
+
+    private func workflowNode(id: UUID) -> ReleaseWorkflowNode? {
+        profile.workflowNodes.first { $0.id == id }
+    }
+
+    private func resolvedBranchTemplate(
+        _ template: String,
+        releaseBranch: String,
+        baseBranch: String,
+        releaseVersion: String
+    ) -> String {
+        ReleaseAutomationSettings.applyTemplate(
+            template,
+            version: releaseVersion,
+            branch: releaseBranch,
+            base: baseBranch,
+            source: sourceBranch
+        )
+    }
+
+    private func projectDisplayName(for node: ReleaseWorkflowNode) -> String {
+        let key = node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty || key == projectIdentity?.key {
+            return projectIdentity?.displayName ?? L10n.t("当前项目")
+        }
+        return releaseProjects.first { $0.key == key }?.optionTitle ?? L10n.t("未知项目")
+    }
+
     private func stepDescription(step: StepID, state: StepState) -> String {
         switch state {
         case .running:
@@ -663,7 +715,10 @@ struct ReleaseBranchSheet: View {
             case .merge: return L10n.t("正在合并来源分支并准备发布分支…")
             case .version: return L10n.t("正在更新版本号文件…")
             case .push: return L10n.t("正在推送发布分支…")
-            case .pullRequest: return L10n.t("正在创建合并请求…")
+            case .pullRequest(let nodeID):
+                let node = workflowNode(id: nodeID)
+                let project = node.map { projectDisplayName(for: $0) } ?? L10n.t("当前项目")
+                return L10n.tFormat("正在为 %@ 创建合并请求…", project)
             }
         case .succeeded(let detail), .skipped(let detail):
             return detail
@@ -676,19 +731,42 @@ struct ReleaseBranchSheet: View {
                     ? L10n.t("发布分支")
                     : resolvedReleaseBranch
                 return L10n.tFormat("将 %@ 合并到 %@", sourceBranch, target)
-            case .version:
-                let rules = versionRules
-                if rules.isEmpty {
-                    return L10n.t("未配置版本号文件规则，将跳过文件修改。")
+            case .version(let nodeID):
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                if node.versionRules.isEmpty {
+                    return L10n.t("当前版本号节点未配置文件规则，将跳过版本修改。")
                 }
-                return L10n.tFormat("将按 %d 条规则替换版本号为 %@。", rules.count, version.trimmingCharacters(in: .whitespacesAndNewlines))
+                return L10n.tFormat(
+                    "将按 %d 条规则替换版本号为 %@。",
+                    node.versionRules.count,
+                    version.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
             case .push:
-                return L10n.tFormat("将推送 %@ 到远端。", resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch)
-            case .pullRequest:
-                if !pushEnabled {
-                    return L10n.t("未推送发布分支，将跳过合并请求。")
-                }
-                return L10n.tFormat("将创建 %@ → %@ 的合并请求。", resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch, effectiveBaseBranch)
+                return L10n.tFormat(
+                    "将推送 %@ 到远端。",
+                    resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch
+                )
+            case .pullRequest(let nodeID):
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                let releaseBranch = resolvedReleaseBranch
+                let head = resolvedBranchTemplate(
+                    node.sourceBranch,
+                    releaseBranch: releaseBranch,
+                    baseBranch: effectiveBaseBranch,
+                    releaseVersion: version.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                let target = resolvedBranchTemplate(
+                    node.targetBranch,
+                    releaseBranch: releaseBranch,
+                    baseBranch: effectiveBaseBranch,
+                    releaseVersion: version.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                return L10n.tFormat(
+                    "将在项目 %@ 创建 %@ → %@ 的合并请求。",
+                    projectDisplayName(for: node),
+                    head.isEmpty ? node.sourceBranch : head,
+                    target.isEmpty ? node.targetBranch : target
+                )
             }
         }
     }
@@ -719,12 +797,6 @@ struct ReleaseBranchSheet: View {
                 ProgressView().controlSize(.small)
             }
             Spacer(minLength: 0)
-            if let pullRequestURL {
-                Button(L10n.t("打开合并请求")) {
-                    NSWorkspace.shared.open(pullRequestURL)
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-            }
             Button(L10n.t("取消")) {
                 workTask?.cancel()
                 workTask = nil
@@ -758,6 +830,55 @@ struct ReleaseBranchSheet: View {
 
     // MARK: - Actions
 
+    private func targetProjectResolution(
+        for node: ReleaseWorkflowNode,
+        projects: [ReleaseProjectMetadata],
+        currentIdentity: ReleaseProjectIdentity?
+    ) throws -> (name: String, remoteURL: String) {
+        let key = node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty || key == currentIdentity?.key {
+            let remote = model.snapshot.remotes.first(where: { $0.name == "origin" })
+                ?? model.snapshot.remotes.first
+            guard let remote else {
+                throw GitError.invalidOutput(
+                    command: "pull request",
+                    detail: L10n.t("当前仓库没有可用的远端地址。")
+                )
+            }
+            let url = remote.fetchURL.isEmpty ? remote.pushURL : remote.fetchURL
+            guard !url.isEmpty else {
+                throw GitError.invalidOutput(
+                    command: "pull request",
+                    detail: L10n.t("当前仓库没有可用的远端地址。")
+                )
+            }
+            return (currentIdentity?.displayName ?? L10n.t("当前项目"), url)
+        }
+        guard let project = projects.first(where: { $0.key == key }) else {
+            throw GitError.invalidOutput(
+                command: "pull request",
+                detail: L10n.t("找不到合并请求目标项目配置，请在 设置 → 发布 中重新选择项目。")
+            )
+        }
+        let label = project.remoteLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else {
+            throw GitError.invalidOutput(
+                command: "pull request",
+                detail: L10n.t("目标项目没有可用的远端地址。")
+            )
+        }
+        let lowered = label.lowercased()
+        let remoteURL: String
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            remoteURL = label
+        } else if label.hasPrefix("/") || label.hasPrefix("~") || lowered.hasPrefix("file://") {
+            remoteURL = label
+        } else {
+            remoteURL = "https://\(label)"
+        }
+        return (project.optionTitle, remoteURL)
+    }
+
     private func startReleaseFlow() {
         guard !running else { return }
         validationMessage = nil
@@ -777,29 +898,30 @@ struct ReleaseBranchSheet: View {
             validationMessage = L10n.t("请输入发布版本号。")
             return
         }
-        let rules = updateVersionEnabled ? versionRules : []
+        let rules = versionNode?.versionRules ?? []
         let steps = activeSteps
-        for step in StepID.allCases {
-            stepStates[step] = nil
-        }
+        stepStates.removeAll()
         for step in steps {
             stepStates[step] = .pending
         }
-        pullRequestURL = nil
+        pullRequestURLs.removeAll()
         running = true
         let base = effectiveBaseBranch
         let startPoint = remoteStartPoint
         let commitTemplate = profile.commitMessageTemplate
         let titleTemplate = profile.pullRequestTitleTemplate
-        let shouldUpdateVersion = isCreateRelease && updateVersionEnabled
-        let shouldPush = !isCreateRelease || pushEnabled
-        let shouldCreatePR = isCreateRelease && createPullRequestEnabled
+        let shouldUpdateVersion = isCreateRelease && versionNode != nil
+        let pullRequestNodes = isCreateRelease
+            ? profile.workflowNodes.filter { $0.kind == .createPullRequest }
+            : []
+        let projectsSnapshot = ReleaseProjectProfileStore.allProjects()
+        let currentIdentity = projectIdentity
         workTask = Task { @MainActor in
             defer {
                 running = false
                 workTask = nil
             }
-            // 第 1 步：合并（一键创建发布时同时按规则修改版本并提交）。
+            // 第 1 步：合并（一键创建发布时同时按版本号节点规则修改版本并提交）。
             stepStates[.merge] = .running
             let commitMessage = ReleaseAutomationSettings.applyTemplate(
                 commitTemplate,
@@ -832,73 +954,113 @@ struct ReleaseBranchSheet: View {
                 : L10n.tFormat("已将 %@ 合并到 %@。", sourceBranch, branch)
             stepStates[.merge] = .succeeded(mergeDetail)
 
-            // 第 2 步：版本号文件（已在准备发布分支时原子提交）。
-            if shouldUpdateVersion {
-                if rules.isEmpty {
-                    stepStates[.version] = .skipped(L10n.t("未配置版本号文件规则，已跳过版本修改。"))
+            // 版本号节点：修改已在准备发布分支时原子提交。
+            if isCreateRelease, let versionNode {
+                let versionStep = StepID.version(versionNode.id)
+                if versionNode.versionRules.isEmpty {
+                    stepStates[versionStep] = .skipped(
+                        L10n.t("未配置版本号文件规则，已跳过版本修改。")
+                    )
                 } else if prepared.updatedFiles.isEmpty {
-                    stepStates[.version] = .succeeded(L10n.t("版本号无需变化，未产生新提交。"))
+                    stepStates[versionStep] = .succeeded(
+                        L10n.t("版本号无需变化，未产生新提交。")
+                    )
                 } else {
-                    stepStates[.version] = .succeeded(
-                        L10n.tFormat("已更新 %d 个版本号文件：%@", prepared.updatedFiles.count, prepared.updatedFiles.joined(separator: "、"))
+                    stepStates[versionStep] = .succeeded(
+                        L10n.tFormat(
+                            "已更新 %d 个版本号文件：%@",
+                            prepared.updatedFiles.count,
+                            prepared.updatedFiles.joined(separator: "、")
+                        )
                     )
                 }
             }
 
-            // 第 3 步：推送。
-            if shouldPush {
-                stepStates[.push] = .running
-                do {
-                    _ = try await model.pushReleaseBranch(branch)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    stepStates[.push] = .failed(model.describe(error))
-                    return
-                }
+            // 推送发布分支。
+            stepStates[.push] = .running
+            do {
+                _ = try await model.pushReleaseBranch(branch)
+            } catch {
                 guard !Task.isCancelled else { return }
-                stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", branch))
-            } else {
-                stepStates[.push] = .skipped(L10n.t("设置中已关闭推送步骤。"))
+                stepStates[.push] = .failed(model.describe(error))
+                return
             }
+            guard !Task.isCancelled else { return }
+            stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", branch))
 
-            // 第 4 步：创建合并请求。
-            if shouldCreatePR {
-                guard shouldPush else {
-                    stepStates[.pullRequest] = .skipped(L10n.t("未推送发布分支，已跳过合并请求。"))
-                    return
-                }
-                stepStates[.pullRequest] = .running
-                let remote = model.snapshot.remotes.first(where: { $0.name == "origin" })
-                    ?? model.snapshot.remotes.first
-                guard let remoteURL = remote?.fetchURL else {
-                    stepStates[.pullRequest] = .failed(L10n.t("当前仓库没有可用的远端地址。"))
-                    return
-                }
-                let title = ReleaseAutomationSettings.applyTemplate(
-                    titleTemplate,
-                    version: trimmedVersion,
-                    branch: branch,
-                    base: base,
-                    source: sourceBranch
-                )
-                let resolvedTitle = title.isEmpty ? "Release \(branch)" : title
-                let body = L10n.tFormat("合并发布分支 %@ 到 %@。", branch, base)
+            // 按顺序执行合并请求节点（支持指定项目与分支方向）。
+            for node in pullRequestNodes {
+                let step = StepID.pullRequest(node.id)
+                stepStates[step] = .running
                 do {
-                    let summary = try await GitHubPullRequestService.createOrReusePullRequest(
-                        remoteURL: remoteURL,
-                        headBranch: branch,
+                    let target = try targetProjectResolution(
+                        for: node,
+                        projects: projectsSnapshot,
+                        currentIdentity: currentIdentity
+                    )
+                    let head = resolvedBranchTemplate(
+                        node.sourceBranch,
+                        releaseBranch: branch,
                         baseBranch: base,
+                        releaseVersion: trimmedVersion
+                    )
+                    let targetBranch = resolvedBranchTemplate(
+                        node.targetBranch,
+                        releaseBranch: branch,
+                        baseBranch: base,
+                        releaseVersion: trimmedVersion
+                    )
+                    guard !head.isEmpty else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的来源分支不能为空。")
+                        )
+                    }
+                    guard !targetBranch.isEmpty else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的目标分支不能为空。")
+                        )
+                    }
+                    guard head != targetBranch else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
+                        )
+                    }
+                    try BranchName.validate(head)
+                    try BranchName.validate(targetBranch)
+                    let title = ReleaseAutomationSettings.applyTemplate(
+                        titleTemplate,
+                        version: trimmedVersion,
+                        branch: head,
+                        base: targetBranch,
+                        source: sourceBranch
+                    )
+                    let resolvedTitle = title.isEmpty ? "Release \(head)" : title
+                    let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
+                    let summary = try await GitHubPullRequestService.createOrReusePullRequest(
+                        remoteURL: target.remoteURL,
+                        headBranch: head,
+                        baseBranch: targetBranch,
                         title: resolvedTitle,
                         body: body
                     )
                     guard !Task.isCancelled else { return }
-                    pullRequestURL = summary.url
-                    stepStates[.pullRequest] = .succeeded(
-                        L10n.tFormat("已创建或复用合并请求 #%d。", summary.number)
+                    pullRequestURLs[node.id] = summary.url
+                    stepStates[step] = .succeeded(
+                        L10n.tFormat(
+                            "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
+                            target.name,
+                            summary.number,
+                            head,
+                            targetBranch
+                        )
                     )
                 } catch {
                     guard !Task.isCancelled else { return }
-                    stepStates[.pullRequest] = .failed(model.describe(error))
+                    stepStates[step] = .failed(model.describe(error))
+                    return
                 }
             }
         }

@@ -36,8 +36,8 @@ struct ReleaseSettingsPane: View {
             if selectedProject != nil {
                 branchRulesSection
                 testEnvironmentSection
-                versionRulesSection
-                stepsSection
+                workflowNodesSection
+                templateSection
             } else {
                 Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
                     .font(KnotTheme.Fonts.body)
@@ -278,27 +278,41 @@ struct ReleaseSettingsPane: View {
         }
     }
 
-    private var versionRulesSection: some View {
-        section("版本号文件规则") {
+    private var hasVersionNode: Bool {
+        profile.workflowNodes.contains { $0.kind == .modifyVersion }
+    }
+
+    private var canAppendWorkflowNode: Bool {
+        profile.workflowNodes.count < ReleaseAutomationSettings.maximumWorkflowNodes
+    }
+
+    private var workflowNodesSection: some View {
+        section("发布流程节点") {
             SettingsInfoCard(
-                title: "一键创建发布时修改版本号",
-                description: "按顺序替换指定文件中的版本号并提交到发布分支。JSON/Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"
+                title: "一键创建发布流程",
+                description: LocalizedStringKey(L10n.tFormat(
+                    "按顺序执行发布流程节点，最多 %d 个。修改版本号节点位于最前；其后可追加为指定项目创建合并请求的节点。",
+                    ReleaseAutomationSettings.maximumWorkflowNodes
+                ))
             )
-            Text(verbatim: L10n.t("文件路径可为相对当前项目路径或绝对路径，支持先选择本地项目再选文件、选择其他项目文件或直接拖入文件，并按扩展名自动匹配 JSON / YAML / Plist / 正则格式。"))
+            Text(verbatim: L10n.t("合并请求节点可选择当前项目或其他已配置项目，并指定从哪个分支合并到哪个分支；分支支持占位符 {branch}、{base}、{version}、{source}。"))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
                 .fixedSize(horizontal: false, vertical: true)
-            if profile.versionRules.isEmpty {
-                Text(L10n.t("当前项目尚未配置版本号文件规则；一键创建发布将跳过版本修改。"))
+            if profile.workflowNodes.isEmpty {
+                Text(L10n.t("当前项目尚未配置发布流程节点。"))
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
             } else {
-                VStack(spacing: 8) {
-                    ForEach($profile.versionRules) { $rule in
-                        versionRuleRow(rule: $rule)
+                VStack(spacing: 10) {
+                    ForEach(Array(profile.workflowNodes.enumerated()), id: \.element.id) { index, node in
+                        workflowNodeCard(
+                            index: index,
+                            node: workflowNodeBinding(nodeID: node.id)
+                        )
                     }
                 }
             }
@@ -311,40 +325,37 @@ struct ReleaseSettingsPane: View {
                     .textSelection(.enabled)
             }
             HStack(spacing: 8) {
-                Button(L10n.t("添加版本文件规则")) {
+                Button(L10n.t("添加修改版本号节点")) {
                     ruleError = nil
-                    profile.versionRules.append(
-                        ReleaseVersionFileRule(
-                            filePath: "",
-                            kind: .json,
-                            fieldOrPattern: "version"
-                        )
-                    )
+                    guard canAppendWorkflowNode, !hasVersionNode else { return }
+                    profile.workflowNodes.insert(.modifyVersion(), at: 0)
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .disabled(hasVersionNode || !canAppendWorkflowNode)
+
+                Button(L10n.t("追加合并请求节点")) {
+                    ruleError = nil
+                    guard canAppendWorkflowNode else { return }
+                    profile.workflowNodes.append(.createPullRequest())
+                }
+                .disabled(!canAppendWorkflowNode)
+
                 Spacer(minLength: 0)
+
+                Text(verbatim: L10n.tFormat(
+                    "节点 %d / %d",
+                    profile.workflowNodes.count,
+                    ReleaseAutomationSettings.maximumWorkflowNodes
+                ))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
             }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             .padding(.horizontal, 14)
         }
     }
 
-    private var stepsSection: some View {
-        section("一键创建发布步骤") {
-            SettingsCard(
-                "更新版本号文件",
-                description: "合并来源分支后按当前项目规则修改版本号并提交；规则为空时自动跳过。",
-                isOn: $profile.updateVersionEnabled
-            )
-            SettingsCard(
-                "推送发布分支",
-                description: "准备完成后推送发布分支到远端；关闭后不会创建合并请求。",
-                isOn: $profile.pushEnabled
-            )
-            SettingsCard(
-                "创建合并主分支的请求",
-                description: "推送后通过 GitHub 或 Gitea API 创建或复用 release → 主分支的 Pull Request；GitHub 令牌在 设置 → GitHub 配置，Gitea Access Token 在 设置 → Gitea 单独配置。",
-                isOn: $profile.createPullRequestEnabled
-            )
+    private var templateSection: some View {
+        section("提交与合并请求模板") {
             SettingsFieldRow(
                 title: "提交说明",
                 placeholder: ReleaseAutomationSettings.defaultCommitMessage,
@@ -360,6 +371,151 @@ struct ReleaseSettingsPane: View {
                 text: $profile.pullRequestTitleTemplate
             )
         }
+    }
+
+    private func workflowNodeBinding(nodeID: UUID) -> Binding<ReleaseWorkflowNode> {
+        Binding(
+            get: {
+                profile.workflowNodes.first(where: { $0.id == nodeID })
+                    ?? .modifyVersion(id: nodeID)
+            },
+            set: { updated in
+                guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+                    return
+                }
+                profile.workflowNodes[index] = updated
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func workflowNodeCard(
+        index: Int,
+        node: Binding<ReleaseWorkflowNode>
+    ) -> some View {
+        let current = node.wrappedValue
+        let nodeID = current.id
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(verbatim: L10n.tFormat("节点 %d", index + 1))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                Image(systemName: current.kind == .modifyVersion ? "number" : "arrow.triangle.pull")
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(L10n.t(current.kind == .modifyVersion
+                    ? "修改并保存版本号"
+                    : "为指定项目创建合并请求"))
+                    .font(KnotTheme.Fonts.bodyMedium)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                Spacer(minLength: 0)
+                Button {
+                    ruleError = nil
+                    profile.workflowNodes.removeAll { $0.id == nodeID }
+                } label: {
+                    Image(systemName: "trash")
+                        .font(KnotTheme.Fonts.captionMedium)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("删除流程节点"))
+            }
+            switch current.kind {
+            case .modifyVersion:
+                modifyVersionNodeBody(node: node)
+            case .createPullRequest:
+                pullRequestNodeBody(node: node)
+            }
+        }
+        .padding(11)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground.opacity(0.7),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+        )
+    }
+
+    @ViewBuilder
+    private func modifyVersionNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let rules = node.wrappedValue.versionRules
+        Text(L10n.t("按顺序替换指定文件中的版本号并提交到发布分支。JSON / YAML / Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        if rules.isEmpty {
+            Text(L10n.t("当前节点尚未配置版本号文件规则；执行时将跳过版本修改。"))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(.secondary)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(node.versionRules) { $rule in
+                    versionRuleRow(rule: $rule)
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            Button(L10n.t("添加版本文件规则")) {
+                ruleError = nil
+                node.wrappedValue.versionRules.append(
+                    ReleaseVersionFileRule(
+                        filePath: "",
+                        kind: .json,
+                        fieldOrPattern: "version"
+                    )
+                )
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func pullRequestNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let targetKey = node.wrappedValue.targetProjectKey
+        HStack(spacing: 8) {
+            Text(L10n.t("合并项目"))
+                .font(KnotTheme.Fonts.calloutSemibold)
+                .frame(width: 70, alignment: .leading)
+            Picker("", selection: node.targetProjectKey) {
+                Text(L10n.t("当前项目")).tag("")
+                ForEach(projects.filter { $0.key != selectedProjectKey }) { project in
+                    Text(verbatim: project.optionTitle).tag(project.key)
+                }
+            }
+            .labelsHidden()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+        )
+        if !targetKey.isEmpty,
+           !projects.contains(where: { $0.key == targetKey }) {
+            Text(L10n.t("目标项目配置已不存在，请重新选择合并项目。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        SettingsFieldRow(
+            title: "从分支",
+            placeholder: "{branch} 或 release/1.0.50",
+            text: node.sourceBranch
+        )
+        SettingsFieldRow(
+            title: "合并到",
+            placeholder: "{base} 或 main",
+            text: node.targetBranch
+        )
+        Text(verbatim: L10n.t("分支支持占位符：{branch}（发布分支）、{base}（基线分支）、{version}（版本号）、{source}（来源分支）。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Project loading
@@ -427,6 +583,7 @@ struct ReleaseSettingsPane: View {
                 return identities
             }.value
             for identity in discovered where map[identity.key] == nil {
+                _ = ReleaseProjectProfileStore.profile(for: identity)
                 map[identity.key] = identity.metadata
             }
         }
@@ -619,26 +776,33 @@ struct ReleaseSettingsPane: View {
         return fileURL.path
     }
 
-    private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
-        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
-            return
+    private func ruleLocation(ruleID: UUID) -> (nodeIndex: Int, ruleIndex: Int)? {
+        for (nodeIndex, node) in profile.workflowNodes.enumerated() {
+            if let ruleIndex = node.versionRules.firstIndex(where: { $0.id == ruleID }) {
+                return (nodeIndex, ruleIndex)
+            }
         }
-        let previous = profile.versionRules[index]
-        profile.versionRules[index].filePath = rawPath
+        return nil
+    }
+
+    private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
+        guard let location = ruleLocation(ruleID: ruleID) else { return }
+        let previous = profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let detected = ReleaseVersionFileRule.inferredKind(forPath: trimmed)
-        profile.versionRules[index].kind = detected
+        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = detected
         let existingField = previous.fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let defaultField = ReleaseVersionFileRule.defaultField(for: detected)
         if detected == .regex {
             if previous.kind != .regex && (existingField.isEmpty || existingField == "version" || existingField == "CFBundleShortVersionString") {
-                profile.versionRules[index].fieldOrPattern = ""
+                profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = ""
             }
         } else if existingField.isEmpty
                     || existingField == "version"
                     || existingField == "CFBundleShortVersionString" {
-            profile.versionRules[index].fieldOrPattern = defaultField
+            profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = defaultField
         }
     }
 
@@ -674,8 +838,9 @@ struct ReleaseSettingsPane: View {
     }
 
     private func beginSelection(for rule: ReleaseVersionFileRule) {
-        if profile.versionRules.first(where: { $0.id == rule.id })?.filePath
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+        guard let location = ruleLocation(ruleID: rule.id) else { return }
+        if profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             activeSheet = .filePicker(
                 VersionFilePickerRequest(
                     ruleID: rule.id,
@@ -689,10 +854,8 @@ struct ReleaseSettingsPane: View {
     }
 
     private func presentPatternSelection(for ruleID: UUID) {
-        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
-            return
-        }
-        let updated = profile.versionRules[index]
+        guard let location = ruleLocation(ruleID: ruleID) else { return }
+        let updated = profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
         let path = updated.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         guard let fileURL = resolvedVersionFileURL(for: path),
@@ -731,11 +894,9 @@ struct ReleaseSettingsPane: View {
     }
 
     private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
-        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
-            return
-        }
-        profile.versionRules[index].kind = .regex
-        profile.versionRules[index].fieldOrPattern = pattern
+        guard let location = ruleLocation(ruleID: ruleID) else { return }
+        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
+        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
         ruleError = nil
     }
 
@@ -809,7 +970,10 @@ struct ReleaseSettingsPane: View {
                 Spacer(minLength: 0)
 
                 Button {
-                    profile.versionRules.removeAll { $0.id == ruleID }
+                    if let location = ruleLocation(ruleID: ruleID) {
+                        profile.workflowNodes[location.nodeIndex].versionRules.remove(at: location.ruleIndex)
+                    }
+                    ruleError = nil
                 } label: {
                     Image(systemName: "trash")
                         .font(KnotTheme.Fonts.captionMedium)
