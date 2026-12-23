@@ -754,6 +754,92 @@ public enum ReleaseAutomationChecks {
             c.notEqual("外部推送失败回滚发布分支", rolledBackRelease.exitCode, 0)
         }
 
+        await c.run("GitWrite mergeIntoReleaseBranch remote latest") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let bareRemote = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-branch-remote-\(UUID().uuidString).git")
+            defer { try? FileManager.default.removeItem(at: bareRemote) }
+            let bareInit = try await fixture.executor.run(
+                ["init", "--bare", bareRemote.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            c.equal("创建发布分支裸远端", bareInit.exitCode, 0)
+
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            try await fixture.gitChecked(["remote", "add", "origin", bareRemote.path])
+            try await fixture.gitChecked(["push", "-u", "origin", "main"])
+
+            // 本地与远端都创建发布分支；本地的发布分支随后停留在旧提交。
+            try await fixture.gitChecked(["branch", "release/7.96.6"])
+            try await fixture.gitChecked(["push", "-u", "origin", "release/7.96.6"])
+
+            let upstreamClone = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-upstream-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: upstreamClone) }
+            _ = try await fixture.executor.runChecked(
+                ["clone", "-q", "-b", "release/7.96.6", bareRemote.path, upstreamClone.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            _ = try await fixture.executor.runChecked(
+                ["config", "user.name", "Release Upstream"],
+                in: upstreamClone
+            )
+            _ = try await fixture.executor.runChecked(
+                ["config", "user.email", "upstream@knot.local"],
+                in: upstreamClone
+            )
+            try "remote release update\n".write(
+                to: upstreamClone.appendingPathComponent("remote-release.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+            _ = try await fixture.executor.runChecked(["add", "-A"], in: upstreamClone)
+            _ = try await fixture.executor.runChecked(
+                ["commit", "-q", "-m", "remote release update"],
+                in: upstreamClone
+            )
+            _ = try await fixture.executor.runChecked(
+                ["push", "origin", "release/7.96.6"],
+                in: upstreamClone
+            )
+            let remoteReleaseOID = try await fixture.executor.output(
+                ["rev-parse", "refs/heads/release/7.96.6"],
+                in: bareRemote
+            )
+
+            _ = try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("feature.txt", "feature\n")
+            try await fixture.commitAll("feature work")
+            let featureOID = try await output(fixture, ["rev-parse", "feature"])
+            _ = try await fixture.gitChecked(["switch", "main"])
+
+            let repo = try await fixture.repository()
+            let result = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/7.96.6",
+                baseBranch: "main"
+            )
+            c.check("同步远端后复用本地发布分支", !result.createdBranch)
+            let containsRemote = try await fixture.git([
+                "merge-base", "--is-ancestor", remoteReleaseOID, "release/7.96.6"
+            ])
+            c.equal("发布分支保留远端新提交", containsRemote.exitCode, 0)
+            let containsFeature = try await fixture.git([
+                "merge-base", "--is-ancestor", featureOID, "release/7.96.6"
+            ])
+            c.equal("发布分支包含来源分支提交", containsFeature.exitCode, 0)
+
+            try await repo.push(branch: "release/7.96.6", setUpstream: true)
+            let localReleaseOID = try await output(fixture, ["rev-parse", "release/7.96.6"])
+            let pushedRemoteOID = try await fixture.executor.output(
+                ["rev-parse", "refs/heads/release/7.96.6"],
+                in: bareRemote
+            )
+            c.equal("远端领先时发布分支推送成功", pushedRemoteOID, localReleaseOID)
+        }
+
         await c.run("GitWrite prepareTestBranch publish flow") {
             let fixture = try await GitFixture.make()
             defer { fixture.destroy() }

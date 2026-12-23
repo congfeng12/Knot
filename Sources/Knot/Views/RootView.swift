@@ -114,6 +114,15 @@ struct RootView: View {
                 #if DEBUG
                 if let model = appModel.viewModel {
                     await appModel.applyDebugStateForPreview(to: model)
+                    if let preview = DebugFlags.string("KNOT_PREVIEW_RELEASE_SHEET"),
+                       !preview.isEmpty,
+                       let branch = model.currentLocalBranchName {
+                        if preview == "merge" {
+                            model.requestReleaseBranchMerge(sourceBranch: branch)
+                        } else {
+                            model.requestCreateRelease(sourceBranch: branch)
+                        }
+                    }
                 }
                 #endif
                 return

@@ -387,7 +387,7 @@ struct ReleaseSettingsPane: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
             } else {
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     ForEach(Array(profile.workflowNodes.enumerated()), id: \.element.id) { index, node in
                         WorkflowNodePillCard(
                             index: index,
@@ -400,6 +400,8 @@ struct ReleaseSettingsPane: View {
                         }
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 2)
             }
             HStack(spacing: 8) {
                 addWorkflowNodeMenu
@@ -1590,11 +1592,12 @@ private struct WorkflowNodePillCard: View {
             HStack(spacing: 10) {
                 Text(verbatim: "\(index + 1)")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(
-                        hovered ? KnotTheme.Colors.nimbleModified : .secondary
-                    )
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
                     .frame(width: 22, height: 22)
-                    .background(KnotTheme.Colors.nimbleControlFill, in: Circle())
+                    .background(
+                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.22 : 0.12),
+                        in: Circle()
+                    )
                 Image(systemName: systemImage)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -1622,19 +1625,20 @@ private struct WorkflowNodePillCard: View {
             .background(
                 Capsule(style: .continuous)
                     .fill(
-                        hovered
-                            ? KnotTheme.Colors.nimbleModified.opacity(0.08)
-                            : KnotTheme.Colors.nimbleBackground.opacity(0.55)
+                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.16 : 0.09)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        hovered
-                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
-                            : KnotTheme.Colors.nimbleDivider,
-                        lineWidth: hovered ? 1 : 0.6
+                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.58 : 0.30),
+                        lineWidth: hovered ? 1.1 : 0.8
                     )
+            )
+            .shadow(
+                color: KnotTheme.Elevation.hoverCardShadow,
+                radius: hovered ? 4 : 2,
+                y: hovered ? 2 : 1
             )
             .contentShape(Capsule(style: .continuous))
         }

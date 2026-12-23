@@ -165,6 +165,14 @@ public enum RepoKitChecks {
             )
             c.equal("init 后 tagCount 是总数", initial.tagCount, 12)
 
+            let unloaded = RepoSession(unloadedRepository: repository)
+            let emptySnapshot = await unloaded.snapshot
+            c.equal("占位会话初始无提交", emptySnapshot.commits.count, 0)
+            c.check("占位会话初始快照为空", emptySnapshot.loadedAt == .distantPast)
+            let loadedAfterRefresh = try await unloaded.refresh()
+            c.equal("占位会话 refresh 后加载提交", loadedAfterRefresh.commits.count, 3)
+            c.equal("占位会话 refresh 后加载 tagCount", loadedAfterRefresh.tagCount, 12)
+
             let snapshot = try await session.refresh()
             c.equal("refresh 后 commits 数量", snapshot.commits.count, 3)
             c.equal(

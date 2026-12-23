@@ -268,6 +268,21 @@ public actor RepoSession {
         )
     }
 
+    /// Creates a session without reading Git yet, so restored project tabs can
+    /// be published together before each repository loads in the background.
+    /// Call `refresh()` to fill the snapshot.
+    public init(
+        unloadedRepository repository: GitRepository,
+        commitLimit: Int = HistoryPagination.defaultPageSize,
+        historyCurrentBranchOnly: Bool = false
+    ) {
+        self.repository = repository
+        self.snapshot = .empty
+        self.pageSize = HistoryPagination.normalized(commitLimit)
+        self.historyCurrentBranchOnly = historyCurrentBranchOnly
+        self.undoStore = UndoStore()
+    }
+
     /// Public read-only snapshot accessor for callers adopting post-failure state.
     public func currentSnapshot() -> RepoSnapshot {
         snapshot

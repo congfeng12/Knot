@@ -10,7 +10,6 @@ import SwiftUI
 struct ReleaseBranchSheet: View {
     @ObservedObject var model: RepoViewModel
     let request: RepoViewModel.ReleaseBranchRequest
-    @Environment(\.dismiss) private var dismiss
 
     @State private var profile = ReleaseProjectProfile()
     @State private var projectIdentity: ReleaseProjectIdentity?
@@ -161,25 +160,38 @@ struct ReleaseBranchSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            sourceFlowCard
-            branchPickerSection
-            releaseOptionsSection
-            stepsSection
-            if let validationMessage {
-                Text(verbatim: validationMessage)
-                    .font(KnotTheme.Fonts.body)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+        VStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                        .overlay(MergeReviewWindowDragArea())
+                    sourceFlowCard
+                    branchPickerSection
+                    releaseOptionsSection
+                    stepsSection
+                    if let validationMessage {
+                        Text(verbatim: validationMessage)
+                            .font(KnotTheme.Fonts.body)
+                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
             }
             KnotDivider()
             footer
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
         }
-        .padding(20)
-        .frame(width: 580)
-        .knotSheetSurface()
+        .frame(
+            width: ReleaseBranchWindowSizes.content.width,
+            height: ReleaseBranchWindowSizes.content.height
+        )
+        .background(KnotTheme.Colors.sheetSurface)
         .onAppear {
             started = true
             guard !profileLoaded else { return }
@@ -196,7 +208,6 @@ struct ReleaseBranchSheet: View {
             workTask?.cancel()
             workTask = nil
         }
-        .interactiveDismissDisabled(running)
     }
 
     // MARK: - Search routing
@@ -812,9 +823,7 @@ struct ReleaseBranchSheet: View {
             }
             Spacer(minLength: 0)
             Button(L10n.t("取消")) {
-                workTask?.cancel()
-                workTask = nil
-                dismiss()
+                closeSheet()
             }
             .buttonStyle(KnotCapsuleButtonStyle(.secondary))
             .keyboardShortcut(.cancelAction)
@@ -827,7 +836,7 @@ struct ReleaseBranchSheet: View {
                 .keyboardShortcut(.defaultAction)
             } else if started && isFinishedSuccessfully {
                 Button(L10n.t("完成")) {
-                    dismiss()
+                    closeSheet()
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.primary))
                 .keyboardShortcut(.defaultAction)
@@ -843,6 +852,12 @@ struct ReleaseBranchSheet: View {
     }
 
     // MARK: - Actions
+
+    private func closeSheet() {
+        workTask?.cancel()
+        workTask = nil
+        model.dismissReleaseBranchRequest()
+    }
 
     private func targetProjectResolution(
         for node: ReleaseWorkflowNode,

@@ -229,9 +229,37 @@ public extension GitRepository {
 
         let localRef = "refs/heads/\(releaseBranch)"
         let localExists = try await refExists(localRef)
+        // 发布分支可能已存在于远端且领先或分叉于本地；准备前先同步远端最新提交，
+        // 避免本地生成的发布提交落后于远端而在推送时被 non-fast-forward 拒绝。
+        let remoteTip = try await remoteReleaseBranchTip(
+            branch: releaseBranch,
+            credentialProvider: credentialProvider
+        )
         let startRef: String
+        var remoteTipToMerge: String?
         if localExists {
-            startRef = localRef
+            let localTip = try await executor.output(
+                ["rev-parse", "--verify", localRef],
+                in: rootURL,
+                options: GitRunOptions(timeout: 15)
+            )
+            if let remoteTip, remoteTip != localTip {
+                if try await isAncestor(localTip, of: remoteTip) {
+                    // 本地落后远端：直接以远端最新提交为起点。
+                    startRef = remoteTip
+                } else if try await isAncestor(remoteTip, of: localTip) {
+                    // 本地已包含远端全部提交：以本地为起点即可快进推送。
+                    startRef = localRef
+                } else {
+                    // 本地与远端口径分叉：先保留本地提交并合并远端提交。
+                    startRef = localRef
+                    remoteTipToMerge = remoteTip
+                }
+            } else {
+                startRef = localRef
+            }
+        } else if let remoteTip {
+            startRef = remoteTip
         } else if let startPoint, !startPoint.isEmpty {
             guard try await refExists(startPoint) else {
                 throw ReleaseBranchError.startPointMissing(startPoint)
@@ -262,6 +290,19 @@ public extension GitRepository {
                 options: GitRunOptions(timeout: 120)
             )
             addedWorktree = true
+
+            if let remoteTipToMerge {
+                let remoteMerge = try await executor.run(
+                    ["merge", "--no-edit", remoteTipToMerge],
+                    in: tempDirectory,
+                    options: GitRunOptions(timeout: 600)
+                )
+                guard remoteMerge.exitCode == 0 else {
+                    await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
+                    addedWorktree = false
+                    throw ReleaseBranchError.mergeFailed(remoteMerge.diagnosticText)
+                }
+            }
 
             let merge = try await executor.run(
                 ["merge", "--no-edit", source],
@@ -869,6 +910,47 @@ private extension GitRepository {
         return text.contains("couldn't find remote ref")
             || text.contains("could not find remote ref")
             || text.contains("remote ref does not exist")
+    }
+
+    /// 拉取发布分支对应的远端引用并返回最新提交；远端尚不存在该分支时返回 nil。
+    func remoteReleaseBranchTip(
+        branch: String,
+        credentialProvider: GitCredentialProvider?
+    ) async throws -> String? {
+        guard let target = try? await resolvePullTarget(for: branch) else { return nil }
+        let trackingRef = "refs/remotes/\(target.remote)/\(target.remoteBranch)"
+        do {
+            try await fetchRemoteBranch(
+                remote: target.remote,
+                remoteBranch: target.remoteBranch,
+                credentialProvider: credentialProvider
+            )
+        } catch {
+            guard Self.isMissingRemoteReference(error) else { throw error }
+            return nil
+        }
+        guard try await refExists(trackingRef) else { return nil }
+        let tip = try await executor.output(
+            ["rev-parse", "--verify", trackingRef],
+            in: rootURL,
+            options: GitRunOptions(timeout: 15)
+        )
+        return tip.isEmpty ? nil : tip
+    }
+
+    func isAncestor(_ ancestor: String, of descendant: String) async throws -> Bool {
+        let result = try await executor.run(
+            ["merge-base", "--is-ancestor", ancestor, descendant],
+            in: rootURL,
+            options: GitRunOptions(timeout: 30)
+        )
+        if result.exitCode == 0 { return true }
+        if result.exitCode == 1 { return false }
+        throw GitError.commandFailed(
+            arguments: ["merge-base", "--is-ancestor", ancestor, descendant],
+            exitCode: result.exitCode,
+            message: result.stderrString
+        )
     }
 
     func refExists(_ ref: String) async throws -> Bool {

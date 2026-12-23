@@ -143,6 +143,7 @@ final class AppModel: ObservableObject {
     /// explicitly opens/clones/creates another repository. Explicit opens do
     /// not preempt each other (they all complete into their own tabs).
     private var restoreEpoch = 0
+    private var restoreLoadTask: Task<Void, Never>?
     private var batchOpenGeneration = 0
     /// Tabs that already had their one-shot fetch-on-open opportunity.
     private var fetchOnOpenTriggeredTabs: Set<UUID> = []
@@ -769,6 +770,8 @@ final class AppModel: ObservableObject {
         // Any explicit user open cancels a slow startup restore without
         // dropping concurrent explicit opens into other repositories.
         restoreEpoch &+= 1
+        self.restoreLoadTask?.cancel()
+        self.restoreLoadTask = nil
         self.beginWorking()
         defer { self.endWorking() }
         do {
@@ -830,6 +833,8 @@ final class AppModel: ObservableObject {
     func createRepository(at url: URL) async {
         guard let executor = await resolvedExecutor() else { return }
         restoreEpoch &+= 1
+        self.restoreLoadTask?.cancel()
+        self.restoreLoadTask = nil
         self.beginWorking()
         defer { self.endWorking() }
         do {
@@ -886,6 +891,8 @@ final class AppModel: ObservableObject {
             return false
         }
         restoreEpoch &+= 1
+        self.restoreLoadTask?.cancel()
+        self.restoreLoadTask = nil
         self.beginWorking()
         defer { self.endWorking() }
 
@@ -1548,30 +1555,86 @@ final class AppModel: ObservableObject {
             // No tabs to restore (or the stored volumes are temporarily
             // missing): stay on Home without erasing the saved paths.
             guard !existingPaths.isEmpty else { return }
+            guard let executor = await resolvedExecutor() else { return }
 
             let baseline = restoreEpoch
             isRestoringTabs = true
             defer { isRestoringTabs = false }
-            for path in existingPaths {
-                guard !Task.isCancelled, baseline == restoreEpoch else { break }
-                _ = await openRepositoryForRestore(
-                    at: URL(fileURLWithPath: path),
-                    baseline: baseline
+            self.restoreLoadTask?.cancel()
+            self.restoreLoadTask = nil
+
+            // 仓库句柄与远端信息并行读取；所有恢复项目一次性追加到项目列，
+            // 避免项目较多时逐个出现、逐个等待完整快照。
+            let restored = await self.openRestoredRepositories(
+                paths: existingPaths,
+                executor: executor
+            )
+            guard !Task.isCancelled, baseline == restoreEpoch, !restored.isEmpty else {
+                return
+            }
+
+            let storedPageSize = UserDefaults.standard.object(
+                forKey: "settings.historyPageSize"
+            ) as? Int ?? HistoryPagination.defaultPageSize
+            let currentBranchOnly = UserDefaults.standard.bool(
+                forKey: "settings.historyCurrentBranchOnly"
+            )
+            var restoredTabs: [RepoTab] = []
+            restoredTabs.reserveCapacity(restored.count)
+            for handle in restored {
+                if tabs.contains(where: { self.sameLocation($0.url, handle.repository.rootURL) }) {
+                    continue
+                }
+                if restoredTabs.contains(where: {
+                    self.sameLocation($0.url, handle.repository.rootURL)
+                }) {
+                    continue
+                }
+                let session = RepoSession(
+                    unloadedRepository: handle.repository,
+                    commitLimit: storedPageSize,
+                    historyCurrentBranchOnly: currentBranchOnly
+                )
+                var initialSnapshot = RepoSnapshot.empty
+                initialSnapshot.remotes = handle.remotes
+                let model = RepoViewModel(
+                    session: session,
+                    snapshot: initialSnapshot,
+                    historyPageSize: storedPageSize
+                )
+                restoredTabs.append(
+                    RepoTab(
+                        id: UUID(),
+                        url: handle.repository.rootURL,
+                        model: model,
+                        serviceName: RemoteRepositoryName.serviceName(in: handle.remotes)
+                    )
                 )
             }
+            guard !restoredTabs.isEmpty else { return }
+            tabs.append(contentsOf: restoredTabs)
             isRestoringTabs = false
-            guard !tabs.isEmpty else { return }
 
             let activeTab = activePath.flatMap { path in
                 let normalized = self.normalizedPath(URL(fileURLWithPath: path))
                 return tabs.first { self.normalizedPath($0.url) == normalized }
-            } ?? tabs.first
+            } ?? restoredTabs.first
 
             if wantsHome || wasShowingHome {
                 activeTabID = activeTab?.id
                 showHome()
+                self.startRestoredTabBackgroundLoads(restoredTabs, baseline: baseline)
             } else if let activeTab {
-                selectTab(activeTab.id)
+                // 活动项目先完整加载再进入，其余项目已在项目列可见并在后台加载。
+                await activeTab.model.refresh(showError: false)
+                guard !Task.isCancelled, baseline == restoreEpoch else { return }
+                guard tabs.contains(where: { $0.id == activeTab.id }) else { return }
+                if activeTabID == nil, !isShowingHome {
+                    selectTab(activeTab.id)
+                }
+                let activeID = activeTabID
+                let rest = restoredTabs.filter { $0.id != activeID }
+                self.startRestoredTabBackgroundLoads(rest, baseline: baseline)
             }
             return
         }
@@ -2020,29 +2083,112 @@ final class AppModel: ObservableObject {
         persistTabState()
     }
 
-    private func openRepositoryForRestore(at url: URL, baseline: Int) async -> Bool {
-        if tabs.contains(where: { self.sameLocation($0.url, url) }) { return false }
-        guard let executor = await resolvedExecutor() else { return false }
+    private struct RestoredRepositoryHandle: Sendable {
+        let index: Int
+        let repository: GitRepository?
+        let remotes: [RemoteInfo]
+        let errorMessage: String?
+    }
+
+    /// 并行打开所有待恢复仓库并读取远端列表；任一仓库失败只跳过该仓库。
+    /// 并发限制为 6，避免项目很多时一次拉起过多 Git 进程。
+    private func openRestoredRepositories(
+        paths: [String],
+        executor: GitExecutor
+    ) async -> [(repository: GitRepository, remotes: [RemoteInfo])] {
+        let maxConcurrency = 6
+        let handles = await withTaskGroup(of: RestoredRepositoryHandle.self) { group in
+            var collected: [RestoredRepositoryHandle] = []
+            var nextIndex = 0
+            func enqueueNext() {
+                guard nextIndex < paths.count else { return }
+                let index = nextIndex
+                let path = paths[index]
+                nextIndex += 1
+                group.addTask {
+                    await Self.openRestoredRepositoryHandle(
+                        index: index,
+                        path: path,
+                        executor: executor
+                    )
+                }
+            }
+            for _ in 0..<min(maxConcurrency, paths.count) {
+                enqueueNext()
+            }
+            while let handle = await group.next() {
+                collected.append(handle)
+                enqueueNext()
+            }
+            return collected
+        }
+        var restored: [(repository: GitRepository, remotes: [RemoteInfo])] = []
+        for handle in handles.sorted(by: { $0.index < $1.index }) {
+            if let repository = handle.repository {
+                restored.append((repository, handle.remotes))
+            } else if let message = handle.errorMessage, handle.index < paths.count {
+                KnotLog.warning(
+                    .app,
+                    "restore repository failed at \(paths[handle.index]): \(message)"
+                )
+            }
+        }
+        return restored
+    }
+
+    nonisolated private static func openRestoredRepositoryHandle(
+        index: Int,
+        path: String,
+        executor: GitExecutor
+    ) async -> RestoredRepositoryHandle {
+        let url = URL(fileURLWithPath: path)
         do {
             let repository = try await GitRepository.open(at: url, executor: executor)
-            guard baseline == restoreEpoch else { return false }
-            try await activate(
+            let remotes = (try? await repository.remotes()) ?? []
+            return RestoredRepositoryHandle(
+                index: index,
                 repository: repository,
-                selectAfterOpen: false,
-                restoreBaseline: baseline
+                remotes: remotes,
+                errorMessage: nil
             )
-            return true
         } catch {
-            guard !self.isCancellation(error) else { return false }
-            KnotLog.warning(.app, "restore repository failed at \(url.path): \(self.describe(error))")
-            return false
+            let raw = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            return RestoredRepositoryHandle(
+                index: index,
+                repository: nil,
+                remotes: [],
+                errorMessage: SecretRedactor.redact(raw)
+            )
+        }
+    }
+
+    /// 恢复出的非活动项目在后台限流加载完整快照，避免一次性拉起过多 Git 进程。
+    private func startRestoredTabBackgroundLoads(_ tabs: [RepoTab], baseline: Int) {
+        guard !tabs.isEmpty else { return }
+        let concurrency = 3
+        restoreLoadTask = Task { @MainActor [weak self] in
+            for start in stride(from: 0, to: tabs.count, by: concurrency) {
+                guard let self, !Task.isCancelled, baseline == self.restoreEpoch else { return }
+                let chunk = Array(tabs[start..<min(start + concurrency, tabs.count)])
+                await withTaskGroup(of: Void.self) { group in
+                    for tab in chunk {
+                        let model = tab.model
+                        group.addTask {
+                            await model.refresh(showError: false)
+                        }
+                    }
+                    await group.waitForAll()
+                }
+            }
+            guard let self, baseline == self.restoreEpoch else { return }
+            self.restoreLoadTask = nil
         }
     }
 
     private func activate(
         repository: GitRepository,
-        selectAfterOpen: Bool = true,
-        restoreBaseline: Int? = nil
+        selectAfterOpen: Bool = true
     ) async throws {
         guard !repository.isBare else {
             throw GitError.invalidOutput(
@@ -2068,7 +2214,6 @@ final class AppModel: ObservableObject {
             historyCurrentBranchOnly: currentBranchOnly
         )
         let initialSnapshot = await session.snapshot
-        if let restoreBaseline, restoreBaseline != restoreEpoch { return }
         if Task.isCancelled { throw CancellationError() }
         let model = RepoViewModel(
             session: session,

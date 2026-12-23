@@ -326,13 +326,6 @@ struct SidebarView: View {
             MainBranchSyncSheet(model: model, request: request)
                 .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
-        .sheet(
-            item: $model.releaseBranchRequest,
-            onDismiss: { model.dismissReleaseBranchRequest() }
-        ) { request in
-            ReleaseBranchSheet(model: model, request: request)
-                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
-        }
         .onReceive(model.$testEnvironmentReleaseRequest.compactMap { $0 }) { request in
             _ = appModel.testEnvironmentReleaseCenter.addDraft(
                 model: model,
@@ -342,6 +335,9 @@ struct SidebarView: View {
         }
         .background(
             MergeReviewWindowPresenter(model: model)
+        )
+        .background(
+            ReleaseBranchWindowPresenter(model: model)
         )
     }
 
