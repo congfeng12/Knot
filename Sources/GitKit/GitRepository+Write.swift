@@ -361,9 +361,10 @@ extension GitRepository {
         // `ls-remote --symref <remote> HEAD` prints:
         //   ref: refs/heads/main\tHEAD
         //   <oid>\tHEAD
+        let credential = await remoteCredential(named: remote, push: false)
         let listingResult = try await run(
             ["ls-remote", "--symref", remote, "HEAD"],
-            options: GitRunOptions(timeout: 15)
+            options: GitRunOptions(timeout: 15, credential: credential)
         )
         guard listingResult.exitCode == 0 else { return nil }
         let listing = listingResult.stdoutString
@@ -408,7 +409,10 @@ extension GitRepository {
         }
         try await runChecked(
             ["push", remote, "--delete", branch],
-            options: GitRunOptions(timeout: 600)
+            options: GitRunOptions(
+                timeout: 600,
+                credential: await remoteCredential(named: remote, push: true)
+            )
         )
     }
 
@@ -715,17 +719,24 @@ extension GitRepository {
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
         var arguments = ["fetch"]
+        let credential: GitHTTPCredential?
         if let remote, !remote.isEmpty {
             try Self.validateRemoteName(remote, command: "fetch")
             arguments.append(remote)
+            credential = await remoteCredential(named: remote, push: false)
         } else {
             arguments.append("--all")
+            credential = await firstRemoteCredential(push: false)
         }
         if prune { arguments.append("--prune") }
         if progress != nil { arguments.append("--progress") }
         try await runChecked(
             arguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
         )
     }
 
@@ -759,9 +770,21 @@ extension GitRepository {
         }
         if autostash { arguments.append("--autostash") }
         if progress != nil { arguments.append("--progress") }
+        let credential: GitHTTPCredential?
+        if let branch = try? await output(["symbolic-ref", "--short", "HEAD"]),
+           let target = try? await resolvePullTarget(for: branch),
+           let url = try? await remoteURL(named: target.remote, push: false) {
+            credential = await GitCredentialRegistry.shared.credential(for: url)
+        } else {
+            credential = await firstRemoteCredential(push: false)
+        }
         try await runChecked(
             arguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
         )
     }
 
@@ -784,12 +807,18 @@ extension GitRepository {
         } else {
             arguments += [remote, "refs/heads/\(branch):refs/heads/\(branch)"]
         }
+        let resolvedCredential: GitHTTPCredential?
+        if let credential {
+            resolvedCredential = credential
+        } else {
+            resolvedCredential = await remoteCredential(named: remote, push: true)
+        }
         try await runChecked(
             arguments,
             options: GitRunOptions(
                 timeout: 600,
                 onStandardErrorLine: progress,
-                credential: credential
+                credential: resolvedCredential
             )
         )
     }
@@ -812,6 +841,26 @@ extension GitRepository {
             .first
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
         return url.isEmpty ? nil : url
+    }
+
+    private func remoteCredential(named remote: String, push: Bool) async -> GitHTTPCredential? {
+        guard let url = try? await remoteURL(named: remote, push: push) else {
+            return nil
+        }
+        return await GitCredentialRegistry.shared.credential(for: url)
+    }
+
+    private func firstRemoteCredential(push: Bool) async -> GitHTTPCredential? {
+        let names = ((try? await output(["remote"])) ?? "")
+            .split(whereSeparator: { $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for name in names {
+            if let credential = await remoteCredential(named: name, push: push) {
+                return credential
+            }
+        }
+        return nil
     }
 
     /// Fast-forwards a non-checked-out local branch from its remote branch.
@@ -944,7 +993,7 @@ extension GitRepository {
            let url = try? await remoteURL(named: remote, push: false) {
             credential = await credentialProvider(url)
         } else {
-            credential = nil
+            credential = await remoteCredential(named: remote, push: false)
         }
         try await runChecked(
             fetchArguments,
@@ -1043,20 +1092,28 @@ extension GitRepository {
         var arguments = ["push"]
         if forceWithLease { arguments.append("--force-with-lease") }
         if progress != nil { arguments.append("--progress") }
+        let branch = (try? await output(["symbolic-ref", "--short", "HEAD"])) ?? ""
         if setUpstream {
-            let branch = try await output(["symbolic-ref", "--short", "HEAD"])
             guard !branch.isEmpty else {
                 throw GitError.invalidOutput(command: "symbolic-ref", detail: "游离 HEAD 无法设置上游分支")
             }
             let remote = try await resolvePushRemote(for: branch)
             arguments += ["--set-upstream", remote, branch]
         }
+        let resolvedCredential: GitHTTPCredential?
+        if let credential {
+            resolvedCredential = credential
+        } else if !branch.isEmpty, let remote = try? await resolvePushRemote(for: branch) {
+            resolvedCredential = await remoteCredential(named: remote, push: true)
+        } else {
+            resolvedCredential = await firstRemoteCredential(push: true)
+        }
         try await runChecked(
             arguments,
             options: GitRunOptions(
                 timeout: 600,
                 onStandardErrorLine: progress,
-                credential: credential
+                credential: resolvedCredential
             )
         )
     }

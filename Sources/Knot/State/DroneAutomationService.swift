@@ -96,6 +96,39 @@ enum DroneAutomationService {
         return base.url
     }
 
+    /// Drone Web 构建页面地址：`<server>/<owner>/<repo>/<buildNumber>`。
+    static func buildPageURL(
+        serverURL: String,
+        repository: String,
+        buildNumber: Int
+    ) -> URL? {
+        guard let server = normalizedServerURL(serverURL),
+              let target = parseRepository(repository),
+              buildNumber > 0 else {
+            return nil
+        }
+        return buildPageURL(
+            server: server,
+            owner: target.owner,
+            repo: target.repo,
+            buildNumber: buildNumber
+        )
+    }
+
+    private static func buildPageURL(
+        server: URL,
+        owner: String,
+        repo: String,
+        buildNumber: Int
+    ) -> URL? {
+        var components = URLComponents()
+        components.scheme = server.scheme
+        components.host = server.host
+        components.port = server.port
+        components.percentEncodedPath = "/\(owner)/\(repo)/\(buildNumber)"
+        return components.url
+    }
+
     static func waitForSuccessfulBuild(
         serverURL: String,
         repository: String,
@@ -139,7 +172,12 @@ enum DroneAutomationService {
                         throw DroneAutomationError.buildFailed(
                             number: build.number,
                             status: build.status,
-                            link: build.link
+                            link: buildPageURL(
+                                server: server,
+                                owner: target.owner,
+                                repo: target.repo,
+                                buildNumber: build.number
+                            )
                         )
                     }
                     let message = L10n.tFormat(
@@ -180,7 +218,12 @@ enum DroneAutomationService {
                         throw DroneAutomationError.buildFailed(
                             number: match.number,
                             status: match.status,
-                            link: match.link
+                            link: buildPageURL(
+                                server: server,
+                                owner: target.owner,
+                                repo: target.repo,
+                                buildNumber: match.number
+                            )
                         )
                     }
                     let message = L10n.tFormat(

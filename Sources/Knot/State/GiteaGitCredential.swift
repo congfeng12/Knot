@@ -32,7 +32,11 @@ enum GiteaGitCredential {
         guard let token, !token.isEmpty else { return nil }
         // Gitea HTTP Basic 认证会将密码作为令牌校验，用户名可沿用已缓存账号名。
         let username = GiteaCredentialStore.login ?? "oauth2"
-        return GitHTTPCredential(username: username, password: token)
+        return GitHTTPCredential(
+            username: username,
+            password: token,
+            allowedHost: serverHost
+        )
     }
 
     private static func effectivePort(_ url: URL, scheme: String) -> Int {

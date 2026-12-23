@@ -75,6 +75,11 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            TestEnvironmentReleaseDock(center: appModel.testEnvironmentReleaseCenter)
+                .padding(16)
+                .zIndex(25)
+        }
         .knotAnimation(KnotMotion.modalSpring, value: appModel.batchOpenProgress != nil)
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)

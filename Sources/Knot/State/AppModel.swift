@@ -156,6 +156,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var viewModel: RepoViewModel? {
         didSet { observeViewModel() }
     }
+    /// 全局测试环境发布中心：跨项目排队、线程池并发调度与 Drone 打包监控。
+    let testEnvironmentReleaseCenter = TestEnvironmentReleaseCenter()
     private var viewModelObservation: AnyCancellable?
     private var menuRefreshScheduled = false
     @Published private(set) var menuSnapshot = MenuSnapshot()
@@ -241,6 +243,7 @@ final class AppModel: ObservableObject {
     #endif
 
     init() {
+        GitCredentialRegistry.shared.setProvider(GiteaGitCredential.provider)
         if !isEphemeralWorkspace {
             WorkspaceSnapshotStore.restoreIfNeeded()
         }

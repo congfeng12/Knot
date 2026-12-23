@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 /// 版本号文件规则与一键创建发布步骤，并持久化已配置项目列表。
 struct ReleaseSettingsPane: View {
     @EnvironmentObject private var appModel: AppModel
+    @AppStorage(TestEnvironmentReleaseSettings.concurrencyKey)
+    private var testConcurrency = TestEnvironmentReleaseSettings.defaultConcurrency
 
     @State private var projects: [ReleaseProjectMetadata] = []
     @State private var selectedProjectKey = ""
@@ -232,6 +234,19 @@ struct ReleaseSettingsPane: View {
         }
     }
 
+    private var testConcurrencyBinding: Binding<Int> {
+        Binding(
+            get: { TestEnvironmentReleaseSettings.normalized(testConcurrency) },
+            set: { newValue in
+                let normalized = TestEnvironmentReleaseSettings.normalized(newValue)
+                if testConcurrency != normalized {
+                    testConcurrency = normalized
+                }
+                appModel.testEnvironmentReleaseCenter.refreshConcurrency()
+            }
+        )
+    }
+
     private var testEnvironmentSection: some View {
         section("测试环境发布") {
             SettingsInfoCard(
@@ -247,6 +262,65 @@ struct ReleaseSettingsPane: View {
                 projectKey: selectedProjectKey
             )
             Text(verbatim: L10n.t("测试分支会自动保存到当前项目配置；不存在时会尝试从远端同名分支创建本地跟踪分支并拉取最新。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SettingsInfoCard(
+                title: "测试环境发布线程池",
+                description: "不同项目可同时执行测试环境发布与 Drone 打包监控；超出并发数的任务进入全局队列。同一仓库的任务按顺序执行。"
+            )
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.t("并发线程数"))
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
+                    Text(verbatim: L10n.tFormat(
+                        "当前设置：%d 个并发任务（范围 %d–%d）",
+                        testConcurrencyBinding.wrappedValue,
+                        TestEnvironmentReleaseSettings.minimumConcurrency,
+                        TestEnvironmentReleaseSettings.maximumConcurrency
+                    ))
+                    .font(KnotTheme.Fonts.bodyLarge)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Button {
+                        testConcurrencyBinding.wrappedValue -= 1
+                    } label: {
+                        Image(systemName: "minus")
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(testConcurrencyBinding.wrappedValue <= TestEnvironmentReleaseSettings.minimumConcurrency)
+                    .help(L10n.t("减少线程数"))
+                    Text(verbatim: "\(testConcurrencyBinding.wrappedValue)")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .frame(width: 28)
+                    Button {
+                        testConcurrencyBinding.wrappedValue += 1
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(testConcurrencyBinding.wrappedValue >= TestEnvironmentReleaseSettings.maximumConcurrency)
+                    .help(L10n.t("增加线程数"))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .background(
+                    KnotTheme.Colors.nimbleControlFill,
+                    in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                )
+            }
+            .padding(14)
+            .background(
+                KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+            )
+            Text(verbatim: L10n.t("并发数修改后立即生效；右下角停靠面板会显示所有项目的排队位置与预估完成时间。"))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)

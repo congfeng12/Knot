@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import DesignSystem
 import GitKit
 import SwiftUI
@@ -332,12 +333,12 @@ struct SidebarView: View {
             ReleaseBranchSheet(model: model, request: request)
                 .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
-        .sheet(
-            item: $model.testEnvironmentReleaseRequest,
-            onDismiss: { model.dismissTestEnvironmentReleaseRequest() }
-        ) { request in
-            TestEnvironmentReleaseSheet(model: model, request: request)
-                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
+        .onReceive(model.$testEnvironmentReleaseRequest.compactMap { $0 }) { request in
+            _ = appModel.testEnvironmentReleaseCenter.addDraft(
+                model: model,
+                sourceBranch: request.sourceBranch
+            )
+            model.dismissTestEnvironmentReleaseRequest()
         }
         .background(
             MergeReviewWindowPresenter(model: model)

@@ -158,9 +158,13 @@ public final class GitRepository: @unchecked Sendable {
         let parent = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
 
-        let options = GitRunOptions(timeout: 3_600, onStandardErrorLine: { line in
-            progress?(line)
-        })
+        let options = GitRunOptions(
+            timeout: 3_600,
+            onStandardErrorLine: { line in
+                progress?(line)
+            },
+            credential: await GitCredentialRegistry.shared.credential(for: remote)
+        )
         do {
             let result = try await resolvedExecutor.run(
                 ["clone", "--progress", "--", remote, destination.path],
