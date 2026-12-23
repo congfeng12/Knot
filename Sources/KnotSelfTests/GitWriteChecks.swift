@@ -1468,6 +1468,27 @@ private extension GitWriteChecks {
                 aheadOnlyOID
             )
 
+            // 本地新建且远端不存在的分支：pull / fastForwardToUpstream 应安全跳过，不报缺 tracking 错误。
+            try await repo.createBranch("local-only", startPoint: "main", checkout: true)
+            try fixture.write("local-only.txt", "local only\n")
+            try await fixture.commitAll("local only")
+            let localOnlyHead = try await output(fixture, ["rev-parse", "local-only"])
+            try await repo.pull(autostash: false, strategy: .merge)
+            let localOnlyAfterPull = try await output(fixture, ["rev-parse", "local-only"])
+            c.equal(
+                "本地未推送分支 pull 不报错且保持 HEAD",
+                localOnlyAfterPull,
+                localOnlyHead
+            )
+            try await repo.fastForwardToUpstream(branch: "local-only")
+            let localOnlyAfterFastForward = try await output(fixture, ["rev-parse", "local-only"])
+            c.equal(
+                "本地未推送分支 fastForward 不报错且保持 HEAD",
+                localOnlyAfterFastForward,
+                localOnlyHead
+            )
+            _ = try await fixture.gitChecked(["switch", "main"])
+
             // Diverged current branch with --rebase strategy succeeds without
             // producing a merge commit and preserves both sides.
             try fixture.write("main-local.txt", "local\n")

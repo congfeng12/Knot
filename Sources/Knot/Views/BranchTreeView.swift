@@ -472,6 +472,27 @@ struct SidebarBranchRow: View {
             .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
     }
 
+    /// 仅本地存在、远端没有对应分支时显示「本地」徽标。
+    private var localOnlyBadge: some View {
+        Text(L10n.t("本地"))
+            .font(KnotTheme.Fonts.microMedium)
+            .foregroundStyle(KnotTheme.Colors.nimbleModified)
+            .padding(.horizontal, 4)
+            .frame(height: 16)
+            .background(KnotTheme.Colors.nimbleModified.opacity(0.10), in: Capsule())
+    }
+
+    private var isLocalOnly: Bool {
+        !isRemote && model.isLocalOnlyBranch(named: branch.shortName)
+    }
+
+    @ViewBuilder
+    private var localOnlyBadgeIfNeeded: some View {
+        if isLocalOnly {
+            localOnlyBadge
+        }
+    }
+
     private var occupiedWorktree: GitWorktree? {
         guard !isRemote, !isCurrent else { return nil }
         return model.worktree(forBranch: branch.shortName)
@@ -484,6 +505,9 @@ struct SidebarBranchRow: View {
         }
         if branch.behind > 0 {
             lines.append(L10n.tFormat("远端领先本地 %d 个提交", branch.behind))
+        }
+        if isLocalOnly {
+            lines.append(L10n.t("仅本地分支，远端尚无同名分支"))
         }
         if let occupiedWorktree {
             lines.append(L10n.tFormat("已在工作树中检出：%@", occupiedWorktree.path))
@@ -511,9 +535,13 @@ struct SidebarBranchRow: View {
             if isRemote {
                 remoteBadge
             } else if let occupiedWorktree {
+                localOnlyBadgeIfNeeded
                 worktreeBadge(for: occupiedWorktree)
             } else if hasTrackingDivergence {
+                localOnlyBadgeIfNeeded
                 trackingBadges
+            } else if isLocalOnly {
+                localOnlyBadge
             }
             if hovered {
                 branchMenuButton

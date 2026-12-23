@@ -1439,3 +1439,17 @@
 "所属项目尚未打开，请先打开对应项目后再继续。" = "The project is not open. Open the corresponding project to continue.";
 "缺少 Drone 构建编号，无法触发 Promote，请重新发布。" = "Missing the Drone build number; unable to trigger Promote. Start the release again.";
 "缺少已推送提交信息，无法继续监控 Drone 构建，请重新发布。" = "Missing the pushed commit information; unable to continue monitoring the Drone build. Start the release again.";
+"仅本地分支，远端尚无同名分支" = "Local-only branch; no remote branch with the same name.";
+"仅本地分支，未关联远端，已跳过拉取" = "Local-only branch with no remote tracking; pull skipped.";
+"已拉取 %d 个分支，跳过 %d 个仅本地分支" = "Pulled %d branches; skipped %d local-only branches";
+"没有可拉取的分支，跳过 %d 个仅本地分支" = "No branches to pull; skipped %d local-only branches";
+"部分完成：成功 %d 个，失败 %d 个" = "Partially completed: %d succeeded, %d failed";
+"部分完成：成功 %d 个，跳过 %d 个，失败 %d 个" = "Partially completed: %d succeeded, %d skipped, %d failed";
+"按顺序执行发布流程节点，最多 %d 个。点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。" = "Run release workflow nodes in order, up to %d nodes. Click a node card to edit its settings; use the button below to choose the type of node to add.";
+"添加节点" = "Add Node";
+"添加发布流程节点" = "Add release workflow node";
+"修改并保存版本号" = "Modify and save version";
+"为指定项目创建合并请求" = "Create pull request for a project";
+"未配置版本文件规则" = "No version file rules configured";
+"%d 个版本文件规则" = "%d version file rules";
+"拖动可移动位置，点击展开" = "Drag to move, click to expand";

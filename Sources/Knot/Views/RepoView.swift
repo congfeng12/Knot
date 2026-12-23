@@ -363,7 +363,22 @@ private struct SyncProgressPopup: View {
 
             if isExpanded {
                 KnotDivider()
-                if let detail = panel.detail {
+                if !panel.results.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 7) {
+                            ForEach(panel.results) { result in
+                                syncResultRow(result)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(7)
+                    }
+                    .frame(minHeight: 36, maxHeight: 168)
+                    .background(
+                        KnotTheme.Colors.nimbleNegative.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    )
+                } else if let detail = panel.detail {
                     ScrollView {
                         Text(verbatim: detail)
                             .font(KnotTheme.Fonts.footnoteMono)
@@ -397,6 +412,51 @@ private struct SyncProgressPopup: View {
         .knotAnimation(KnotMotion.panel, value: panel.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(panel.heading): \(panel.message)"))
+    }
+
+    @ViewBuilder
+    private func syncResultRow(_ result: RepoViewModel.SyncResultLine) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: resultIcon(result.tone))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(resultColor(result.tone))
+                .frame(width: 13, height: 15)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: result.branch)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let detail = result.detail, !detail.isEmpty {
+                    Text(verbatim: detail)
+                        .font(KnotTheme.Fonts.footnoteMono)
+                        .foregroundStyle(
+                            result.tone == .failure
+                                ? KnotTheme.Colors.nimbleNegative
+                                : .secondary
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func resultIcon(_ tone: RepoViewModel.SyncResultTone) -> String {
+        switch tone {
+        case .success: return "checkmark.circle.fill"
+        case .skipped: return "minus.circle"
+        case .failure: return "xmark.octagon.fill"
+        }
+    }
+
+    private func resultColor(_ tone: RepoViewModel.SyncResultTone) -> Color {
+        switch tone {
+        case .success: return KnotTheme.Colors.nimblePositive
+        case .skipped: return .secondary
+        case .failure: return KnotTheme.Colors.nimbleNegative
+        }
     }
 }
 

@@ -18,6 +18,7 @@ struct ReleaseSettingsPane: View {
     @State private var loadedProfile = ReleaseProjectProfile()
     @State private var isLoadingProjects = true
     @State private var activeSheet: RuleSheet?
+    @State private var editingWorkflowNode: WorkflowNodeEditRequest?
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
     @State private var publishMode: PublishMode = .production
@@ -104,30 +105,9 @@ struct ReleaseSettingsPane: View {
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
         }
-        .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .filePicker(let request):
-                VersionFilePickerSheet(
-                    projects: projects,
-                    initialProjectKey: request.initialProjectKey
-                ) { url in
-                    applyPickedFile(
-                        url,
-                        to: request.ruleID,
-                        openPatternAfterPick: request.openPatternAfterPick
-                    )
-                }
+        .sheet(item: $editingWorkflowNode) { request in
+            workflowNodeEditorSheet(nodeID: request.nodeID)
                 .id(request.id)
-            case .pattern(let request):
-                VersionRuleSelectionSheet(
-                    filePath: request.filePath,
-                    fileURL: request.fileURL,
-                    initialPattern: request.initialPattern
-                ) { pattern in
-                    applyGeneratedPattern(pattern, to: request.ruleID)
-                }
-                .id(request.id)
-            }
         }
     }
 
@@ -404,15 +384,10 @@ struct ReleaseSettingsPane: View {
             SettingsInfoCard(
                 title: "一键创建发布流程",
                 description: LocalizedStringKey(L10n.tFormat(
-                    "按顺序执行发布流程节点，最多 %d 个。修改版本号节点位于最前；其后可追加为指定项目创建合并请求的节点。",
+                    "按顺序执行发布流程节点，最多 %d 个。点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。",
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
             )
-            Text(verbatim: L10n.t("合并请求节点可选择当前项目或其他已配置项目，并指定从哪个分支合并到哪个分支；分支可从右侧搜索选择分支或选择占位符。占位符说明：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。"))
-                .font(KnotTheme.Fonts.footnote)
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 14)
-                .fixedSize(horizontal: false, vertical: true)
             if profile.workflowNodes.isEmpty {
                 Text(L10n.t("当前项目尚未配置发布流程节点。"))
                     .font(KnotTheme.Fonts.body)
@@ -420,40 +395,23 @@ struct ReleaseSettingsPane: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: 6) {
                     ForEach(Array(profile.workflowNodes.enumerated()), id: \.element.id) { index, node in
-                        workflowNodeCard(
+                        WorkflowNodePillCard(
                             index: index,
-                            node: workflowNodeBinding(nodeID: node.id)
-                        )
+                            title: workflowNodeTitle(node.kind),
+                            subtitle: workflowNodeSummary(node),
+                            systemImage: workflowNodeIcon(node.kind)
+                        ) {
+                            ruleError = nil
+                            editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
+                        }
                     }
                 }
             }
-            if let ruleError {
-                Text(verbatim: ruleError)
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .padding(.horizontal, 14)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
             HStack(spacing: 8) {
-                Button(L10n.t("添加修改版本号节点")) {
-                    ruleError = nil
-                    guard canAppendWorkflowNode, !hasVersionNode else { return }
-                    profile.workflowNodes.insert(.modifyVersion(), at: 0)
-                }
-                .disabled(hasVersionNode || !canAppendWorkflowNode)
-
-                Button(L10n.t("追加合并请求节点")) {
-                    ruleError = nil
-                    guard canAppendWorkflowNode else { return }
-                    profile.workflowNodes.append(.createPullRequest())
-                }
-                .disabled(!canAppendWorkflowNode)
-
+                addWorkflowNodeMenu
                 Spacer(minLength: 0)
-
                 Text(verbatim: L10n.tFormat(
                     "节点 %d / %d",
                     profile.workflowNodes.count,
@@ -462,8 +420,227 @@ struct ReleaseSettingsPane: View {
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             }
-            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             .padding(.horizontal, 14)
+        }
+    }
+
+    private var addWorkflowNodeMenu: some View {
+        Menu {
+            ForEach(ReleaseWorkflowNode.Kind.allCases, id: \.self) { kind in
+                Button {
+                    addWorkflowNode(kind)
+                } label: {
+                    Label {
+                        Text(verbatim: workflowNodeTitle(kind))
+                    } icon: {
+                        Image(systemName: workflowNodeIcon(kind))
+                    }
+                }
+                .disabled(!canAddWorkflowNode(kind: kind))
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(L10n.t("添加节点"))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(
+                canAppendWorkflowNode ? KnotTheme.Colors.nimbleModified : .secondary
+            )
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(
+                KnotTheme.Colors.nimbleModified.opacity(canAppendWorkflowNode ? 0.10 : 0.05),
+                in: Capsule(style: .continuous)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        KnotTheme.Colors.nimbleModified.opacity(canAppendWorkflowNode ? 0.35 : 0.15),
+                        lineWidth: 0.6
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n.t("添加发布流程节点"))
+    }
+
+    private func workflowNodeTitle(_ kind: ReleaseWorkflowNode.Kind) -> String {
+        switch kind {
+        case .modifyVersion:
+            return L10n.t("修改并保存版本号")
+        case .createPullRequest:
+            return L10n.t("为指定项目创建合并请求")
+        }
+    }
+
+    private func workflowNodeIcon(_ kind: ReleaseWorkflowNode.Kind) -> String {
+        switch kind {
+        case .modifyVersion:
+            return "number"
+        case .createPullRequest:
+            return "arrow.triangle.pull"
+        }
+    }
+
+    private func workflowNodeSummary(_ node: ReleaseWorkflowNode) -> String {
+        switch node.kind {
+        case .modifyVersion:
+            if node.versionRules.isEmpty {
+                return L10n.t("未配置版本文件规则")
+            }
+            return L10n.tFormat("%d 个版本文件规则", node.versionRules.count)
+        case .createPullRequest:
+            let projectName: String
+            if node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                projectName = L10n.t("当前项目")
+            } else {
+                projectName = projects.first(where: { $0.key == node.targetProjectKey })?.optionTitle
+                    ?? L10n.t("未知项目")
+            }
+            let source = node.sourceBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let target = node.targetBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(projectName) · \(source.isEmpty ? "—" : source) → \(target.isEmpty ? "—" : target)"
+        }
+    }
+
+    private func canAddWorkflowNode(kind: ReleaseWorkflowNode.Kind) -> Bool {
+        guard canAppendWorkflowNode else { return false }
+        switch kind {
+        case .modifyVersion:
+            return !hasVersionNode
+        case .createPullRequest:
+            return true
+        }
+    }
+
+    private func addWorkflowNode(_ kind: ReleaseWorkflowNode.Kind) {
+        ruleError = nil
+        guard canAddWorkflowNode(kind: kind) else { return }
+        let node: ReleaseWorkflowNode
+        switch kind {
+        case .modifyVersion:
+            node = .modifyVersion()
+            profile.workflowNodes.insert(node, at: 0)
+        case .createPullRequest:
+            node = .createPullRequest()
+            profile.workflowNodes.append(node)
+        }
+        editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
+    }
+
+    private func deleteWorkflowNode(_ nodeID: UUID) {
+        ruleError = nil
+        profile.workflowNodes.removeAll { $0.id == nodeID }
+        dismissWorkflowNodeEditor()
+    }
+
+    private func dismissWorkflowNodeEditor() {
+        activeSheet = nil
+        activeBranchPicker = nil
+        ruleError = nil
+        editingWorkflowNode = nil
+    }
+
+    private func workflowNodeEditorSheet(nodeID: UUID) -> some View {
+        let binding = workflowNodeBinding(nodeID: nodeID)
+        let current = binding.wrappedValue
+        let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
+        let total = max(profile.workflowNodes.count, 1)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
+                    Image(systemName: workflowNodeIcon(current.kind))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: workflowNodeTitle(current.kind))
+                        .font(KnotTheme.Fonts.largeTitle)
+                    Text(verbatim: L10n.tFormat("节点 %d / %d", index + 1, total))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                KnotCloseButton(
+                    diameter: 24,
+                    accessibilityLabel: L10n.t("Close")
+                ) {
+                    dismissWorkflowNodeEditor()
+                }
+            }
+            KnotDivider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch current.kind {
+                    case .modifyVersion:
+                        modifyVersionNodeBody(node: binding)
+                    case .createPullRequest:
+                        pullRequestNodeBody(node: binding)
+                    }
+                    if let ruleError {
+                        Text(verbatim: ruleError)
+                            .font(KnotTheme.Fonts.footnote)
+                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.vertical, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            KnotDivider()
+            HStack(spacing: 8) {
+                Button(L10n.t("删除流程节点")) {
+                    deleteWorkflowNode(nodeID)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
+
+                Spacer(minLength: 0)
+
+                Button(L10n.t("完成")) {
+                    dismissWorkflowNodeEditor()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 640, height: current.kind == .modifyVersion ? 500 : 440)
+        .knotSheetSurface()
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .filePicker(let request):
+                VersionFilePickerSheet(
+                    projects: projects,
+                    initialProjectKey: request.initialProjectKey
+                ) { url in
+                    applyPickedFile(
+                        url,
+                        to: request.ruleID,
+                        openPatternAfterPick: request.openPatternAfterPick
+                    )
+                }
+                .id(request.id)
+            case .pattern(let request):
+                VersionRuleSelectionSheet(
+                    filePath: request.filePath,
+                    fileURL: request.fileURL,
+                    initialPattern: request.initialPattern
+                ) { pattern in
+                    applyGeneratedPattern(pattern, to: request.ruleID)
+                }
+                .id(request.id)
+            }
         }
     }
 
@@ -499,57 +676,6 @@ struct ReleaseSettingsPane: View {
                 }
                 profile.workflowNodes[index] = updated
             }
-        )
-    }
-
-    @ViewBuilder
-    private func workflowNodeCard(
-        index: Int,
-        node: Binding<ReleaseWorkflowNode>
-    ) -> some View {
-        let current = node.wrappedValue
-        let nodeID = current.id
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(verbatim: L10n.tFormat("节点 %d", index + 1))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
-                Image(systemName: current.kind == .modifyVersion ? "number" : "arrow.triangle.pull")
-                    .font(KnotTheme.Fonts.captionMedium)
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                Text(L10n.t(current.kind == .modifyVersion
-                    ? "修改并保存版本号"
-                    : "为指定项目创建合并请求"))
-                    .font(KnotTheme.Fonts.bodyMedium)
-                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                Spacer(minLength: 0)
-                Button {
-                    ruleError = nil
-                    profile.workflowNodes.removeAll { $0.id == nodeID }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(KnotTheme.Fonts.captionMedium)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("删除流程节点"))
-            }
-            switch current.kind {
-            case .modifyVersion:
-                modifyVersionNodeBody(node: node)
-            case .createPullRequest:
-                pullRequestNodeBody(node: node)
-            }
-        }
-        .padding(11)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground.opacity(0.7),
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
         )
     }
 
@@ -1455,6 +1581,78 @@ private enum RuleSheet: Identifiable {
         case .filePicker(let request): return request.id
         case .pattern(let request): return request.id
         }
+    }
+}
+
+private struct WorkflowNodeEditRequest: Identifiable {
+    let id = UUID()
+    let nodeID: UUID
+}
+
+private struct WorkflowNodePillCard: View {
+    let index: Int
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(verbatim: "\(index + 1)")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(
+                        hovered ? KnotTheme.Colors.nimbleModified : .secondary
+                    )
+                    .frame(width: 22, height: 22)
+                    .background(KnotTheme.Colors.nimbleControlFill, in: Circle())
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                        .lineLimit(1)
+                    Text(verbatim: subtitle)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(KnotTheme.Fonts.microSemibold)
+                    .foregroundStyle(
+                        hovered ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary
+                    )
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        hovered
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.08)
+                            : KnotTheme.Colors.nimbleCardBackground
+                    )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        hovered
+                            ? KnotTheme.Colors.nimbleModified.opacity(0.45)
+                            : KnotTheme.Colors.nimbleDivider,
+                        lineWidth: hovered ? 1 : 0.6
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
     }
 }
 

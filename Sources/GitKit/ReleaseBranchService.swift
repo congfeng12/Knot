@@ -51,8 +51,16 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
 
     /// 在文件内容中定位并替换版本号。返回更新后的完整文件内容。
     public func applying(to content: String, version: String) throws -> String {
-        let field = fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !field.isEmpty else {
+        // 正则规则中的行首缩进和行尾空格可能参与匹配，不能裁剪；
+        // JSON/YAML/Plist 的字段名则忽略首尾空白。
+        let field: String
+        switch kind {
+        case .regex:
+            field = fieldOrPattern
+        case .json, .yaml, .plist:
+            field = fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ReleaseBranchError.invalidVersionRule(filePath)
         }
         let pattern: String
@@ -678,6 +686,7 @@ private extension GitRepository {
     ) async throws {
         var rollbacks: [ExternalVersionRepositoryRollback] = []
         var committedGroups: [ExternalVersionRepositoryGroup] = []
+        var hardResetRoots: Set<String> = []
         do {
             for group in groups {
                 var addArguments = ["add", "--"]
@@ -729,6 +738,78 @@ private extension GitRepository {
                     )
                 }
             }
+            // 推送前先将外部项目分支同步到远端最新提交；本地版本提交会自动
+            // 变基到远端新提交之上，避免非快进推送被远端拒绝。
+            for group in committedGroups {
+                do {
+                    let target = try await group.repository.resolvePullTarget(for: group.branch)
+                    do {
+                        try await group.repository.fetchRemoteBranch(
+                            remote: target.remote,
+                            remoteBranch: target.remoteBranch,
+                            credentialProvider: credentialProvider
+                        )
+                    } catch {
+                        if Self.isMissingRemoteReference(error) {
+                            continue
+                        }
+                        throw error
+                    }
+                    let trackingRef = "refs/remotes/\(target.remote)/\(target.remoteBranch)"
+                    let upstreamTip = try await group.repository.output(
+                        ["rev-parse", "--verify", trackingRef]
+                    )
+                    let currentHead = try await group.repository.output(
+                        ["rev-parse", "HEAD"]
+                    )
+                    if upstreamTip == currentHead { continue }
+                    let ancestor = try await group.repository.run(
+                        ["merge-base", "--is-ancestor", upstreamTip, currentHead],
+                        options: GitRunOptions(timeout: 30)
+                    )
+                    if ancestor.exitCode == 0 { continue }
+                    guard ancestor.exitCode == 1 else {
+                        throw GitError.commandFailed(
+                            arguments: ["merge-base", "--is-ancestor", upstreamTip, currentHead],
+                            exitCode: ancestor.exitCode,
+                            message: ancestor.stderrString
+                        )
+                    }
+                    let dirty = try await group.repository.output(
+                        ["status", "--porcelain", "--untracked-files=no"]
+                    )
+                    guard dirty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw ReleaseBranchError.externalRepositoryPushFailed(
+                            path: group.displayPath,
+                            detail: "远端分支已有新提交；自动变基前请先提交或暂存外部项目的本地改动。"
+                        )
+                    }
+                    let rebase = try await group.repository.run(
+                        ["rebase", upstreamTip],
+                        options: GitRunOptions(timeout: 300)
+                    )
+                    guard rebase.exitCode == 0 else {
+                        _ = try? await group.repository.run(
+                            ["rebase", "--abort"],
+                            options: GitRunOptions(timeout: 60)
+                        )
+                        throw ReleaseBranchError.externalRepositoryPushFailed(
+                            path: group.displayPath,
+                            detail: "远端分支已有新提交，自动变基失败：\(rebase.diagnosticText)"
+                        )
+                    }
+                    hardResetRoots.insert(Self.canonicalPath(group.repositoryRootURL))
+                } catch {
+                    if let pushError = error as? ReleaseBranchError {
+                        throw pushError
+                    }
+                    throw ReleaseBranchError.externalRepositoryPushFailed(
+                        path: group.displayPath,
+                        detail: (error as? LocalizedError)?.errorDescription
+                            ?? error.localizedDescription
+                    )
+                }
+            }
             for group in committedGroups {
                 do {
                     let credential: GitHTTPCredential?
@@ -753,6 +834,14 @@ private extension GitRepository {
             }
         } catch {
             for rollback in rollbacks.reversed() {
+                if hardResetRoots.contains(Self.canonicalPath(rollback.repositoryRootURL)) {
+                    _ = try? await executor.run(
+                        ["reset", "--hard", rollback.previousHead],
+                        in: rollback.repositoryRootURL,
+                        options: GitRunOptions(timeout: 60)
+                    )
+                    continue
+                }
                 _ = try? await executor.run(
                     ["update-ref", "refs/heads/\(rollback.branch)", rollback.previousHead, rollback.commitOID],
                     in: rollback.repositoryRootURL,
@@ -768,6 +857,18 @@ private extension GitRepository {
             }
             throw error
         }
+    }
+
+    static func canonicalPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    static func isMissingRemoteReference(_ error: Error) -> Bool {
+        let text = ((error as? LocalizedError)?.errorDescription
+            ?? error.localizedDescription).lowercased()
+        return text.contains("couldn't find remote ref")
+            || text.contains("could not find remote ref")
+            || text.contains("remote ref does not exist")
     }
 
     func refExists(_ ref: String) async throws -> Bool {

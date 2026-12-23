@@ -117,6 +117,28 @@ public enum VersionRulePatternGenerator {
         return bestPattern
     }
 
+    /// 根据已保存的正则规则定位捕获组 1（版本号）在当前文件内容中的范围，
+    /// 用于再次打开框选面板时恢复并高亮上一次的选择。
+    public static func captureRange(of pattern: String, in content: String) -> NSRange? {
+        guard !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let regex = try? NSRegularExpression(pattern: pattern) else {
+            return nil
+        }
+        let ns = content as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        guard let match = regex.firstMatch(in: content, range: fullRange),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+        let range = match.range(at: 1)
+        guard range.location != NSNotFound,
+              range.length > 0,
+              NSMaxRange(range) <= ns.length else {
+            return nil
+        }
+        return range
+    }
+
     private static func lineStartOffsets(in ns: NSString) -> [Int] {
         var starts: [Int] = [0]
         var index = 0

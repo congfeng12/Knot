@@ -50,7 +50,17 @@ private extension TestEnvironmentReleaseTask.Step {
 /// 展示所有项目的草稿、排队、运行中与已完成任务及预估完成时间。
 struct TestEnvironmentReleaseDock: View {
     @ObservedObject var center: TestEnvironmentReleaseCenter
+    let containerSize: CGSize
     @State private var now = Date()
+    @State private var dockContentSize = CGSize.zero
+    @State private var dragOffset: CGSize?
+    @State private var isDraggingCapsule = false
+    @AppStorage("settings.release.testEnvironmentDockOffsetX")
+    private var storedOffsetX = 0.0
+    @AppStorage("settings.release.testEnvironmentDockOffsetY")
+    private var storedOffsetY = 0.0
+
+    private static let dockMargin: CGFloat = 16
 
     var body: some View {
         Group {
@@ -62,6 +72,16 @@ struct TestEnvironmentReleaseDock: View {
                 }
             }
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { dockContentSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in
+                        dockContentSize = size
+                    }
+            }
+        )
+        .offset(x: effectiveOffset.width, y: effectiveOffset.height)
         .task(id: center.isDockVisible) {
             guard center.isDockVisible else { return }
             while !Task.isCancelled {
@@ -69,6 +89,56 @@ struct TestEnvironmentReleaseDock: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+    }
+
+    private var persistedOffset: CGSize {
+        CGSize(width: storedOffsetX, height: storedOffsetY)
+    }
+
+    private var effectiveOffset: CGSize {
+        dragOffset ?? clampedOffset(persistedOffset, for: dockContentSize)
+    }
+
+    /// 将胶囊/面板限制在窗口内，默认停靠右下角（偏移为 0），拖离时只能向上、向左移动。
+    private func clampedOffset(_ proposed: CGSize, for size: CGSize) -> CGSize {
+        guard containerSize.width > 0, containerSize.height > 0,
+              size.width > 0, size.height > 0 else {
+            return .zero
+        }
+        let margin = Self.dockMargin
+        let minX = min(0, margin * 2 + size.width - containerSize.width)
+        let minY = min(0, margin * 2 + size.height - containerSize.height)
+        return CGSize(
+            width: min(max(proposed.width, minX), 0),
+            height: min(max(proposed.height, minY), 0)
+        )
+    }
+
+    private var capsuleDragGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .onChanged { value in
+                isDraggingCapsule = true
+                let base = clampedOffset(persistedOffset, for: dockContentSize)
+                let proposed = CGSize(
+                    width: base.width + value.translation.width,
+                    height: base.height + value.translation.height
+                )
+                dragOffset = clampedOffset(proposed, for: dockContentSize)
+            }
+            .onEnded { value in
+                let base = clampedOffset(persistedOffset, for: dockContentSize)
+                let proposed = CGSize(
+                    width: base.width + value.translation.width,
+                    height: base.height + value.translation.height
+                )
+                let final = clampedOffset(proposed, for: dockContentSize)
+                storedOffsetX = Double(final.width)
+                storedOffsetY = Double(final.height)
+                dragOffset = nil
+                DispatchQueue.main.async {
+                    isDraggingCapsule = false
+                }
+            }
     }
 
     private var collapsedBar: some View {
@@ -84,10 +154,7 @@ struct TestEnvironmentReleaseDock: View {
             return relativeTimeText(until: finish)
         }()
 
-        return Button {
-            center.isDockCollapsed = false
-        } label: {
-            HStack(spacing: 10) {
+        return HStack(spacing: 10) {
                 statusGlyph(status: status, color: color)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -166,8 +233,16 @@ struct TestEnvironmentReleaseDock: View {
             .contentShape(Capsule())
             .animation(.easeInOut(duration: 0.3), value: status)
             .animation(.easeInOut(duration: 0.35), value: progress)
-        }
-        .buttonStyle(.plain)
+            .onTapGesture {
+                guard !isDraggingCapsule else { return }
+                center.isDockCollapsed = false
+            }
+            .simultaneousGesture(capsuleDragGesture)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                center.isDockCollapsed = false
+            }
+            .help(L10n.t("拖动可移动位置，点击展开"))
     }
 
     @ViewBuilder
@@ -696,3 +771,6 @@ private struct TestEnvironmentTaskCard: View {
         }
     }
 }
+
+
+

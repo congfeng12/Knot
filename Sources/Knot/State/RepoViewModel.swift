@@ -299,6 +299,20 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    /// 批量同步结果中单个分支的状态。
+    enum SyncResultTone: Equatable {
+        case success
+        case skipped
+        case failure
+    }
+
+    struct SyncResultLine: Identifiable, Equatable {
+        let id = UUID()
+        let branch: String
+        let detail: String?
+        let tone: SyncResultTone
+    }
+
     /// State for the floating sync popup. The panel stays visible after the
     /// operation so people can read Git's output and the final result.
     struct SyncState: Identifiable {
@@ -312,6 +326,7 @@ final class RepoViewModel: ObservableObject {
         var detail: String?
         var lines: [String] = []
         var fraction: Double?
+        var results: [SyncResultLine] = []
     }
 
     let session: RepoSession
@@ -1973,6 +1988,11 @@ final class RepoViewModel: ObservableObject {
         sidebarPresentation.localBranchNames.contains(name)
     }
 
+    /// 本地创建且远端没有对应分支（无 upstream 且无同名远端跟踪分支）。
+    func isLocalOnlyBranch(named name: String) -> Bool {
+        sidebarPresentation.localOnlyBranchNames.contains(name)
+    }
+
     var currentLocalBranchName: String? {
         sidebarPresentation.checkedOutBranchName
     }
@@ -2641,6 +2661,11 @@ final class RepoViewModel: ObservableObject {
     /// the toolbar action; other branches fast-forward without checkout.
     func pull(branch name: String) async {
         guard !isBusy else { return }
+        if isLocalOnlyBranch(named: name) {
+            beginSyncPanel(.pull, heading: "\(L10n.t("Pull")) · \(name)")
+            completeSyncPanel(L10n.t("仅本地分支，未关联远端，已跳过拉取"))
+            return
+        }
         await performSync(
             .pull,
             heading: "\(L10n.t("Pull")) · \(name)"
@@ -2674,14 +2699,23 @@ final class RepoViewModel: ObservableObject {
             activeSyncOperation = nil
         }
 
-        var failures: [String] = []
-        var completed = 0
+        var successes: [String] = []
+        var skipped: [String] = []
+        var failures: [(branch: String, detail: String)] = []
         var cancelled = false
         let panelID = syncPanel?.id
         for branch in branches {
             if Task.isCancelled {
                 cancelled = true
                 break
+            }
+            if isLocalOnlyBranch(named: branch) {
+                skipped.append(branch)
+                appendSyncProgress(
+                    "\(branch) · \(L10n.t("仅本地分支，未关联远端，已跳过拉取"))",
+                    panelID: panelID
+                )
+                continue
             }
             let progress: @Sendable (String) -> Void = { [weak self] line in
                 Task { @MainActor [weak self] in
@@ -2694,24 +2728,45 @@ final class RepoViewModel: ObservableObject {
                     strategy: pullStrategy,
                     progress: progress
                 )
-                completed += 1
+                successes.append(branch)
             } catch {
                 if isCancellation(error) {
                     cancelled = true
                     break
                 }
-                failures.append("\(branch)：\(describe(error))")
+                failures.append((branch: branch, detail: describe(error)))
             }
         }
 
         await adoptSnapshot()
         reconcileBranchSelection()
+        let results = makeSyncResults(
+            successes: successes,
+            skipped: skipped,
+            skippedDetail: L10n.t("仅本地分支，未关联远端，已跳过拉取"),
+            failures: failures
+        )
         if cancelled {
-            cancelSyncPanel(message: L10n.tFormat("已取消，已完成 %d 个分支", completed))
+            cancelSyncPanel(message: L10n.tFormat("已取消，已完成 %d 个分支", successes.count))
         } else if failures.isEmpty {
-            completeSyncPanel(L10n.tFormat("Pulled %d branches", branches.count))
+            if successes.isEmpty && !skipped.isEmpty {
+                completeSyncPanel(L10n.tFormat("没有可拉取的分支，跳过 %d 个仅本地分支", skipped.count))
+            } else if !skipped.isEmpty {
+                completeSyncPanel(L10n.tFormat(
+                    "已拉取 %d 个分支，跳过 %d 个仅本地分支",
+                    successes.count,
+                    skipped.count
+                ))
+            } else {
+                completeSyncPanel(L10n.tFormat("Pulled %d branches", successes.count))
+            }
         } else {
-            failSyncPanel(failures.joined(separator: "\n\n"))
+            finishPartialSyncPanel(
+                successCount: successes.count,
+                skippedCount: skipped.count,
+                failureCount: failures.count,
+                results: results
+            )
         }
     }
 
@@ -2734,8 +2789,8 @@ final class RepoViewModel: ObservableObject {
             activeSyncOperation = nil
         }
 
-        var failures: [String] = []
-        var completed = 0
+        var successes: [String] = []
+        var failures: [(branch: String, detail: String)] = []
         var cancelled = false
         let panelID = syncPanel?.id
         for branch in branches {
@@ -2765,29 +2820,37 @@ final class RepoViewModel: ObservableObject {
                         credential: credential
                     )
                 }
-                completed += 1
+                successes.append(branch)
             } catch {
                 if isCancellation(error) {
                     cancelled = true
                     break
                 }
-                failures.append("\(branch)：\(describe(error))")
+                failures.append((branch: branch, detail: describe(error)))
             }
         }
 
         await adoptSnapshot()
         reconcileBranchSelection()
+        let results = makeSyncResults(
+            successes: successes,
+            skipped: [],
+            skippedDetail: "",
+            failures: failures
+        )
         if cancelled {
-            if let panel = syncPanel, panel.phase == .success || panel.phase == .failure {
-                // keep a newer/final state if one was already set
-            }
             cancelSyncPanel(
-                message: L10n.tFormat("已取消，已完成 %d 个分支", completed)
+                message: L10n.tFormat("已取消，已完成 %d 个分支", successes.count)
             )
         } else if failures.isEmpty {
-            completeSyncPanel(L10n.tFormat("Pushed %d branches", branches.count))
+            completeSyncPanel(L10n.tFormat("Pushed %d branches", successes.count))
         } else {
-            failSyncPanel(failures.joined(separator: "\n\n"))
+            finishPartialSyncPanel(
+                successCount: successes.count,
+                skippedCount: 0,
+                failureCount: failures.count,
+                results: results
+            )
         }
     }
 
@@ -3227,6 +3290,12 @@ final class RepoViewModel: ObservableObject {
             }
         }
         do {
+            if let branch = currentLocalBranchName, isLocalOnlyBranch(named: branch) {
+                if syncGeneration == generation {
+                    completeSyncPanel(L10n.t("仅本地分支，未关联远端，已跳过拉取"))
+                }
+                return
+            }
             let outcome = try await session.pullCurrentBranch(
                 allowAutostash: allowAutostash,
                 strategy: pullStrategy,
@@ -3318,6 +3387,53 @@ final class RepoViewModel: ObservableObject {
         panel.fraction = nil
         syncPanel = panel
         // Failure stays readable/copyable until the user dismisses it (S5).
+    }
+
+    private func makeSyncResults(
+        successes: [String],
+        skipped: [String],
+        skippedDetail: String,
+        failures: [(branch: String, detail: String)]
+    ) -> [SyncResultLine] {
+        var rows: [SyncResultLine] = []
+        rows.append(contentsOf: successes.map {
+            SyncResultLine(branch: $0, detail: nil, tone: .success)
+        })
+        rows.append(contentsOf: skipped.map {
+            SyncResultLine(branch: $0, detail: skippedDetail, tone: .skipped)
+        })
+        rows.append(contentsOf: failures.map {
+            SyncResultLine(branch: $0.branch, detail: $0.detail, tone: .failure)
+        })
+        return rows
+    }
+
+    private func finishPartialSyncPanel(
+        successCount: Int,
+        skippedCount: Int,
+        failureCount: Int,
+        results: [SyncResultLine]
+    ) {
+        guard var panel = syncPanel else { return }
+        panel.phase = .failure
+        if skippedCount > 0 {
+            panel.message = L10n.tFormat(
+                "部分完成：成功 %d 个，跳过 %d 个，失败 %d 个",
+                successCount,
+                skippedCount,
+                failureCount
+            )
+        } else {
+            panel.message = L10n.tFormat(
+                "部分完成：成功 %d 个，失败 %d 个",
+                successCount,
+                failureCount
+            )
+        }
+        panel.detail = nil
+        panel.results = results
+        panel.fraction = nil
+        syncPanel = panel
     }
 
     private func cancelSyncPanel(message: String? = nil) {

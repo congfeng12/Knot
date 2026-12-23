@@ -303,6 +303,68 @@ public enum ReleaseAutomationChecks {
             )
             c.check("框选 YAML 版本号生成正则可替换版本", updatedYAMLByPattern.contains("version: 9.9.9"))
 
+            let kustomizationText = """
+            images:
+              - name: registry-vpc.cn-hangzhou.aliyuncs.com/dingteam/dingteam-apps-perf-start
+                newTag: 7.96.5
+              - name: registry-vpc.cn-hangzhou.aliyuncs.com/dingteam/dingteam-apps-perf-start-gray
+                newTag: 7.96.5-tmp
+            """
+            let kustomizationNS = kustomizationText as NSString
+            let tmpTagRange = kustomizationNS.range(of: "7.96.5-tmp")
+            let generatedKustomizationPattern = try VersionRulePatternGenerator.pattern(
+                in: kustomizationText,
+                selectedRange: NSRange(location: tmpTagRange.location, length: (("7.96.5") as NSString).length)
+            )
+            c.check(
+                "框选带缩进版本号保留行首空格",
+                generatedKustomizationPattern.hasPrefix("    newTag: ")
+            )
+            let generatedKustomizationRule = ReleaseVersionFileRule(
+                filePath: "kustomization.yaml",
+                kind: .regex,
+                fieldOrPattern: generatedKustomizationPattern
+            )
+            let updatedKustomizationByPattern = try generatedKustomizationRule.applying(
+                to: kustomizationText,
+                version: "7.97.0"
+            )
+            c.check(
+                "框选带缩进版本号正则命中且保留 -tmp 后缀",
+                updatedKustomizationByPattern.contains("    newTag: 7.97.0-tmp")
+            )
+            c.check(
+                "框选带缩进版本号正则不误改普通 newTag",
+                updatedKustomizationByPattern.contains("    newTag: 7.96.5\n")
+            )
+            let restoredRange = VersionRulePatternGenerator.captureRange(
+                of: generatedKustomizationPattern,
+                in: kustomizationText
+            )
+            c.equal(
+                "已保存正则可定位并恢复上次框选范围",
+                restoredRange.map { kustomizationNS.substring(with: $0) },
+                "7.96.5"
+            )
+            c.check(
+                "恢复范围定位到 -tmp 行而非普通 newTag",
+                restoredRange?.location == tmpTagRange.location
+            )
+            c.check(
+                "无法匹配的正则不恢复选区",
+                VersionRulePatternGenerator.captureRange(
+                    of: "not-present-([0-9]+)",
+                    in: kustomizationText
+                ) == nil
+            )
+            c.check(
+                "缺少捕获组的已保存正则不恢复选区",
+                VersionRulePatternGenerator.captureRange(
+                    of: "    newTag: 7.96.5",
+                    in: kustomizationText
+                ) == nil
+            )
+
             await c.expectThrows("缺失字段抛错") {
                 _ = try jsonRule.applying(to: "{\"name\": \"demo\"}", version: "1.2.3")
             }
@@ -580,6 +642,78 @@ public enum ReleaseAutomationChecks {
             )
             let externalLocalMain = try await output(externalProject, ["rev-parse", "main"])
             c.equal("外部 Git 项目版本提交已推送远端", externalRemoteMain, externalLocalMain)
+
+            // 远端已有新提交（本地落后）时，自动同步并变基版本提交后推送，不再被 fetch first 拒绝。
+            let upstreamClone = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-upstream-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: upstreamClone) }
+            _ = try await externalProject.executor.runChecked(
+                ["clone", "-q", "-b", "main", bareRemote.path, upstreamClone.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            _ = try await externalProject.executor.runChecked(
+                ["config", "user.name", "Knot Upstream"],
+                in: upstreamClone
+            )
+            _ = try await externalProject.executor.runChecked(
+                ["config", "user.email", "upstream@knot.local"],
+                in: upstreamClone
+            )
+            try "remote update\n".write(
+                to: upstreamClone.appendingPathComponent("remote-update.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+            _ = try await externalProject.executor.runChecked(["add", "-A"], in: upstreamClone)
+            _ = try await externalProject.executor.runChecked(
+                ["commit", "-q", "-m", "remote update"],
+                in: upstreamClone
+            )
+            _ = try await externalProject.executor.runChecked(
+                ["push", "origin", "main"],
+                in: upstreamClone
+            )
+            let behindResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/6.1.0",
+                baseBranch: "main",
+                version: "6.1.0",
+                versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: externalGitFile,
+                        kind: .regex,
+                        fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+                    )
+                ],
+                commitMessage: "chore(release): 6.1.0"
+            )
+            c.check("远端领先时外部版本文件仍纳入发布结果", behindResult.updatedFiles.contains(externalGitFile))
+            c.check(
+                "远端领先时外部版本文件自动变基并更新",
+                try externalProject.read("version.txt").contains("6.1.0")
+            )
+            c.check(
+                "远端领先时外部项目保留远端新提交",
+                try externalProject.read("remote-update.txt") == "remote update\n"
+            )
+            let behindSubject = try await output(
+                externalProject,
+                ["log", "-1", "--format=%s", "main"]
+            )
+            c.equal("远端领先时版本提交位于最新", behindSubject, "chore(release): 6.1.0")
+            let behindSubjects = try await output(
+                externalProject,
+                ["log", "--format=%s", "-3", "main"]
+            )
+            c.check("远端领先时自动变基保留远端提交", behindSubjects.contains("remote update"))
+            let behindRemoteMain = try await externalProject.executor.output(
+                ["rev-parse", "refs/heads/main"],
+                in: bareRemote
+            )
+            let behindLocalMain = try await output(externalProject, ["rev-parse", "main"])
+            c.equal("远端领先时变基后推送成功", behindRemoteMain, behindLocalMain)
+            let behindStatus = try await output(externalProject, ["status", "--porcelain"])
+            c.equal("远端领先时外部工作区保持干净", behindStatus, "")
 
             // 外部项目推送失败时，外部提交、文件与发布分支全部回滚。
             let noRemoteProject = try await GitFixture.make()

@@ -13,6 +13,7 @@ struct RootView: View {
     /// this window to rebuild even when it is not the window that changed the
     /// preference.
     @State private var languageRevision = 0
+    @State private var rootContentSize = CGSize.zero
 
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
@@ -76,14 +77,26 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            TestEnvironmentReleaseDock(center: appModel.testEnvironmentReleaseCenter)
-                .padding(16)
-                .zIndex(25)
+            TestEnvironmentReleaseDock(
+                center: appModel.testEnvironmentReleaseCenter,
+                containerSize: rootContentSize
+            )
+            .padding(16)
+            .zIndex(25)
         }
         .knotAnimation(KnotMotion.modalSpring, value: appModel.batchOpenProgress != nil)
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.colorScheme, effectiveColorScheme)
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { rootContentSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in
+                        rootContentSize = size
+                    }
+            }
+        )
         .background(MainWindowConfigurator(appearance: appearance))
         .task {
             await appModel.bootstrap()

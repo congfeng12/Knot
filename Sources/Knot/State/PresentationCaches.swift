@@ -30,6 +30,7 @@ struct SidebarPresentation: Sendable {
     let tags: [RefInfo]
     let checkedOutBranchName: String?
     let localBranchNames: Set<String>
+    let localOnlyBranchNames: Set<String>
     let remoteLocalNames: [String: String]
     let protectedBranchNames: Set<String>
     let remoteDeletionTargets: [String: [RepoViewModel.RemoteBranchTarget]]
@@ -42,6 +43,7 @@ struct SidebarPresentation: Sendable {
         tags = []
         checkedOutBranchName = nil
         localBranchNames = []
+        localOnlyBranchNames = []
         remoteLocalNames = [:]
         protectedBranchNames = []
         remoteDeletionTargets = [:]
@@ -82,6 +84,11 @@ struct SidebarPresentation: Sendable {
             }
         }
         remoteLocalNames = localNamesByRemote
+        let remoteBranchLocalNames = Set(localNamesByRemote.values)
+        localOnlyBranchNames = Set(branches.filter { branch in
+            let hasUpstream = !(branch.upstream ?? "").isEmpty
+            return !hasUpstream && !remoteBranchLocalNames.contains(branch.shortName)
+        }.map(\.shortName))
 
         var targetsByBranch: [String: [RepoViewModel.RemoteBranchTarget]] = [:]
         for local in branches {

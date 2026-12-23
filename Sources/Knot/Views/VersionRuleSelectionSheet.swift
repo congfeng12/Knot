@@ -15,6 +15,7 @@ struct VersionRuleSelectionSheet: View {
     @State private var content = ""
     @State private var loadError: String?
     @State private var selectedRange = NSRange(location: 0, length: 0)
+    @State private var savedSelectionRange: NSRange?
     @State private var selectedText = ""
     @State private var generatedPattern: String?
     @State private var patternError: String?
@@ -76,6 +77,7 @@ struct VersionRuleSelectionSheet: View {
     private var selectionEditor: some View {
         VersionFileTextView(
             text: content,
+            initialSelection: savedSelectionRange ?? NSRange(location: 0, length: 0),
             selectedText: $selectedText,
             selectedRange: $selectedRange
         )
@@ -169,10 +171,23 @@ struct VersionRuleSelectionSheet: View {
                 return
             }
             content = text
-            selectedText = ""
-            selectedRange = NSRange(location: 0, length: 0)
-            generatedPattern = nil
-            patternError = nil
+            if let savedRange = VersionRulePatternGenerator.captureRange(
+                of: initialPattern,
+                in: text
+            ) {
+                // 重新打开已保存规则时恢复上次框选的版本号范围并保持原正则。
+                savedSelectionRange = savedRange
+                selectedRange = savedRange
+                selectedText = (text as NSString).substring(with: savedRange)
+                generatedPattern = initialPattern
+                patternError = nil
+            } else {
+                savedSelectionRange = nil
+                selectedRange = NSRange(location: 0, length: 0)
+                selectedText = ""
+                generatedPattern = nil
+                patternError = nil
+            }
         } catch {
             loadError = L10n.tFormat("无法读取文件：%@", error.localizedDescription)
         }
@@ -181,6 +196,13 @@ struct VersionRuleSelectionSheet: View {
     private func regeneratePattern() {
         guard !content.isEmpty else {
             generatedPattern = nil
+            patternError = nil
+            return
+        }
+        if let savedSelectionRange,
+           selectedRange == savedSelectionRange,
+           !initialPattern.isEmpty {
+            generatedPattern = initialPattern
             patternError = nil
             return
         }
@@ -206,6 +228,8 @@ struct VersionRuleSelectionSheet: View {
 /// 可鼠标框选的只读 NSTextView，选区使用 UTF-16 NSRange 同步回 SwiftUI。
 private struct VersionFileTextView: NSViewRepresentable {
     let text: String
+    /// 首次显示时恢复并高亮的已保存选区。
+    let initialSelection: NSRange
     @Binding var selectedText: String
     @Binding var selectedRange: NSRange
 
@@ -248,6 +272,7 @@ private struct VersionFileTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         context.coordinator.textView = textView
         scrollView.documentView = textView
+        context.coordinator.applyInitialSelectionIfNeeded(to: textView)
         return scrollView
     }
 
@@ -256,20 +281,72 @@ private struct VersionFileTextView: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         if textView.string != text {
             textView.string = text
+            context.coordinator.didApplyInitialSelection = false
         }
+        context.coordinator.applyInitialSelectionIfNeeded(to: textView)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: VersionFileTextView
         weak var textView: NSTextView?
+        var didApplyInitialSelection = false
+        private var highlightedRange: NSRange?
 
         init(parent: VersionFileTextView) {
             self.parent = parent
         }
 
+        func applyInitialSelectionIfNeeded(to textView: NSTextView) {
+            guard !didApplyInitialSelection else { return }
+            let range = parent.initialSelection
+            let length = (textView.string as NSString).length
+            guard range.location != NSNotFound,
+                  range.length > 0,
+                  range.location >= 0,
+                  NSMaxRange(range) <= length else {
+                return
+            }
+            didApplyInitialSelection = true
+            highlightedRange = range
+            textView.setSelectedRange(range)
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, self.highlightedRange == range else { return }
+                self.applyTemporaryHighlight(range, to: textView)
+                textView.scrollRangeToVisible(range)
+            }
+        }
+
+        private func applyTemporaryHighlight(_ range: NSRange, to textView: NSTextView) {
+            guard let layoutManager = textView.layoutManager else { return }
+            if let previous = highlightedRange, previous != range {
+                layoutManager.removeTemporaryAttribute(
+                    .backgroundColor,
+                    forCharacterRange: previous
+                )
+            }
+            layoutManager.addTemporaryAttribute(
+                .backgroundColor,
+                value: NSColor.controlAccentColor.withAlphaComponent(0.28),
+                forCharacterRange: range
+            )
+            highlightedRange = range
+        }
+
+        private func clearTemporaryHighlight(in textView: NSTextView) {
+            guard let highlightedRange else { return }
+            textView.layoutManager?.removeTemporaryAttribute(
+                .backgroundColor,
+                forCharacterRange: highlightedRange
+            )
+            self.highlightedRange = nil
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
             let range = textView.selectedRange()
+            if let highlightedRange, range != highlightedRange {
+                clearTemporaryHighlight(in: textView)
+            }
             let selected = (textView.string as NSString).substring(with: range)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

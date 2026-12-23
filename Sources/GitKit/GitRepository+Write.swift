@@ -753,11 +753,23 @@ extension GitRepository {
         strategy: PullStrategy = .merge,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws {
-        if let branch = try? await output(["symbolic-ref", "--short", "HEAD"]),
-           !branch.isEmpty,
-           let configuredRemote = try? await output(["config", "--get", "branch.\(branch).remote"]),
-           !configuredRemote.isEmpty, configuredRemote != "." {
-            try Self.validateRemoteName(configuredRemote, command: "pull")
+        let currentBranch = (try? await output(["symbolic-ref", "--short", "HEAD"])) ?? ""
+        var explicitTarget: PullTarget?
+        if !currentBranch.isEmpty {
+            let configuredRemote = try await configValue("branch.\(currentBranch).remote")
+            let configuredMerge = try await configValue("branch.\(currentBranch).merge")
+            if let configuredRemote, configuredRemote != "." {
+                try Self.validateRemoteName(configuredRemote, command: "pull")
+            }
+            if configuredRemote == nil && configuredMerge == nil {
+                // 未配置 upstream 的本地分支（如仅本地创建、尚未推送）不应因缺少
+                // tracking information 直接报错。仅在远端已有同名跟踪分支时按
+                // 该远端分支显式拉取，否则视为无需拉取。
+                let target = try await resolvePullTarget(for: currentBranch)
+                let trackingRef = "refs/remotes/\(target.remote)/\(target.remoteBranch)"
+                guard try await referenceExists(trackingRef) else { return }
+                explicitTarget = target
+            }
         }
         var arguments = ["pull"]
         switch strategy {
@@ -770,10 +782,20 @@ extension GitRepository {
         }
         if autostash { arguments.append("--autostash") }
         if progress != nil { arguments.append("--progress") }
+        if let explicitTarget {
+            arguments += [explicitTarget.remote, explicitTarget.remoteBranch]
+        }
         let credential: GitHTTPCredential?
-        if let branch = try? await output(["symbolic-ref", "--short", "HEAD"]),
-           let target = try? await resolvePullTarget(for: branch),
-           let url = try? await remoteURL(named: target.remote, push: false) {
+        let resolvedTarget: PullTarget?
+        if let explicitTarget {
+            resolvedTarget = explicitTarget
+        } else if !currentBranch.isEmpty {
+            resolvedTarget = try? await resolvePullTarget(for: currentBranch)
+        } else {
+            resolvedTarget = nil
+        }
+        if let resolvedTarget,
+           let url = try? await remoteURL(named: resolvedTarget.remote, push: false) {
             credential = await GitCredentialRegistry.shared.credential(for: url)
         } else {
             credential = await firstRemoteCredential(push: false)
@@ -933,6 +955,39 @@ extension GitRepository {
         return PullTarget(remote: remote, remoteBranch: branch, localBranch: branch)
     }
 
+    /// 将指定远端分支拉取到对应的远端跟踪引用，不修改本地分支。
+    public func fetchRemoteBranch(
+        remote: String,
+        remoteBranch: String,
+        progress: (@Sendable (String) -> Void)? = nil,
+        credentialProvider: GitCredentialProvider? = nil
+    ) async throws {
+        try BranchName.validate(remoteBranch)
+        guard !remote.hasPrefix("-"),
+              remote.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw GitError.invalidOutput(command: "fetch", detail: "远端名称非法：\(remote)")
+        }
+        let trackingRef = "refs/remotes/\(remote)/\(remoteBranch)"
+        var arguments = ["fetch"]
+        if progress != nil { arguments.append("--progress") }
+        arguments += [remote, "+refs/heads/\(remoteBranch):\(trackingRef)"]
+        let credential: GitHTTPCredential?
+        if let credentialProvider,
+           let url = try? await remoteURL(named: remote, push: false) {
+            credential = await credentialProvider(url)
+        } else {
+            credential = await remoteCredential(named: remote, push: false)
+        }
+        try await runChecked(
+            arguments,
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
+        )
+    }
+
     /// Resolves a non-checked-out branch's configured upstream, fetches the
     /// remote branch into its remote-tracking ref, and fast-forwards the local
     /// branch only when that is lossless. Diverged histories are never
@@ -943,7 +998,14 @@ extension GitRepository {
         progress: (@Sendable (String) -> Void)? = nil,
         credentialProvider: GitCredentialProvider? = nil
     ) async throws {
+        try BranchName.validate(branch)
+        let configuredRemote = try await configValue("branch.\(branch).remote")
+        let configuredMerge = try await configValue("branch.\(branch).merge")
         let target = try await resolvePullTarget(for: branch)
+        if configuredRemote == nil && configuredMerge == nil {
+            let trackingRef = "refs/remotes/\(target.remote)/\(target.remoteBranch)"
+            guard try await referenceExists(trackingRef) else { return }
+        }
         try await fastForwardBranch(
             branch: target.localBranch,
             remote: target.remote,
@@ -980,28 +1042,13 @@ extension GitRepository {
             throw GitError.invalidOutput(command: "pull", detail: "本地分支 \(branch) 不存在")
         }
 
-        var fetchArguments = ["fetch"]
-        if progress != nil { fetchArguments.append("--progress") }
         // Remote-tracking refs mirror the remote and must accept force-push
         // updates; the local branch is updated separately only if fast-forward.
-        fetchArguments += [
-            remote,
-            "+refs/heads/\(remoteBranch):\(trackingRef)",
-        ]
-        let credential: GitHTTPCredential?
-        if let credentialProvider,
-           let url = try? await remoteURL(named: remote, push: false) {
-            credential = await credentialProvider(url)
-        } else {
-            credential = await remoteCredential(named: remote, push: false)
-        }
-        try await runChecked(
-            fetchArguments,
-            options: GitRunOptions(
-                timeout: 600,
-                onStandardErrorLine: progress,
-                credential: credential
-            )
+        try await fetchRemoteBranch(
+            remote: remote,
+            remoteBranch: remoteBranch,
+            progress: progress,
+            credentialProvider: credentialProvider
         )
 
         let remoteTip = try await output(["rev-parse", "--verify", trackingRef])
@@ -1048,6 +1095,20 @@ extension GitRepository {
         return worktrees.first(where: {
             $0.branchName == branch && !$0.isMissingOnDisk
         })?.path
+    }
+
+    private func referenceExists(_ ref: String) async throws -> Bool {
+        let result = try await run(
+            ["rev-parse", "--verify", "--quiet", ref],
+            options: GitRunOptions(timeout: 15)
+        )
+        if result.exitCode == 0 { return true }
+        if result.exitCode == 1 { return false }
+        throw GitError.commandFailed(
+            arguments: ["rev-parse", "--verify", "--quiet", ref],
+            exitCode: result.exitCode,
+            message: result.stderrString
+        )
     }
 
     private func configValue(_ key: String) async throws -> String? {
