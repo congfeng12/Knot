@@ -42,6 +42,12 @@ struct ReleaseSettingsPane: View {
         let projectKey: String
     }
 
+    private struct BranchPlaceholderOption: Identifiable {
+        let token: String
+        let detail: String
+        var id: String { token }
+    }
+
     private var selectedProject: ReleaseProjectMetadata? {
         projects.first { $0.key == selectedProjectKey }
     }
@@ -316,7 +322,7 @@ struct ReleaseSettingsPane: View {
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
             )
-            Text(verbatim: L10n.t("合并请求节点可选择当前项目或其他已配置项目，并指定从哪个分支合并到哪个分支；分支支持占位符 {branch}、{base}、{version}、{source}。"))
+            Text(verbatim: L10n.t("合并请求节点可选择当前项目或其他已配置项目，并指定从哪个分支合并到哪个分支；分支可从右侧搜索选择分支或选择占位符。占位符说明：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。"))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
@@ -382,10 +388,11 @@ struct ReleaseSettingsPane: View {
                 placeholder: ReleaseAutomationSettings.defaultCommitMessage,
                 text: $profile.commitMessageTemplate
             )
-            Text(verbatim: L10n.t("支持占位符：{version}、{branch}、{base}、{source}。"))
+            Text(verbatim: L10n.t("模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。"))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
             SettingsFieldRow(
                 title: "合并请求标题",
                 placeholder: ReleaseAutomationSettings.defaultPullRequestTitle,
@@ -543,10 +550,19 @@ struct ReleaseSettingsPane: View {
             field: .target,
             projectKey: branchProjectKey
         )
-        Text(verbatim: L10n.t("分支支持占位符：{branch}（发布分支）、{base}（基线分支）、{version}（版本号）、{source}（来源分支）。"))
+        Text(verbatim: L10n.t("可从右侧按钮搜索选择分支或占位符；{branch} 当前发布分支、{base} 基线分支、{version} 本次发布版本号、{source} 原始来源分支。"))
             .font(KnotTheme.Fonts.footnote)
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var branchPlaceholderOptions: [BranchPlaceholderOption] {
+        [
+            BranchPlaceholderOption(token: "{branch}", detail: L10n.t("当前发布分支")),
+            BranchPlaceholderOption(token: "{base}", detail: L10n.t("基线分支")),
+            BranchPlaceholderOption(token: "{version}", detail: L10n.t("本次发布版本号")),
+            BranchPlaceholderOption(token: "{source}", detail: L10n.t("原始来源分支")),
+        ]
     }
 
     private func branchPickerField(
@@ -712,6 +728,11 @@ struct ReleaseSettingsPane: View {
     private func branchPickerPopover(_ target: BranchPickerTarget) -> some View {
         let all = branchOptionsByProject[target.projectKey] ?? []
         let query = branchSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholders = branchPlaceholderOptions.filter { option in
+            query.isEmpty
+                || option.token.localizedCaseInsensitiveContains(query)
+                || option.detail.localizedCaseInsensitiveContains(query)
+        }
         let filtered = query.isEmpty
             ? all
             : all.filter { $0.localizedCaseInsensitiveContains(query) }
@@ -721,7 +742,7 @@ struct ReleaseSettingsPane: View {
                 Image(systemName: "magnifyingglass")
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.tertiary)
-                TextField("", text: $branchSearchQuery, prompt: Text(L10n.t("搜索分支")))
+                TextField("", text: $branchSearchQuery, prompt: Text(L10n.t("搜索分支或占位符")))
                     .textFieldStyle(.plain)
                     .font(KnotTheme.Fonts.body)
                 if !branchSearchQuery.isEmpty {
@@ -736,6 +757,30 @@ struct ReleaseSettingsPane: View {
                 }
             }
             .knotFieldSurface()
+
+            if !placeholders.isEmpty {
+                Text(L10n.t("占位符"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(placeholders) { option in
+                        branchChoiceRow(
+                            title: option.token,
+                            subtitle: option.detail,
+                            systemImage: "curlybraces",
+                            isSelected: current == option.token
+                        ) {
+                            setBranchValue(
+                                nodeID: target.nodeID,
+                                field: target.field,
+                                value: option.token
+                            )
+                            activeBranchPicker = nil
+                        }
+                    }
+                }
+            }
+
             if branchLoadingProjects.contains(target.projectKey) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -749,52 +794,35 @@ struct ReleaseSettingsPane: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if filtered.isEmpty {
-                Text(L10n.t("没有匹配的分支"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.secondary)
+                if placeholders.isEmpty {
+                    Text(L10n.t("没有匹配的分支"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                }
             } else {
+                Text(L10n.t("分支"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(filtered, id: \.self) { branch in
-                            Button {
+                            branchChoiceRow(
+                                title: branch,
+                                systemImage: "arrow.triangle.branch",
+                                isSelected: branch == current
+                            ) {
                                 setBranchValue(
                                     nodeID: target.nodeID,
                                     field: target.field,
                                     value: branch
                                 )
                                 activeBranchPicker = nil
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.triangle.branch")
-                                        .font(KnotTheme.Fonts.captionMedium)
-                                        .foregroundStyle(.secondary)
-                                    Text(verbatim: branch)
-                                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    if branch == current {
-                                        Image(systemName: "checkmark")
-                                            .font(KnotTheme.Fonts.captionMedium)
-                                            .foregroundStyle(KnotTheme.Colors.nimblePositive)
-                                    }
-                                }
-                                .padding(.horizontal, 7)
-                                .frame(height: 26)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(branch == current ? KnotTheme.Colors.nimbleSelection : Color.clear)
-                                )
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 180)
             }
         }
         .padding(12)
@@ -802,6 +830,51 @@ struct ReleaseSettingsPane: View {
         .onAppear {
             requestBranchOptions(for: target.projectKey)
         }
+    }
+
+    private func branchChoiceRow(
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(verbatim: subtitle)
+                            .font(KnotTheme.Fonts.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(KnotTheme.Fonts.captionMedium)
+                        .foregroundStyle(KnotTheme.Colors.nimblePositive)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? KnotTheme.Colors.nimbleSelection : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Project loading

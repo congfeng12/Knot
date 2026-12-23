@@ -1378,3 +1378,11 @@
 "搜索并选择分支" = "Search and select a branch";
 "未读取到分支，可直接在输入框手动填写。" = "No branches were loaded; you can type a branch name manually.";
 "正在读取分支…" = "Loading branches…";
+"占位符" = "Placeholders";
+"原始来源分支" = "Original source branch";
+"可从右侧按钮搜索选择分支或占位符；{branch} 当前发布分支、{base} 基线分支、{version} 本次发布版本号、{source} 原始来源分支。" = "Use the button on the right to search and choose a branch or placeholder; {branch} is the current release branch, {base} is the base branch, {version} is this release version, and {source} is the original source branch.";
+"合并请求节点可选择当前项目或其他已配置项目，并指定从哪个分支合并到哪个分支；分支可从右侧搜索选择分支或选择占位符。占位符说明：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。" = "A pull request node can target the current project or another configured project and specify the source and target branches; use the button on the right to search branches or select a placeholder. Placeholder guide: {branch} is the current release branch; {base} is the base branch; {version} is this release version; {source} is the original source branch (the branch where the release started).";
+"当前发布分支" = "Current release branch";
+"搜索分支或占位符" = "Search branches or placeholders";
+"本次发布版本号" = "This release version";
+"模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。" = "Templates support placeholders: {branch} is the current release branch; {base} is the base branch; {version} is this release version; {source} is the original source branch (the branch where the release started).";
