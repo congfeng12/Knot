@@ -47,6 +47,7 @@ enum GiteaCredentialStore {
 struct GiteaAccount: Sendable, Equatable {
     let login: String
     let name: String?
+    let email: String?
 }
 
 enum GiteaAuthError: LocalizedError, Sendable {
@@ -128,6 +129,10 @@ enum GiteaAccountService {
               !login.isEmpty else {
             throw GiteaAuthError.invalidResponse
         }
-        return GiteaAccount(login: login, name: object["full_name"] as? String)
+        return GiteaAccount(
+            login: login,
+            name: object["full_name"] as? String,
+            email: object["email"] as? String
+        )
     }
 }

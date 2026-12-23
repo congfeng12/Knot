@@ -2860,6 +2860,11 @@ final class RepoViewModel: ObservableObject {
     /// defaults to the current branch; the source defaults to the first other
     /// local branch so the person can confirm or change either side.
     func requestMergeReview() {
+        requestMergeReview(target: nil)
+    }
+
+    /// 从分支右键打开合并代码评审；远端分支可作为目标分支直接进入确认。
+    func requestMergeReview(target selectedTarget: RefInfo?) {
         let refs = snapshot.refs
         let localBranches = refs
             .filter { $0.kind == .branch }
@@ -2868,7 +2873,8 @@ final class RepoViewModel: ObservableObject {
         // Left/source defaults to the current branch; right/target defaults to
         // the remote main branch so the common "review my branch before merge"
         // flow needs no extra selection.
-        let target = RefSelection.remoteMainBranch(in: refs)
+        let target = selectedTarget
+            ?? RefSelection.remoteMainBranch(in: refs)
             ?? localBranches.first(where: { !$0.isHead && RefSelection.mainBranchRank($0.shortName) < Int.max })
             ?? localBranches.first(where: { !$0.isHead })
             ?? current

@@ -53,12 +53,24 @@ private enum DockSnapSide: String {
 
 private enum DockSnapRow: String, CaseIterable {
     case top
+    case upper
     case middle
+    case lower
     case bottom
+
+    var fraction: CGFloat {
+        switch self {
+        case .top: return 0
+        case .upper: return 0.25
+        case .middle: return 0.5
+        case .lower: return 0.75
+        case .bottom: return 1
+        }
+    }
 }
 
-/// 主窗口停靠的测试环境发布面板：胶囊拖动后吸附到左右两侧的
-/// 上/中/下固定点位，避免无级调整并防止遮挡其他操作。
+/// 主窗口停靠的测试环境发布面板：胶囊拖动后吸附到左右两侧各 5 个
+/// 固定点位，避免无级调整并防止遮挡其他操作。
 struct TestEnvironmentReleaseDock: View {
     @ObservedObject var center: TestEnvironmentReleaseCenter
     let containerSize: CGSize
@@ -66,6 +78,7 @@ struct TestEnvironmentReleaseDock: View {
     @State private var dockContentSize = CGSize.zero
     @State private var dragOrigin: CGPoint?
     @State private var isDraggingCapsule = false
+    @Namespace private var dockSurfaceNamespace
     @AppStorage("settings.release.testEnvironmentDockSnapSide")
     private var snapSideRaw = DockSnapSide.right.rawValue
     @AppStorage("settings.release.testEnvironmentDockSnapRow")
@@ -73,16 +86,32 @@ struct TestEnvironmentReleaseDock: View {
 
     private static let dockMargin: CGFloat = 16
 
+    private var dockTransitionAnchor: UnitPoint {
+        UnitPoint(
+            x: activeSide == .left ? 0 : 1,
+            y: min(max(activeRow.fraction, 0), 1)
+        )
+    }
+
     var body: some View {
         Group {
             if center.isDockVisible, !center.tasks.isEmpty {
                 if center.isDockCollapsed {
                     collapsedBar
+                        .transition(
+                            .scale(scale: 0.86, anchor: dockTransitionAnchor)
+                                .combined(with: .opacity)
+                        )
                 } else {
                     expandedPanel
+                        .transition(
+                            .scale(scale: 0.94, anchor: dockTransitionAnchor)
+                                .combined(with: .opacity)
+                        )
                 }
             }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.82), value: center.isDockCollapsed)
         .background(
             GeometryReader { proxy in
                 Color.clear
@@ -145,16 +174,7 @@ struct TestEnvironmentReleaseDock: View {
         let maxX = max(margin, containerSize.width - margin - size.width)
         let maxY = max(margin, containerSize.height - margin - size.height)
         let x = side == .left ? margin : maxX
-        let middleY = (containerSize.height - size.height) / 2
-        let y: CGFloat
-        switch row {
-        case .top:
-            y = margin
-        case .middle:
-            y = min(max(margin, middleY), maxY)
-        case .bottom:
-            y = maxY
-        }
+        let y = margin + (maxY - margin) * row.fraction
         return CGPoint(x: x, y: y)
     }
 
@@ -239,7 +259,7 @@ struct TestEnvironmentReleaseDock: View {
             return relativeTimeText(until: finish)
         }()
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
                 statusGlyph(status: status, color: color)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -277,7 +297,7 @@ struct TestEnvironmentReleaseDock: View {
                                         .frame(width: max(4, geometry.size.width * progress))
                                 }
                             }
-                            .frame(width: 74, height: 4)
+                            .frame(width: 58, height: 4)
                             Text(verbatim: "\(Int((progress * 100).rounded()))%")
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(color)
@@ -294,21 +314,19 @@ struct TestEnvironmentReleaseDock: View {
                         }
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .frame(width: 350, alignment: .leading)
+            .frame(width: 200, alignment: .leading)
             .background {
                 ZStack {
                     Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
                     Capsule().fill(color.opacity(status == .failure ? 0.14 : 0.10))
                 }
+                .matchedGeometryEffect(
+                    id: "test-environment-release-dock-surface",
+                    in: dockSurfaceNamespace
+                )
             }
             .overlay(
                 Capsule()
@@ -520,10 +538,14 @@ struct TestEnvironmentReleaseDock: View {
             }
         }
         .frame(width: 390)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(KnotTheme.Colors.nimbleCardBackground)
+                .matchedGeometryEffect(
+                    id: "test-environment-release-dock-surface",
+                    in: dockSurfaceNamespace
+                )
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)

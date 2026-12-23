@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import GitKit
 import PlatformKit
 
 /// Self checks for PlatformKit: secret redaction, AI commit message prompt and
@@ -17,8 +18,97 @@ public enum PlatformKitChecks {
 
     public static func run(_ c: Checker) async {
         await redactorChecks(c)
+        await gitIdentityCandidateChecks(c)
         await menuBarQuickCommitStoreChecks(c)
         await keychainChecks(c)
+    }
+
+    // MARK: - Git identity candidates
+
+    private static func gitIdentityCandidateChecks(_ c: Checker) async {
+        await c.run("PlatformKit.GitIdentityCandidates") {
+            let localGlobal = GitIdentityCandidate(
+                source: .local,
+                detail: "global",
+                identity: GitAuthorIdentity(
+                    name: "Local Name",
+                    email: "local@example.com"
+                )
+            )
+            let localProject = GitIdentityCandidate(
+                source: .local,
+                detail: "project:/tmp/a",
+                identity: GitAuthorIdentity(
+                    name: "Project Name",
+                    email: "project@example.com"
+                )
+            )
+            let github = GitIdentityCandidate(
+                source: .github,
+                detail: "@alice",
+                identity: GitAuthorIdentity(
+                    name: "Alice",
+                    email: "alice@example.com"
+                )
+            )
+            let gitea = GitIdentityCandidate(
+                source: .gitea,
+                detail: "@alice",
+                identity: GitAuthorIdentity(
+                    name: "Alice Gitea",
+                    email: "alice@example.com"
+                )
+            )
+
+            let result = GitIdentityFetchResult(
+                candidates: [localProject, localGlobal, github, gitea]
+            )
+            c.check("有身份候选时不算失败", !result.isFailure)
+            c.equal("候选按传入顺序保留首个为首选", result.candidates.first?.id, localProject.id)
+            c.equal("候选数量保持完整", result.candidates.count, 4)
+            c.check(
+                "同来源不同项目/全局身份 ID 不同",
+                localProject.id != localGlobal.id
+            )
+            c.check(
+                "GitHub 与 Gitea 身份即使登录名相同也分开展示",
+                github.id != gitea.id
+            )
+            c.equal("候选保留来源", result.candidates.map(\.source), [.local, .local, .github, .gitea])
+            c.equal("候选保留区分信息", result.candidates.map(\.detail), [
+                "project:/tmp/a", "global", "@alice", "@alice"
+            ])
+
+            let failed = GitIdentityFetchResult(
+                candidates: [],
+                localError: "local failed",
+                tokenError: "token failed"
+            )
+            c.check("本地与令牌均无候选时判定失败", failed.isFailure)
+            c.equal("双失败保留本地原因", failed.localError, "local failed")
+            c.equal("双失败保留令牌原因", failed.tokenError, "token failed")
+
+            let tokenOnly = GitIdentityFetchResult(
+                candidates: [gitea],
+                localError: "local failed",
+                tokenError: nil
+            )
+            c.check("仅令牌候选成功时不判定失败", !tokenOnly.isFailure)
+            c.equal("仅令牌成功时首选 Gitea 身份", tokenOnly.candidates.first?.source, .gitea)
+
+            let normalized = GitAuthorIdentity(name: "  Name  ", email: "   ")
+            c.equal("身份字段去除首尾空白", normalized.name, "Name")
+            c.check("空白邮箱视为缺失", normalized.email == nil)
+            c.check("仅姓名身份不视为空", !normalized.isEmpty)
+
+            let filled = GitAuthorIdentity(name: "Local Name", email: nil)
+                .fillingMissing(from: GitAuthorIdentity(
+                    name: "Global Name",
+                    email: "global@example.com"
+                ))
+            c.equal("补齐缺失字段时保留已有姓名", filled.name, "Local Name")
+            c.equal("补齐缺失字段时使用回退邮箱", filled.email, "global@example.com")
+        }
     }
 
     // MARK: - SecretRedactor

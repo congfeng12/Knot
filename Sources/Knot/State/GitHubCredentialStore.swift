@@ -49,6 +49,7 @@ enum GitHubCredentialStore {
 struct GitHubAccount: Sendable, Equatable {
     let login: String
     let name: String?
+    let email: String?
 }
 
 enum GitHubAuthError: LocalizedError, Sendable {
@@ -109,6 +110,10 @@ enum GitHubAccountService {
         else {
             throw GitHubAuthError.invalidResponse
         }
-        return GitHubAccount(login: login, name: object["name"] as? String)
+        return GitHubAccount(
+            login: login,
+            name: object["name"] as? String,
+            email: object["email"] as? String
+        )
     }
 }

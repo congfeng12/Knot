@@ -380,6 +380,28 @@ private extension GitWriteChecks {
             let batchStatusAfter = try await output(fixture, ["status", "--porcelain"])
             c.check("批量 unstage 恢复未跟踪", batchStatusAfter.contains("?? first.txt") && batchStatusAfter.contains("?? second.txt"))
 
+            // Maven local repository artifacts are hidden from staged/unstaged lists.
+            try fixture.write("src/Main.java", "class Main {}\n")
+            let mavenArtifact = "~/devData/mavenrepository/org/apache/maven/maven-parent/22/maven-parent-22.pom"
+            try fixture.write(mavenArtifact, "<project/>\n")
+            try fixture.write(".m2/repository/org/apache/maven/demo.jar", "jar\n")
+            let mavenStatus = try await repo.status()
+            c.check(
+                "Maven 本地仓库引用包不进入状态列表",
+                !mavenStatus.entries.contains { $0.path.contains("mavenrepository") }
+                    && !mavenStatus.entries.contains { $0.path.contains(".m2/repository/") }
+            )
+            c.check(
+                "普通源文件仍进入状态列表",
+                mavenStatus.unstaged.contains { $0.path == "src/Main.java" }
+            )
+            try await repo.stage(paths: [mavenArtifact])
+            let stagedMavenStatus = try await repo.status()
+            c.check(
+                "已暂存 Maven 引用包也不进入暂存列表",
+                !stagedMavenStatus.staged.contains { $0.path == mavenArtifact }
+            )
+
             // Unstage in a repository without any commit uses the `git reset` fallback.
             let unbornFixture = try await GitFixture.make()
             defer { cleanup(unbornFixture) }
@@ -997,6 +1019,20 @@ private extension GitWriteChecks {
                 projectIdentity?.email,
                 "project@knot.local"
             )
+            let effectiveProject = await repo.configuredAuthorIdentity()
+            c.equal(
+                "身份：读取当前项目生效姓名",
+                effectiveProject.name,
+                "Project Author"
+            )
+            c.equal(
+                "身份：读取当前项目生效邮箱",
+                effectiveProject.email,
+                "project@knot.local"
+            )
+            let localFields = await repo.localAuthorIdentity()
+            c.equal("身份：读取项目级局部姓名", localFields.name, "Project Author")
+            c.equal("身份：读取项目级局部邮箱", localFields.email, "project@knot.local")
 
             try await repo.clearLocalIdentity()
             let clearedIdentity = await repo.localIdentity()
@@ -1028,6 +1064,19 @@ private extension GitWriteChecks {
             let global = await GitRepository.globalIdentity(using: isolatedExecutor)
             c.equal("身份：写入隔离的全局姓名", global?.name, "Global Author")
             c.equal("身份：写入隔离的全局邮箱", global?.email, "global@knot.local")
+
+            let globalFields = await GitRepository.globalAuthorIdentity(using: isolatedExecutor)
+            c.equal("身份：读取隔离的全局姓名字段", globalFields.name, "Global Author")
+            c.equal("身份：读取隔离的全局邮箱字段", globalFields.email, "global@knot.local")
+
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            _ = try await isolatedExecutor.output(
+                ["config", "--global", "--unset-all", "user.email"],
+                in: home
+            )
+            let partial = await GitRepository.globalAuthorIdentity(using: isolatedExecutor)
+            c.equal("身份：缺少邮箱时仍读取姓名", partial.name, "Global Author")
+            c.check("身份：缺少邮箱时邮箱字段为 nil", partial.email == nil)
         }
     }
 

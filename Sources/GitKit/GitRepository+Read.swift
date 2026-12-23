@@ -18,7 +18,12 @@ extension GitRepository {
                 "status", "--porcelain=v2", "-z", "--branch",
                 "--show-stash", "--untracked-files=all",
             ])
-            return try StatusParser.parse(result.stdout)
+            let parsed = try StatusParser.parse(result.stdout)
+            return StatusSnapshot(
+                branch: parsed.branch,
+                entries: parsed.visibleEntries,
+                stashCount: parsed.stashCount
+            )
         } catch let error as GitError {
             guard case .commandFailed(_, _, let message) = error,
                   message.contains("unknown option")
@@ -36,7 +41,11 @@ extension GitRepository {
             .components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .count
-        return StatusSnapshot(branch: parsed.branch, entries: parsed.entries, stashCount: stashCount)
+        return StatusSnapshot(
+            branch: parsed.branch,
+            entries: parsed.visibleEntries,
+            stashCount: stashCount
+        )
     }
 
     // MARK: - Log

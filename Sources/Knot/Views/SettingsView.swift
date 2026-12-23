@@ -362,14 +362,59 @@ struct SettingsView: View {
                     .buttonStyle(KnotCapsuleButtonStyle(.primary))
                     .disabled(authorName.trimmingCharacters(in: .whitespaces).isEmpty
                         || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty)
-                    if !identityMessage.isEmpty {
-                        Text(LocalizedStringKey(identityMessage))
-                            .font(KnotTheme.Fonts.body)
-                            .foregroundStyle(.secondary)
+
+                    Button(L10n.t("获取身份")) {
+                        Task { await fetchGitIdentity(overwrite: true) }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                    .disabled(isFetchingIdentity)
+
+                    if isFetchingIdentity {
+                        ProgressView()
+                            .controlSize(.small)
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 14)
+
+                if !identityMessage.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(verbatim: identityMessage)
+                            .font(KnotTheme.Fonts.body)
+                            .foregroundStyle(
+                                identityMessageIsError
+                                    ? KnotTheme.Colors.nimbleNegative
+                                    : .secondary
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+
+                        if identityMessageIsError {
+                            IssueReportButton(
+                                operation: L10n.t("获取 Git 身份"),
+                                errorText: identityMessage,
+                                repositoryPath: appModel.viewModel?.session.repository.rootURL.path,
+                                branchName: appModel.viewModel?.snapshot.status.branch.displayName,
+                                gitVersion: appModel.gitVersion
+                            )
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                }
+            }
+
+            if !identityCandidates.isEmpty {
+                settingsSection("Detected identities") {
+                    SettingsInfoCard(
+                        title: "Local and token identities",
+                        description: "Local Git configurations and each configured token account are listed separately. Choose Use to fill the global identity fields above."
+                    )
+
+                    ForEach(identityCandidates) { candidate in
+                        identityCandidateRow(candidate)
+                    }
+                }
             }
 
             settingsSection("Project identities") {
@@ -410,11 +455,10 @@ struct SettingsView: View {
                 }
             }
         }
-        .task { await prefillGlobalIdentityIfNeeded() }
+        .task { await prefillGitIdentityIfNeeded() }
     }
 
-    private func projectIdentityRow(_ entry: ProjectGitIdentity) -> some View {
-        HStack(spacing: 12) {
+    private func projectIdentityRow(_ entry: ProjectGitIdentity) -> some View {        HStack(spacing: 12) {
             Image(systemName: "folder")
                 .font(KnotTheme.Fonts.callout)
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -952,6 +996,9 @@ struct SettingsView: View {
     }
 
     @State private var identityMessage = ""
+    @State private var identityMessageIsError = false
+    @State private var isFetchingIdentity = false
+    @State private var identityCandidates: [GitIdentityCandidate] = []
     @State private var projectIdentities = ProjectGitIdentityStore.load()
     @State private var isAddingProjectIdentity = false
     @State private var draftProjectURL: URL?
@@ -1031,23 +1078,150 @@ struct SettingsView: View {
             : L10n.tFormat("Checked at %@ · %@", stamp, issues.joined(separator: "；"))
     }
 
-    private func prefillGlobalIdentityIfNeeded() async {
-        guard authorName.trimmingCharacters(in: .whitespaces).isEmpty
-            || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty,
-            let executor = await appModel.settingsGitExecutor(),
-            let identity = await GitRepository.globalIdentity(using: executor)
-        else { return }
-        if authorName.trimmingCharacters(in: .whitespaces).isEmpty {
-            authorName = identity.name
+    private func prefillGitIdentityIfNeeded() async {
+        // 每次进入 Git 身份页都重新探测全部身份，便于分别展示本地与令牌身份；
+        // 自动探测只补齐空白字段，不覆盖已有输入。
+        await fetchGitIdentity(overwrite: false)
+    }
+
+    /// 同时探测本地 Git 身份与所有已配置令牌身份并分别展示；
+    /// 两个来源都失败时显示异常，任一来源可用则填充表单
+    /// （`overwrite` 为 false 时只补齐空白字段）。
+    private func fetchGitIdentity(overwrite: Bool) async {
+        guard !isFetchingIdentity else { return }
+        isFetchingIdentity = true
+        defer { isFetchingIdentity = false }
+
+        let executor = await appModel.settingsGitExecutor()
+        let repository = appModel.viewModel?.session.repository
+        let remotes = appModel.viewModel?.snapshot.remotes ?? []
+        let result = await GitIdentityFetchService.fetch(
+            executor: executor,
+            repository: repository,
+            remotes: remotes
+        )
+        identityCandidates = result.candidates
+        guard let primary = result.candidates.first else {
+            let localError = result.localError ?? L10n.t("未知错误")
+            let tokenError = result.tokenError ?? L10n.t("未知错误")
+            identityMessage = L10n.tFormat(
+                "获取 Git 身份失败：本地身份：%@；令牌身份：%@",
+                localError,
+                tokenError
+            )
+            identityMessageIsError = true
+            return
         }
-        if authorEmail.trimmingCharacters(in: .whitespaces).isEmpty {
-            authorEmail = identity.email
+        if let name = primary.identity.name,
+           overwrite || authorName.trimmingCharacters(in: .whitespaces).isEmpty {
+            authorName = name
+        }
+        if let email = primary.identity.email,
+           overwrite || authorEmail.trimmingCharacters(in: .whitespaces).isEmpty {
+            authorEmail = email
+        }
+        var message = L10n.tFormat(
+            "已检测到 %d 个 Git 身份。",
+            result.candidates.count
+        )
+        if primary.identity.email == nil,
+           authorEmail.trimmingCharacters(in: .whitespaces).isEmpty {
+            message += " " + L10n.t("未获取到邮箱，请手动补充。")
+        }
+        identityMessage = message
+        identityMessageIsError = false
+    }
+
+    private func identityCandidateRow(_ candidate: GitIdentityCandidate) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: self.identitySourceIcon(candidate.source))
+                .font(KnotTheme.Fonts.callout)
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .frame(width: 16)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(verbatim: identitySourceTitle(candidate.source))
+                        .font(KnotTheme.Fonts.calloutSemibold)
+                    if let detail = candidate.detail, !detail.isEmpty {
+                        Text(verbatim: detail)
+                            .font(KnotTheme.Fonts.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Text(verbatim: self.identityDisplayText(candidate.identity))
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(L10n.t("使用")) {
+                applyIdentityCandidate(candidate)
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+    }
+
+    private func applyIdentityCandidate(_ candidate: GitIdentityCandidate) {
+        if let name = candidate.identity.name {
+            authorName = name
+        }
+        if let email = candidate.identity.email {
+            authorEmail = email
+        }
+        identityMessage = L10n.tFormat(
+            "已应用 %@ 身份。",
+            identitySourceTitle(candidate.source)
+        )
+        identityMessageIsError = false
+    }
+
+    private func identitySourceTitle(_ source: GitIdentitySource) -> String {
+        switch source {
+        case .local:
+            return L10n.t("本地 Git 身份")
+        case .github:
+            return L10n.t("GitHub 令牌")
+        case .gitea:
+            return L10n.t("Gitea 令牌")
+        }
+    }
+
+    private func identitySourceIcon(_ source: GitIdentitySource) -> String {
+        switch source {
+        case .local:
+            return "person.crop.circle"
+        case .github:
+            return "chevron.left.forwardslash.chevron.right"
+        case .gitea:
+            return "server.rack"
+        }
+    }
+
+    private func identityDisplayText(_ identity: GitAuthorIdentity) -> String {
+        switch (identity.name, identity.email) {
+        case let (name?, email?):
+            return "\(name) <\(email)>"
+        case let (name?, nil):
+            return name
+        case let (nil, email?):
+            return email
+        case (nil, nil):
+            return "—"
         }
     }
 
     private func applyGlobalIdentity() async {
         guard let executor = await appModel.settingsGitExecutor() else {
             identityMessage = L10n.t("GitNotAvailable")
+            identityMessageIsError = true
             return
         }
         do {
@@ -1057,8 +1231,10 @@ struct SettingsView: View {
                 using: executor
             )
             identityMessage = L10n.t("已写入全局 Git 配置。")
+            identityMessageIsError = false
         } catch {
             identityMessage = SecretRedactor.redact(error.localizedDescription)
+            identityMessageIsError = true
         }
     }
 

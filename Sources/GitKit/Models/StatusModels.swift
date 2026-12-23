@@ -63,6 +63,25 @@ public struct StatusEntry: Sendable, Hashable, Identifiable {
 
     public var id: String { path }
 
+    /// 排除 Maven 本地仓库/打包引用包等生成目录，避免占用暂存与未暂存列表。
+    public var isExcludedBuildArtifact: Bool {
+        let normalized = path
+            .replacingOccurrences(of: "\\", with: "/")
+            .lowercased()
+        let components = normalized
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+        if components.contains("mavenrepository") {
+            return true
+        }
+        if let index = components.firstIndex(of: ".m2"),
+           index + 1 < components.count,
+           components[index + 1] == "repository" {
+            return true
+        }
+        return false
+    }
+
     public var isStaged: Bool {
         switch kind {
         case .untracked, .ignored, .unmerged:
@@ -123,20 +142,25 @@ public struct StatusSnapshot: Sendable {
 
     public static let empty = StatusSnapshot(branch: .empty, entries: [], stashCount: 0)
 
+    /// 过滤 Maven 本地仓库等生成物后的展示条目。
+    public var visibleEntries: [StatusEntry] {
+        entries.filter { !$0.isExcludedBuildArtifact }
+    }
+
     public var staged: [StatusEntry] {
-        entries.filter(\.isStaged).sorted { $0.path < $1.path }
+        visibleEntries.filter(\.isStaged).sorted { $0.path < $1.path }
     }
 
     public var unstaged: [StatusEntry] {
-        entries.filter(\.isUnstaged).sorted { $0.path < $1.path }
+        visibleEntries.filter(\.isUnstaged).sorted { $0.path < $1.path }
     }
 
     public var conflicts: [StatusEntry] {
-        entries.filter(\.isConflict).sorted { $0.path < $1.path }
+        visibleEntries.filter(\.isConflict).sorted { $0.path < $1.path }
     }
 
     public var hasConflicts: Bool { !conflicts.isEmpty }
-    public var isClean: Bool { entries.isEmpty }
+    public var isClean: Bool { visibleEntries.isEmpty }
 }
 
 /// State of an in-progress multi-step git operation.

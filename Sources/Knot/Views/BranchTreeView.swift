@@ -621,6 +621,15 @@ struct SidebarBranchRow: View {
                     }
                 ]),
                 KnotContextMenuGroup([
+                    KnotContextMenuItem(
+                        L10n.t("合并代码评审"),
+                        systemImage: "arrow.triangle.merge",
+                        isEnabled: model.currentLocalBranchName != nil
+                    ) {
+                        model.requestMergeReview(target: branch)
+                    }
+                ]),
+                KnotContextMenuGroup([
                     KnotContextMenuItem(L10n.t("复制远端分支名"), systemImage: "doc.on.doc") {
                         Self.copyToPasteboard(branch.shortName)
                         model.notifyCopied(branch.shortName)
