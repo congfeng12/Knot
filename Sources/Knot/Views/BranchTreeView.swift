@@ -648,21 +648,26 @@ struct SidebarBranchRow: View {
             let canRunRelease = !(model.isBusy || !model.operation.isIdle)
             syncItems.append(
                 KnotContextMenuItem(
-                    L10n.t("合并到发布分支…"),
-                    systemImage: "arrow.triangle.branch",
-                    isEnabled: canRunRelease
-                ) {
-                    model.requestReleaseBranchMerge(sourceBranch: branch.shortName)
-                }
-            )
-            syncItems.append(
-                KnotContextMenuItem(
-                    L10n.t("一键创建发布…"),
+                    L10n.t("发布"),
                     systemImage: "shippingbox",
-                    isEnabled: canRunRelease
-                ) {
-                    model.requestCreateRelease(sourceBranch: branch.shortName)
-                }
+                    isEnabled: canRunRelease,
+                    submenu: [
+                        KnotContextMenuItem(
+                            L10n.t("合并到发布分支…"),
+                            systemImage: "arrow.triangle.branch",
+                            isEnabled: canRunRelease
+                        ) {
+                            model.requestReleaseBranchMerge(sourceBranch: branch.shortName)
+                        },
+                        KnotContextMenuItem(
+                            L10n.t("一键创建发布…"),
+                            systemImage: "shippingbox",
+                            isEnabled: canRunRelease
+                        ) {
+                            model.requestCreateRelease(sourceBranch: branch.shortName)
+                        },
+                    ]
+                )
             )
         }
         if contextBranchNames.count > 1 {

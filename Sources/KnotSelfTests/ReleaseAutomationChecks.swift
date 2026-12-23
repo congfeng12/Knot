@@ -30,6 +30,15 @@ public enum ReleaseAutomationChecks {
             )
             c.equal("SSH 与 HTTPS Git 地址归一为同一项目", perfSSH.key, perfHTTPS.key)
             c.notEqual("perf 与 mcp 项目配置隔离", perfSSH.key, mcp.key)
+            c.equal("项目名称取 Git 仓库名而非备注", perfSSH.displayName, "dingteam-apps-perf")
+            c.equal("发布项目下拉标题只显示 Git 项目名", perfSSH.metadata.optionTitle, "dingteam-apps-perf")
+            let legacyMetadata = ReleaseProjectMetadata(
+                key: perfSSH.key,
+                displayName: "我的备注组",
+                remoteLabel: "github.com/dingteam/dingteam-apps-perf",
+                repositoryPath: nil
+            )
+            c.equal("旧备注名不进入下拉标题", legacyMetadata.optionTitle, "dingteam-apps-perf")
             c.check("未登记项目默认无版本规则", ReleaseProjectProfileStore.profile(
                 for: perfSSH,
                 defaults: defaults

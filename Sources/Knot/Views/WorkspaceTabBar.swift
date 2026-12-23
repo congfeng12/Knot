@@ -25,6 +25,7 @@ struct WorkspaceTabBar: View {
     @State private var hoveredWorktreeGroupKey: String?
     @State private var isHomeHovered = false
     @State private var pendingGroupDeletion: ProjectGroup?
+    @State private var groupSyncRequest: GroupMainBranchSyncRequest?
     @State private var draggingTabID: UUID?
     @State private var dropTarget: TabDropTarget?
     @State private var languageRevision = 0
@@ -251,6 +252,10 @@ struct WorkspaceTabBar: View {
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1
         }
+        .sheet(item: $groupSyncRequest) { request in
+            GroupMainBranchSyncSheet(request: request)
+                .id(request.id)
+        }
     }
 
     private var header: some View {
@@ -359,12 +364,37 @@ struct WorkspaceTabBar: View {
     }
 
     private func groupMenuGroups(for group: ProjectGroup) -> [KnotContextMenuGroup] {
-        [
+        let memberTargets = memberTabs(for: group)
+        var groups: [KnotContextMenuGroup] = [
             KnotContextMenuGroup([
                 KnotContextMenuItem(L10n.t("重命名项目组…"), systemImage: "square.and.pencil") {
                     appModel.beginRenamingProjectGroup(group)
                 }
-            ]),
+            ])
+        ]
+        if !memberTargets.isEmpty {
+            groups.append(
+                KnotContextMenuGroup([
+                    KnotContextMenuItem(
+                        L10n.t("更新主分支并合并当前分支"),
+                        systemImage: "arrow.triangle.branch"
+                    ) {
+                        groupSyncRequest = GroupMainBranchSyncRequest(
+                            groupName: group.name,
+                            targets: memberTargets.map { tab in
+                                GroupMainBranchSyncTarget(
+                                    id: tab.id,
+                                    title: appModel.projectDisplayTitle(for: tab.url),
+                                    url: tab.url,
+                                    model: tab.model
+                                )
+                            }
+                        )
+                    }
+                ])
+            )
+        }
+        groups.append(
             KnotContextMenuGroup([
                 KnotContextMenuItem(
                     L10n.t("删除项目组"),
@@ -374,7 +404,8 @@ struct WorkspaceTabBar: View {
                     pendingGroupDeletion = group
                 }
             ])
-        ]
+        )
+        return groups
     }
 
     private func worktreeGroupHeaderRow(key: String, tabs: [AppModel.RepoTab]) -> some View {

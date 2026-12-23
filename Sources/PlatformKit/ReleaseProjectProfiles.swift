@@ -61,11 +61,10 @@ public struct ReleaseProjectIdentity: Hashable, Sendable {
         repositoryURL: URL,
         preferredName: String? = nil
     ) -> ReleaseProjectIdentity {
+        _ = preferredName
         let folder = repositoryURL.lastPathComponent.isEmpty
             ? repositoryURL.path
             : repositoryURL.lastPathComponent
-        let preferred = preferredName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = preferred?.isEmpty == false ? preferred! : folder
         let canonicalPath = repositoryURL.standardizedFileURL
             .resolvingSymlinksInPath()
             .path
@@ -76,17 +75,19 @@ public struct ReleaseProjectIdentity: Hashable, Sendable {
                 let host = location.host.lowercased()
                 let path = location.path
                 let normalizedPath = path.precomposedStringWithCanonicalMapping.lowercased()
+                let projectName = path.split(separator: "/").last.map(String.init) ?? folder
                 return ReleaseProjectIdentity(
                     key: "remote:\(host)/\(normalizedPath)",
-                    displayName: displayName,
+                    displayName: projectName,
                     remoteLabel: "\(host)/\(path)",
                     repositoryPath: canonicalPath
                 )
             }
             if let localRemote = normalizedLocalRemotePath(raw) {
+                let projectName = URL(fileURLWithPath: localRemote).lastPathComponent
                 return ReleaseProjectIdentity(
                     key: "path:\(localRemote.precomposedStringWithCanonicalMapping.lowercased())",
-                    displayName: displayName,
+                    displayName: projectName.isEmpty ? folder : projectName,
                     remoteLabel: localRemote,
                     repositoryPath: canonicalPath
                 )
@@ -94,7 +95,7 @@ public struct ReleaseProjectIdentity: Hashable, Sendable {
         }
         return ReleaseProjectIdentity(
             key: "path:\(canonicalPath.precomposedStringWithCanonicalMapping.lowercased())",
-            displayName: displayName,
+            displayName: folder,
             remoteLabel: canonicalPath,
             repositoryPath: canonicalPath
         )
@@ -142,8 +143,16 @@ public struct ReleaseProjectMetadata: Codable, Hashable, Identifiable, Sendable 
 
     public var id: String { key }
 
+    /// 设置下拉列表只展示 Git 地址解析出的仓库项目名称，
+    /// 不显示项目组名或用户备注名。
     public var optionTitle: String {
-        remoteLabel.isEmpty ? displayName : "\(displayName) · \(remoteLabel)"
+        let source = remoteLabel.isEmpty ? displayName : remoteLabel
+        let trimmed = source.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let name = trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last,
+              !name.isEmpty else {
+            return displayName
+        }
+        return String(name)
     }
 }
 
