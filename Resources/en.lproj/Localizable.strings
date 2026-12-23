@@ -1213,3 +1213,10 @@
 "减少线程数" = "Decrease workers";
 "增加线程数" = "Increase workers";
 "设为 1 表示完全串行执行；修改会在下一次打开或重新分析时生效。" = "Set to 1 for fully serial execution; changes apply the next time analysis starts.";
+"发布项目" = "Release project";
+"正在读取项目列表…" = "Loading projects…";
+"没有可配置的仓库项目，请先打开一个 Git 仓库。" = "No repository projects available to configure. Open a Git repository first.";
+"当前项目尚未配置版本号文件规则；一键创建发布将跳过版本修改。" = "No version file rules are configured for this project; Create release will skip version updates.";
+"按 Git 地址区分项目；每个项目独立保存发布规则，后续无需重复配置。" = "Projects are identified by Git address; each project keeps its own release rules so later releases need no reconfiguration.";
+"正在读取项目…" = "Loading projects…";
+"选择项目" = "Choose project";

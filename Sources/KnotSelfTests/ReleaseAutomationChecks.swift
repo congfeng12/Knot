@@ -1,9 +1,85 @@
 import Foundation
 import GitKit
+import PlatformKit
 
 /// 发布分支合并与版本号规则自检。
 public enum ReleaseAutomationChecks {
     public static func run(_ c: Checker) async {
+        await c.run("ReleaseProjectProfileStore") {
+            let suite = "com.knot.selftest.release.\(UUID().uuidString)"
+            guard let defaults = UserDefaults(suiteName: suite) else {
+                c.check("创建隔离 UserDefaults", false)
+                return
+            }
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            let perfSSH = ReleaseProjectIdentity.resolve(
+                remoteURL: "git@github.com:dingteam/dingteam-apps-perf.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/dingteam-apps-perf"),
+                preferredName: "perf"
+            )
+            let perfHTTPS = ReleaseProjectIdentity.resolve(
+                remoteURL: "https://github.com/dingteam/dingteam-apps-perf.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/another-checkout"),
+                preferredName: "perf"
+            )
+            let mcp = ReleaseProjectIdentity.resolve(
+                remoteURL: "git@github.com:dingteam/dingteam-common-mcp.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/dingteam-common-mcp"),
+                preferredName: "mcp"
+            )
+            c.equal("SSH 与 HTTPS Git 地址归一为同一项目", perfSSH.key, perfHTTPS.key)
+            c.notEqual("perf 与 mcp 项目配置隔离", perfSSH.key, mcp.key)
+            c.check("未登记项目默认无版本规则", ReleaseProjectProfileStore.profile(
+                for: perfSSH,
+                defaults: defaults
+            ).versionRules.isEmpty)
+
+            var perfProfile = ReleaseProjectProfile()
+            perfProfile.branchPrefixes = "release/, hotfix/"
+            perfProfile.versionRules = [
+                ReleaseVersionFileRule(
+                    filePath: "pom.xml",
+                    kind: .regex,
+                    fieldOrPattern: "<version>([^<]+)</version>"
+                )
+            ]
+            ReleaseProjectProfileStore.save(perfProfile, for: perfSSH, defaults: defaults)
+
+            var mcpProfile = ReleaseProjectProfile()
+            mcpProfile.versionRules = [
+                ReleaseVersionFileRule(
+                    filePath: "package.json",
+                    kind: .json,
+                    fieldOrPattern: "version"
+                )
+            ]
+            ReleaseProjectProfileStore.save(mcpProfile, for: mcp, defaults: defaults)
+
+            c.equal(
+                "perf 项目配置独立持久化",
+                ReleaseProjectProfileStore.profile(for: perfHTTPS, defaults: defaults),
+                perfProfile
+            )
+            c.equal(
+                "mcp 项目配置独立持久化",
+                ReleaseProjectProfileStore.profile(for: mcp, defaults: defaults),
+                mcpProfile
+            )
+            let projects = ReleaseProjectProfileStore.allProjects(defaults: defaults)
+            c.equal(
+                "持久化项目列表包含 perf 与 mcp",
+                Set(projects.map(\.key)),
+                Set([perfSSH.key, mcp.key])
+            )
+            ReleaseProjectProfileStore.removeProject(key: mcp.key, defaults: defaults)
+            c.check(
+                "删除项目配置后不再出现在列表",
+                !ReleaseProjectProfileStore.allProjects(defaults: defaults)
+                    .contains { $0.key == mcp.key }
+            )
+        }
+
         await c.run("ReleaseVersionFileRule") {
             let json = """
             {

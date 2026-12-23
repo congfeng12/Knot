@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
 /// 分支右键「合并到发布分支」与「一键创建发布」弹窗。
@@ -11,20 +12,9 @@ struct ReleaseBranchSheet: View {
     let request: RepoViewModel.ReleaseBranchRequest
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage(ReleaseAutomationSettings.prefixesKey)
-    private var branchPrefixesRaw = ReleaseAutomationSettings.defaultPrefixes
-    @AppStorage(ReleaseAutomationSettings.baseBranchKey)
-    private var configuredBaseBranch = ""
-    @AppStorage(ReleaseAutomationSettings.updateVersionKey)
-    private var updateVersionEnabled = ReleaseAutomationSettings.defaultUpdateVersion
-    @AppStorage(ReleaseAutomationSettings.pushKey)
-    private var pushEnabled = ReleaseAutomationSettings.defaultPush
-    @AppStorage(ReleaseAutomationSettings.createPullRequestKey)
-    private var createPullRequestEnabled = ReleaseAutomationSettings.defaultCreatePullRequest
-    @AppStorage(ReleaseAutomationSettings.commitMessageKey)
-    private var commitMessageTemplate = ReleaseAutomationSettings.defaultCommitMessage
-    @AppStorage(ReleaseAutomationSettings.pullRequestTitleKey)
-    private var pullRequestTitleTemplate = ReleaseAutomationSettings.defaultPullRequestTitle
+    @State private var profile = ReleaseProjectProfile()
+    @State private var projectIdentity: ReleaseProjectIdentity?
+    @State private var profileLoaded = false
 
     private enum BranchSource: String, CaseIterable, Hashable {
         case local
@@ -95,7 +85,7 @@ struct ReleaseBranchSheet: View {
     private var effectiveBaseBranch: String {
         let override = baseBranchOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         if !override.isEmpty { return override }
-        let configured = configuredBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let configured = profile.baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
         if !configured.isEmpty { return configured }
         return model.primaryMainBranchName ?? "master"
     }
@@ -109,8 +99,13 @@ struct ReleaseBranchSheet: View {
     }
 
     private var versionRules: [ReleaseVersionFileRule] {
-        ReleaseAutomationSettings.loadVersionRules()
+        profile.versionRules
     }
+
+    private var branchPrefixesRaw: String { profile.branchPrefixes }
+    private var updateVersionEnabled: Bool { profile.updateVersionEnabled }
+    private var pushEnabled: Bool { profile.pushEnabled }
+    private var createPullRequestEnabled: Bool { profile.createPullRequestEnabled }
 
     private var activeSteps: [StepID] {
         if !isCreateRelease {
@@ -217,6 +212,11 @@ struct ReleaseBranchSheet: View {
         .knotSheetSurface()
         .onAppear {
             started = true
+            guard !profileLoaded else { return }
+            let identity = ReleaseProjectProfileStore.identity(for: model)
+            projectIdentity = identity
+            profile = ReleaseProjectProfileStore.profile(for: identity)
+            profileLoaded = true
         }
         .onDisappear {
             workTask?.cancel()
@@ -730,8 +730,8 @@ struct ReleaseBranchSheet: View {
         running = true
         let base = effectiveBaseBranch
         let startPoint = remoteStartPoint
-        let commitTemplate = commitMessageTemplate
-        let titleTemplate = pullRequestTitleTemplate
+        let commitTemplate = profile.commitMessageTemplate
+        let titleTemplate = profile.pullRequestTitleTemplate
         let shouldUpdateVersion = isCreateRelease && updateVersionEnabled
         let shouldPush = !isCreateRelease || pushEnabled
         let shouldCreatePR = isCreateRelease && createPullRequestEnabled

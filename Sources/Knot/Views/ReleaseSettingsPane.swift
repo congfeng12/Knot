@@ -1,131 +1,320 @@
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
-/// 设置 → 发布：配置发布分支前缀、基线分支、版本号文件规则与一键创建发布步骤。
+/// 设置 → 发布：按 Git 地址为每个项目独立配置发布分支前缀、基线分支、
+/// 版本号文件规则与一键创建发布步骤，并持久化已配置项目列表。
 struct ReleaseSettingsPane: View {
-    @AppStorage(ReleaseAutomationSettings.prefixesKey)
-    private var branchPrefixesRaw = ReleaseAutomationSettings.defaultPrefixes
-    @AppStorage(ReleaseAutomationSettings.baseBranchKey)
-    private var baseBranch = ""
-    @AppStorage(ReleaseAutomationSettings.updateVersionKey)
-    private var updateVersionEnabled = ReleaseAutomationSettings.defaultUpdateVersion
-    @AppStorage(ReleaseAutomationSettings.pushKey)
-    private var pushEnabled = ReleaseAutomationSettings.defaultPush
-    @AppStorage(ReleaseAutomationSettings.createPullRequestKey)
-    private var createPullRequestEnabled = ReleaseAutomationSettings.defaultCreatePullRequest
-    @AppStorage(ReleaseAutomationSettings.commitMessageKey)
-    private var commitMessageTemplate = ReleaseAutomationSettings.defaultCommitMessage
-    @AppStorage(ReleaseAutomationSettings.pullRequestTitleKey)
-    private var pullRequestTitleTemplate = ReleaseAutomationSettings.defaultPullRequestTitle
+    @EnvironmentObject private var appModel: AppModel
 
-    @State private var rules: [ReleaseVersionFileRule] = []
+    @State private var projects: [ReleaseProjectMetadata] = []
+    @State private var selectedProjectKey = ""
+    @State private var profile = ReleaseProjectProfile()
+    @State private var loadedProfile = ReleaseProjectProfile()
+    @State private var isLoadingProjects = true
+
+    private var selectedProject: ReleaseProjectMetadata? {
+        projects.first { $0.key == selectedProjectKey }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            section("发布分支规则") {
-                SettingsInfoCard(
-                    title: "发布分支选择",
-                    description: "「合并到发布分支」默认只展示匹配前缀的本地分支，也可在弹窗中搜索远端分支；输入不存在的分支名时会从基线分支自动创建。"
-                )
-                SettingsFieldRow(
-                    title: "分支前缀",
-                    placeholder: "release/",
-                    text: $branchPrefixesRaw
-                )
-                Text(verbatim: L10n.t("多个前缀用逗号分隔，例如 release/, hotfix/；留空表示展示全部分支。"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .fixedSize(horizontal: false, vertical: true)
-                SettingsFieldRow(
-                    title: "基线分支",
-                    placeholder: modelDefaultBasePlaceholder,
-                    text: $baseBranch
-                )
-                Text(verbatim: L10n.t("留空时使用当前仓库的主分支（main / master）。"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-            }
+            projectSection
 
-            section("版本号文件规则") {
-                SettingsInfoCard(
-                    title: "一键创建发布时修改版本号",
-                    description: "按顺序替换指定文件中的版本号并提交到发布分支。JSON/Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"
-                )
-                if rules.isEmpty {
-                    Text(L10n.t("尚未配置版本号文件规则；一键创建发布将跳过版本修改。"))
-                        .font(KnotTheme.Fonts.body)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 4)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach($rules) { $rule in
-                            versionRuleRow(rule: $rule)
+            if selectedProject != nil {
+                branchRulesSection
+                versionRulesSection
+                stepsSection
+            } else {
+                Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .task {
+            await refreshProjects()
+        }
+        .onChange(of: selectedProjectKey) { _, newValue in
+            guard !newValue.isEmpty else { return }
+            loadProfile(for: newValue)
+        }
+        .onChange(of: profile) { _, newValue in
+            guard !selectedProjectKey.isEmpty, newValue != loadedProfile else { return }
+            saveProfile(newValue, for: selectedProjectKey)
+            loadedProfile = newValue
+        }
+    }
+
+    // MARK: - Project selection
+
+    private var projectSection: some View {
+        section("发布项目") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.t("选择项目"))
+                            .font(KnotTheme.Fonts.calloutLargeSemibold)
+                        Text(L10n.t("按 Git 地址区分项目；每个项目独立保存发布规则，后续无需重复配置。"))
+                            .font(KnotTheme.Fonts.bodyLarge)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("", selection: $selectedProjectKey) {
+                        if isLoadingProjects && projects.isEmpty {
+                            Text(L10n.t("正在读取项目…")).tag("")
+                        }
+                        ForEach(projects) { project in
+                            Text(verbatim: project.optionTitle)
+                                .tag(project.key)
                         }
                     }
+                    .labelsHidden()
+                    .frame(maxWidth: 320, alignment: .trailing)
                 }
-                HStack(spacing: 8) {
-                    Button(L10n.t("添加版本文件规则")) {
-                        rules.append(
-                            ReleaseVersionFileRule(
-                                filePath: "",
-                                kind: .json,
-                                fieldOrPattern: "version"
-                            )
-                        )
+                if let selectedProject {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                            .font(KnotTheme.Fonts.captionMedium)
+                            .foregroundStyle(.tertiary)
+                        Text(verbatim: selectedProject.remoteLabel)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(selectedProject.remoteLabel)
                     }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                    Spacer(minLength: 0)
                 }
+            }
+            .padding(14)
+            .background(
+                KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+            )
+        }
+    }
+
+    private var branchRulesSection: some View {
+        section("发布分支规则") {
+            SettingsInfoCard(
+                title: "发布分支选择",
+                description: "「合并到发布分支」默认只展示匹配前缀的本地分支，也可在弹窗中搜索远端分支；输入不存在的分支名时会从基线分支自动创建。"
+            )
+            SettingsFieldRow(
+                title: "分支前缀",
+                placeholder: "release/",
+                text: $profile.branchPrefixes
+            )
+            Text(verbatim: L10n.t("多个前缀用逗号分隔，例如 release/, hotfix/；留空表示展示全部分支。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
-            }
+                .fixedSize(horizontal: false, vertical: true)
+            SettingsFieldRow(
+                title: "基线分支",
+                placeholder: L10n.t("自动（main / master）"),
+                text: $profile.baseBranch
+            )
+            Text(verbatim: L10n.t("留空时使用当前仓库的主分支（main / master）。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+        }
+    }
 
-            section("一键创建发布步骤") {
-                SettingsCard(
-                    "更新版本号文件",
-                    description: "合并来源分支后按规则修改版本号并提交；规则为空时自动跳过。",
-                    isOn: $updateVersionEnabled
-                )
-                SettingsCard(
-                    "推送发布分支",
-                    description: "准备完成后推送发布分支到远端；关闭后不会创建合并请求。",
-                    isOn: $pushEnabled
-                )
-                SettingsCard(
-                    "创建合并主分支的请求",
-                    description: "推送后通过 GitHub API 创建或复用 release → 主分支的 Pull Request，需要先在 GitHub 设置中保存令牌。",
-                    isOn: $createPullRequestEnabled
-                )
-                SettingsFieldRow(
-                    title: "提交说明",
-                    placeholder: ReleaseAutomationSettings.defaultCommitMessage,
-                    text: $commitMessageTemplate
-                )
-                Text(verbatim: L10n.t("支持占位符：{version}、{branch}、{base}、{source}。"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
+    private var versionRulesSection: some View {
+        section("版本号文件规则") {
+            SettingsInfoCard(
+                title: "一键创建发布时修改版本号",
+                description: "按顺序替换指定文件中的版本号并提交到发布分支。JSON/Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"
+            )
+            if profile.versionRules.isEmpty {
+                Text(L10n.t("当前项目尚未配置版本号文件规则；一键创建发布将跳过版本修改。"))
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
-                SettingsFieldRow(
-                    title: "合并请求标题",
-                    placeholder: ReleaseAutomationSettings.defaultPullRequestTitle,
-                    text: $pullRequestTitleTemplate
-                )
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach($profile.versionRules) { $rule in
+                        versionRuleRow(rule: $rule)
+                    }
+                }
             }
-        }
-        .onAppear {
-            rules = ReleaseAutomationSettings.loadVersionRules()
-        }
-        .onChange(of: rules) { _, newValue in
-            ReleaseAutomationSettings.saveVersionRules(newValue)
+            HStack(spacing: 8) {
+                Button(L10n.t("添加版本文件规则")) {
+                    profile.versionRules.append(
+                        ReleaseVersionFileRule(
+                            filePath: "",
+                            kind: .json,
+                            fieldOrPattern: "version"
+                        )
+                    )
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
         }
     }
 
-    private var modelDefaultBasePlaceholder: String {
-        L10n.t("自动（main / master）")
+    private var stepsSection: some View {
+        section("一键创建发布步骤") {
+            SettingsCard(
+                "更新版本号文件",
+                description: "合并来源分支后按当前项目规则修改版本号并提交；规则为空时自动跳过。",
+                isOn: $profile.updateVersionEnabled
+            )
+            SettingsCard(
+                "推送发布分支",
+                description: "准备完成后推送发布分支到远端；关闭后不会创建合并请求。",
+                isOn: $profile.pushEnabled
+            )
+            SettingsCard(
+                "创建合并主分支的请求",
+                description: "推送后通过 GitHub API 创建或复用 release → 主分支的 Pull Request，需要先在 GitHub 设置中保存令牌。",
+                isOn: $profile.createPullRequestEnabled
+            )
+            SettingsFieldRow(
+                title: "提交说明",
+                placeholder: ReleaseAutomationSettings.defaultCommitMessage,
+                text: $profile.commitMessageTemplate
+            )
+            Text(verbatim: L10n.t("支持占位符：{version}、{branch}、{base}、{source}。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+            SettingsFieldRow(
+                title: "合并请求标题",
+                placeholder: ReleaseAutomationSettings.defaultPullRequestTitle,
+                text: $profile.pullRequestTitleTemplate
+            )
+        }
     }
+
+    // MARK: - Project loading
+
+    private func refreshProjects() async {
+        isLoadingProjects = true
+        defer { isLoadingProjects = false }
+
+        var map: [String: ReleaseProjectMetadata] = [:]
+        for metadata in ReleaseProjectProfileStore.allProjects() {
+            map[metadata.key] = metadata
+        }
+
+        // 当前已打开项目（含项目列中的全部标签）直接按快照远端地址登记。
+        var openIdentities: [ReleaseProjectIdentity] = []
+        for tab in appModel.tabs {
+            let preferred = appModel.projectDisplayTitle(for: tab.url)
+            let identity = ReleaseProjectIdentity.resolve(
+                remotes: tab.model.snapshot.remotes,
+                repositoryURL: tab.url,
+                preferredName: preferred
+            )
+            openIdentities.append(identity)
+        }
+        if let active = appModel.viewModel {
+            let identity = ReleaseProjectProfileStore.identity(for: active)
+            if !openIdentities.contains(where: { $0.key == identity.key }) {
+                openIdentities.append(identity)
+            }
+        }
+        for identity in openIdentities {
+            _ = ReleaseProjectProfileStore.profile(for: identity)
+            map[identity.key] = identity.metadata
+        }
+
+        let existingPaths = Set(map.values.compactMap { metadata -> String? in
+            metadata.repositoryPath?.precomposedStringWithCanonicalMapping.lowercased()
+        })
+        let recentCandidates: [(URL, String)] = appModel.recentRepositories
+            .prefix(10)
+            .compactMap { url in
+                let canonical = url.standardizedFileURL
+                    .resolvingSymlinksInPath()
+                    .path
+                    .precomposedStringWithCanonicalMapping
+                    .lowercased()
+                guard !existingPaths.contains(canonical) else { return nil }
+                return (url, appModel.projectDisplayTitle(for: url))
+            }
+
+        if !recentCandidates.isEmpty {
+            let discovered = await Task.detached(priority: .utility) {
+                var identities: [ReleaseProjectIdentity] = []
+                for (url, preferred) in recentCandidates {
+                    guard let repository = try? await GitRepository.open(at: url),
+                          let remotes = try? await repository.remotes() else { continue }
+                    identities.append(
+                        ReleaseProjectIdentity.resolve(
+                            remotes: remotes,
+                            repositoryURL: url,
+                            preferredName: preferred
+                        )
+                    )
+                }
+                return identities
+            }.value
+            for identity in discovered where map[identity.key] == nil {
+                map[identity.key] = identity.metadata
+            }
+        }
+
+        let sorted = map.values.sorted { lhs, rhs in
+            if lhs.displayName != rhs.displayName {
+                return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+            }
+            return lhs.remoteLabel.localizedStandardCompare(rhs.remoteLabel) == .orderedAscending
+        }
+        projects = sorted
+
+        if selectedProjectKey.isEmpty || !sorted.contains(where: { $0.key == selectedProjectKey }) {
+            let preferredKey: String
+            if let active = appModel.viewModel {
+                let identity = ReleaseProjectProfileStore.identity(for: active)
+                preferredKey = sorted.contains(where: { $0.key == identity.key })
+                    ? identity.key
+                    : (sorted.first?.key ?? "")
+            } else {
+                preferredKey = sorted.first?.key ?? ""
+            }
+            selectedProjectKey = preferredKey
+            if !preferredKey.isEmpty {
+                loadProfile(for: preferredKey)
+            }
+        } else {
+            loadProfile(for: selectedProjectKey)
+        }
+    }
+
+    private func loadProfile(for key: String) {
+        guard let project = projects.first(where: { $0.key == key }) else { return }
+        let identity = ReleaseProjectIdentity(
+            key: project.key,
+            displayName: project.displayName,
+            remoteLabel: project.remoteLabel,
+            repositoryPath: project.repositoryPath
+        )
+        let stored = ReleaseProjectProfileStore.profile(for: identity)
+        profile = stored
+        loadedProfile = stored
+    }
+
+    private func saveProfile(_ value: ReleaseProjectProfile, for key: String) {
+        guard let project = projects.first(where: { $0.key == key }) else { return }
+        let identity = ReleaseProjectIdentity(
+            key: project.key,
+            displayName: project.displayName,
+            remoteLabel: project.remoteLabel,
+            repositoryPath: project.repositoryPath
+        )
+        ReleaseProjectProfileStore.save(value, for: identity)
+    }
+
+    // MARK: - Helpers
 
     private func section<Content: View>(
         _ title: LocalizedStringKey,
@@ -182,7 +371,7 @@ struct ReleaseSettingsPane: View {
 
                 Button {
                     let id = rule.wrappedValue.id
-                    rules.removeAll { $0.id == id }
+                    profile.versionRules.removeAll { $0.id == id }
                 } label: {
                     Image(systemName: "trash")
                         .font(KnotTheme.Fonts.captionMedium)
