@@ -528,9 +528,9 @@ final class AppModel: ObservableObject {
 
     /// Opens the folders selected in the repository picker. Each selection can
     /// be a repository (or a subdirectory inside one) or a plain parent folder
-    /// whose visible immediate child repositories are loaded. Repositories are
-    /// deduplicated against already-open tabs and within the selection itself
-    /// before batch opening.
+    /// whose visible child repositories are scanned up to ten levels below it
+    /// and loaded. Repositories are deduplicated against already-open tabs and
+    /// within the selection itself before batch opening.
     func openRepositorySelection(at urls: [URL]) async {
         guard !urls.isEmpty else { return }
         hasRestoredLaunchWorkspace = true
