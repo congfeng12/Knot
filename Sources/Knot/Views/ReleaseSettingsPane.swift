@@ -20,10 +20,27 @@ struct ReleaseSettingsPane: View {
     @State private var ruleError: String?
     @State private var availableLocalBranches: [String] = []
     @State private var branchRefreshTask: Task<Void, Never>?
+    @State private var activeBranchPicker: BranchPickerTarget?
+    @State private var branchSearchQuery = ""
+    @State private var branchOptionsByProject: [String: [String]] = [:]
+    @State private var branchLoadingProjects: Set<String> = []
+    @State private var branchOptionTasks: [String: Task<Void, Never>] = [:]
     @State private var droneToken = ""
     @State private var hasStoredDroneToken = false
     @State private var droneTokenMessage = ""
     @State private var droneTokenIsError = false
+
+    private enum BranchField: String {
+        case source
+        case target
+    }
+
+    private struct BranchPickerTarget: Identifiable {
+        let id: String
+        let nodeID: UUID
+        let field: BranchField
+        let projectKey: String
+    }
 
     private var selectedProject: ReleaseProjectMetadata? {
         projects.first { $0.key == selectedProjectKey }
@@ -52,6 +69,10 @@ struct ReleaseSettingsPane: View {
         .onDisappear {
             branchRefreshTask?.cancel()
             branchRefreshTask = nil
+            for task in branchOptionTasks.values {
+                task.cancel()
+            }
+            branchOptionTasks.removeAll()
         }
         .onChange(of: selectedProjectKey) { _, newValue in
             guard !newValue.isEmpty else { return }
@@ -476,6 +497,10 @@ struct ReleaseSettingsPane: View {
     @ViewBuilder
     private func pullRequestNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
         let targetKey = node.wrappedValue.targetProjectKey
+        let nodeID = node.wrappedValue.id
+        let branchProjectKey = targetKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? selectedProjectKey
+            : targetKey
         HStack(spacing: 8) {
             Text(L10n.t("合并项目"))
                 .font(KnotTheme.Fonts.calloutSemibold)
@@ -502,20 +527,281 @@ struct ReleaseSettingsPane: View {
                 .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        SettingsFieldRow(
+        branchPickerField(
             title: "从分支",
             placeholder: "{branch} 或 release/1.0.50",
-            text: node.sourceBranch
+            text: node.sourceBranch,
+            nodeID: nodeID,
+            field: .source,
+            projectKey: branchProjectKey
         )
-        SettingsFieldRow(
+        branchPickerField(
             title: "合并到",
             placeholder: "{base} 或 main",
-            text: node.targetBranch
+            text: node.targetBranch,
+            nodeID: nodeID,
+            field: .target,
+            projectKey: branchProjectKey
         )
         Text(verbatim: L10n.t("分支支持占位符：{branch}（发布分支）、{base}（基线分支）、{version}（版本号）、{source}（来源分支）。"))
             .font(KnotTheme.Fonts.footnote)
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func branchPickerField(
+        title: LocalizedStringKey,
+        placeholder: String,
+        text: Binding<String>,
+        nodeID: UUID,
+        field: BranchField,
+        projectKey: String
+    ) -> some View {
+        let rowID = "\(nodeID.uuidString)-\(field.rawValue)"
+        return HStack(spacing: 8) {
+            Text(title)
+                .font(KnotTheme.Fonts.calloutSemibold)
+                .frame(width: 70, alignment: .leading)
+            TextField("", text: text, prompt: Text(placeholder))
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .knotFieldSurface()
+            Button {
+                branchSearchQuery = ""
+                activeBranchPicker = BranchPickerTarget(
+                    id: rowID,
+                    nodeID: nodeID,
+                    field: field,
+                    projectKey: projectKey
+                )
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "magnifyingglass")
+                    Text(L10n.t("选择分支"))
+                }
+                .font(KnotTheme.Fonts.captionMedium)
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .padding(.horizontal, 7)
+                .frame(height: 26)
+                .background(
+                    KnotTheme.Colors.nimbleModified.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("搜索并选择分支"))
+            .popover(item: branchPickerBinding(rowID: rowID)) { target in
+                branchPickerPopover(target)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+        .background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+        )
+    }
+
+    private func branchPickerBinding(rowID: String) -> Binding<BranchPickerTarget?> {
+        Binding(
+            get: {
+                activeBranchPicker?.id == rowID ? activeBranchPicker : nil
+            },
+            set: { newValue in
+                if newValue == nil, activeBranchPicker?.id == rowID {
+                    activeBranchPicker = nil
+                } else {
+                    activeBranchPicker = newValue
+                }
+            }
+        )
+    }
+
+    private func branchValue(nodeID: UUID, field: BranchField) -> String {
+        guard let node = profile.workflowNodes.first(where: { $0.id == nodeID }) else {
+            return ""
+        }
+        switch field {
+        case .source: return node.sourceBranch
+        case .target: return node.targetBranch
+        }
+    }
+
+    private func setBranchValue(nodeID: UUID, field: BranchField, value: String) {
+        guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+            return
+        }
+        switch field {
+        case .source:
+            profile.workflowNodes[index].sourceBranch = value
+        case .target:
+            profile.workflowNodes[index].targetBranch = value
+        }
+    }
+
+    private func requestBranchOptions(for projectKey: String) {
+        let key = projectKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if branchOptionsByProject[key] != nil || branchLoadingProjects.contains(key) {
+            return
+        }
+        guard let project = projects.first(where: { $0.key == key }) else {
+            branchOptionsByProject[key] = []
+            return
+        }
+        guard let repositoryPath = project.repositoryPath, !repositoryPath.isEmpty else {
+            branchOptionsByProject[key] = []
+            return
+        }
+        let url = URL(fileURLWithPath: repositoryPath).standardizedFileURL
+        let canonicalTarget = url.resolvingSymlinksInPath().path.lowercased()
+        if let tab = appModel.tabs.first(where: { tab in
+            tab.url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == canonicalTarget
+        }) {
+            branchOptionsByProject[key] = Self.collectBranchNames(
+                refs: tab.model.snapshot.refs,
+                remotes: tab.model.snapshot.remotes
+            )
+            return
+        }
+        branchLoadingProjects.insert(key)
+        let task = Task {
+            let names = await Task.detached(priority: .utility) {
+                guard let repository = try? await GitRepository.open(at: url),
+                      let refs = try? await repository.refs(),
+                      let remotes = try? await repository.remotes() else {
+                    return [String]()
+                }
+                return Self.collectBranchNames(refs: refs, remotes: remotes)
+            }.value
+            guard !Task.isCancelled else { return }
+            branchOptionsByProject[key] = names
+            branchLoadingProjects.remove(key)
+            branchOptionTasks[key] = nil
+        }
+        branchOptionTasks[key] = task
+    }
+
+    nonisolated private static func collectBranchNames(refs: [RefInfo], remotes: [RemoteInfo]) -> [String] {
+        var names = Set<String>()
+        for ref in refs where ref.kind == .branch && !ref.shortName.isEmpty {
+            names.insert(ref.shortName)
+        }
+        let remoteNames = remotes.map(\.name)
+            .filter { !$0.isEmpty }
+            .sorted { $0.count > $1.count }
+        for ref in refs where ref.kind == .remoteBranch {
+            var value = ref.shortName
+            var stripped = false
+            for remote in remoteNames where value.hasPrefix(remote + "/") {
+                value = String(value.dropFirst(remote.count + 1))
+                stripped = true
+                break
+            }
+            if !stripped, let slash = value.firstIndex(of: "/") {
+                value = String(value[value.index(after: slash)...])
+            }
+            if !value.isEmpty, value != "HEAD", !value.hasSuffix("/HEAD") {
+                names.insert(value)
+            }
+        }
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private func branchPickerPopover(_ target: BranchPickerTarget) -> some View {
+        let all = branchOptionsByProject[target.projectKey] ?? []
+        let query = branchSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty
+            ? all
+            : all.filter { $0.localizedCaseInsensitiveContains(query) }
+        let current = branchValue(nodeID: target.nodeID, field: target.field)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(.tertiary)
+                TextField("", text: $branchSearchQuery, prompt: Text(L10n.t("搜索分支")))
+                    .textFieldStyle(.plain)
+                    .font(KnotTheme.Fonts.body)
+                if !branchSearchQuery.isEmpty {
+                    Button {
+                        branchSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(KnotTheme.Fonts.small)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .knotFieldSurface()
+            if branchLoadingProjects.contains(target.projectKey) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.t("正在读取分支…"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if all.isEmpty {
+                Text(L10n.t("未读取到分支，可直接在输入框手动填写。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if filtered.isEmpty {
+                Text(L10n.t("没有匹配的分支"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(filtered, id: \.self) { branch in
+                            Button {
+                                setBranchValue(
+                                    nodeID: target.nodeID,
+                                    field: target.field,
+                                    value: branch
+                                )
+                                activeBranchPicker = nil
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(KnotTheme.Fonts.captionMedium)
+                                        .foregroundStyle(.secondary)
+                                    Text(verbatim: branch)
+                                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    if branch == current {
+                                        Image(systemName: "checkmark")
+                                            .font(KnotTheme.Fonts.captionMedium)
+                                            .foregroundStyle(KnotTheme.Colors.nimblePositive)
+                                    }
+                                }
+                                .padding(.horizontal, 7)
+                                .frame(height: 26)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(branch == current ? KnotTheme.Colors.nimbleSelection : Color.clear)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+        .onAppear {
+            requestBranchOptions(for: target.projectKey)
+        }
     }
 
     // MARK: - Project loading

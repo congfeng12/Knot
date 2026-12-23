@@ -1375,3 +1375,6 @@
 "节点 %d" = "Node %d";
 "节点 %d / %d" = "Nodes %d / %d";
 "追加合并请求节点" = "Append pull request node";
+"搜索并选择分支" = "Search and select a branch";
+"未读取到分支，可直接在输入框手动填写。" = "No branches were loaded; you can type a branch name manually.";
+"正在读取分支…" = "Loading branches…";
