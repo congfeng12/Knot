@@ -18,8 +18,6 @@ struct ReleaseSettingsPane: View {
     @State private var activeSheet: RuleSheet?
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
-    @State private var availableLocalBranches: [String] = []
-    @State private var branchRefreshTask: Task<Void, Never>?
     @State private var activeBranchPicker: BranchPickerTarget?
     @State private var branchSearchQuery = ""
     @State private var branchOptionsByProject: [String: [String]] = [:]
@@ -35,10 +33,14 @@ struct ReleaseSettingsPane: View {
         case target
     }
 
+    private enum BranchPickerDestination {
+        case workflowNode(nodeID: UUID, field: BranchField)
+        case testBranch
+    }
+
     private struct BranchPickerTarget: Identifiable {
         let id: String
-        let nodeID: UUID
-        let field: BranchField
+        let destination: BranchPickerDestination
         let projectKey: String
     }
 
@@ -73,8 +75,6 @@ struct ReleaseSettingsPane: View {
             await loadStoredDroneTokenState()
         }
         .onDisappear {
-            branchRefreshTask?.cancel()
-            branchRefreshTask = nil
             for task in branchOptionTasks.values {
                 task.cancel()
             }
@@ -199,45 +199,13 @@ struct ReleaseSettingsPane: View {
                 title: "发布到测试环境",
                 description: "分支右键「发布 → 发布到测试环境…」会先拉取最新测试分支，再将来源分支合并到测试分支并推送。"
             )
-            HStack(spacing: 8) {
-                Text(L10n.t("测试分支"))
-                    .font(KnotTheme.Fonts.calloutSemibold)
-                    .frame(width: 72, alignment: .leading)
-                TextField("", text: $profile.testBranch, prompt: Text("test"))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .knotFieldSurface()
-                if !availableLocalBranches.isEmpty {
-                    Menu {
-                        ForEach(availableLocalBranches, id: \.self) { branch in
-                            Button {
-                                profile.testBranch = branch
-                            } label: {
-                                if branch == profile.testBranch {
-                                    Label(branch, systemImage: "checkmark")
-                                } else {
-                                    Text(verbatim: branch)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(L10n.t("选择分支"))
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                        }
-                        .font(KnotTheme.Fonts.captionMedium)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 46)
-            .background(
-                KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+            branchPickerField(
+                title: "测试分支",
+                placeholder: "test",
+                text: $profile.testBranch,
+                rowID: "test-branch",
+                destination: .testBranch,
+                projectKey: selectedProjectKey
             )
             Text(verbatim: L10n.t("测试分支会自动保存到当前项目配置；不存在时会尝试从远端同名分支创建本地跟踪分支并拉取最新。"))
                 .font(KnotTheme.Fonts.footnote)
@@ -543,16 +511,16 @@ struct ReleaseSettingsPane: View {
             title: "从分支",
             placeholder: "{branch} 或 release/1.0.50",
             text: node.sourceBranch,
-            nodeID: nodeID,
-            field: .source,
+            rowID: "\(nodeID.uuidString)-\(BranchField.source.rawValue)",
+            destination: .workflowNode(nodeID: nodeID, field: .source),
             projectKey: branchProjectKey
         )
         branchPickerField(
             title: "合并到",
             placeholder: "{base} 或 main",
             text: node.targetBranch,
-            nodeID: nodeID,
-            field: .target,
+            rowID: "\(nodeID.uuidString)-\(BranchField.target.rawValue)",
+            destination: .workflowNode(nodeID: nodeID, field: .target),
             projectKey: branchProjectKey
         )
         Text(verbatim: L10n.t("可从右侧按钮搜索选择分支或占位符；{branch} 当前发布分支、{base} 基线分支、{version} 本次发布版本号、{source} 原始来源分支。"))
@@ -574,12 +542,11 @@ struct ReleaseSettingsPane: View {
         title: LocalizedStringKey,
         placeholder: String,
         text: Binding<String>,
-        nodeID: UUID,
-        field: BranchField,
+        rowID: String,
+        destination: BranchPickerDestination,
         projectKey: String
     ) -> some View {
-        let rowID = "\(nodeID.uuidString)-\(field.rawValue)"
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Text(title)
                 .font(KnotTheme.Fonts.calloutSemibold)
                 .frame(width: 70, alignment: .leading)
@@ -591,8 +558,7 @@ struct ReleaseSettingsPane: View {
                 branchSearchQuery = ""
                 activeBranchPicker = BranchPickerTarget(
                     id: rowID,
-                    nodeID: nodeID,
-                    field: field,
+                    destination: destination,
                     projectKey: projectKey
                 )
             } label: {
@@ -639,25 +605,35 @@ struct ReleaseSettingsPane: View {
         )
     }
 
-    private func branchValue(nodeID: UUID, field: BranchField) -> String {
-        guard let node = profile.workflowNodes.first(where: { $0.id == nodeID }) else {
-            return ""
-        }
-        switch field {
-        case .source: return node.sourceBranch
-        case .target: return node.targetBranch
+    private func branchValue(for target: BranchPickerTarget) -> String {
+        switch target.destination {
+        case .workflowNode(let nodeID, let field):
+            guard let node = profile.workflowNodes.first(where: { $0.id == nodeID }) else {
+                return ""
+            }
+            switch field {
+            case .source: return node.sourceBranch
+            case .target: return node.targetBranch
+            }
+        case .testBranch:
+            return profile.testBranch
         }
     }
 
-    private func setBranchValue(nodeID: UUID, field: BranchField, value: String) {
-        guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
-            return
-        }
-        switch field {
-        case .source:
-            profile.workflowNodes[index].sourceBranch = value
-        case .target:
-            profile.workflowNodes[index].targetBranch = value
+    private func setBranchValue(_ value: String, for target: BranchPickerTarget) {
+        switch target.destination {
+        case .workflowNode(let nodeID, let field):
+            guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+                return
+            }
+            switch field {
+            case .source:
+                profile.workflowNodes[index].sourceBranch = value
+            case .target:
+                profile.workflowNodes[index].targetBranch = value
+            }
+        case .testBranch:
+            profile.testBranch = value
         }
     }
 
@@ -733,15 +709,21 @@ struct ReleaseSettingsPane: View {
     private func branchPickerPopover(_ target: BranchPickerTarget) -> some View {
         let all = branchOptionsByProject[target.projectKey] ?? []
         let query = branchSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeholders = branchPlaceholderOptions.filter { option in
-            query.isEmpty
-                || option.token.localizedCaseInsensitiveContains(query)
-                || option.detail.localizedCaseInsensitiveContains(query)
-        }
+        let supportsPlaceholders: Bool = {
+            if case .workflowNode = target.destination { return true }
+            return false
+        }()
+        let placeholders = supportsPlaceholders
+            ? branchPlaceholderOptions.filter { option in
+                query.isEmpty
+                    || option.token.localizedCaseInsensitiveContains(query)
+                    || option.detail.localizedCaseInsensitiveContains(query)
+            }
+            : []
         let filtered = query.isEmpty
             ? all
             : all.filter { $0.localizedCaseInsensitiveContains(query) }
-        let current = branchValue(nodeID: target.nodeID, field: target.field)
+        let current = branchValue(for: target)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -775,11 +757,7 @@ struct ReleaseSettingsPane: View {
                             systemImage: "curlybraces",
                             isSelected: current == option.token
                         ) {
-                            setBranchValue(
-                                nodeID: target.nodeID,
-                                field: target.field,
-                                value: option.token
-                            )
+                            setBranchValue(option.token, for: target)
                             activeBranchPicker = nil
                         }
                     }
@@ -816,11 +794,7 @@ struct ReleaseSettingsPane: View {
                                 systemImage: "arrow.triangle.branch",
                                 isSelected: branch == current
                             ) {
-                                setBranchValue(
-                                    nodeID: target.nodeID,
-                                    field: target.field,
-                                    value: branch
-                                )
+                                setBranchValue(branch, for: target)
                                 activeBranchPicker = nil
                             }
                         }
@@ -990,7 +964,6 @@ struct ReleaseSettingsPane: View {
         let stored = ReleaseProjectProfileStore.profile(for: identity)
         profile = stored
         loadedProfile = stored
-        refreshLocalBranches(for: project)
     }
 
     private func saveProfile(_ value: ReleaseProjectProfile, for key: String) {
@@ -1002,35 +975,6 @@ struct ReleaseSettingsPane: View {
             repositoryPath: project.repositoryPath
         )
         ReleaseProjectProfileStore.save(value, for: identity)
-    }
-
-    private func refreshLocalBranches(for project: ReleaseProjectMetadata) {
-        branchRefreshTask?.cancel()
-        branchRefreshTask = nil
-        availableLocalBranches = []
-        guard let path = project.repositoryPath, !path.isEmpty else { return }
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        let canonicalTarget = url.resolvingSymlinksInPath().path.lowercased()
-        if let tab = appModel.tabs.first(where: { tab in
-            tab.url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == canonicalTarget
-        }) {
-            availableLocalBranches = Self.collectBranchNames(
-                refs: tab.model.snapshot.refs,
-                remotes: tab.model.snapshot.remotes
-            )
-            return
-        }
-        let key = project.key
-        branchRefreshTask = Task {
-            let names = await Task.detached(priority: .utility) {
-                guard let repository = try? await GitRepository.open(at: url),
-                      let refs = try? await repository.refs(),
-                      let remotes = try? await repository.remotes() else { return [String]() }
-                return Self.collectBranchNames(refs: refs, remotes: remotes)
-            }.value
-            guard !Task.isCancelled, selectedProjectKey == key else { return }
-            availableLocalBranches = names
-        }
     }
 
     private func loadStoredDroneTokenState() async {
