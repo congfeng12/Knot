@@ -25,6 +25,13 @@ struct CloneSheet: View {
                         progress: progress,
                         onCancel: { cancelClone() },
                         onRetry: { startClone() },
+                        onReport: {
+                            reportCloneFailure(
+                                errorText: progress.errorMessage ?? L10n.t("克隆失败"),
+                                remote: progress.remote,
+                                destination: progress.destination
+                            )
+                        },
                         onBack: { appModel.clearCloneProgress() },
                         onClose: { dismiss() }
                     )
@@ -80,11 +87,23 @@ struct CloneSheet: View {
             }
 
             if let error = appModel.cloneError, !error.isEmpty {
-                Text(verbatim: error)
-                    .font(KnotTheme.Fonts.small)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                HStack(alignment: .top, spacing: 8) {
+                    Text(verbatim: error)
+                        .font(KnotTheme.Fonts.small)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 6)
+                    IssueReportButton(
+                        operation: L10n.t("克隆仓库"),
+                        errorText: error,
+                        gitVersion: appModel.gitVersion,
+                        extraInfo: [
+                            "远端地址": remoteURL,
+                            "目标目录": destination,
+                        ]
+                    )
+                }
             }
 
             HStack {
@@ -111,6 +130,24 @@ struct CloneSheet: View {
         !remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !isCloning
+    }
+
+    private func reportCloneFailure(
+        errorText: String,
+        remote: String,
+        destination: URL
+    ) {
+        IssueReportCenter.shared.report(
+            errorText: errorText,
+            context: IssueReportContext(
+                operation: L10n.t("克隆仓库"),
+                gitVersion: appModel.gitVersion,
+                extraInfo: [
+                    "远端地址": remote,
+                    "目标目录": destination.path,
+                ]
+            )
+        )
     }
 
     private func chooseDestination() {
@@ -176,6 +213,7 @@ private struct CloneProgressOverlay: View {
     let progress: AppModel.CloneProgress
     let onCancel: () -> Void
     let onRetry: () -> Void
+    let onReport: () -> Void
     let onBack: () -> Void
     let onClose: () -> Void
 
@@ -413,6 +451,11 @@ private struct CloneProgressOverlay: View {
             HStack(spacing: 8) {
                 Button(L10n.t("返回")) {
                     onBack()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+
+                Button(L10n.t("上报问题")) {
+                    onReport()
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
 

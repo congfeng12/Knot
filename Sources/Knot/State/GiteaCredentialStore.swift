@@ -7,7 +7,6 @@ enum GiteaCredentialStore {
     private static let account = "accessToken"
     private static let loginKey = "settings.giteaLogin"
     static let serverURLKey = "settings.gitea.serverURL"
-    static let defaultServerURL = "https://git-inc.dingteam.com"
 
     static func token() -> String? {
         guard let value = keychain.value(for: account)?

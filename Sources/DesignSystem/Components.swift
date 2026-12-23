@@ -188,6 +188,18 @@ public extension View {
             .knotAnimation(KnotMotion.overlay, value: height)
     }
 
+    /// 设置页单个分组内容块统一使用的卡片表面。
+    func knotSettingsCardSurface() -> some View {
+        background(
+            KnotTheme.Colors.nimbleCardBackground,
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleCardBorder.opacity(0.45), lineWidth: 0.5)
+        )
+    }
+
     /// 设置页下拉菜单的统一 26pt 胶囊表面。
     func knotMenuControl() -> some View {
         padding(.horizontal, 9)

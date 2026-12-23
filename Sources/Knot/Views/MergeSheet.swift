@@ -155,11 +155,24 @@ struct MergeSheet: View {
             }
 
             if let mergeError {
-                Text(mergeError)
-                    .font(KnotTheme.Fonts.body)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .lineLimit(8)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(mergeError)
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .lineLimit(8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    IssueReportButton(
+                        operation: L10n.t("合并分支"),
+                        errorText: mergeError,
+                        repositoryPath: model?.repositoryURL.path,
+                        branchName: model?.branch.displayName,
+                        gitVersion: appModel.gitVersion,
+                        extraInfo: [
+                            "来源分支": sourceLocalName ?? source?.shortName ?? "",
+                            "目标分支": targetLocalName ?? target?.shortName ?? "",
+                        ]
+                    )
+                }
             }
 
             if aiAssistActive {

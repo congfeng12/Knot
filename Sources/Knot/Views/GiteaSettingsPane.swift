@@ -6,7 +6,7 @@ import SwiftUI
 /// 设置 → Gitea：独立配置 Gitea 服务地址与 Access Token（与 GitHub 令牌分开保存）。
 struct GiteaSettingsPane: View {
     @AppStorage(GiteaCredentialStore.serverURLKey)
-    private var serverURL = GiteaCredentialStore.defaultServerURL
+    private var serverURL = ""
 
     @State private var accessToken = ""
     @State private var hasStoredToken = false
@@ -24,7 +24,7 @@ struct GiteaSettingsPane: View {
                 )
                 SettingsFieldRow(
                     title: "服务地址",
-                    placeholder: GiteaCredentialStore.defaultServerURL,
+                    placeholder: "https://gitea.example.com",
                     text: $serverURL
                 )
                 SettingsFieldRow(
@@ -101,6 +101,9 @@ struct GiteaSettingsPane: View {
             VStack(spacing: 8) {
                 content()
             }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .knotSettingsCardSurface()
         }
     }
 

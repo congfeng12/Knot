@@ -497,12 +497,21 @@ struct CommitDetailSheet: View {
     }
 
     private func errorMessageView(_ message: String) -> some View {
-        KnotErrorCard(
-            title: L10n.t("无法读取提交详情。"),
-            message: message,
-            retryTitle: L10n.t("Retry")
-        ) {
-            model.loadCommitDetail(commit)
+        VStack(alignment: .leading, spacing: 8) {
+            KnotErrorCard(
+                title: L10n.t("无法读取提交详情。"),
+                message: message,
+                retryTitle: L10n.t("Retry")
+            ) {
+                model.loadCommitDetail(commit)
+            }
+            IssueReportButton(
+                operation: L10n.t("读取提交详情"),
+                errorText: message,
+                repositoryPath: model.repositoryURL.path,
+                branchName: model.branch.displayName,
+                extraInfo: ["提交": commit.oid]
+            )
         }
         .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
     }

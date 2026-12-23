@@ -159,11 +159,24 @@ struct DeleteBranchSheet: View {
             }
 
             if !errorText.isEmpty {
-                Text(errorText)
-                    .font(KnotTheme.Fonts.small)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                HStack(alignment: .top, spacing: 8) {
+                    Text(errorText)
+                        .font(KnotTheme.Fonts.small)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 6)
+                    IssueReportButton(
+                        operation: L10n.t("删除分支"),
+                        errorText: errorText,
+                        repositoryPath: model.repositoryURL.path,
+                        branchName: model.branch.displayName,
+                        extraInfo: [
+                            "目标分支": request.targetName,
+                            "是否远端分支": isRemote ? "是" : "否",
+                        ]
+                    )
+                }
             }
 
             HStack(spacing: 8) {

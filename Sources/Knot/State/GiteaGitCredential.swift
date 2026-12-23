@@ -15,9 +15,10 @@ enum GiteaGitCredential {
               remote.scheme == "https" || remote.scheme == "http" else {
             return nil
         }
-        let configured = UserDefaults.standard.string(forKey: GiteaCredentialStore.serverURLKey)
-            ?? GiteaCredentialStore.defaultServerURL
-        guard let server = GiteaAccountService.normalizedServerURL(configured),
+        let configured = (UserDefaults.standard.string(forKey: GiteaCredentialStore.serverURLKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !configured.isEmpty,
+              let server = GiteaAccountService.normalizedServerURL(configured),
               let serverScheme = server.scheme?.lowercased(),
               serverScheme == remote.scheme,
               let serverHost = server.host?.lowercased(),

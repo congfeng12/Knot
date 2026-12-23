@@ -563,6 +563,26 @@ enum SyntaxHighlighter {
         return output
     }
 
+    /// 生成供 NSTextView/NSTextStorage 展示的整段多行高亮文本。
+    static func attributedString(
+        _ text: String,
+        language: SyntaxLanguage,
+        font: NSFont
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let lines = text.components(separatedBy: "\n")
+        for (index, line) in lines.enumerated() {
+            if index > 0 {
+                result.append(NSAttributedString(string: "\n", attributes: [.foregroundColor: baseColor]))
+            }
+            guard !line.isEmpty else { continue }
+            let highlightedLine = highlighted(line, language: language)
+            result.append(NSAttributedString(highlightedLine))
+        }
+        result.addAttribute(.font, value: font, range: NSRange(location: 0, length: result.length))
+        return result
+    }
+
     private static func styledPlain(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.foregroundColor: baseColor])
     }

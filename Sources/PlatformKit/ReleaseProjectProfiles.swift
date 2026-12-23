@@ -450,7 +450,7 @@ public enum ReleaseAutomationSettings {
     public static let defaultPush = true
     public static let defaultCreatePullRequest = true
     public static let defaultTestBranch = "test"
-    public static let defaultDroneServerURL = "https://drone-inc.dingteam.com"
+    public static let defaultDroneServerURL = ""
     public static let defaultDronePromoteTarget = "test"
     /// 一键创建发布流程最多支持的节点数。
     public static let maximumWorkflowNodes = 10

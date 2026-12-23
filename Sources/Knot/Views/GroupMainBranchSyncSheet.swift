@@ -174,6 +174,15 @@ struct GroupMainBranchSyncSheet: View {
                     .foregroundStyle(state.isFailure ? KnotTheme.Colors.nimbleNegative : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                if case .failed(let message) = state {
+                    IssueReportButton(
+                        operation: L10n.t("项目组批量更新主分支并合并"),
+                        errorText: message,
+                        repositoryPath: target.url.path,
+                        branchName: target.model.branch.displayName,
+                        extraInfo: ["项目": target.title]
+                    )
+                }
                 Text(verbatim: target.url.path)
                     .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                     .foregroundStyle(.tertiary)

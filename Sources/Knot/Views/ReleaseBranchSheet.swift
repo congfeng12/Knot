@@ -610,6 +610,20 @@ struct ReleaseBranchSheet: View {
                     .foregroundStyle(stepDescriptionColor(state))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                if case .failed(let message) = state {
+                    IssueReportButton(
+                        operation: L10n.t("发布分支流程"),
+                        errorText: message,
+                        repositoryPath: model.repositoryURL.path,
+                        branchName: model.branch.displayName,
+                        extraInfo: [
+                            "来源分支": sourceBranch,
+                            "发布分支": resolvedReleaseBranch,
+                            "步骤": stepTitle(step),
+                            "版本号": version,
+                        ]
+                    )
+                }
             }
             Spacer(minLength: 0)
             if case .pullRequest(let nodeID) = step,

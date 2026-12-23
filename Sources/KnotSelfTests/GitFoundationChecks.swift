@@ -67,7 +67,7 @@ public enum GitFoundationChecks {
         await c.run("RemoteRepositoryName") {
             c.equal(
                 "HTTPS remote extracts service name",
-                RemoteRepositoryName.serviceName(fromRemoteURL: "https://git-inc.dingteam.com/perf/dingteam-apps-perf.git"),
+                RemoteRepositoryName.serviceName(fromRemoteURL: "https://git.example.com/perf/dingteam-apps-perf.git"),
                 "dingteam-apps-perf"
             )
             c.equal(
@@ -97,7 +97,7 @@ public enum GitFoundationChecks {
             )
             let remotes = [
                 RemoteInfo(name: "upstream", fetchURL: "https://example.com/team/other.git", pushURL: ""),
-                RemoteInfo(name: "origin", fetchURL: "https://git-inc.dingteam.com/perf/dingteam-apps-perf.git", pushURL: ""),
+                RemoteInfo(name: "origin", fetchURL: "https://git.example.com/perf/dingteam-apps-perf.git", pushURL: ""),
             ]
             c.equal(
                 "origin remote is preferred for service name",

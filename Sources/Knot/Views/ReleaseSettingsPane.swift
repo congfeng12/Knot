@@ -153,10 +153,6 @@ struct ReleaseSettingsPane: View {
                 }
             }
             .padding(14)
-            .background(
-                KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-            )
         }
     }
 
@@ -296,10 +292,6 @@ struct ReleaseSettingsPane: View {
                 )
             }
             .padding(14)
-            .background(
-                KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-            )
             Text(verbatim: L10n.t("并发数修改后立即生效；右下角停靠面板会显示所有项目的排队位置与预估完成时间。"))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
@@ -314,12 +306,12 @@ struct ReleaseSettingsPane: View {
             if profile.droneEnabled {
                 SettingsFieldRow(
                     title: "Drone 地址",
-                    placeholder: "https://drone-inc.dingteam.com",
+                    placeholder: "https://drone.example.com",
                     text: $profile.droneServerURL
                 )
                 SettingsFieldRow(
                     title: "Drone 仓库",
-                    placeholder: "perf/dingteam-apps-perf",
+                    placeholder: "owner/repo",
                     text: $profile.droneRepository
                 )
                 SettingsFieldRow(
@@ -735,10 +727,6 @@ struct ReleaseSettingsPane: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-        )
         if !targetKey.isEmpty,
            !projects.contains(where: { $0.key == targetKey }) {
             Text(L10n.t("目标项目配置已不存在，请重新选择合并项目。"))
@@ -823,10 +811,6 @@ struct ReleaseSettingsPane: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-        )
     }
 
     private func branchPickerBinding(rowID: String) -> Binding<BranchPickerTarget?> {
@@ -1264,6 +1248,9 @@ struct ReleaseSettingsPane: View {
             VStack(spacing: 8) {
                 content()
             }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .knotSettingsCardSurface()
         }
     }
 
@@ -1335,6 +1322,7 @@ struct ReleaseSettingsPane: View {
     private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
         let previous = profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        guard rawPath != previous.filePath else { return }
         profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -1636,7 +1624,7 @@ private struct WorkflowNodePillCard: View {
                     .fill(
                         hovered
                             ? KnotTheme.Colors.nimbleModified.opacity(0.08)
-                            : KnotTheme.Colors.nimbleCardBackground
+                            : KnotTheme.Colors.nimbleBackground.opacity(0.55)
                     )
             )
             .overlay(

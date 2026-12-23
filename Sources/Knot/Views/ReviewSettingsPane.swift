@@ -65,15 +65,14 @@ struct ReviewSettingsPane: View {
                         )
                     }
                     .padding(14)
-                    .background(
-                        KnotTheme.Colors.nimbleCardBackground,
-                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-                    )
                     Text(L10n.t("设为 1 表示完全串行执行；修改会在下一次打开或重新分析时生效。"))
                         .font(KnotTheme.Fonts.body)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
                 }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .knotSettingsCardSurface()
             }
         }
     }

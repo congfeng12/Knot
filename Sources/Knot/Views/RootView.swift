@@ -174,15 +174,18 @@ struct RootView: View {
             UpdatePromptSheet(update: update)
                 .environmentObject(appModel)
         }
-        .alert("Error", isPresented: errorBinding) {
+        .alert("Error", isPresented: errorBinding, presenting: appModel.errorMessage) { message in
             if appModel.isGitMissingError {
                 Button("Retry") {
                     Task { await appModel.bootstrap(force: true) }
                 }
             }
+            Button(L10n.t("上报问题")) {
+                reportIssue(message, operation: L10n.t("应用操作"))
+            }
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(appModel.errorMessage ?? "")
+        } message: { message in
+            Text(message)
         }
     }
 
@@ -200,6 +203,19 @@ struct RootView: View {
         Binding(
             get: { appModel.errorMessage != nil },
             set: { if !$0 { appModel.errorMessage = nil } }
+        )
+    }
+
+    private func reportIssue(_ message: String, operation: String) {
+        let model = appModel.viewModel
+        IssueReportCenter.shared.report(
+            errorText: message,
+            context: IssueReportContext(
+                operation: operation,
+                repositoryPath: model?.repositoryURL.path,
+                branchName: model?.branch.displayName,
+                gitVersion: appModel.gitVersion
+            )
         )
     }
 }

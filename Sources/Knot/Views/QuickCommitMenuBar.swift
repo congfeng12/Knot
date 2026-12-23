@@ -395,6 +395,7 @@ struct QuickCommitPanel: View {
     private var commitSection: some View {
         QuickCommitComposer(
             model: model,
+            gitVersion: appModel.gitVersion,
             writesDisabled: writesDisabled,
             isSubmitting: isSubmitting,
             outcome: outcome,
@@ -511,6 +512,7 @@ struct QuickCommitPanel: View {
 /// the whole Quick Commit panel or its staged/unstaged lists per keystroke.
 private struct QuickCommitComposer: View {
     @ObservedObject var model: RepoViewModel
+    let gitVersion: String
     let writesDisabled: Bool
     let isSubmitting: Bool
     let outcome: QuickCommitOutcome?
@@ -677,6 +679,13 @@ private struct QuickCommitComposer: View {
                         Button(L10n.t("重试推送")) { onRetryPush() }
                             .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                             .disabled(writesDisabled)
+                        IssueReportButton(
+                            operation: L10n.t("快捷提交并推送"),
+                            errorText: outcome.errorMessage ?? L10n.t("未知错误"),
+                            repositoryPath: model.repositoryURL.path,
+                            branchName: model.branch.displayName,
+                            gitVersion: gitVersion
+                        )
                         Spacer(minLength: 0)
                         Button(L10n.t("在主窗口查看")) { onOpenMain() }
                             .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
@@ -696,8 +705,17 @@ private struct QuickCommitComposer: View {
                     color: KnotTheme.Colors.nimbleNegative,
                     message: L10n.tFormat("提交失败：%@", outcome.errorMessage ?? L10n.t("未知错误"))
                 )
-                Button(L10n.t("在主窗口查看")) { onOpenMain() }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                HStack(spacing: 6) {
+                    IssueReportButton(
+                        operation: L10n.t("快捷提交"),
+                        errorText: outcome.errorMessage ?? L10n.t("未知错误"),
+                        repositoryPath: model.repositoryURL.path,
+                        branchName: model.branch.displayName,
+                        gitVersion: gitVersion
+                    )
+                    Button(L10n.t("在主窗口查看")) { onOpenMain() }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                }
             }
         }
     }

@@ -725,8 +725,8 @@ public enum RepoKitChecks {
             c.equal("远程地址解析 path", github?.path, "owner/repo")
             c.equal("远程地址解析 webURL", github?.webURL?.absoluteString, "https://github.com/owner/repo")
 
-            let scp = RemoteRepositoryLocation(remoteURL: "git@git-inc.dingteam.com:perf/dingteam-apps-perf.git")
-            c.equal("SCP 远程地址解析 host", scp?.host, "git-inc.dingteam.com")
+            let scp = RemoteRepositoryLocation(remoteURL: "git@git.example.com:perf/dingteam-apps-perf.git")
+            c.equal("SCP 远程地址解析 host", scp?.host, "git.example.com")
             c.equal("SCP 远程地址解析 path", scp?.path, "perf/dingteam-apps-perf")
 
             let ssh = RemoteRepositoryLocation(remoteURL: "ssh://git@github.com/owner/repo.git")

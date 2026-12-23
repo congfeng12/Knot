@@ -312,16 +312,21 @@ struct SettingsView: View {
                     shortcutRow(for: action)
                 }
             }
-            SettingsActionRow(title: "重置快捷键", systemImage: "command") {
-                shortcutStore.reset()
-                shortcutRecorder.stop()
+            VStack(spacing: 8) {
+                SettingsActionRow(title: "重置快捷键", systemImage: "command") {
+                    shortcutStore.reset()
+                    shortcutRecorder.stop()
+                }
+                SettingsActionRow(title: "Reset settings", systemImage: "arrow.counterclockwise") {
+                    Task { await resetAllSettings() }
+                }
+                SettingsActionRow(title: "清除本地数据", systemImage: "trash") {
+                    Task { await clearLocalDataWithConfirmation() }
+                }
             }
-            SettingsActionRow(title: "Reset settings", systemImage: "arrow.counterclockwise") {
-                Task { await resetAllSettings() }
-            }
-            SettingsActionRow(title: "清除本地数据", systemImage: "trash") {
-                Task { await clearLocalDataWithConfirmation() }
-            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .knotSettingsCardSurface()
         }
     }
 
@@ -457,10 +462,6 @@ struct SettingsView: View {
             .help(L10n.t("移除项目身份覆盖"))
         }
         .padding(12)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-        )
     }
 
     @ViewBuilder
@@ -516,8 +517,8 @@ struct SettingsView: View {
         }
         .padding(.vertical, 10)
         .background(
-            KnotTheme.Colors.nimbleCardBackground.opacity(0.55),
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+            KnotTheme.Colors.nimbleBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
         )
     }
 
@@ -696,7 +697,7 @@ struct SettingsView: View {
                 Spacer()
             }
             .padding(16)
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
+            .knotSettingsCardSurface()
 
             settingsSection("App info") {
                 SettingsInfoRow(title: "Version", value: Self.appVersion)
@@ -754,18 +755,22 @@ struct SettingsView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
+                    .background(
+                        KnotTheme.Colors.nimbleBackground.opacity(0.55),
+                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                    )
                 }
-            }
 
-            HStack(spacing: 10) {
-                Button("Release notes") {
-                    if let url = URL(string: "https://github.com/congfeng12/Knot/releases") {
-                        NSWorkspace.shared.open(url)
+                HStack(spacing: 10) {
+                    Button("Release notes") {
+                        if let url = URL(string: "https://github.com/congfeng12/Knot/releases") {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+                    Spacer()
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                Spacer()
+                .padding(.horizontal, 14)
             }
         }
     }
@@ -862,6 +867,9 @@ struct SettingsView: View {
             VStack(spacing: 8) {
                 content()
             }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .knotSettingsCardSurface()
         }
     }
 
@@ -1362,7 +1370,6 @@ struct SettingsCard: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1420,7 +1427,6 @@ private struct SettingsAppearanceRow: View {
             )
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1451,7 +1457,6 @@ private struct SettingsCommitDetailRow: View {
             )
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1480,7 +1485,6 @@ private struct SettingsLanguageRow: View {
             )
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 
     private var languageSelection: Binding<String> {
@@ -1509,7 +1513,6 @@ struct SettingsInfoCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1528,7 +1531,6 @@ struct SettingsInfoRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1565,7 +1567,6 @@ struct SettingsFieldRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1619,7 +1620,6 @@ private struct SettingsTooltipDelayRow: View {
             .knotFieldSurface()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         .opacity(enabled ? 1 : 0.45)
         .disabled(!enabled)
         .onAppear { text = String(value) }
@@ -1707,7 +1707,6 @@ private struct SettingsHistoryPageSizeRow: View {
             .fixedSize()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1760,7 +1759,6 @@ struct SettingsPickerRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1803,7 +1801,6 @@ private struct SettingsLogPathRow: View {
                 }
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         .onAppear { draft = path }
         .onChange(of: path) { _, newValue in
             if !focused, draft != newValue { draft = newValue }
@@ -1844,7 +1841,6 @@ private struct SettingsLogRetentionRow: View {
             .fixedSize()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1869,7 +1865,6 @@ private struct SettingsActionRow: View {
             .padding(.horizontal, 14)
             .frame(height: 40)
             .contentShape(Rectangle())
-            .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1948,7 +1943,6 @@ private struct SettingsShortcutRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
     }
 }
 
@@ -1972,7 +1966,7 @@ struct SettingsStatusRow: View {
             Spacer()
         }
         .padding(14)
-        .background(KnotTheme.Colors.nimbleCardBackground, in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous))
+        .knotSettingsCardSurface()
     }
 }
 

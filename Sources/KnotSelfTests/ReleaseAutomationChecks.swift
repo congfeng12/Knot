@@ -55,6 +55,8 @@ public enum ReleaseAutomationChecks {
                 "{branch}"
             )
             c.equal("默认合并请求目标分支占位符", defaultNodes.last?.targetBranch, "{base}")
+            c.check("Drone 地址无默认值需手动填写", ReleaseAutomationSettings.defaultDroneServerURL.isEmpty)
+            c.equal("发布配置 Drone 地址默认留空", ReleaseProjectProfile().droneServerURL, "")
 
             let legacyJSON = """
             {
@@ -99,7 +101,7 @@ public enum ReleaseAutomationChecks {
             perfProfile.branchPrefixes = "release/, hotfix/"
             perfProfile.testBranch = "test-env"
             perfProfile.droneEnabled = true
-            perfProfile.droneServerURL = "https://drone-inc.dingteam.com"
+            perfProfile.droneServerURL = "https://drone.example.com"
             perfProfile.droneRepository = "perf/dingteam-apps-perf"
             perfProfile.dronePromoteTarget = "prod"
             perfProfile.workflowNodes = [

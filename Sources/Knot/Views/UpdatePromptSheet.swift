@@ -137,10 +137,18 @@ struct UpdatePromptSheet: View {
                 detail: L10n.t("Knot 将自动重新启动以完成更新。")
             )
         case .failed(let message):
-            KnotErrorCard(
-                title: L10n.t("更新失败"),
-                message: message
-            )
+            VStack(alignment: .leading, spacing: 8) {
+                KnotErrorCard(
+                    title: L10n.t("更新失败"),
+                    message: message
+                )
+                IssueReportButton(
+                    operation: L10n.t("更新应用"),
+                    errorText: message,
+                    gitVersion: appModel.gitVersion,
+                    extraInfo: ["版本": update.version]
+                )
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

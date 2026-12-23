@@ -46,19 +46,30 @@ private extension TestEnvironmentReleaseTask.Step {
     }
 }
 
-/// 主窗口右下角固定停靠的测试环境发布面板：
-/// 展示所有项目的草稿、排队、运行中与已完成任务及预估完成时间。
+private enum DockSnapSide: String {
+    case left
+    case right
+}
+
+private enum DockSnapRow: String, CaseIterable {
+    case top
+    case middle
+    case bottom
+}
+
+/// 主窗口停靠的测试环境发布面板：胶囊拖动后吸附到左右两侧的
+/// 上/中/下固定点位，避免无级调整并防止遮挡其他操作。
 struct TestEnvironmentReleaseDock: View {
     @ObservedObject var center: TestEnvironmentReleaseCenter
     let containerSize: CGSize
     @State private var now = Date()
     @State private var dockContentSize = CGSize.zero
-    @State private var dragOffset: CGSize?
+    @State private var dragOrigin: CGPoint?
     @State private var isDraggingCapsule = false
-    @AppStorage("settings.release.testEnvironmentDockOffsetX")
-    private var storedOffsetX = 0.0
-    @AppStorage("settings.release.testEnvironmentDockOffsetY")
-    private var storedOffsetY = 0.0
+    @AppStorage("settings.release.testEnvironmentDockSnapSide")
+    private var snapSideRaw = DockSnapSide.right.rawValue
+    @AppStorage("settings.release.testEnvironmentDockSnapRow")
+    private var snapRowRaw = DockSnapRow.bottom.rawValue
 
     private static let dockMargin: CGFloat = 16
 
@@ -91,50 +102,124 @@ struct TestEnvironmentReleaseDock: View {
         }
     }
 
-    private var persistedOffset: CGSize {
-        CGSize(width: storedOffsetX, height: storedOffsetY)
+    private var activeSide: DockSnapSide {
+        DockSnapSide(rawValue: snapSideRaw) ?? .right
+    }
+
+    private var activeRow: DockSnapRow {
+        DockSnapRow(rawValue: snapRowRaw) ?? .bottom
     }
 
     private var effectiveOffset: CGSize {
-        dragOffset ?? clampedOffset(persistedOffset, for: dockContentSize)
-    }
-
-    /// 将胶囊/面板限制在窗口内，默认停靠右下角（偏移为 0），拖离时只能向上、向左移动。
-    private func clampedOffset(_ proposed: CGSize, for size: CGSize) -> CGSize {
         guard containerSize.width > 0, containerSize.height > 0,
-              size.width > 0, size.height > 0 else {
+              dockContentSize.width > 0, dockContentSize.height > 0 else {
             return .zero
         }
-        let margin = Self.dockMargin
-        let minX = min(0, margin * 2 + size.width - containerSize.width)
-        let minY = min(0, margin * 2 + size.height - containerSize.height)
-        return CGSize(
-            width: min(max(proposed.width, minX), 0),
-            height: min(max(proposed.height, minY), 0)
+        let targetOrigin: CGPoint
+        if let dragOrigin {
+            targetOrigin = dragOrigin
+        } else {
+            targetOrigin = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
+        }
+        return offset(for: targetOrigin, size: dockContentSize)
+    }
+
+    private func defaultOrigin(for size: CGSize) -> CGPoint {
+        CGPoint(
+            x: containerSize.width - Self.dockMargin - size.width,
+            y: containerSize.height - Self.dockMargin - size.height
         )
+    }
+
+    private func offset(for origin: CGPoint, size: CGSize) -> CGSize {
+        let base = defaultOrigin(for: size)
+        return CGSize(width: origin.x - base.x, height: origin.y - base.y)
+    }
+
+    private func snapOrigin(
+        side: DockSnapSide,
+        row: DockSnapRow,
+        size: CGSize
+    ) -> CGPoint {
+        let margin = Self.dockMargin
+        let maxX = max(margin, containerSize.width - margin - size.width)
+        let maxY = max(margin, containerSize.height - margin - size.height)
+        let x = side == .left ? margin : maxX
+        let middleY = (containerSize.height - size.height) / 2
+        let y: CGFloat
+        switch row {
+        case .top:
+            y = margin
+        case .middle:
+            y = min(max(margin, middleY), maxY)
+        case .bottom:
+            y = maxY
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    private func clampedOrigin(_ origin: CGPoint, for size: CGSize) -> CGPoint {
+        let margin = Self.dockMargin
+        let maxX = max(margin, containerSize.width - margin - size.width)
+        let maxY = max(margin, containerSize.height - margin - size.height)
+        return CGPoint(
+            x: min(max(origin.x, margin), maxX),
+            y: min(max(origin.y, margin), maxY)
+        )
+    }
+
+    private func nearestSnap(to origin: CGPoint, for size: CGSize) -> (DockSnapSide, DockSnapRow) {
+        var best: (DockSnapSide, DockSnapRow) = (.right, .bottom)
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for side in [DockSnapSide.left, .right] {
+            for row in DockSnapRow.allCases {
+                let point = snapOrigin(side: side, row: row, size: size)
+                let dx = point.x - origin.x
+                let dy = point.y - origin.y
+                let distance = dx * dx + dy * dy
+                if distance < bestDistance {
+                    bestDistance = distance
+                    best = (side, row)
+                }
+            }
+        }
+        return best
     }
 
     private var capsuleDragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
+                guard containerSize.width > 0, containerSize.height > 0,
+                      dockContentSize.width > 0, dockContentSize.height > 0 else {
+                    return
+                }
                 isDraggingCapsule = true
-                let base = clampedOffset(persistedOffset, for: dockContentSize)
-                let proposed = CGSize(
-                    width: base.width + value.translation.width,
-                    height: base.height + value.translation.height
+                let base = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
+                let proposed = CGPoint(
+                    x: base.x + value.translation.width,
+                    y: base.y + value.translation.height
                 )
-                dragOffset = clampedOffset(proposed, for: dockContentSize)
+                dragOrigin = clampedOrigin(proposed, for: dockContentSize)
             }
             .onEnded { value in
-                let base = clampedOffset(persistedOffset, for: dockContentSize)
-                let proposed = CGSize(
-                    width: base.width + value.translation.width,
-                    height: base.height + value.translation.height
+                guard containerSize.width > 0, containerSize.height > 0,
+                      dockContentSize.width > 0, dockContentSize.height > 0 else {
+                    dragOrigin = nil
+                    DispatchQueue.main.async { isDraggingCapsule = false }
+                    return
+                }
+                let base = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
+                let proposed = CGPoint(
+                    x: base.x + value.translation.width,
+                    y: base.y + value.translation.height
                 )
-                let final = clampedOffset(proposed, for: dockContentSize)
-                storedOffsetX = Double(final.width)
-                storedOffsetY = Double(final.height)
-                dragOffset = nil
+                let clamped = clampedOrigin(proposed, for: dockContentSize)
+                let snap = nearestSnap(to: clamped, for: dockContentSize)
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    snapSideRaw = snap.0.rawValue
+                    snapRowRaw = snap.1.rawValue
+                    dragOrigin = nil
+                }
                 DispatchQueue.main.async {
                     isDraggingCapsule = false
                 }
@@ -489,6 +574,7 @@ struct TestEnvironmentReleaseDock: View {
 private struct TestEnvironmentTaskCard: View {
     @ObservedObject var task: TestEnvironmentReleaseTask
     @ObservedObject var center: TestEnvironmentReleaseCenter
+    @EnvironmentObject private var appModel: AppModel
     let now: Date
 
     var body: some View {
@@ -695,6 +781,17 @@ private struct TestEnvironmentTaskCard: View {
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
+                IssueReportButton(
+                    operation: L10n.t("测试环境发布"),
+                    errorText: task.errorMessage ?? L10n.t("测试环境发布失败。"),
+                    repositoryPath: task.repositoryURL.path,
+                    branchName: task.sourceBranch,
+                    gitVersion: appModel.gitVersion,
+                    extraInfo: [
+                        "项目": task.projectName,
+                        "测试分支": task.testBranch,
+                    ]
+                )
                 Spacer(minLength: 0)
                 Button(L10n.t("重试")) {
                     center.retry(taskID: task.id)

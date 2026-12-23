@@ -164,6 +164,9 @@ struct AISettingsPane: View {
             VStack(spacing: 8) {
                 content()
             }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .knotSettingsCardSurface()
         }
     }
 
@@ -339,10 +342,6 @@ private struct AIProviderPickerRow: View {
             )
         }
         .padding(14)
-        .background(
-            KnotTheme.Colors.nimbleCardBackground,
-            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-        )
     }
 }
 
@@ -386,10 +385,6 @@ private struct AIQuotaCard: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                KnotTheme.Colors.nimbleCardBackground,
-                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-            )
         }
     }
 

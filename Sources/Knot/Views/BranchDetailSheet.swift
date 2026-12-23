@@ -242,13 +242,21 @@ struct BranchDetailSheet: View {
     // MARK: - Error
 
     private func errorView(_ error: String) -> some View {
-        KnotErrorCard(
-            title: L10n.t("无法读取分支详情"),
-            message: error,
-            retryTitle: L10n.t("Retry")
-        ) {
-            guard let name = model.branchDetailState?.branchName else { return }
-            Task { model.loadBranchDetail(branch: name) }
+        VStack(alignment: .leading, spacing: 8) {
+            KnotErrorCard(
+                title: L10n.t("无法读取分支详情"),
+                message: error,
+                retryTitle: L10n.t("Retry")
+            ) {
+                guard let name = model.branchDetailState?.branchName else { return }
+                Task { model.loadBranchDetail(branch: name) }
+            }
+            IssueReportButton(
+                operation: L10n.t("读取分支详情"),
+                errorText: error,
+                repositoryPath: model.repositoryURL.path,
+                branchName: model.branchDetailState?.branchName ?? model.branch.displayName
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -74,10 +74,13 @@ struct RepoView: View {
                 .onReceive(NotificationCenter.default.publisher(for: .knotToggleSidebar)) { _ in
                     toggleSidebar()
                 }
-                .alert("Error", isPresented: errorBinding) {
+                .alert("Error", isPresented: errorBinding, presenting: model.errorMessage) { message in
+                    Button(L10n.t("上报问题")) {
+                        reportIssue(message)
+                    }
                     Button("OK", role: .cancel) {}
-                } message: {
-                    Text(model.errorMessage ?? "")
+                } message: { message in
+                    Text(message)
                 }
                 .confirmationDialog(
                     L10n.t("工作区有未提交改动"),
@@ -114,6 +117,18 @@ struct RepoView: View {
         Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
+        )
+    }
+
+    private func reportIssue(_ message: String) {
+        IssueReportCenter.shared.report(
+            errorText: message,
+            context: IssueReportContext(
+                operation: L10n.t("仓库操作"),
+                repositoryPath: model.repositoryURL.path,
+                branchName: model.branch.displayName,
+                gitVersion: appModel.gitVersion
+            )
         )
     }
 
@@ -316,9 +331,26 @@ private struct MainAreaView: View {
 /// operation expands to reveal Git's error output.
 private struct SyncProgressPopup: View {
     @ObservedObject var model: RepoViewModel
+    @EnvironmentObject private var appModel: AppModel
     let panel: RepoViewModel.SyncState
 
     private var isExpanded: Bool { panel.phase == .failure }
+
+    private var reportErrorText: String {
+        if !panel.results.isEmpty {
+            return panel.results.map { result in
+                let prefix: String
+                switch result.tone {
+                case .success: prefix = "[成功]"
+                case .skipped: prefix = "[跳过]"
+                case .failure: prefix = "[失败]"
+                }
+                let detail = result.detail.map { "：\($0)" } ?? ""
+                return "\(prefix) \(result.branch)\(detail)"
+            }.joined(separator: "\n")
+        }
+        return panel.detail ?? panel.message
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: isExpanded ? 10 : 0) {
@@ -394,7 +426,15 @@ private struct SyncProgressPopup: View {
                     )
                 }
 
-                HStack {
+                HStack(spacing: 8) {
+                    IssueReportButton(
+                        operation: L10n.tFormat("同步操作：%@", panel.heading),
+                        errorText: reportErrorText,
+                        repositoryPath: model.repositoryURL.path,
+                        branchName: model.branch.displayName,
+                        gitVersion: appModel.gitVersion,
+                        extraInfo: ["结果摘要": panel.message]
+                    )
                     Spacer()
                     Button {
                         model.dismissSyncPanel()

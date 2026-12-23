@@ -274,12 +274,21 @@ struct MainBranchSyncSheet: View {
                     .lineLimit(1)
             }
             if case .failed(let message) = current {
-                Text(verbatim: message)
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.leading, 23)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: message)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    IssueReportButton(
+                        operation: L10n.t("更新主分支并合并"),
+                        errorText: message,
+                        repositoryPath: model.repositoryURL.path,
+                        branchName: target,
+                        extraInfo: ["主分支": mainName, "目标分支": target]
+                    )
+                }
+                .padding(.leading, 23)
             }
         }
     }
@@ -355,11 +364,20 @@ struct MainBranchSyncSheet: View {
                         isDimmed ? Color.secondary : KnotTheme.Colors.nimbleTextPrimary
                     )
                 if let errorText {
-                    Text(verbatim: errorText)
-                        .font(KnotTheme.Fonts.small)
-                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: errorText)
+                            .font(KnotTheme.Fonts.small)
+                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        IssueReportButton(
+                            operation: L10n.t("更新主分支并合并"),
+                            errorText: errorText,
+                            repositoryPath: model.repositoryURL.path,
+                            branchName: model.branch.displayName,
+                            extraInfo: ["步骤": title, "主分支": mainName]
+                        )
+                    }
                 } else {
                     Text(verbatim: description)
                         .font(KnotTheme.Fonts.small)

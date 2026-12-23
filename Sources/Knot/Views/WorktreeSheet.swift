@@ -230,6 +230,13 @@ private struct WorktreeSheetContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 6)
+            IssueReportButton(
+                operation: L10n.t("工作树操作"),
+                errorText: message,
+                repositoryPath: model.repositoryURL.path,
+                branchName: model.branch.displayName,
+                gitVersion: appModel.gitVersion
+            )
             Button(L10n.t("刷新")) {
                 Task {
                     appModel.clearWorktreeActionError()

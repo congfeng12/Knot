@@ -25,6 +25,13 @@ struct VersionRuleSelectionSheet: View {
         generatedPattern ?? initialPattern
     }
 
+    private var syntaxLanguage: SyntaxLanguage {
+        let ext = fileURL.pathExtension.isEmpty
+            ? (filePath as NSString).pathExtension
+            : fileURL.pathExtension
+        return SyntaxLanguage(pathExtension: ext)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
@@ -77,6 +84,7 @@ struct VersionRuleSelectionSheet: View {
     private var selectionEditor: some View {
         VersionFileTextView(
             text: content,
+            language: syntaxLanguage,
             initialSelection: savedSelectionRange ?? NSRange(location: 0, length: 0),
             selectedText: $selectedText,
             selectedRange: $selectedRange
@@ -228,6 +236,7 @@ struct VersionRuleSelectionSheet: View {
 /// 可鼠标框选的只读 NSTextView，选区使用 UTF-16 NSRange 同步回 SwiftUI。
 private struct VersionFileTextView: NSViewRepresentable {
     let text: String
+    let language: SyntaxLanguage
     /// 首次显示时恢复并高亮的已保存选区。
     let initialSelection: NSRange
     @Binding var selectedText: String
@@ -248,7 +257,7 @@ private struct VersionFileTextView: NSViewRepresentable {
         let textView = NSTextView()
         textView.isEditable = false
         textView.isSelectable = true
-        textView.isRichText = false
+        textView.isRichText = true
         textView.importsGraphics = false
         textView.allowsUndo = false
         textView.drawsBackground = false
@@ -268,7 +277,7 @@ private struct VersionFileTextView: NSViewRepresentable {
             width: scrollView.contentSize.width,
             height: CGFloat.greatestFiniteMagnitude
         )
-        textView.string = text
+        applyText(text, to: textView)
         textView.delegate = context.coordinator
         context.coordinator.textView = textView
         scrollView.documentView = textView
@@ -280,10 +289,20 @@ private struct VersionFileTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
         if textView.string != text {
-            textView.string = text
+            applyText(text, to: textView)
             context.coordinator.didApplyInitialSelection = false
         }
         context.coordinator.applyInitialSelectionIfNeeded(to: textView)
+    }
+
+    private func applyText(_ text: String, to textView: NSTextView) {
+        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let attributed = SyntaxHighlighter.attributedString(
+            text,
+            language: language,
+            font: font
+        )
+        textView.textStorage?.setAttributedString(attributed)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
