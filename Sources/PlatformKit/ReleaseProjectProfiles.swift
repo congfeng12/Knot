@@ -235,13 +235,85 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// 单个项目的一键发布/发布分支配置。
-public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
+/// 单个项目的一套发布配置：分支前缀规则、版本规则节点与模板。
+public struct ReleaseConfiguration: Codable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public var name: String
     public var branchPrefixes: String
     public var baseBranch: String
     public var commitMessageTemplate: String
     public var pullRequestTitleTemplate: String
     public var workflowNodes: [ReleaseWorkflowNode]
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "",
+        branchPrefixes: String = ReleaseAutomationSettings.defaultPrefixes,
+        baseBranch: String = "",
+        commitMessageTemplate: String = ReleaseAutomationSettings.defaultCommitMessage,
+        pullRequestTitleTemplate: String = ReleaseAutomationSettings.defaultPullRequestTitle,
+        workflowNodes: [ReleaseWorkflowNode] = ReleaseAutomationSettings.defaultWorkflowNodes
+    ) {
+        self.id = id
+        self.name = name
+        self.branchPrefixes = branchPrefixes
+        self.baseBranch = baseBranch
+        self.commitMessageTemplate = commitMessageTemplate
+        self.pullRequestTitleTemplate = pullRequestTitleTemplate
+        self.workflowNodes = Array(
+            workflowNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case branchPrefixes
+        case baseBranch
+        case commitMessageTemplate
+        case pullRequestTitleTemplate
+        case workflowNodes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        branchPrefixes = try container.decodeIfPresent(String.self, forKey: .branchPrefixes)
+            ?? ReleaseAutomationSettings.defaultPrefixes
+        baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch) ?? ""
+        commitMessageTemplate = try container.decodeIfPresent(
+            String.self,
+            forKey: .commitMessageTemplate
+        ) ?? ReleaseAutomationSettings.defaultCommitMessage
+        pullRequestTitleTemplate = try container.decodeIfPresent(
+            String.self,
+            forKey: .pullRequestTitleTemplate
+        ) ?? ReleaseAutomationSettings.defaultPullRequestTitle
+        let storedNodes = try container.decodeIfPresent(
+            [ReleaseWorkflowNode].self,
+            forKey: .workflowNodes
+        ) ?? ReleaseAutomationSettings.defaultWorkflowNodes
+        workflowNodes = Array(
+            storedNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(branchPrefixes, forKey: .branchPrefixes)
+        try container.encode(baseBranch, forKey: .baseBranch)
+        try container.encode(commitMessageTemplate, forKey: .commitMessageTemplate)
+        try container.encode(pullRequestTitleTemplate, forKey: .pullRequestTitleTemplate)
+        try container.encode(workflowNodes, forKey: .workflowNodes)
+    }
+}
+
+/// 单个项目的发布配置：生产发布支持多套分支规则与发布流程，测试环境配置保持项目级单份。
+public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
+    public var releaseConfigurations: [ReleaseConfiguration]
     public var testBranch: String
     public var droneEnabled: Bool
     public var droneServerURL: String
@@ -253,7 +325,53 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         ReleaseAutomationSettings.normalizedPromoteTargets(dronePromoteTarget)
     }
 
+    // 兼容旧调用：以下字段代理到第一套发布配置。
+    public var branchPrefixes: String {
+        get { releaseConfigurations.first?.branchPrefixes ?? ReleaseAutomationSettings.defaultPrefixes }
+        set { mutateFirstConfiguration { $0.branchPrefixes = newValue } }
+    }
+
+    public var baseBranch: String {
+        get { releaseConfigurations.first?.baseBranch ?? "" }
+        set { mutateFirstConfiguration { $0.baseBranch = newValue } }
+    }
+
+    public var commitMessageTemplate: String {
+        get {
+            releaseConfigurations.first?.commitMessageTemplate
+                ?? ReleaseAutomationSettings.defaultCommitMessage
+        }
+        set { mutateFirstConfiguration { $0.commitMessageTemplate = newValue } }
+    }
+
+    public var pullRequestTitleTemplate: String {
+        get {
+            releaseConfigurations.first?.pullRequestTitleTemplate
+                ?? ReleaseAutomationSettings.defaultPullRequestTitle
+        }
+        set { mutateFirstConfiguration { $0.pullRequestTitleTemplate = newValue } }
+    }
+
+    public var workflowNodes: [ReleaseWorkflowNode] {
+        get { releaseConfigurations.first?.workflowNodes ?? [] }
+        set {
+            mutateFirstConfiguration {
+                $0.workflowNodes = Array(
+                    newValue.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+                )
+            }
+        }
+    }
+
+    private mutating func mutateFirstConfiguration(_ body: (inout ReleaseConfiguration) -> Void) {
+        if releaseConfigurations.isEmpty {
+            releaseConfigurations = [ReleaseConfiguration()]
+        }
+        body(&releaseConfigurations[0])
+    }
+
     public init(
+        releaseConfigurations: [ReleaseConfiguration]? = nil,
         branchPrefixes: String = ReleaseAutomationSettings.defaultPrefixes,
         baseBranch: String = "",
         commitMessageTemplate: String = ReleaseAutomationSettings.defaultCommitMessage,
@@ -265,13 +383,19 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         droneRepository: String = "",
         dronePromoteTarget: String = ReleaseAutomationSettings.defaultDronePromoteTarget
     ) {
-        self.branchPrefixes = branchPrefixes
-        self.baseBranch = baseBranch
-        self.commitMessageTemplate = commitMessageTemplate
-        self.pullRequestTitleTemplate = pullRequestTitleTemplate
-        self.workflowNodes = Array(
-            workflowNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
-        )
+        if let releaseConfigurations, !releaseConfigurations.isEmpty {
+            self.releaseConfigurations = releaseConfigurations
+        } else {
+            self.releaseConfigurations = [
+                ReleaseConfiguration(
+                    branchPrefixes: branchPrefixes,
+                    baseBranch: baseBranch,
+                    commitMessageTemplate: commitMessageTemplate,
+                    pullRequestTitleTemplate: pullRequestTitleTemplate,
+                    workflowNodes: workflowNodes
+                )
+            ]
+        }
         self.testBranch = testBranch
         self.droneEnabled = droneEnabled
         self.droneServerURL = droneServerURL
@@ -280,6 +404,7 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case releaseConfigurations
         case branchPrefixes
         case baseBranch
         case commitMessageTemplate
@@ -297,48 +422,66 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        branchPrefixes = try container.decodeIfPresent(String.self, forKey: .branchPrefixes)
-            ?? ReleaseAutomationSettings.defaultPrefixes
-        baseBranch = try container.decodeIfPresent(String.self, forKey: .baseBranch) ?? ""
-        commitMessageTemplate = try container.decodeIfPresent(
-            String.self,
-            forKey: .commitMessageTemplate
-        ) ?? ReleaseAutomationSettings.defaultCommitMessage
-        pullRequestTitleTemplate = try container.decodeIfPresent(
-            String.self,
-            forKey: .pullRequestTitleTemplate
-        ) ?? ReleaseAutomationSettings.defaultPullRequestTitle
-        if let storedNodes = try container.decodeIfPresent(
-            [ReleaseWorkflowNode].self,
-            forKey: .workflowNodes
-        ) {
-            workflowNodes = Array(
-                storedNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
-            )
+        if let stored = try container.decodeIfPresent(
+            [ReleaseConfiguration].self,
+            forKey: .releaseConfigurations
+        ), !stored.isEmpty {
+            releaseConfigurations = stored
         } else {
-            // 兼容旧版独立步骤开关与版本规则配置，自动迁移为流程节点。
-            let legacyUpdateVersion = try container.decodeIfPresent(
-                Bool.self,
-                forKey: .updateVersionEnabled
-            ) ?? ReleaseAutomationSettings.defaultUpdateVersion
-            let legacyCreatePullRequest = try container.decodeIfPresent(
-                Bool.self,
-                forKey: .createPullRequestEnabled
-            ) ?? ReleaseAutomationSettings.defaultCreatePullRequest
-            let legacyRules = try container.decodeIfPresent(
-                [ReleaseVersionFileRule].self,
-                forKey: .versionRules
-            ) ?? []
-            var migrated: [ReleaseWorkflowNode] = []
-            if legacyUpdateVersion {
-                migrated.append(.modifyVersion(versionRules: legacyRules))
+            let legacyPrefixes = try container.decodeIfPresent(
+                String.self,
+                forKey: .branchPrefixes
+            ) ?? ReleaseAutomationSettings.defaultPrefixes
+            let legacyBaseBranch = try container.decodeIfPresent(
+                String.self,
+                forKey: .baseBranch
+            ) ?? ""
+            let legacyCommit = try container.decodeIfPresent(
+                String.self,
+                forKey: .commitMessageTemplate
+            ) ?? ReleaseAutomationSettings.defaultCommitMessage
+            let legacyTitle = try container.decodeIfPresent(
+                String.self,
+                forKey: .pullRequestTitleTemplate
+            ) ?? ReleaseAutomationSettings.defaultPullRequestTitle
+            let legacyNodes: [ReleaseWorkflowNode]
+            if let storedNodes = try container.decodeIfPresent(
+                [ReleaseWorkflowNode].self,
+                forKey: .workflowNodes
+            ) {
+                legacyNodes = storedNodes
+            } else {
+                // 兼容旧版独立步骤开关与版本规则配置，自动迁移为流程节点。
+                let legacyUpdateVersion = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .updateVersionEnabled
+                ) ?? ReleaseAutomationSettings.defaultUpdateVersion
+                let legacyCreatePullRequest = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .createPullRequestEnabled
+                ) ?? ReleaseAutomationSettings.defaultCreatePullRequest
+                let legacyRules = try container.decodeIfPresent(
+                    [ReleaseVersionFileRule].self,
+                    forKey: .versionRules
+                ) ?? []
+                var migrated: [ReleaseWorkflowNode] = []
+                if legacyUpdateVersion {
+                    migrated.append(.modifyVersion(versionRules: legacyRules))
+                }
+                if legacyCreatePullRequest {
+                    migrated.append(.createPullRequest())
+                }
+                legacyNodes = migrated
             }
-            if legacyCreatePullRequest {
-                migrated.append(.createPullRequest())
-            }
-            workflowNodes = Array(
-                migrated.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
-            )
+            releaseConfigurations = [
+                ReleaseConfiguration(
+                    branchPrefixes: legacyPrefixes,
+                    baseBranch: legacyBaseBranch,
+                    commitMessageTemplate: legacyCommit,
+                    pullRequestTitleTemplate: legacyTitle,
+                    workflowNodes: legacyNodes
+                )
+            ]
         }
         testBranch = try container.decodeIfPresent(String.self, forKey: .testBranch)
             ?? ReleaseAutomationSettings.defaultTestBranch
@@ -352,11 +495,17 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(branchPrefixes, forKey: .branchPrefixes)
-        try container.encode(baseBranch, forKey: .baseBranch)
-        try container.encode(commitMessageTemplate, forKey: .commitMessageTemplate)
-        try container.encode(pullRequestTitleTemplate, forKey: .pullRequestTitleTemplate)
-        try container.encode(workflowNodes, forKey: .workflowNodes)
+        let configurations = releaseConfigurations.isEmpty
+            ? [ReleaseConfiguration()]
+            : releaseConfigurations
+        try container.encode(configurations, forKey: .releaseConfigurations)
+        if let primary = configurations.first {
+            try container.encode(primary.branchPrefixes, forKey: .branchPrefixes)
+            try container.encode(primary.baseBranch, forKey: .baseBranch)
+            try container.encode(primary.commitMessageTemplate, forKey: .commitMessageTemplate)
+            try container.encode(primary.pullRequestTitleTemplate, forKey: .pullRequestTitleTemplate)
+            try container.encode(primary.workflowNodes, forKey: .workflowNodes)
+        }
         try container.encode(testBranch, forKey: .testBranch)
         try container.encode(droneEnabled, forKey: .droneEnabled)
         try container.encode(droneServerURL, forKey: .droneServerURL)

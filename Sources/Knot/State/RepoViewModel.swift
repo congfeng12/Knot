@@ -267,6 +267,7 @@ final class RepoViewModel: ObservableObject {
         let id = UUID()
         let sourceBranch: String
         let mode: Mode
+        let configurationID: UUID?
     }
 
     /// 分支右键发布到测试环境的请求。
@@ -2046,8 +2047,54 @@ final class RepoViewModel: ObservableObject {
             errorMessage = L10n.t("来源分支不存在或已被删除。")
             return
         }
+        let identity = ReleaseProjectProfileStore.identity(for: self)
+        let profile = ReleaseProjectProfileStore.profile(for: identity)
+        let configurations = profile.releaseConfigurations
+        let configuration: ReleaseConfiguration
+        if configurations.count == 1 {
+            configuration = configurations[0]
+        } else if configurations.count > 1 {
+            guard let selected = chooseReleaseConfiguration(configurations) else { return }
+            configuration = selected
+        } else {
+            configuration = ReleaseConfiguration()
+        }
         errorMessage = nil
-        releaseBranchRequest = ReleaseBranchRequest(sourceBranch: name, mode: mode)
+        releaseBranchRequest = ReleaseBranchRequest(
+            sourceBranch: name,
+            mode: mode,
+            configurationID: configuration.id
+        )
+    }
+
+    /// 项目配置多套发布规则时，触发发布前由用户选择本次使用的发布配置。
+    private func chooseReleaseConfiguration(
+        _ configurations: [ReleaseConfiguration]
+    ) -> ReleaseConfiguration? {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = L10n.t("选择发布配置")
+        alert.informativeText = L10n.t("当前项目配置了多套发布分支规则与发布流程，请选择本次发布使用的配置。")
+        let popup = NSPopUpButton(
+            frame: NSRect(x: 0, y: 0, width: 360, height: 26),
+            pullsDown: false
+        )
+        for (index, configuration) in configurations.enumerated() {
+            popup.addItem(
+                withTitle: ReleaseConfigurationPresentation.title(
+                    for: configuration,
+                    index: index
+                )
+            )
+        }
+        popup.selectItem(at: 0)
+        alert.accessoryView = popup
+        alert.addButton(withTitle: L10n.t("继续发布"))
+        alert.addButton(withTitle: L10n.t("取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let index = popup.indexOfSelectedItem
+        guard configurations.indices.contains(index) else { return nil }
+        return configurations[index]
     }
 
     func dismissReleaseBranchRequest() {

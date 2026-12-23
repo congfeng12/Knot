@@ -16,6 +16,7 @@ struct ReleaseSettingsPane: View {
     @State private var selectedProjectKey = ""
     @State private var profile = ReleaseProjectProfile()
     @State private var loadedProfile = ReleaseProjectProfile()
+    @State private var selectedConfigurationID: UUID?
     @State private var isLoadingProjects = true
     @State private var activeSheet: RuleSheet?
     @State private var editingWorkflowNode: WorkflowNodeEditRequest?
@@ -65,6 +66,52 @@ struct ReleaseSettingsPane: View {
         projects.first { $0.key == selectedProjectKey }
     }
 
+    private var selectedConfigurationIndex: Int {
+        guard let id = selectedConfigurationID,
+              let index = profile.releaseConfigurations.firstIndex(where: { $0.id == id }) else {
+            return 0
+        }
+        return index
+    }
+
+    private var activeConfiguration: ReleaseConfiguration {
+        get {
+            let configurations = profile.releaseConfigurations
+            let index = selectedConfigurationIndex
+            return configurations.indices.contains(index)
+                ? configurations[index]
+                : ReleaseConfiguration()
+        }
+        nonmutating set {
+            let index = selectedConfigurationIndex
+            guard profile.releaseConfigurations.indices.contains(index) else { return }
+            profile.releaseConfigurations[index] = newValue
+        }
+    }
+
+    private var activeConfigurationBinding: Binding<ReleaseConfiguration> {
+        Binding(
+            get: { self.activeConfiguration },
+            set: { self.activeConfiguration = $0 }
+        )
+    }
+
+    private var selectedConfigurationSelection: Binding<UUID> {
+        Binding(
+            get: {
+                selectedConfigurationID
+                    ?? profile.releaseConfigurations.first?.id
+                    ?? UUID()
+            },
+            set: { newValue in
+                selectedConfigurationID = newValue
+                activeBranchPicker = nil
+                editingWorkflowNode = nil
+                ruleError = nil
+            }
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             projectSection
@@ -75,6 +122,7 @@ struct ReleaseSettingsPane: View {
                 case .test:
                     testEnvironmentSection
                 case .production:
+                    releaseConfigurationSection
                     branchRulesSection
                     workflowNodesSection
                     templateSection
@@ -182,6 +230,84 @@ struct ReleaseSettingsPane: View {
         }
     }
 
+    private var releaseConfigurationSection: some View {
+        section("发布配置") {
+            SettingsInfoCard(
+                title: "多发布分支规则与流程",
+                description: "同一项目可保存多套发布配置，每套独立包含分支前缀、基线分支、版本规则、发布流程节点与模板。触发发布时仅一套配置直接使用；配置多套时需选择本次使用的配置后再触发。"
+            )
+            HStack(spacing: 8) {
+                Picker("", selection: selectedConfigurationSelection) {
+                    ForEach(Array(profile.releaseConfigurations.enumerated()), id: \.element.id) { index, configuration in
+                        Text(verbatim: ReleaseConfigurationPresentation.title(
+                            for: configuration,
+                            index: index
+                        ))
+                        .tag(configuration.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 320, alignment: .leading)
+                Spacer(minLength: 0)
+                Button(L10n.t("新增发布配置")) {
+                    addReleaseConfiguration()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                if profile.releaseConfigurations.count > 1 {
+                    Button(L10n.t("删除配置")) {
+                        deleteActiveReleaseConfiguration()
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
+                    .help(L10n.t("删除当前发布配置"))
+                }
+            }
+            .padding(.horizontal, 14)
+            SettingsFieldRow(
+                title: "配置名称",
+                placeholder: L10n.t("用于区分发布配置，例如生产 / 预发"),
+                text: activeConfigurationBinding.name
+            )
+            Text(verbatim: L10n.t("每套配置独立保存分支前缀规则、发布流程与模板；删除配置不可恢复。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func addReleaseConfiguration() {
+        let configuration = ReleaseConfiguration()
+        profile.releaseConfigurations.append(configuration)
+        selectedConfigurationID = configuration.id
+        activeBranchPicker = nil
+        editingWorkflowNode = nil
+        ruleError = nil
+    }
+
+    private func deleteActiveReleaseConfiguration() {
+        guard profile.releaseConfigurations.count > 1 else { return }
+        let index = selectedConfigurationIndex
+        guard profile.releaseConfigurations.indices.contains(index) else { return }
+        let target = profile.releaseConfigurations[index]
+        let title = ReleaseConfigurationPresentation.title(for: target, index: index)
+        let alert = NSAlert()
+        alert.messageText = L10n.t("删除发布配置？")
+        alert.informativeText = L10n.tFormat(
+            "将删除发布配置“%@”及其发布分支规则、版本规则和发布流程，且无法撤销。",
+            title
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L10n.t("删除配置"))
+        alert.addButton(withTitle: L10n.t("取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        profile.releaseConfigurations.remove(at: index)
+        let nextIndex = min(index, profile.releaseConfigurations.count - 1)
+        selectedConfigurationID = profile.releaseConfigurations[nextIndex].id
+        activeBranchPicker = nil
+        editingWorkflowNode = nil
+        ruleError = nil
+    }
+
     private var branchRulesSection: some View {
         section("发布分支规则") {
             SettingsInfoCard(
@@ -191,7 +317,7 @@ struct ReleaseSettingsPane: View {
             SettingsFieldRow(
                 title: "分支前缀",
                 placeholder: "release/",
-                text: $profile.branchPrefixes
+                text: activeConfigurationBinding.branchPrefixes
             )
             Text(verbatim: L10n.t("多个前缀用逗号分隔，例如 release/, hotfix/；留空表示展示全部分支。"))
                 .font(KnotTheme.Fonts.footnote)
@@ -201,7 +327,7 @@ struct ReleaseSettingsPane: View {
             SettingsFieldRow(
                 title: "基线分支",
                 placeholder: L10n.t("自动（main / master）"),
-                text: $profile.baseBranch
+                text: activeConfigurationBinding.baseBranch
             )
             Text(verbatim: L10n.t("留空时使用当前仓库的主分支（main / master）。"))
                 .font(KnotTheme.Fonts.footnote)
@@ -364,11 +490,11 @@ struct ReleaseSettingsPane: View {
     }
 
     private var hasVersionNode: Bool {
-        profile.workflowNodes.contains { $0.kind == .modifyVersion }
+        activeConfiguration.workflowNodes.contains { $0.kind == .modifyVersion }
     }
 
     private var canAppendWorkflowNode: Bool {
-        profile.workflowNodes.count < ReleaseAutomationSettings.maximumWorkflowNodes
+        activeConfiguration.workflowNodes.count < ReleaseAutomationSettings.maximumWorkflowNodes
     }
 
     private var workflowNodesSection: some View {
@@ -380,7 +506,7 @@ struct ReleaseSettingsPane: View {
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
             )
-            if profile.workflowNodes.isEmpty {
+            if activeConfiguration.workflowNodes.isEmpty {
                 Text(L10n.t("当前项目尚未配置发布流程节点。"))
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
@@ -388,7 +514,7 @@ struct ReleaseSettingsPane: View {
                     .padding(.vertical, 4)
             } else {
                 VStack(spacing: 8) {
-                    ForEach(Array(profile.workflowNodes.enumerated()), id: \.element.id) { index, node in
+                    ForEach(Array(activeConfiguration.workflowNodes.enumerated()), id: \.element.id) { index, node in
                         WorkflowNodePillCard(
                             index: index,
                             kind: node.kind,
@@ -409,7 +535,7 @@ struct ReleaseSettingsPane: View {
                 Spacer(minLength: 0)
                 Text(verbatim: L10n.tFormat(
                     "节点 %d / %d",
-                    profile.workflowNodes.count,
+                    activeConfiguration.workflowNodes.count,
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
                 .font(KnotTheme.Fonts.footnote)
@@ -522,17 +648,17 @@ struct ReleaseSettingsPane: View {
         switch kind {
         case .modifyVersion:
             node = .modifyVersion()
-            profile.workflowNodes.insert(node, at: 0)
+            activeConfiguration.workflowNodes.insert(node, at: 0)
         case .createPullRequest:
             node = .createPullRequest()
-            profile.workflowNodes.append(node)
+            activeConfiguration.workflowNodes.append(node)
         }
         editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
     }
 
     private func deleteWorkflowNode(_ nodeID: UUID) {
         ruleError = nil
-        profile.workflowNodes.removeAll { $0.id == nodeID }
+        activeConfiguration.workflowNodes.removeAll { $0.id == nodeID }
         dismissWorkflowNodeEditor()
     }
 
@@ -546,8 +672,8 @@ struct ReleaseSettingsPane: View {
     private func workflowNodeEditorSheet(nodeID: UUID) -> some View {
         let binding = workflowNodeBinding(nodeID: nodeID)
         let current = binding.wrappedValue
-        let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
-        let total = max(profile.workflowNodes.count, 1)
+        let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
+        let total = max(activeConfiguration.workflowNodes.count, 1)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ZStack {
@@ -644,7 +770,7 @@ struct ReleaseSettingsPane: View {
             SettingsFieldRow(
                 title: "提交说明",
                 placeholder: ReleaseAutomationSettings.defaultCommitMessage,
-                text: $profile.commitMessageTemplate
+                text: activeConfigurationBinding.commitMessageTemplate
             )
             Text(verbatim: L10n.t("模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。"))
                 .font(KnotTheme.Fonts.footnote)
@@ -654,7 +780,7 @@ struct ReleaseSettingsPane: View {
             SettingsFieldRow(
                 title: "合并请求标题",
                 placeholder: ReleaseAutomationSettings.defaultPullRequestTitle,
-                text: $profile.pullRequestTitleTemplate
+                text: activeConfigurationBinding.pullRequestTitleTemplate
             )
         }
     }
@@ -662,14 +788,14 @@ struct ReleaseSettingsPane: View {
     private func workflowNodeBinding(nodeID: UUID) -> Binding<ReleaseWorkflowNode> {
         Binding(
             get: {
-                profile.workflowNodes.first(where: { $0.id == nodeID })
+                activeConfiguration.workflowNodes.first(where: { $0.id == nodeID })
                     ?? .modifyVersion(id: nodeID)
             },
             set: { updated in
-                guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+                guard let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
                     return
                 }
-                profile.workflowNodes[index] = updated
+                activeConfiguration.workflowNodes[index] = updated
             }
         )
     }
@@ -834,7 +960,7 @@ struct ReleaseSettingsPane: View {
     private func branchValue(for target: BranchPickerTarget) -> String {
         switch target.destination {
         case .workflowNode(let nodeID, let field):
-            guard let node = profile.workflowNodes.first(where: { $0.id == nodeID }) else {
+            guard let node = activeConfiguration.workflowNodes.first(where: { $0.id == nodeID }) else {
                 return ""
             }
             switch field {
@@ -849,14 +975,14 @@ struct ReleaseSettingsPane: View {
     private func setBranchValue(_ value: String, for target: BranchPickerTarget) {
         switch target.destination {
         case .workflowNode(let nodeID, let field):
-            guard let index = profile.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+            guard let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
                 return
             }
             switch field {
             case .source:
-                profile.workflowNodes[index].sourceBranch = value
+                activeConfiguration.workflowNodes[index].sourceBranch = value
             case .target:
-                profile.workflowNodes[index].targetBranch = value
+                activeConfiguration.workflowNodes[index].targetBranch = value
             }
         case .testBranch:
             profile.testBranch = value
@@ -1190,6 +1316,12 @@ struct ReleaseSettingsPane: View {
         let stored = ReleaseProjectProfileStore.profile(for: identity)
         profile = stored
         loadedProfile = stored
+        if let id = selectedConfigurationID,
+           stored.releaseConfigurations.contains(where: { $0.id == id }) {
+            selectedConfigurationID = id
+        } else {
+            selectedConfigurationID = stored.releaseConfigurations.first?.id
+        }
     }
 
     private func saveProfile(_ value: ReleaseProjectProfile, for key: String) {
@@ -1314,7 +1446,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func ruleLocation(ruleID: UUID) -> (nodeIndex: Int, ruleIndex: Int)? {
-        for (nodeIndex, node) in profile.workflowNodes.enumerated() {
+        for (nodeIndex, node) in activeConfiguration.workflowNodes.enumerated() {
             if let ruleIndex = node.versionRules.firstIndex(where: { $0.id == ruleID }) {
                 return (nodeIndex, ruleIndex)
             }
@@ -1324,23 +1456,23 @@ struct ReleaseSettingsPane: View {
 
     private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        let previous = profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        let previous = activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
         guard rawPath != previous.filePath else { return }
-        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
+        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let detected = ReleaseVersionFileRule.inferredKind(forPath: trimmed)
-        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = detected
+        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = detected
         let existingField = previous.fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let defaultField = ReleaseVersionFileRule.defaultField(for: detected)
         if detected == .regex {
             if previous.kind != .regex && (existingField.isEmpty || existingField == "version" || existingField == "CFBundleShortVersionString") {
-                profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = ""
+                activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = ""
             }
         } else if existingField.isEmpty
                     || existingField == "version"
                     || existingField == "CFBundleShortVersionString" {
-            profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = defaultField
+            activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = defaultField
         }
     }
 
@@ -1377,7 +1509,7 @@ struct ReleaseSettingsPane: View {
 
     private func beginSelection(for rule: ReleaseVersionFileRule) {
         guard let location = ruleLocation(ruleID: rule.id) else { return }
-        if profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath
+        if activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             activeSheet = .filePicker(
                 VersionFilePickerRequest(
@@ -1393,7 +1525,7 @@ struct ReleaseSettingsPane: View {
 
     private func presentPatternSelection(for ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        let updated = profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        let updated = activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
         let path = updated.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         guard let fileURL = resolvedVersionFileURL(for: path),
@@ -1433,8 +1565,8 @@ struct ReleaseSettingsPane: View {
 
     private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
-        profile.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
+        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
+        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
         ruleError = nil
     }
 
@@ -1509,7 +1641,7 @@ struct ReleaseSettingsPane: View {
 
                 Button {
                     if let location = ruleLocation(ruleID: ruleID) {
-                        profile.workflowNodes[location.nodeIndex].versionRules.remove(at: location.ruleIndex)
+                        activeConfiguration.workflowNodes[location.nodeIndex].versionRules.remove(at: location.ruleIndex)
                     }
                     ruleError = nil
                 } label: {

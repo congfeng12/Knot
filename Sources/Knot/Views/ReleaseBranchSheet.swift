@@ -15,6 +15,15 @@ struct ReleaseBranchSheet: View {
     @State private var projectIdentity: ReleaseProjectIdentity?
     @State private var profileLoaded = false
 
+    /// 触发发布时选定的发布配置；未指定时回退到项目第一套配置。
+    private var selectedConfiguration: ReleaseConfiguration {
+        if let id = request.configurationID,
+           let configuration = profile.releaseConfigurations.first(where: { $0.id == id }) {
+            return configuration
+        }
+        return profile.releaseConfigurations.first ?? ReleaseConfiguration()
+    }
+
     private enum BranchSource: String, CaseIterable, Hashable {
         case local
         case remote
@@ -76,7 +85,7 @@ struct ReleaseBranchSheet: View {
     private var effectiveBaseBranch: String {
         let override = baseBranchOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         if !override.isEmpty { return override }
-        let configured = profile.baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let configured = selectedConfiguration.baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
         if !configured.isEmpty { return configured }
         return model.primaryMainBranchName ?? "master"
     }
@@ -90,14 +99,14 @@ struct ReleaseBranchSheet: View {
     }
 
     private var versionNode: ReleaseWorkflowNode? {
-        profile.workflowNodes.first { $0.kind == .modifyVersion }
+        selectedConfiguration.workflowNodes.first { $0.kind == .modifyVersion }
     }
 
     private var versionRules: [ReleaseVersionFileRule] {
         versionNode?.versionRules ?? []
     }
 
-    private var branchPrefixesRaw: String { profile.branchPrefixes }
+    private var branchPrefixesRaw: String { selectedConfiguration.branchPrefixes }
 
     private var activeSteps: [StepID] {
         if !isCreateRelease {
@@ -108,7 +117,7 @@ struct ReleaseBranchSheet: View {
             steps.append(.version(versionNode.id))
         }
         steps.append(.push)
-        for node in profile.workflowNodes where node.kind == .createPullRequest {
+        for node in selectedConfiguration.workflowNodes where node.kind == .createPullRequest {
             steps.append(.pullRequest(node.id))
         }
         return steps
@@ -565,7 +574,7 @@ struct ReleaseBranchSheet: View {
                 }
                 Text(L10n.tFormat(
                     "发布流程节点 %d 个；可在 设置 → 发布 中配置版本号与合并请求节点。",
-                    profile.workflowNodes.count
+                    selectedConfiguration.workflowNodes.count
                 ))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
@@ -707,7 +716,7 @@ struct ReleaseBranchSheet: View {
     }
 
     private func workflowNode(id: UUID) -> ReleaseWorkflowNode? {
-        profile.workflowNodes.first { $0.id == id }
+        selectedConfiguration.workflowNodes.first { $0.id == id }
     }
 
     private func resolvedBranchTemplate(
@@ -937,11 +946,11 @@ struct ReleaseBranchSheet: View {
         running = true
         let base = effectiveBaseBranch
         let startPoint = remoteStartPoint
-        let commitTemplate = profile.commitMessageTemplate
-        let titleTemplate = profile.pullRequestTitleTemplate
+        let commitTemplate = selectedConfiguration.commitMessageTemplate
+        let titleTemplate = selectedConfiguration.pullRequestTitleTemplate
         let shouldUpdateVersion = isCreateRelease && versionNode != nil
         let pullRequestNodes = isCreateRelease
-            ? profile.workflowNodes.filter { $0.kind == .createPullRequest }
+            ? selectedConfiguration.workflowNodes.filter { $0.kind == .createPullRequest }
             : []
         let projectsSnapshot = ReleaseProjectProfileStore.allProjects()
         let currentIdentity = projectIdentity

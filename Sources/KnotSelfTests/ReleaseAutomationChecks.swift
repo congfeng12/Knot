@@ -83,6 +83,16 @@ public enum ReleaseAutomationChecks {
                 [.modifyVersion, .createPullRequest]
             )
             c.equal(
+                "旧版发布配置迁移为单套发布配置",
+                legacyProfile.releaseConfigurations.count,
+                1
+            )
+            c.equal(
+                "旧版发布配置保留分支前缀",
+                legacyProfile.releaseConfigurations.first?.branchPrefixes,
+                "release/"
+            )
+            c.equal(
                 "旧版版本规则迁移到版本节点",
                 legacyProfile.workflowNodes.first?.versionRules.first?.filePath,
                 "pom.xml"
@@ -158,6 +168,61 @@ public enum ReleaseAutomationChecks {
                 "多个 Promote 目标随项目配置持久化",
                 ReleaseProjectProfileStore.profile(for: perfHTTPS, defaults: defaults).dronePromoteTargets,
                 ["test", "staging", "prod"]
+            )
+
+            let configurations = [
+                ReleaseConfiguration(
+                    name: "标准发布",
+                    branchPrefixes: "release/",
+                    workflowNodes: [.modifyVersion()]
+                ),
+                ReleaseConfiguration(
+                    name: "热修复",
+                    branchPrefixes: "hotfix/, patch/",
+                    baseBranch: "main",
+                    workflowNodes: [.createPullRequest()]
+                ),
+            ]
+            let multiConfigProfile = ReleaseProjectProfile(
+                releaseConfigurations: configurations,
+                testBranch: "test-env",
+                droneEnabled: true,
+                droneServerURL: "https://drone.example.com",
+                droneRepository: "perf/dingteam-apps-perf",
+                dronePromoteTarget: "test, staging"
+            )
+            c.equal(
+                "多套发布配置保留顺序与ID",
+                multiConfigProfile.releaseConfigurations,
+                configurations
+            )
+            c.equal(
+                "兼容字段映射到首个发布配置",
+                multiConfigProfile.branchPrefixes,
+                "release/"
+            )
+            let encodedProfile = try JSONEncoder().encode(multiConfigProfile)
+            let decodedProfile = try JSONDecoder().decode(
+                ReleaseProjectProfile.self,
+                from: encodedProfile
+            )
+            c.equal("多套发布配置编码往返", decodedProfile, multiConfigProfile)
+            let encodedObject = try JSONSerialization.jsonObject(with: encodedProfile) as? [String: Any]
+            c.equal(
+                "编码同时保留旧版首套分支前缀字段",
+                encodedObject?["branchPrefixes"] as? String,
+                "release/"
+            )
+            c.equal(
+                "编码同时保留旧版首套流程节点",
+                (encodedObject?["workflowNodes"] as? [Any])?.count,
+                1
+            )
+            ReleaseProjectProfileStore.save(multiConfigProfile, for: perfSSH, defaults: defaults)
+            c.equal(
+                "多套发布配置按项目持久化",
+                ReleaseProjectProfileStore.profile(for: perfHTTPS, defaults: defaults).releaseConfigurations,
+                configurations
             )
             c.equal(
                 "mcp 项目配置独立持久化",
