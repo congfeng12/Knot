@@ -9,7 +9,7 @@ struct GitHubPullRequestSummary: Sendable, Equatable {
 
 enum GitHubPullRequestError: LocalizedError, Sendable {
     case unsupportedRemote
-    case missingToken
+    case missingToken(provider: String)
     case apiFailure(Int, String)
     case invalidResponse
 
@@ -17,8 +17,11 @@ enum GitHubPullRequestError: LocalizedError, Sendable {
         switch self {
         case .unsupportedRemote:
             return L10n.t("当前远端仓库不是支持的 GitHub 或 Gitea 仓库，无法自动创建合并请求。")
-        case .missingToken:
-            return L10n.t("尚未配置访问令牌，请在设置 → GitHub 中保存 GitHub / Gitea 令牌，或关闭创建合并请求步骤。")
+        case .missingToken(let provider):
+            if provider == "Gitea" {
+                return L10n.t("尚未配置 Gitea Access Token，请在 设置 → Gitea 中保存 Access Token，或关闭创建合并请求步骤。")
+            }
+            return L10n.t("尚未配置 GitHub 访问令牌，请在 设置 → GitHub 中保存令牌，或关闭创建合并请求步骤。")
         case .apiFailure(let status, let message):
             return L10n.tFormat("创建合并请求失败（HTTP %d）：%@", status, message)
         case .invalidResponse:
@@ -66,12 +69,19 @@ enum GitHubPullRequestService {
         if let token {
             resolvedToken = token
         } else {
-            resolvedToken = await Task.detached(priority: .utility) {
-                GitHubCredentialStore.token()
-            }.value
+            switch target.provider {
+            case .github:
+                resolvedToken = await Task.detached(priority: .utility) {
+                    GitHubCredentialStore.token()
+                }.value
+            case .gitea:
+                resolvedToken = await Task.detached(priority: .utility) {
+                    GiteaCredentialStore.token()
+                }.value
+            }
         }
         guard let resolvedToken, !resolvedToken.isEmpty else {
-            throw GitHubPullRequestError.missingToken
+            throw GitHubPullRequestError.missingToken(provider: target.provider.name)
         }
 
         switch target.provider {
@@ -245,41 +255,65 @@ enum GitHubPullRequestService {
         guard case .gitea(let baseURL) = target.provider else {
             throw GitHubPullRequestError.unsupportedRemote
         }
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.percentEncodedPath = "/api/v1/repos/\(target.owner)/\(target.repo)/pulls"
-        guard let url = components?.url else { throw GitHubPullRequestError.invalidResponse }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 20
-        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "title": title,
-            "body": body,
-            "head": head,
-            "base": base,
-        ])
-        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 512 * 1024)
-        if (200..<300).contains(http.statusCode) {
-            return try parseSummary(data)
+        let schemes = ["token", "Bearer"]
+        var lastAuthFailure: (HTTPURLResponse, String)?
+        for scheme in schemes {
+            var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+            components?.percentEncodedPath = "/api/v1/repos/\(target.owner)/\(target.repo)/pulls"
+            guard let url = components?.url else { throw GitHubPullRequestError.invalidResponse }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("\(scheme) \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "title": title,
+                "body": body,
+                "head": head,
+                "base": base,
+            ])
+            let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 512 * 1024)
+            if (200..<300).contains(http.statusCode) {
+                return try parseSummary(data)
+            }
+            let message = parseMessage(data) ?? ""
+            if (http.statusCode == 401 || http.statusCode == 403),
+               scheme != schemes.last {
+                lastAuthFailure = (http, message)
+                continue
+            }
+            let alreadyExists = http.statusCode == 409 || http.statusCode == 422
+                || message.localizedCaseInsensitiveContains("already exists")
+                || message.localizedCaseInsensitiveContains("already have a pull request")
+            if alreadyExists,
+               let existing = try await findGiteaOpenPullRequest(
+                   target: target,
+                   head: head,
+                   base: base,
+                   token: token,
+                   baseURL: baseURL
+               ) {
+                return existing
+            }
+            if (http.statusCode == 401 || http.statusCode == 403),
+               scheme == schemes.last,
+               let lastAuthFailure {
+                throw GitHubPullRequestError.apiFailure(
+                    lastAuthFailure.0.statusCode,
+                    lastAuthFailure.1
+                )
+            }
+            throw GitHubPullRequestError.apiFailure(http.statusCode, message)
         }
-        let message = parseMessage(data) ?? ""
-        let alreadyExists = http.statusCode == 409 || http.statusCode == 422
-            || message.localizedCaseInsensitiveContains("already exists")
-            || message.localizedCaseInsensitiveContains("already have a pull request")
-        if alreadyExists,
-           let existing = try await findGiteaOpenPullRequest(
-               target: target,
-               head: head,
-               base: base,
-               token: token,
-               baseURL: baseURL
-           ) {
-            return existing
+        if let lastAuthFailure {
+            throw GitHubPullRequestError.apiFailure(
+                lastAuthFailure.0.statusCode,
+                lastAuthFailure.1
+            )
         }
-        throw GitHubPullRequestError.apiFailure(http.statusCode, message)
+        throw GitHubPullRequestError.invalidResponse
     }
 
     private static func findGiteaOpenPullRequest(
@@ -289,39 +323,54 @@ enum GitHubPullRequestService {
         token: String,
         baseURL: URL
     ) async throws -> GitHubPullRequestSummary? {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.percentEncodedPath = "/api/v1/repos/\(target.owner)/\(target.repo)/pulls"
-        components?.queryItems = [
-            URLQueryItem(name: "state", value: "open"),
-            URLQueryItem(name: "limit", value: "50"),
-        ]
-        guard let url = components?.url else { throw GitHubPullRequestError.invalidResponse }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 15
-        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
-        guard (200..<300).contains(http.statusCode) else {
-            throw GitHubPullRequestError.apiFailure(
-                http.statusCode,
-                parseMessage(data) ?? ""
-            )
-        }
-        guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+        let schemes = ["token", "Bearer"]
+        var lastAuthFailure: (HTTPURLResponse, String)?
+        for scheme in schemes {
+            var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+            components?.percentEncodedPath = "/api/v1/repos/\(target.owner)/\(target.repo)/pulls"
+            components?.queryItems = [
+                URLQueryItem(name: "state", value: "open"),
+                URLQueryItem(name: "limit", value: "50"),
+            ]
+            guard let url = components?.url else { throw GitHubPullRequestError.invalidResponse }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 15
+            request.setValue("\(scheme) \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
+            if http.statusCode == 401 || http.statusCode == 403 {
+                lastAuthFailure = (http, parseMessage(data) ?? "")
+                continue
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw GitHubPullRequestError.apiFailure(
+                    http.statusCode,
+                    parseMessage(data) ?? ""
+                )
+            }
+            guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                return nil
+            }
+            for item in items {
+                let headObject = item["head"] as? [String: Any]
+                let baseObject = item["base"] as? [String: Any]
+                let headRef = headObject?["ref"] as? String ?? ""
+                let baseRef = baseObject?["ref"] as? String ?? ""
+                let normalizedHead = headRef.split(separator: ":").last.map(String.init) ?? headRef
+                guard (headRef == head || normalizedHead == head), baseRef == base else { continue }
+                return try parseSummary(JSONSerialization.data(withJSONObject: item))
+            }
             return nil
         }
-        for item in items {
-            let headObject = item["head"] as? [String: Any]
-            let baseObject = item["base"] as? [String: Any]
-            let headRef = headObject?["ref"] as? String ?? ""
-            let baseRef = baseObject?["ref"] as? String ?? ""
-            let normalizedHead = headRef.split(separator: ":").last.map(String.init) ?? headRef
-            guard (headRef == head || normalizedHead == head), baseRef == base else { continue }
-            return try parseSummary(JSONSerialization.data(withJSONObject: item))
+        if let lastAuthFailure {
+            throw GitHubPullRequestError.apiFailure(
+                lastAuthFailure.0.statusCode,
+                lastAuthFailure.1
+            )
         }
-        return nil
+        throw GitHubPullRequestError.invalidResponse
     }
 
     // MARK: - Shared parsing

@@ -143,6 +143,7 @@ struct SettingsView: View {
         case .shortcuts: shortcutsPane
         case .author: authorPane
         case .github: githubPane
+        case .gitea: GiteaSettingsPane()
         case .release: ReleaseSettingsPane()
         case .review: ReviewSettingsPane()
         case .ai: AISettingsPane()
@@ -525,7 +526,7 @@ struct SettingsView: View {
             settingsSection("GitHub account") {
                 SettingsInfoCard(
                     title: "Personal access token",
-                    description: "Create a fine-grained token with read-only repository access, then paste it here. For self-hosted Gitea, save a token with repository access here too; Knot stores it in the macOS Keychain."
+                    description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; Gitea tokens are configured separately in Settings → Gitea. Knot stores it in the macOS Keychain."
                 )
 
                 SettingsFieldRow(
@@ -581,7 +582,7 @@ struct SettingsView: View {
             settingsSection("How it is used") {
                 SettingsInfoCard(
                     title: "API authentication",
-                    description: "The token authenticates GitHub API requests such as update checks and account verification, and Gitea API requests for creating pull requests. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper."
+                    description: "The token authenticates GitHub API requests such as update checks and account verification. Gitea repositories use the separate token configured in Settings → Gitea. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper."
                 )
                 SettingsInfoCard(
                     title: "Unchanged Git configuration",
@@ -1229,13 +1230,13 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         return .appearance
     }
 
-    case appearance, behaviour, shortcuts, author, github, release, review, ai, diagnostics, about
+    case appearance, behaviour, shortcuts, author, github, gitea, release, review, ai, diagnostics, about
 
     /// Ship only panes whose settings have a real consumer. Panes without a
     /// backend were removed rather than left as no-op switches.
     static let visibleCases: [SettingsPane] = [
-        .appearance, .behaviour, .shortcuts, .author, .github, .release, .review, .ai,
-        .diagnostics, .about,
+        .appearance, .behaviour, .shortcuts, .author, .github, .gitea, .release, .review,
+        .ai, .diagnostics, .about,
     ]
 
     var id: String { rawValue }
@@ -1247,6 +1248,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "Shortcuts"
         case .author: return "Git identity"
         case .github: return "GitHub"
+        case .gitea: return "Gitea"
         case .release: return "发布"
         case .review: return "评审分析"
         case .ai: return "AI 协助"
@@ -1262,6 +1264,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .author: return "person.crop.circle"
         case .github: return "chevron.left.forwardslash.chevron.right"
+        case .gitea: return "server.rack"
         case .release: return "shippingbox"
         case .review: return "arrow.triangle.branch"
         case .ai: return "sparkles"
