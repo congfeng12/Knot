@@ -133,6 +133,8 @@ public enum ReleaseBranchError: Error, LocalizedError, Sendable {
     case versionFileMissing(String)
     case versionFileUnreadable(String)
     case versionFileWriteFailed(String)
+    case externalRepositoryDetached(String)
+    case externalRepositoryPushFailed(path: String, detail: String)
     case versionFieldNotFound(filePath: String, field: String)
     case releaseBranchCheckedOut(String)
     case baseBranchMissing(String)
@@ -151,6 +153,10 @@ public enum ReleaseBranchError: Error, LocalizedError, Sendable {
             return "版本号文件不是 UTF-8 文本：\(path)"
         case .versionFileWriteFailed(let path):
             return "无法写入版本号文件：\(path)"
+        case .externalRepositoryDetached(let path):
+            return "版本文件所在项目处于分离 HEAD 状态，无法保存并推送：\(path)"
+        case .externalRepositoryPushFailed(let path, let detail):
+            return "版本文件所在项目保存或推送失败（\(path)）：\(detail)"
         case .versionFieldNotFound(let filePath, let field):
             return "在 \(filePath) 中找不到字段或匹配内容：\(field)"
         case .releaseBranchCheckedOut(let branch):
@@ -231,8 +237,15 @@ public extension GitRepository {
 
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("knot-release-\(UUID().uuidString)", isDirectory: true)
+        let releaseCommitMessage = (commitMessage?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 }
+            ?? "chore(release): \(version ?? releaseBranch)"
         var addedWorktree = false
         var externalBackups: [URL: Data] = [:]
+        var externalRepositoryGroups: [ExternalVersionRepositoryGroup] = []
+        var previousReleaseOID: String?
+        var releaseNewOID: String?
+        var didUpdateReleaseRef = false
         do {
             try await executor.runChecked(
                 ["worktree", "add", "--detach", "--quiet", tempDirectory.path, startRef],
@@ -379,6 +392,61 @@ public extension GitRepository {
                     }
                     if update.target.worktreeRelativePath == nil {
                         externalBackups[update.target.url] = update.originalData
+                        if let externalRepo = try? await GitRepository.open(
+                            at: update.target.url.deletingLastPathComponent(),
+                            executor: executor
+                        ) {
+                            let repoRootPath = externalRepo.rootURL
+                                .standardizedFileURL
+                                .resolvingSymlinksInPath()
+                                .path
+                            let filePath = update.target.url
+                                .standardizedFileURL
+                                .resolvingSymlinksInPath()
+                                .path
+                            if filePath.hasPrefix(repoRootPath + "/") {
+                                let relativePath = String(
+                                    filePath.dropFirst(repoRootPath.count + 1)
+                                )
+                                if let index = externalRepositoryGroups.firstIndex(where: {
+                                    $0.rootPath == repoRootPath
+                                }) {
+                                    if !externalRepositoryGroups[index].relativePaths.contains(relativePath) {
+                                        externalRepositoryGroups[index].relativePaths.append(relativePath)
+                                    }
+                                } else {
+                                    let branch: String
+                                    do {
+                                        branch = try await externalRepo.output(
+                                            ["symbolic-ref", "--short", "HEAD"]
+                                        )
+                                    } catch {
+                                        throw ReleaseBranchError.externalRepositoryDetached(
+                                            update.target.displayPath
+                                        )
+                                    }
+                                    guard !branch.isEmpty else {
+                                        throw ReleaseBranchError.externalRepositoryDetached(
+                                            update.target.displayPath
+                                        )
+                                    }
+                                    let previousHead = try await externalRepo.output(
+                                        ["rev-parse", "HEAD"]
+                                    )
+                                    externalRepositoryGroups.append(
+                                        ExternalVersionRepositoryGroup(
+                                            repository: externalRepo,
+                                            rootPath: repoRootPath,
+                                            repositoryRootURL: externalRepo.rootURL,
+                                            branch: branch,
+                                            previousHead: previousHead,
+                                            relativePaths: [relativePath],
+                                            displayPath: update.target.displayPath
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                     do {
                         try data.write(to: update.target.url, options: .atomic)
@@ -425,17 +493,14 @@ public extension GitRepository {
                 )
             }
             if hasStagedChanges {
-                let message = (commitMessage?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
-                    $0.isEmpty ? nil : $0
-                } ?? "chore(release): \(version ?? releaseBranch)"
                 let commit = try await executor.run(
-                    ["commit", "-m", message],
+                    ["commit", "-m", releaseCommitMessage],
                     in: tempDirectory,
                     options: GitRunOptions(timeout: 120)
                 )
                 guard commit.exitCode == 0 else {
                     throw GitError.commandFailed(
-                        arguments: ["commit", "-m", message],
+                        arguments: ["commit", "-m", releaseCommitMessage],
                         exitCode: commit.exitCode,
                         message: commit.diagnosticText
                     )
@@ -446,9 +511,11 @@ public extension GitRepository {
                 ["rev-parse", "HEAD"],
                 in: tempDirectory
             )
+            releaseNewOID = newOID
             let message = "knot: release \(releaseBranch)"
             if localExists {
                 let oldOID = try await executor.output(["rev-parse", localRef], in: rootURL)
+                previousReleaseOID = oldOID
                 _ = try await executor.runChecked(
                     ["update-ref", "-m", message, localRef, newOID, oldOID],
                     in: rootURL,
@@ -461,6 +528,13 @@ public extension GitRepository {
                     options: GitRunOptions(timeout: 60)
                 )
             }
+            didUpdateReleaseRef = true
+            if !externalRepositoryGroups.isEmpty {
+                try await commitAndPushExternalRepositories(
+                    externalRepositoryGroups,
+                    commitMessage: releaseCommitMessage
+                )
+            }
             await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: false)
             addedWorktree = false
             return ReleaseBranchOperationResult(
@@ -470,6 +544,21 @@ public extension GitRepository {
                 commitOID: newOID
             )
         } catch {
+            if didUpdateReleaseRef, let newOID = releaseNewOID {
+                if let previousReleaseOID {
+                    _ = try? await executor.run(
+                        ["update-ref", localRef, previousReleaseOID, newOID],
+                        in: rootURL,
+                        options: GitRunOptions(timeout: 60)
+                    )
+                } else {
+                    _ = try? await executor.run(
+                        ["update-ref", "-d", localRef, newOID],
+                        in: rootURL,
+                        options: GitRunOptions(timeout: 60)
+                    )
+                }
+            }
             for (url, originalData) in externalBackups {
                 try? originalData.write(to: url, options: .atomic)
             }
@@ -495,7 +584,114 @@ private struct PendingVersionWrite {
     var newContent: String
 }
 
+private struct ExternalVersionRepositoryGroup {
+    let repository: GitRepository
+    let rootPath: String
+    let repositoryRootURL: URL
+    let branch: String
+    let previousHead: String
+    var relativePaths: [String]
+    let displayPath: String
+}
+
+private struct ExternalVersionRepositoryRollback {
+    let repositoryRootURL: URL
+    let branch: String
+    let previousHead: String
+    let commitOID: String
+    let relativePaths: [String]
+}
+
 private extension GitRepository {
+    /// 将外部项目（其他本地仓库）的版本文件修改保存为提交并推送；
+    /// 失败时回滚已经创建的本地提交，交由外层恢复文件内容与发布分支。
+    func commitAndPushExternalRepositories(
+        _ groups: [ExternalVersionRepositoryGroup],
+        commitMessage: String
+    ) async throws {
+        var rollbacks: [ExternalVersionRepositoryRollback] = []
+        var committedGroups: [ExternalVersionRepositoryGroup] = []
+        do {
+            for group in groups {
+                var addArguments = ["add", "--"]
+                addArguments.append(contentsOf: group.relativePaths)
+                let add = try await group.repository.run(
+                    addArguments,
+                    options: GitRunOptions(timeout: 60)
+                )
+                guard add.exitCode == 0 else {
+                    throw ReleaseBranchError.externalRepositoryPushFailed(
+                        path: group.displayPath,
+                        detail: add.diagnosticText
+                    )
+                }
+                var diffArguments = ["diff", "--cached", "--quiet", "--"]
+                diffArguments.append(contentsOf: group.relativePaths)
+                let diff = try await group.repository.run(
+                    diffArguments,
+                    options: GitRunOptions(timeout: 60)
+                )
+                if diff.exitCode == 1 {
+                    var commitArguments = ["commit", "-m", commitMessage, "--"]
+                    commitArguments.append(contentsOf: group.relativePaths)
+                    let commit = try await group.repository.run(
+                        commitArguments,
+                        options: GitRunOptions(timeout: 120)
+                    )
+                    guard commit.exitCode == 0 else {
+                        throw ReleaseBranchError.externalRepositoryPushFailed(
+                            path: group.displayPath,
+                            detail: commit.diagnosticText
+                        )
+                    }
+                    let newOID = try await group.repository.output(["rev-parse", "HEAD"])
+                    rollbacks.append(
+                        ExternalVersionRepositoryRollback(
+                            repositoryRootURL: group.repositoryRootURL,
+                            branch: group.branch,
+                            previousHead: group.previousHead,
+                            commitOID: newOID,
+                            relativePaths: group.relativePaths
+                        )
+                    )
+                    committedGroups.append(group)
+                } else if diff.exitCode != 0 {
+                    throw ReleaseBranchError.externalRepositoryPushFailed(
+                        path: group.displayPath,
+                        detail: diff.diagnosticText
+                    )
+                }
+            }
+            for group in committedGroups {
+                do {
+                    try await group.repository.push(branch: group.branch, setUpstream: true)
+                } catch {
+                    throw ReleaseBranchError.externalRepositoryPushFailed(
+                        path: group.displayPath,
+                        detail: (error as? LocalizedError)?.errorDescription
+                            ?? error.localizedDescription
+                    )
+                }
+            }
+        } catch {
+            for rollback in rollbacks.reversed() {
+                _ = try? await executor.run(
+                    ["update-ref", "refs/heads/\(rollback.branch)", rollback.previousHead, rollback.commitOID],
+                    in: rollback.repositoryRootURL,
+                    options: GitRunOptions(timeout: 60)
+                )
+                var resetArguments = ["reset", "-q", rollback.previousHead, "--"]
+                resetArguments.append(contentsOf: rollback.relativePaths)
+                _ = try? await executor.run(
+                    resetArguments,
+                    in: rollback.repositoryRootURL,
+                    options: GitRunOptions(timeout: 60)
+                )
+            }
+            throw error
+        }
+    }
+
     func refExists(_ ref: String) async throws -> Bool {
         let result = try await executor.run(
             ["rev-parse", "--verify", "--quiet", ref],

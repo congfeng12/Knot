@@ -466,6 +466,91 @@ public enum ReleaseAutomationChecks {
                 try String(contentsOf: externalURL, encoding: .utf8),
                 externalBeforeFailure
             )
+
+            // 其他本地项目（独立 Git 仓库）的版本文件需要提交并推送。
+            let externalProject = try await GitFixture.make()
+            defer { externalProject.destroy() }
+            let bareRemote = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-remote-\(UUID().uuidString).git")
+            defer { try? FileManager.default.removeItem(at: bareRemote) }
+            let bareInit = try await externalProject.executor.run(
+                ["init", "--bare", bareRemote.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            c.equal("创建外部项目裸远端", bareInit.exitCode, 0)
+            try externalProject.write("version.txt", "version = \"1.0.0\"\n")
+            try await externalProject.commitAll("external base")
+            try await externalProject.gitChecked(["remote", "add", "origin", bareRemote.path])
+            try await externalProject.gitChecked(["push", "-u", "origin", "main"])
+            let externalGitFile = externalProject.url.appendingPathComponent("version.txt").path
+            let externalGitResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/6.0.0",
+                baseBranch: "main",
+                version: "6.0.0",
+                versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: externalGitFile,
+                        kind: .regex,
+                        fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+                    )
+                ],
+                commitMessage: "chore(release): 6.0.0"
+            )
+            c.check("外部 Git 项目文件纳入发布结果", externalGitResult.updatedFiles.contains(externalGitFile))
+            c.check(
+                "外部 Git 项目版本文件已更新",
+                try externalProject.read("version.txt").contains("6.0.0")
+            )
+            let externalSubject = try await output(
+                externalProject,
+                ["log", "-1", "--format=%s", "main"]
+            )
+            c.equal("外部 Git 项目生成发布提交", externalSubject, "chore(release): 6.0.0")
+            let externalStatus = try await output(externalProject, ["status", "--porcelain"])
+            c.equal("外部 Git 项目工作区保持干净", externalStatus, "")
+            let externalRemoteMain = try await externalProject.executor.output(
+                ["rev-parse", "refs/heads/main"],
+                in: bareRemote
+            )
+            let externalLocalMain = try await output(externalProject, ["rev-parse", "main"])
+            c.equal("外部 Git 项目版本提交已推送远端", externalRemoteMain, externalLocalMain)
+
+            // 外部项目推送失败时，外部提交、文件与发布分支全部回滚。
+            let noRemoteProject = try await GitFixture.make()
+            defer { noRemoteProject.destroy() }
+            try noRemoteProject.write("version.txt", "version = \"1.0.0\"\n")
+            try await noRemoteProject.commitAll("no remote base")
+            let noRemoteFile = noRemoteProject.url.appendingPathComponent("version.txt").path
+            let noRemoteHeadBefore = try await output(noRemoteProject, ["rev-parse", "HEAD"])
+            await c.expectThrows("外部项目无远端时推送失败") {
+                _ = try await repo.mergeIntoReleaseBranch(
+                    source: "feature",
+                    releaseBranch: "release/7.0.0",
+                    baseBranch: "main",
+                    version: "7.0.0",
+                    versionRules: [
+                        ReleaseVersionFileRule(
+                            filePath: noRemoteFile,
+                            kind: .regex,
+                            fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+                        )
+                    ]
+                )
+            }
+            c.equal(
+                "外部推送失败恢复版本文件",
+                try noRemoteProject.read("version.txt"),
+                "version = \"1.0.0\"\n"
+            )
+            let noRemoteHeadAfter = try await output(noRemoteProject, ["rev-parse", "HEAD"])
+            c.equal("外部推送失败恢复项目 HEAD", noRemoteHeadAfter, noRemoteHeadBefore)
+            let noRemoteStatus = try await output(noRemoteProject, ["status", "--porcelain"])
+            c.equal("外部推送失败恢复项目工作区", noRemoteStatus, "")
+            let rolledBackRelease = try await fixture.git([
+                "rev-parse", "--verify", "--quiet", "refs/heads/release/7.0.0"
+            ])
+            c.notEqual("外部推送失败回滚发布分支", rolledBackRelease.exitCode, 0)
         }
 
         await runConcurrencyCheck(c)

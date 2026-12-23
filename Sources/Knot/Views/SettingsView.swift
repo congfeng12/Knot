@@ -525,7 +525,7 @@ struct SettingsView: View {
             settingsSection("GitHub account") {
                 SettingsInfoCard(
                     title: "Personal access token",
-                    description: "Create a fine-grained token with read-only repository access, then paste it here. Knot stores it in the macOS Keychain."
+                    description: "Create a fine-grained token with read-only repository access, then paste it here. For self-hosted Gitea, save a token with repository access here too; Knot stores it in the macOS Keychain."
                 )
 
                 SettingsFieldRow(
@@ -581,7 +581,7 @@ struct SettingsView: View {
             settingsSection("How it is used") {
                 SettingsInfoCard(
                     title: "API authentication",
-                    description: "The token authenticates GitHub API requests such as update checks and account verification. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper."
+                    description: "The token authenticates GitHub API requests such as update checks and account verification, and Gitea API requests for creating pull requests. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper."
                 )
                 SettingsInfoCard(
                     title: "Unchanged Git configuration",

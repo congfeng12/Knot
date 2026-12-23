@@ -1265,3 +1265,9 @@
 "选择本地项目文件夹" = "Choose Local Project Folder";
 "选择项目后再选择该项目的版本文件" = "Select a project, then choose its version file";
 "选择项目文件…" = "Choose Project File…";
+"代码托管平台返回的合并请求数据无法解析。" = "The pull request response from the hosting platform could not be parsed.";
+"尚未配置访问令牌，请在设置 → GitHub 中保存 GitHub / Gitea 令牌，或关闭创建合并请求步骤。" = "No access token is configured. Save a GitHub / Gitea token in Settings → GitHub, or disable the pull request step.";
+"当前远端仓库不是支持的 GitHub 或 Gitea 仓库，无法自动创建合并请求。" = "The remote repository is not a supported GitHub or Gitea repository; a pull request cannot be created automatically.";
+"推送后通过 GitHub 或 Gitea API 创建或复用 release → 主分支的 Pull Request；需要先在 设置 → GitHub 中保存对应平台的访问令牌。" = "Create or reuse a release → main pull request through the GitHub or Gitea API after pushing; save the corresponding access token in Settings → GitHub first.";
+"Create a fine-grained token with read-only repository access, then paste it here. For self-hosted Gitea, save a token with repository access here too; Knot stores it in the macOS Keychain." = "Create a fine-grained token with read-only repository access, then paste it here. For self-hosted Gitea, save a token with repository access here too; Knot stores it in the macOS Keychain.";
+"The token authenticates GitHub API requests such as update checks and account verification, and Gitea API requests for creating pull requests. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper." = "The token authenticates GitHub API requests such as update checks and account verification, and Gitea API requests for creating pull requests. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper.";

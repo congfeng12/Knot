@@ -218,7 +218,7 @@ struct ReleaseSettingsPane: View {
             )
             SettingsCard(
                 "创建合并主分支的请求",
-                description: "推送后通过 GitHub API 创建或复用 release → 主分支的 Pull Request，需要先在 GitHub 设置中保存令牌。",
+                description: "推送后通过 GitHub 或 Gitea API 创建或复用 release → 主分支的 Pull Request；需要先在 设置 → GitHub 中保存对应平台的访问令牌。",
                 isOn: $profile.createPullRequestEnabled
             )
             SettingsFieldRow(
