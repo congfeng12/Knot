@@ -682,19 +682,47 @@ private struct TestEnvironmentTaskCard: View {
         }
     }
 
+    private var dronePromoteSummary: String? {
+        guard task.profile.droneEnabled else { return nil }
+        let targets = task.promoteTargetOptions
+        let targetText = targets.isEmpty
+            ? L10n.t("未配置目标")
+            : targets.joined(separator: " / ")
+        let repository = task.profile.droneRepository.isEmpty
+            ? L10n.t("未配置仓库")
+            : task.profile.droneRepository
+        return L10n.tFormat("Drone %@ · Promote %@", repository, targetText)
+    }
+
     private var draftContent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if task.profile.droneEnabled {
-                Text(verbatim: L10n.tFormat(
-                    "Drone %@ · Promote %@",
-                    task.profile.droneRepository.isEmpty ? L10n.t("未配置仓库") : task.profile.droneRepository,
-                    task.profile.dronePromoteTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? L10n.t("未配置目标")
-                        : task.profile.dronePromoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-                ))
-                .font(KnotTheme.Fonts.footnote)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            if let summary = dronePromoteSummary {
+                Text(verbatim: summary)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if task.requiresPromoteTargetSelection {
+                HStack(spacing: 6) {
+                    Text(L10n.t("Promote 目标"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding(
+                        get: { task.selectedPromoteTarget ?? "" },
+                        set: { task.selectPromoteTarget($0) }
+                    )) {
+                        Text(L10n.t("请选择目标")).tag("")
+                        ForEach(task.promoteTargetOptions, id: \.self) { target in
+                            Text(verbatim: target).tag(target)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .help(L10n.t("选择本次测试发布完成后自动 Promote 的 Drone 目标"))
+                    Spacer(minLength: 0)
+                }
             }
             if let error = task.validationError {
                 Text(verbatim: error)

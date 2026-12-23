@@ -248,6 +248,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public var droneRepository: String
     public var dronePromoteTarget: String
 
+    /// 解析后的 Promote 目标列表（支持英文/中文逗号、分号与换行分隔）。
+    public var dronePromoteTargets: [String] {
+        ReleaseAutomationSettings.normalizedPromoteTargets(dronePromoteTarget)
+    }
+
     public init(
         branchPrefixes: String = ReleaseAutomationSettings.defaultPrefixes,
         baseBranch: String = "",
@@ -457,6 +462,19 @@ public enum ReleaseAutomationSettings {
 
     public static var defaultWorkflowNodes: [ReleaseWorkflowNode] {
         [.modifyVersion(), .createPullRequest()]
+    }
+
+    /// 解析项目配置的 Drone Promote 目标列表，按逗号/分号/换行拆分并去重。
+    public static func normalizedPromoteTargets(_ raw: String) -> [String] {
+        let separators = CharacterSet(charactersIn: ",，;；\n\r、")
+        var seen = Set<String>()
+        var targets: [String] = []
+        for part in raw.components(separatedBy: separators) {
+            let target = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !target.isEmpty, seen.insert(target).inserted else { continue }
+            targets.append(target)
+        }
+        return targets
     }
 
     public static func normalizedPrefixes(_ raw: String) -> [String] {

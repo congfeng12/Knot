@@ -75,6 +75,7 @@ struct FileDiffView: View {
     @State private var viewMode: FileViewMode = .diff
     @State private var presentation: DiffPresentation?
     @State private var presentationKeyValue: String?
+    @State private var horizontalPanOffset: CGFloat = 0
 
     private enum FileViewMode: Hashable {
         case diff
@@ -160,13 +161,19 @@ struct FileDiffView: View {
             presentation = built
             presentationKeyValue = key
         }
-        .onChange(of: file.id) { _, _ in viewMode = .diff }
+        .onChange(of: file.id) { _, _ in
+            viewMode = .diff
+            horizontalPanOffset = 0
+        }
+        .onChange(of: key) { _, _ in horizontalPanOffset = 0 }
+        .onChange(of: model.diffLayout) { _, _ in horizontalPanOffset = 0 }
         .onChange(of: markdownSource) { _, _ in viewMode = .diff }
         .onChange(of: model.repositoryURL) { _, _ in
             presentation = nil
             presentationKeyValue = nil
             hunkToDiscard = nil
             viewMode = .diff
+            horizontalPanOffset = 0
         }
         .confirmationDialog(
             Text(L10n.t("放弃此代码块？")),
@@ -320,17 +327,22 @@ struct FileDiffView: View {
 
     private func sideBySideContent(_ presentation: DiffPresentation) -> some View {
         GeometryReader { proxy in
-            // Leave room for the 1pt gutter between the two columns so the
-            // columns never overflow the pane (which would add a scrollbar).
-            let minimumColumn = max((proxy.size.width - 1) / 2, 150)
+            // 两列始终各占当前视口一半并固定中间分割线；超长行只在各自半栏内
+            // 同步横向平移（行号与标记固定），不再把整组左右列一起撑宽滚动。
+            let columnWidth = max((proxy.size.width - 1) / 2, 150)
             let sideWidths = presentation.sideWidths
-            let columnWidth = max(minimumColumn, sideWidths.old, sideWidths.new)
-            let contentWidth = columnWidth * 2 + 1
+            let maxPan = max(
+                0,
+                max(sideWidths.old, sideWidths.new).rounded(.up) - columnWidth
+            )
+            let showsHorizontalBar = maxPan > 0.5
+            let barHeight: CGFloat = showsHorizontalBar ? HorizontalDiffScrollBar.height : 0
+            let appliedPan = min(max(horizontalPanOffset, 0), maxPan)
             VStack(spacing: 0) {
                 if showsConflictLabels {
                     conflictLabels
                 }
-                ScrollView([.vertical, .horizontal]) {
+                ScrollView(.vertical) {
                     // One flat lazy list instead of a VStack per hunk. A large
                     // hunk now only creates the rows near the viewport.
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -345,7 +357,8 @@ struct FileDiffView: View {
                                         line: row.left,
                                         side: .old,
                                         width: columnWidth,
-                                        language: language
+                                        language: language,
+                                        horizontalOffset: appliedPan
                                     )
                                     Rectangle()
                                         .fill(KnotTheme.Colors.nimbleDivider)
@@ -354,7 +367,8 @@ struct FileDiffView: View {
                                         line: row.right,
                                         side: .new,
                                         width: columnWidth,
-                                        language: language
+                                        language: language,
+                                        horizontalOffset: appliedPan
                                     )
                                 }
                                 .frame(height: 22)
@@ -362,11 +376,35 @@ struct FileDiffView: View {
                         }
                     }
                     .padding(.bottom, 16)
-                    .frame(width: max(contentWidth, proxy.size.width), alignment: .leading)
+                    .frame(width: columnWidth * 2 + 1, alignment: .leading)
                     .frame(
-                        minHeight: max(proxy.size.height - (showsConflictLabels ? 26 : 0), 0),
+                        minHeight: max(
+                            proxy.size.height
+                                - (showsConflictLabels ? 26 : 0)
+                                - barHeight,
+                            0
+                        ),
                         alignment: .top
                     )
+                }
+                .background(
+                    HorizontalDiffScrollMonitor(
+                        maxOffset: maxPan,
+                        panOffset: $horizontalPanOffset
+                    )
+                )
+                if showsHorizontalBar {
+                    HorizontalDiffScrollBar(
+                        maxOffset: maxPan,
+                        columnWidth: columnWidth,
+                        panOffset: $horizontalPanOffset
+                    )
+                    .frame(height: barHeight)
+                }
+            }
+            .onChange(of: maxPan) { _, newValue in
+                if horizontalPanOffset > newValue {
+                    horizontalPanOffset = newValue
                 }
             }
         }

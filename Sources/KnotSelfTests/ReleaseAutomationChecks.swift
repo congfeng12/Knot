@@ -138,6 +138,28 @@ public enum ReleaseAutomationChecks {
                 perfProfile
             )
             c.equal(
+                "单个 Promote 目标解析",
+                ReleaseProjectProfile().dronePromoteTargets,
+                ["test"]
+            )
+            var multiTargetProfile = perfProfile
+            multiTargetProfile.dronePromoteTarget = "test, staging，test\nprod"
+            c.equal(
+                "多个 Promote 目标按逗号/分号/换行解析并去重",
+                multiTargetProfile.dronePromoteTargets,
+                ["test", "staging", "prod"]
+            )
+            c.check(
+                "空白 Promote 目标配置解析为空列表",
+                ReleaseProjectProfile(dronePromoteTarget: "  , ; ").dronePromoteTargets.isEmpty
+            )
+            ReleaseProjectProfileStore.save(multiTargetProfile, for: perfSSH, defaults: defaults)
+            c.equal(
+                "多个 Promote 目标随项目配置持久化",
+                ReleaseProjectProfileStore.profile(for: perfHTTPS, defaults: defaults).dronePromoteTargets,
+                ["test", "staging", "prod"]
+            )
+            c.equal(
                 "mcp 项目配置独立持久化",
                 ReleaseProjectProfileStore.profile(for: mcp, defaults: defaults),
                 mcpProfile

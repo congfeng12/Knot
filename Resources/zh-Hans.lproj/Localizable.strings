@@ -1531,7 +1531,6 @@
 "本次发布版本号" = "本次发布版本号";
 "模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。" = "模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。";
 "Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。" = "Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。";
-"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。" = "Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。";
 "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。" = "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。";
 "测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。" = "测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。";
 "Git 平台" = "Git 平台";
@@ -1646,3 +1645,7 @@
 "已检测到 %d 个 Git 身份。" = "已检测到 %d 个 Git 身份。";
 "已应用 %@ 身份。" = "已应用 %@ 身份。";
 "使用" = "使用";
+"配置了多个 Drone Promote 目标，请在测试环境发布窗口选择本次目标后再开始。" = "配置了多个 Drone Promote 目标，请在测试环境发布窗口选择本次目标后再开始。";
+"请选择目标" = "请选择目标";
+"选择本次测试发布完成后自动 Promote 的 Drone 目标" = "选择本次测试发布完成后自动 Promote 的 Drone 目标";
+"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；多个目标用逗号分隔。仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。" = "Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；多个目标用逗号分隔。仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。";

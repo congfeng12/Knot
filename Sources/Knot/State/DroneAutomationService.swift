@@ -19,6 +19,7 @@ enum DroneAutomationError: LocalizedError, Sendable {
     case invalidServerURL
     case invalidRepository
     case missingPromoteTarget
+    case promoteTargetSelectionRequired
     case missingToken
     case apiFailure(Int, String)
     case invalidResponse
@@ -35,6 +36,8 @@ enum DroneAutomationError: LocalizedError, Sendable {
             return L10n.t("Drone 仓库格式应为 owner/repo 或仓库链接。")
         case .missingPromoteTarget:
             return L10n.t("请配置 Drone 自动 Promote 的目标环境。")
+        case .promoteTargetSelectionRequired:
+            return L10n.t("配置了多个 Drone Promote 目标，请在测试环境发布窗口选择本次目标后再开始。")
         case .missingToken:
             return L10n.t("尚未保存 Drone 访问令牌，请在 设置 → 发布 中填写 Drone 令牌。")
         case .apiFailure(let status, let message):

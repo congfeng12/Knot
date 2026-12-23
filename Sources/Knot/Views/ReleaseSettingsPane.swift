@@ -316,10 +316,10 @@ struct ReleaseSettingsPane: View {
                 )
                 SettingsFieldRow(
                     title: "Promote 目标",
-                    placeholder: "test",
+                    placeholder: "test, staging",
                     text: $profile.dronePromoteTarget
                 )
-                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。"))
+                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；多个目标用逗号分隔。仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。"))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 14)
@@ -391,6 +391,7 @@ struct ReleaseSettingsPane: View {
                     ForEach(Array(profile.workflowNodes.enumerated()), id: \.element.id) { index, node in
                         WorkflowNodePillCard(
                             index: index,
+                            kind: node.kind,
                             title: workflowNodeTitle(node.kind),
                             subtitle: workflowNodeSummary(node),
                             systemImage: workflowNodeIcon(node.kind)
@@ -551,10 +552,10 @@ struct ReleaseSettingsPane: View {
             HStack(spacing: 10) {
                 ZStack {
                     Circle()
-                        .fill(KnotTheme.Colors.nimbleModified.opacity(0.12))
+                        .fill(current.kind.accentColor.opacity(0.12))
                     Image(systemName: workflowNodeIcon(current.kind))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                        .foregroundStyle(current.kind.accentColor)
                 }
                 .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1579,28 +1580,43 @@ private struct WorkflowNodeEditRequest: Identifiable {
     let nodeID: UUID
 }
 
+private extension ReleaseWorkflowNode.Kind {
+    /// 不同节点类型使用不同语义色：版本修改为蓝色，合并请求为紫色。
+    var accentColor: Color {
+        switch self {
+        case .modifyVersion:
+            return KnotTheme.Colors.nimbleModified
+        case .createPullRequest:
+            return KnotTheme.Colors.nimbleRenamed
+        }
+    }
+}
+
 private struct WorkflowNodePillCard: View {
     let index: Int
+    let kind: ReleaseWorkflowNode.Kind
     let title: String
     let subtitle: String
     let systemImage: String
     let action: () -> Void
     @State private var hovered = false
 
+    private var accent: Color { kind.accentColor }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text(verbatim: "\(index + 1)")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .foregroundStyle(accent)
                     .frame(width: 22, height: 22)
                     .background(
-                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.22 : 0.12),
+                        accent.opacity(hovered ? 0.20 : 0.11),
                         in: Circle()
                     )
                 Image(systemName: systemImage)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .foregroundStyle(accent)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
@@ -1617,28 +1633,27 @@ private struct WorkflowNodePillCard: View {
                 Image(systemName: "chevron.right")
                     .font(KnotTheme.Fonts.microSemibold)
                     .foregroundStyle(
-                        hovered ? KnotTheme.Colors.nimbleModified : KnotTheme.Colors.nimbleTextTertiary
+                        hovered ? accent : KnotTheme.Colors.nimbleTextTertiary
                     )
             }
             .padding(.horizontal, 12)
             .frame(height: 46)
+            // 扁平胶囊：参考首页网格/列表切换控件，使用柔和控件底色与细描边，
+            // 去掉阴影和厚重色彩填充，仅用类型强调色标识图标、序号与悬浮态。
             .background(
                 Capsule(style: .continuous)
                     .fill(
-                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.16 : 0.09)
+                        hovered
+                            ? accent.opacity(0.08)
+                            : KnotTheme.Colors.nimbleControlFill
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        KnotTheme.Colors.nimbleModified.opacity(hovered ? 0.58 : 0.30),
-                        lineWidth: hovered ? 1.1 : 0.8
+                        accent.opacity(hovered ? 0.40 : 0.18),
+                        lineWidth: 0.6
                     )
-            )
-            .shadow(
-                color: KnotTheme.Elevation.hoverCardShadow,
-                radius: hovered ? 4 : 2,
-                y: hovered ? 2 : 1
             )
             .contentShape(Capsule(style: .continuous))
         }

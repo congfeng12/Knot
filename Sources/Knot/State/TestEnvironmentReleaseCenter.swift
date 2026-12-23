@@ -81,6 +81,8 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     @Published var estimatedDuration: TimeInterval
     @Published var errorMessage: String?
     @Published var pushedCommitOID: String?
+    /// 项目配置了多个 Promote 目标时，本次测试发布选中的目标。
+    @Published var selectedPromoteTarget: String?
 
     var workTask: Task<Void, Never>?
 
@@ -94,7 +96,8 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         testBranch: String,
         profile: ReleaseProjectProfile,
         estimatedDuration: TimeInterval,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        selectedPromoteTarget: String? = nil
     ) {
         self.id = id
         self.model = model
@@ -113,6 +116,44 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         }
         self.activeSteps = steps
         self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
+        let targets = profile.droneEnabled ? profile.dronePromoteTargets : []
+        if let selectedPromoteTarget, targets.contains(selectedPromoteTarget) {
+            self.selectedPromoteTarget = selectedPromoteTarget
+        } else if targets.count == 1 {
+            self.selectedPromoteTarget = targets[0]
+        } else {
+            self.selectedPromoteTarget = nil
+        }
+    }
+
+    /// 当前项目配置的 Promote 目标列表。
+    var promoteTargetOptions: [String] {
+        profile.droneEnabled ? profile.dronePromoteTargets : []
+    }
+
+    /// 配置多个目标时需用户在测试发布窗口选择本次目标。
+    var requiresPromoteTargetSelection: Bool {
+        promoteTargetOptions.count > 1
+    }
+
+    /// 本次发布实际使用的 Promote 目标：仅一个目标时自动使用；多个时取用户选择。
+    var effectivePromoteTarget: String? {
+        let targets = promoteTargetOptions
+        guard !targets.isEmpty else { return nil }
+        if let selected = selectedPromoteTarget?.trimmingCharacters(in: .whitespacesAndNewlines),
+           targets.contains(selected) {
+            return selected
+        }
+        return targets.count == 1 ? targets[0] : nil
+    }
+
+    func selectPromoteTarget(_ target: String) {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, promoteTargetOptions.contains(trimmed) else {
+            selectedPromoteTarget = nil
+            return
+        }
+        selectedPromoteTarget = trimmed
     }
 
     var validationError: String? {
@@ -132,8 +173,12 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         guard DroneAutomationService.parseRepository(profile.droneRepository) != nil else {
             return DroneAutomationError.invalidRepository.errorDescription
         }
-        guard !profile.dronePromoteTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let promoteTargets = profile.dronePromoteTargets
+        guard !promoteTargets.isEmpty else {
             return DroneAutomationError.missingPromoteTarget.errorDescription
+        }
+        if promoteTargets.count > 1, effectivePromoteTarget == nil {
+            return DroneAutomationError.promoteTargetSelectionRequired.errorDescription
         }
         return nil
     }
@@ -661,8 +706,9 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                                 detail: L10n.t("缺少 Drone 构建编号，无法触发 Promote，请重新发布。")
                             )
                         }
-                        let target = profile.dronePromoteTarget
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let target = task.effectivePromoteTarget else {
+                            throw DroneAutomationError.promoteTargetSelectionRequired
+                        }
                         task.beginStep(
                             .dronePromote,
                             message: L10n.tFormat(
@@ -882,6 +928,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                     sourceBranch: task.sourceBranch,
                     testBranch: task.testBranch,
                     profile: task.profile,
+                    selectedPromoteTarget: task.selectedPromoteTarget,
                     phase: Self.phaseKey(task.phase),
                     stepStates: Dictionary(
                         uniqueKeysWithValues: task.activeSteps.map {
@@ -929,7 +976,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 testBranch: item.testBranch,
                 profile: item.profile,
                 estimatedDuration: item.estimatedDuration,
-                createdAt: item.createdAt
+                createdAt: item.createdAt,
+                selectedPromoteTarget: item.selectedPromoteTarget
             )
             var restoredSteps: [TestEnvironmentReleaseTask.Step: TestEnvironmentReleaseTask.StepState] = [:]
             for step in task.activeSteps {
@@ -978,6 +1026,7 @@ private struct PersistedTask: Codable {
     let sourceBranch: String
     let testBranch: String
     let profile: ReleaseProjectProfile
+    let selectedPromoteTarget: String?
     let phase: String
     let stepStates: [String: TestEnvironmentReleaseTask.StepState]
     let droneBuildURL: URL?
