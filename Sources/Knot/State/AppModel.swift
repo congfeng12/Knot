@@ -339,11 +339,9 @@ final class AppModel: ObservableObject {
 
         do {
             let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-            let token = await Task.detached(priority: .utility) {
-                GitHubCredentialStore.token()
-            }.value
+            // 更新检查走公开 Releases API / Atom 回退，不读取本机 GitHub 令牌；
+            // 启动时读取旧版登录钥匙串会在签名变化后反复弹出系统密码授权框。
             let release = try await UpdateChecker.latestRelease(
-                token: token,
                 currentVersion: current
             )
             if let release, UpdateChecker.isNewer(release.version, than: current) {

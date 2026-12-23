@@ -1825,13 +1825,21 @@ final class RepoViewModel: ObservableObject {
                 self?.appendSyncProgress(line, panelID: panelID)
             }
         }
+        let credential = await pushCredential(for: currentLocalBranchName)
         do {
             let refreshed: RepoSnapshot
             do {
-                refreshed = try await session.push(progress: progress)
+                refreshed = try await session.push(
+                    progress: progress,
+                    credential: credential
+                )
             } catch {
                 guard isMissingUpstream(error) else { throw error }
-                refreshed = try await session.push(setUpstream: true, progress: progress)
+                refreshed = try await session.push(
+                    setUpstream: true,
+                    progress: progress,
+                    credential: credential
+                )
             }
             snapshot = refreshed
             await reconcileSelectionAfterMutation()
@@ -1911,14 +1919,22 @@ final class RepoViewModel: ObservableObject {
 
     func push() async {
         guard !isBusy else { return }
+        let credential = await pushCredential(for: currentLocalBranchName)
         await performSync(.push) { progress in
             do {
-                return try await session.push(progress: progress)
+                return try await session.push(
+                    progress: progress,
+                    credential: credential
+                )
             } catch {
                 // A branch created in Knot has no upstream yet. Pushing it
                 // should still work the first time, like Nimble's Push button.
                 guard isMissingUpstream(error) else { throw error }
-                return try await session.push(setUpstream: true, progress: progress)
+                return try await session.push(
+                    setUpstream: true,
+                    progress: progress,
+                    credential: credential
+                )
             }
         }
     }
@@ -2048,7 +2064,10 @@ final class RepoViewModel: ObservableObject {
         self.beginBusy()
         defer { self.endBusy() }
         do {
-            try await session.repository.prepareTestBranch(name: name)
+            try await session.repository.prepareTestBranch(
+                name: name,
+                credentialProvider: GiteaGitCredential.provider
+            )
             let refreshed = try await session.refresh()
             snapshot = refreshed
             clearSelectedDiffSelection()
@@ -2092,7 +2111,8 @@ final class RepoViewModel: ObservableObject {
                 startPoint: startPoint,
                 version: version,
                 versionRules: versionRules,
-                commitMessage: commitMessage
+                commitMessage: commitMessage,
+                credentialProvider: GiteaGitCredential.provider
             )
             let refreshed = try await session.refresh()
             snapshot = refreshed
@@ -2110,6 +2130,19 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    /// 解析推送远端并复用已配置的 Gitea Access Token（仅匹配 Gitea 地址时读取令牌）。
+    private func pushCredential(for branch: String?) async -> GitHTTPCredential? {
+        guard let branch, !branch.isEmpty else { return nil }
+        let remoteURL: String?
+        do {
+            remoteURL = try await session.repository.pushRemoteURL(for: branch)
+        } catch {
+            remoteURL = nil
+        }
+        guard let remoteURL else { return nil }
+        return await GiteaGitCredential.credential(for: remoteURL)
+    }
+
     /// 推送准备好的发布分支（推送步骤失败时可单独重试）。
     @discardableResult
     func pushReleaseBranch(_ branch: String) async throws -> RepoSnapshot {
@@ -2122,7 +2155,12 @@ final class RepoViewModel: ObservableObject {
         self.beginBusy()
         defer { self.endBusy() }
         do {
-            let refreshed = try await session.push(branch: branch, setUpstream: true)
+            let credential = await pushCredential(for: branch)
+            let refreshed = try await session.push(
+                branch: branch,
+                setUpstream: true,
+                credential: credential
+            )
             snapshot = refreshed
             await reconcileSelectionAfterMutation()
             errorMessage = nil
@@ -2711,14 +2749,20 @@ final class RepoViewModel: ObservableObject {
                 }
             }
             do {
+                let credential = await pushCredential(for: branch)
                 do {
-                    _ = try await session.push(branch: branch, progress: progress)
+                    _ = try await session.push(
+                        branch: branch,
+                        progress: progress,
+                        credential: credential
+                    )
                 } catch {
                     guard isMissingUpstream(error) else { throw error }
                     _ = try await session.push(
                         branch: branch,
                         setUpstream: true,
-                        progress: progress
+                        progress: progress,
+                        credential: credential
                     )
                 }
                 completed += 1

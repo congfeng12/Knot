@@ -771,7 +771,8 @@ extension GitRepository {
         branch: String,
         setUpstream: Bool = false,
         forceWithLease: Bool = false,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credential: GitHTTPCredential? = nil
     ) async throws {
         try BranchName.validate(branch)
         var arguments = ["push"]
@@ -785,8 +786,32 @@ extension GitRepository {
         }
         try await runChecked(
             arguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
         )
+    }
+
+    /// 返回 `git push` 对该分支实际使用的远端地址，供上层匹配并注入 Gitea HTTPS 凭据。
+    public func pushRemoteURL(for branch: String) async throws -> String? {
+        try BranchName.validate(branch)
+        let remote = try await resolvePushRemote(for: branch)
+        return try await remoteURL(named: remote, push: true)
+    }
+
+    private func remoteURL(named remote: String, push: Bool) async throws -> String? {
+        var arguments = ["remote", "get-url"]
+        if push { arguments.append("--push") }
+        arguments.append(remote)
+        let result = try await run(arguments, options: GitRunOptions(timeout: 15))
+        guard result.exitCode == 0 else { return nil }
+        let url = result.stdoutString
+            .split(whereSeparator: { $0.isNewline })
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        return url.isEmpty ? nil : url
     }
 
     /// Fast-forwards a non-checked-out local branch from its remote branch.
@@ -866,14 +891,16 @@ extension GitRepository {
     /// non-fast-forward rejection.
     public func fastForwardToUpstream(
         branch: String,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws {
         let target = try await resolvePullTarget(for: branch)
         try await fastForwardBranch(
             branch: target.localBranch,
             remote: target.remote,
             remoteBranch: target.remoteBranch,
-            progress: progress
+            progress: progress,
+            credentialProvider: credentialProvider
         )
     }
 
@@ -881,7 +908,8 @@ extension GitRepository {
         branch: String,
         remote: String,
         remoteBranch: String,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws {
         try BranchName.validate(branch)
         try BranchName.validate(remoteBranch)
@@ -911,9 +939,20 @@ extension GitRepository {
             remote,
             "+refs/heads/\(remoteBranch):\(trackingRef)",
         ]
+        let credential: GitHTTPCredential?
+        if let credentialProvider,
+           let url = try? await remoteURL(named: remote, push: false) {
+            credential = await credentialProvider(url)
+        } else {
+            credential = nil
+        }
         try await runChecked(
             fetchArguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
         )
 
         let remoteTip = try await output(["rev-parse", "--verify", trackingRef])
@@ -998,7 +1037,8 @@ extension GitRepository {
     public func push(
         setUpstream: Bool = false,
         forceWithLease: Bool = false,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credential: GitHTTPCredential? = nil
     ) async throws {
         var arguments = ["push"]
         if forceWithLease { arguments.append("--force-with-lease") }
@@ -1013,7 +1053,11 @@ extension GitRepository {
         }
         try await runChecked(
             arguments,
-            options: GitRunOptions(timeout: 600, onStandardErrorLine: progress)
+            options: GitRunOptions(
+                timeout: 600,
+                onStandardErrorLine: progress,
+                credential: credential
+            )
         )
     }
 

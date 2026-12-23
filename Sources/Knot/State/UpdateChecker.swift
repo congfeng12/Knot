@@ -291,7 +291,7 @@ enum UpdateCheckError: LocalizedError, Sendable {
         case .httpStatus(let code):
             if code == 403 || code == 429 {
                 return L10n.tFormat(
-                    "更新检查被 GitHub 限流（HTTP %d），请稍后重试或在设置中配置 GitHub 令牌。",
+                    "更新检查被 GitHub 限流（HTTP %d），请稍后重试。",
                     code
                 )
             }

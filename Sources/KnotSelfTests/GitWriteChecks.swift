@@ -22,6 +22,7 @@ public enum GitWriteChecks {
         await checkResetAndDetached(c)
         await checkRemotes(c)
         await checkSynchronisation(c)
+        await checkHTTPCredentialAskPass(c)
         await checkDivergedPullAndStrategy(c)
         await checkConflictResolution(c)
         await checkPullTargets(c)
@@ -1603,6 +1604,33 @@ private extension GitWriteChecks {
             let mainRef = trackedRefs.first { $0.fullName == "refs/heads/main" }
             c.equal("refs 当前分支 ahead", mainRef?.ahead, 1)
             c.equal("refs 当前分支 behind", mainRef?.behind, 0)
+        }
+    }
+
+    static func checkHTTPCredentialAskPass(_ c: Checker) async {
+        await c.run("GitWrite HTTPS 凭据 askpass") {
+            let executor = try await GitRepository.locateExecutor()
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-askpass-test-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let host = "askpass-\(UUID().uuidString.lowercased()).invalid"
+            let credential = GitHTTPCredential(
+                username: "knot-user",
+                password: "knot-token-value"
+            )
+            let result = try await executor.run(
+                ["credential", "fill"],
+                in: directory,
+                options: GitRunOptions(
+                    standardInput: Data("protocol=https\nhost=\(host)\n\n".utf8),
+                    credential: credential
+                )
+            )
+            c.equal("askpass credential fill 退出码", result.exitCode, 0)
+            let output = result.stdoutString
+            c.check("askpass 提供用户名", output.contains("username=knot-user"))
+            c.check("askpass 提供令牌", output.contains("password=knot-token-value"))
         }
     }
 }

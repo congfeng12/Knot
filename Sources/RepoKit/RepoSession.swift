@@ -1271,10 +1271,17 @@ public actor RepoSession {
 
     public func push(
         setUpstream: Bool = false,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credential: GitHTTPCredential? = nil
     ) async throws -> RepoSnapshot {
         try await withSyncMutation(
-            { try await self.repository.push(setUpstream: setUpstream, progress: progress) },
+            {
+                try await self.repository.push(
+                    setUpstream: setUpstream,
+                    progress: progress,
+                    credential: credential
+                )
+            },
             successRefresh: .metadata
         )
     }
@@ -1282,14 +1289,16 @@ public actor RepoSession {
     public func push(
         branch: String,
         setUpstream: Bool = false,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credential: GitHTTPCredential? = nil
     ) async throws -> RepoSnapshot {
         try await withSyncMutation(
             {
                 try await self.repository.push(
                     branch: branch,
                     setUpstream: setUpstream,
-                    progress: progress
+                    progress: progress,
+                    credential: credential
                 )
             },
             successRefresh: .metadata

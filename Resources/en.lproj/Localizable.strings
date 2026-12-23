@@ -841,7 +841,7 @@
 "正在准备代码差异…" = "Preparing diff…";
 "开启后按关联整理：每个新增方法紧跟相关修改；关闭后按修改类型和文件名排序" = "When on, each new method is followed by its related edits; when off, files sort by change type and name";
 "原服务名称" = "Original service name";
-"更新检查被 GitHub 限流（HTTP %d），请稍后重试或在设置中配置 GitHub 令牌。" = "Update check was rate-limited by GitHub (HTTP %d). Retry later or configure a GitHub token in Settings.";
+"更新检查被 GitHub 限流（HTTP %d），请稍后重试。" = "Update check was rate-limited by GitHub (HTTP %d). Retry later.";
 
 "Choose a Git repository folder or a parent folder" = "Choose one or more Git repository folders or parent folders";
 "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。" = "%@ is not a Git repository and no child folder containing a Git repository was found.";
@@ -1342,7 +1342,7 @@
 "请先保存 Gitea Access Token。" = "Save a Gitea Access Token first.";
 "服务地址" = "Server URL";
 "使用说明" = "Usage";
-"Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存于 macOS 钥匙串，仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。" = "Gitea and GitHub use separate access tokens. The Gitea token is stored in the macOS Keychain and is used only for self-hosted Gitea API requests such as creating pull requests and connection verification.";
+"Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存于 macOS 钥匙串，仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。所需权限：write:repository（创建合并请求）和 read:user（验证连接并读取账号名；缺少 read:user 时验证会返回 HTTP 403）。" = "Gitea and GitHub use separate access tokens. The Gitea token is stored in the macOS Keychain and is used only for self-hosted Gitea API requests such as creating pull requests and connection verification. Required scopes: write:repository (creating pull requests) and read:user (account name lookup during connection verification; verification returns HTTP 403 without it).";
 "创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用 设置 → GitHub 中的令牌。令牌不会写入仓库或 Git 配置。" = "When creating pull requests, Gitea repositories only use the Gitea Access Token configured here and never fall back to the GitHub token. GitHub repositories continue to use the token in Settings → GitHub. Tokens are never written to repositories or Git config.";
 "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; Gitea tokens are configured separately in Settings → Gitea. Knot stores it in the macOS Keychain." = "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; Gitea tokens are configured separately in Settings → Gitea. Knot stores it in the macOS Keychain.";
 "The token authenticates GitHub API requests such as update checks and account verification. Gitea repositories use the separate token configured in Settings → Gitea. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper." = "The token authenticates GitHub API requests such as update checks and account verification. Gitea repositories use the separate token configured in Settings → Gitea. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper.";

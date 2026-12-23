@@ -23,6 +23,8 @@ public struct GitRunOptions: Sendable {
     public var maxOutputBytes: Int?
     /// How to handle stdout exceeding `maxOutputBytes`.
     public var outputLimitPolicy: OutputLimitPolicy
+    /// 可选的 HTTPS 认证凭据；提供时通过临时 `GIT_ASKPASS` 提供给 Git。
+    public var credential: GitHTTPCredential?
 
     public init(
         standardInput: Data? = nil,
@@ -30,7 +32,8 @@ public struct GitRunOptions: Sendable {
         timeout: TimeInterval? = nil,
         onStandardErrorLine: (@Sendable (String) -> Void)? = nil,
         maxOutputBytes: Int? = nil,
-        outputLimitPolicy: OutputLimitPolicy = .fail
+        outputLimitPolicy: OutputLimitPolicy = .fail,
+        credential: GitHTTPCredential? = nil
     ) {
         self.standardInput = standardInput
         self.environment = environment
@@ -38,6 +41,7 @@ public struct GitRunOptions: Sendable {
         self.onStandardErrorLine = onStandardErrorLine
         self.maxOutputBytes = maxOutputBytes
         self.outputLimitPolicy = outputLimitPolicy
+        self.credential = credential
     }
 }
 
@@ -148,6 +152,18 @@ public final class GitExecutor: @unchecked Sendable {
         var environment = GitExecutor.defaultEnvironment(executableURL: executableURL)
         for (key, value) in baseEnvironment { environment[key] = value }
         for (key, value) in options.environment { environment[key] = value }
+
+        let askPass: GitAskPassEnvironment?
+        if let credential = options.credential {
+            let prepared = try GitAskPassEnvironment.make(for: credential)
+            for (key, value) in prepared.environment {
+                environment[key] = value
+            }
+            askPass = prepared
+        } else {
+            askPass = nil
+        }
+        defer { askPass?.cleanup() }
 
         let process = Process()
         process.executableURL = executableURL

@@ -20,7 +20,7 @@ struct GiteaSettingsPane: View {
             section("Gitea 账户") {
                 SettingsInfoCard(
                     title: "Gitea Access Token",
-                    description: "Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存于 macOS 钥匙串，仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。"
+                    description: "Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存于 macOS 钥匙串，仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。所需权限：write:repository（创建合并请求）和 read:user（验证连接并读取账号名；缺少 read:user 时验证会返回 HTTP 403）。"
                 )
                 SettingsFieldRow(
                     title: "服务地址",

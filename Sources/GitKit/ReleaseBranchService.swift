@@ -202,7 +202,8 @@ public extension GitRepository {
         startPoint: String? = nil,
         version: String? = nil,
         versionRules: [ReleaseVersionFileRule] = [],
-        commitMessage: String? = nil
+        commitMessage: String? = nil,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws -> ReleaseBranchOperationResult {
         try BranchName.validate(source)
         try BranchName.validate(releaseBranch)
@@ -532,7 +533,8 @@ public extension GitRepository {
             if !externalRepositoryGroups.isEmpty {
                 try await commitAndPushExternalRepositories(
                     externalRepositoryGroups,
-                    commitMessage: releaseCommitMessage
+                    commitMessage: releaseCommitMessage,
+                    credentialProvider: credentialProvider
                 )
             }
             await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: false)
@@ -589,7 +591,8 @@ public extension GitRepository {
     /// 然后从 upstream 拉取并快进到最新；不会切换当前分支。
     func prepareTestBranch(
         name: String,
-        progress: (@Sendable (String) -> Void)? = nil
+        progress: (@Sendable (String) -> Void)? = nil,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws {
         try BranchName.validate(name)
         try await BranchName.gitCheck(name, repository: self)
@@ -639,7 +642,11 @@ public extension GitRepository {
                 )
             }
         }
-        try await fastForwardToUpstream(branch: name, progress: progress)
+        try await fastForwardToUpstream(
+            branch: name,
+            progress: progress,
+            credentialProvider: credentialProvider
+        )
     }
 }
 
@@ -666,7 +673,8 @@ private extension GitRepository {
     /// 失败时回滚已经创建的本地提交，交由外层恢复文件内容与发布分支。
     func commitAndPushExternalRepositories(
         _ groups: [ExternalVersionRepositoryGroup],
-        commitMessage: String
+        commitMessage: String,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws {
         var rollbacks: [ExternalVersionRepositoryRollback] = []
         var committedGroups: [ExternalVersionRepositoryGroup] = []
@@ -723,7 +731,18 @@ private extension GitRepository {
             }
             for group in committedGroups {
                 do {
-                    try await group.repository.push(branch: group.branch, setUpstream: true)
+                    let credential: GitHTTPCredential?
+                    if let credentialProvider,
+                       let url = try? await group.repository.pushRemoteURL(for: group.branch) {
+                        credential = await credentialProvider(url)
+                    } else {
+                        credential = nil
+                    }
+                    try await group.repository.push(
+                        branch: group.branch,
+                        setUpstream: true,
+                        credential: credential
+                    )
                 } catch {
                     throw ReleaseBranchError.externalRepositoryPushFailed(
                         path: group.displayPath,
