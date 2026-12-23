@@ -1396,3 +1396,7 @@
 "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain." = "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain.";
 "The token authenticates GitHub API requests such as account verification. Gitea repositories use the separate token configured in the Gitea tab on this page. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper." = "The token authenticates GitHub API requests such as account verification. Gitea repositories use the separate token configured in the Gitea tab on this page. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper.";
 "创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用此页 GitHub 标签页中的令牌。令牌不会写入仓库或 Git 配置。" = "When creating pull requests, Gitea repositories only use the Gitea Access Token configured here and never fall back to the GitHub token. GitHub repositories continue to use the token in the GitHub tab on this page. Tokens are never written to repositories or Git config.";
+"测试" = "Test";
+"生产" = "Production";
+"测试环境发布配置" = "Test environment release settings";
+"生产发布配置" = "Production release settings";

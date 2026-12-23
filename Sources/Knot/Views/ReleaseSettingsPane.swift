@@ -18,6 +18,7 @@ struct ReleaseSettingsPane: View {
     @State private var activeSheet: RuleSheet?
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
+    @State private var publishMode: PublishMode = .production
     @State private var activeBranchPicker: BranchPickerTarget?
     @State private var branchSearchQuery = ""
     @State private var branchOptionsByProject: [String: [String]] = [:]
@@ -27,6 +28,13 @@ struct ReleaseSettingsPane: View {
     @State private var hasStoredDroneToken = false
     @State private var droneTokenMessage = ""
     @State private var droneTokenIsError = false
+
+    private enum PublishMode: String, CaseIterable, Hashable, Identifiable {
+        case test
+        case production
+
+        var id: String { rawValue }
+    }
 
     private enum BranchField: String {
         case source
@@ -59,10 +67,15 @@ struct ReleaseSettingsPane: View {
             projectSection
 
             if selectedProject != nil {
-                branchRulesSection
-                testEnvironmentSection
-                workflowNodesSection
-                templateSection
+                publishModeSelector
+                switch publishMode {
+                case .test:
+                    testEnvironmentSection
+                case .production:
+                    branchRulesSection
+                    workflowNodesSection
+                    templateSection
+                }
             } else {
                 Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
                     .font(KnotTheme.Fonts.body)
@@ -162,6 +175,32 @@ struct ReleaseSettingsPane: View {
                 KnotTheme.Colors.nimbleCardBackground,
                 in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
             )
+        }
+    }
+
+    private var publishModeSelector: some View {
+        HStack {
+            KnotSegmentedControl(
+                options: [
+                    KnotSegmentedOption(
+                        value: PublishMode.test,
+                        title: L10n.t("测试"),
+                        systemImage: "hammer",
+                        help: L10n.t("测试环境发布配置")
+                    ),
+                    KnotSegmentedOption(
+                        value: PublishMode.production,
+                        title: L10n.t("生产"),
+                        systemImage: "shippingbox",
+                        help: L10n.t("生产发布配置")
+                    ),
+                ],
+                selection: $publishMode,
+                fontSize: 11.5,
+                horizontalPadding: 12,
+                height: 26
+            )
+            Spacer(minLength: 0)
         }
     }
 
