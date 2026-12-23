@@ -556,9 +556,13 @@ struct TestEnvironmentReleaseSheet: View {
                 token: token
             )
             guard !Task.isCancelled else { return }
-            if let link = promoted?.link { droneBuildURL = link }
+            if let link = promoted.link { droneBuildURL = link }
             stepStates[.dronePromote] = .succeeded(
-                L10n.tFormat("已触发 Drone 构建 #%d 的自动 Promote（目标：%@）。", build.number, target)
+                L10n.tFormat(
+                    "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。",
+                    build.number,
+                    target
+                )
             )
         } catch {
             guard !Task.isCancelled else { return }

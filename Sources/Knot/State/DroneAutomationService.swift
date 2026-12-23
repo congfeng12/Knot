@@ -8,6 +8,8 @@ struct DroneBuildInfo: Sendable, Equatable {
     let commit: String
     let event: String
     let link: URL?
+    /// Promote 创建的 Deployment 类型（Drone `deploy_to`）。
+    let deployTo: String?
 }
 
 enum DroneAutomationError: LocalizedError, Sendable {
@@ -19,6 +21,7 @@ enum DroneAutomationError: LocalizedError, Sendable {
     case invalidResponse
     case buildNotFound(branch: String, commit: String)
     case buildFailed(number: Int, status: String, link: URL?)
+    case promoteTargetMismatch(buildNumber: Int, expected: String, actual: String)
     case timeout(branch: String)
 
     var errorDescription: String? {
@@ -42,6 +45,13 @@ enum DroneAutomationError: LocalizedError, Sendable {
                 return L10n.tFormat("Drone 构建 #%d 未成功（状态：%@）：%@", number, status, link.absoluteString)
             }
             return L10n.tFormat("Drone 构建 #%d 未成功（状态：%@）。", number, status)
+        case .promoteTargetMismatch(let buildNumber, let expected, let actual):
+            return L10n.tFormat(
+                "Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。",
+                buildNumber,
+                actual.isEmpty ? "—" : actual,
+                expected
+            )
         case .timeout(let branch):
             return L10n.tFormat("等待 Drone 分支 %@ 构建超时。", branch)
         }
@@ -111,16 +121,15 @@ enum DroneAutomationService {
 
         while true {
             try Task.checkCancellation()
-            let builds = try await fetchBuilds(
-                server: server,
-                owner: target.owner,
-                repo: target.repo,
-                branch: branch,
-                token: token
-            )
             let now = Date()
             if let number = foundBuildNumber {
-                if let build = builds.first(where: { $0.number == number }) {
+                if let build = try await fetchBuild(
+                    server: server,
+                    owner: target.owner,
+                    repo: target.repo,
+                    number: number,
+                    token: token
+                ) {
                     if build.status == "success" {
                         let message = L10n.tFormat("Drone 构建 #%d 打包成功。", build.number)
                         if message != lastMessage { onProgress?(message) }
@@ -146,44 +155,53 @@ enum DroneAutomationService {
                 if now.timeIntervalSince(startedAt) > buildTimeout {
                     throw DroneAutomationError.timeout(branch: branch)
                 }
-            } else if let match = builds
-                .filter({
-                    $0.branch == branch
-                        && $0.event != "promote"
-                        && Self.commitMatches($0.commit, commitOID)
-                })
-                .max(by: { $0.number < $1.number }) {
-                foundBuildNumber = match.number
-                if match.status == "success" {
-                    let message = L10n.tFormat("Drone 构建 #%d 打包成功。", match.number)
-                    onProgress?(message)
-                    return match
-                }
-                if Self.failureStatuses.contains(match.status) {
-                    throw DroneAutomationError.buildFailed(
-                        number: match.number,
-                        status: match.status,
-                        link: match.link
-                    )
-                }
-                let message = L10n.tFormat(
-                    "已发现 Drone 构建 #%d（状态：%@），等待打包完成…",
-                    match.number,
-                    match.status
-                )
-                lastMessage = message
-                onProgress?(message)
             } else {
-                let message = L10n.tFormat(
-                    "正在等待 Drone 为分支 %@ 创建构建…",
-                    branch
+                let builds = try await fetchBuilds(
+                    server: server,
+                    owner: target.owner,
+                    repo: target.repo,
+                    branch: branch,
+                    token: token
                 )
-                if message != lastMessage {
+                if let match = builds
+                    .filter({
+                        $0.branch == branch
+                            && $0.event == "push"
+                            && Self.commitMatches($0.commit, commitOID)
+                    })
+                    .max(by: { $0.number < $1.number }) {
+                    foundBuildNumber = match.number
+                    if match.status == "success" {
+                        let message = L10n.tFormat("Drone 构建 #%d 打包成功。", match.number)
+                        onProgress?(message)
+                        return match
+                    }
+                    if Self.failureStatuses.contains(match.status) {
+                        throw DroneAutomationError.buildFailed(
+                            number: match.number,
+                            status: match.status,
+                            link: match.link
+                        )
+                    }
+                    let message = L10n.tFormat(
+                        "已发现 Drone 构建 #%d（状态：%@），等待打包完成…",
+                        match.number,
+                        match.status
+                    )
                     lastMessage = message
                     onProgress?(message)
-                }
-                if now.timeIntervalSince(startedAt) > creationTimeout {
-                    throw DroneAutomationError.buildNotFound(branch: branch, commit: commitOID)
+                } else {
+                    let message = L10n.tFormat(
+                        "正在等待 Drone 为分支 %@ 创建构建…",
+                        branch
+                    )
+                    if message != lastMessage {
+                        lastMessage = message
+                        onProgress?(message)
+                    }
+                    if now.timeIntervalSince(startedAt) > creationTimeout {
+                        throw DroneAutomationError.buildNotFound(branch: branch, commit: commitOID)
+                    }
                 }
             }
             try await Task.sleep(nanoseconds: UInt64(max(pollInterval, 0.5) * 1_000_000_000))
@@ -197,7 +215,7 @@ enum DroneAutomationService {
         buildNumber: Int,
         targetEnvironment: String,
         token: String
-    ) async throws -> DroneBuildInfo? {
+    ) async throws -> DroneBuildInfo {
         guard let server = normalizedServerURL(serverURL) else {
             throw DroneAutomationError.invalidServerURL
         }
@@ -234,11 +252,20 @@ enum DroneAutomationService {
                 parseMessage(data) ?? ""
             )
         }
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let build = parseBuild(object) {
-            return build
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let build = parseBuild(object) else {
+            throw DroneAutomationError.invalidResponse
         }
-        return nil
+        let actualTarget = build.deployTo?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard actualTarget == promoteTarget else {
+            throw DroneAutomationError.promoteTargetMismatch(
+                buildNumber: build.number > 0 ? build.number : buildNumber,
+                expected: promoteTarget,
+                actual: actualTarget
+            )
+        }
+        return build
     }
 
     // MARK: - Private
@@ -259,7 +286,7 @@ enum DroneAutomationService {
             path: "/api/repos/\(owner)/\(repo)/builds",
             queryItems: [
                 URLQueryItem(name: "branch", value: branch),
-                URLQueryItem(name: "limit", value: "20"),
+                URLQueryItem(name: "per_page", value: "100"),
             ]
         ) else {
             throw DroneAutomationError.invalidResponse
@@ -281,6 +308,41 @@ enum DroneAutomationService {
             throw DroneAutomationError.invalidResponse
         }
         return items.compactMap(parseBuild)
+    }
+
+    /// 按构建编号获取单条构建，避免其他人持续推送后构建被列表分页挤出。
+    private static func fetchBuild(
+        server: URL,
+        owner: String,
+        repo: String,
+        number: Int,
+        token: String
+    ) async throws -> DroneBuildInfo? {
+        guard let url = apiURL(
+            server: server,
+            path: "/api/repos/\(owner)/\(repo)/builds/\(number)",
+            queryItems: []
+        ) else {
+            throw DroneAutomationError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else {
+            throw DroneAutomationError.apiFailure(
+                http.statusCode,
+                parseMessage(data) ?? ""
+            )
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DroneAutomationError.invalidResponse
+        }
+        return parseBuild(object)
     }
 
     private static func apiURL(
@@ -309,14 +371,26 @@ enum DroneAutomationService {
         let branch = buildBranch(object)
         let event = (object["event"] as? String ?? "").lowercased()
         let link = (object["link"] as? String).flatMap(URL.init(string:))
+        let deployTo = parseDeployTo(object)
         return DroneBuildInfo(
             number: number,
             status: status,
             branch: branch,
             commit: commit,
             event: event,
-            link: link
+            link: link,
+            deployTo: deployTo
         )
+    }
+
+    private static func parseDeployTo(_ object: [String: Any]) -> String? {
+        for key in ["deploy_to", "deployment", "deploy", "deploy_type", "deployment_type"] {
+            if let value = object[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
     }
 
     private static func buildBranch(_ object: [String: Any]) -> String {
@@ -336,10 +410,12 @@ enum DroneAutomationService {
     }
 
     private static func commitMatches(_ candidate: String, _ expected: String) -> Bool {
-        let lhs = candidate.lowercased()
-        let rhs = expected.lowercased()
+        let lhs = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rhs = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lhs.isEmpty, !rhs.isEmpty else { return false }
         if lhs == rhs { return true }
+        // 完整提交哈希必须完全一致，禁止前缀误匹配其他提交的构建。
+        if lhs.count >= 40 || rhs.count >= 40 { return false }
         let minLength = min(lhs.count, rhs.count)
         guard minLength >= 7 else { return false }
         return lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)

@@ -247,7 +247,7 @@ struct ReleaseSettingsPane: View {
 
             SettingsCard(
                 "Drone 自动监控并 Promote",
-                description: "测试分支推送后监控 Drone 对应仓库的最新构建；打包成功后自动触发 Promote。需要保存 Drone 访问令牌。",
+                description: "测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。",
                 isOn: $profile.droneEnabled
             )
             if profile.droneEnabled {
@@ -263,9 +263,14 @@ struct ReleaseSettingsPane: View {
                 )
                 SettingsFieldRow(
                     title: "Promote 目标",
-                    placeholder: "production / prod",
+                    placeholder: "test",
                     text: $profile.dronePromoteTarget
                 )
+                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+                    .fixedSize(horizontal: false, vertical: true)
                 SettingsFieldRow(
                     title: "Drone 令牌",
                     placeholder: hasStoredDroneToken
@@ -1009,20 +1014,20 @@ struct ReleaseSettingsPane: View {
         if let tab = appModel.tabs.first(where: { tab in
             tab.url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == canonicalTarget
         }) {
-            availableLocalBranches = tab.model.snapshot.refs
-                .filter { $0.kind == .branch }
-                .map(\.shortName)
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            availableLocalBranches = Self.collectBranchNames(
+                refs: tab.model.snapshot.refs,
+                remotes: tab.model.snapshot.remotes
+            )
             return
         }
         let key = project.key
         branchRefreshTask = Task {
-            guard let repository = try? await GitRepository.open(at: url),
-                  let refs = try? await repository.refs() else { return }
-            let names = refs
-                .filter { $0.kind == .branch }
-                .map(\.shortName)
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let names = await Task.detached(priority: .utility) {
+                guard let repository = try? await GitRepository.open(at: url),
+                      let refs = try? await repository.refs(),
+                      let remotes = try? await repository.remotes() else { return [String]() }
+                return Self.collectBranchNames(refs: refs, remotes: remotes)
+            }.value
             guard !Task.isCancelled, selectedProjectKey == key else { return }
             availableLocalBranches = names
         }

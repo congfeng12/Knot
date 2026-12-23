@@ -82,7 +82,7 @@ struct GiteaSettingsPane: View {
             section("使用说明") {
                 SettingsInfoCard(
                     title: "Gitea API 鉴权",
-                    description: "创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用 设置 → GitHub 中的令牌。令牌不会写入仓库或 Git 配置。"
+                    description: "创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用此页 GitHub 标签页中的令牌。令牌不会写入仓库或 Git 配置。"
                 )
             }
         }

@@ -1530,3 +1530,13 @@
 "搜索分支或占位符" = "搜索分支或占位符";
 "本次发布版本号" = "本次发布版本号";
 "模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。" = "模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。";
+"Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。" = "Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。";
+"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。" = "Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。";
+"已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。" = "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。";
+"测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。" = "测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。";
+"Git 平台" = "Git 平台";
+"GitHub 设置" = "GitHub 设置";
+"Gitea 设置" = "Gitea 设置";
+"Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain." = "创建具有只读仓库权限的细粒度令牌，然后粘贴到这里。该令牌仅用于 GitHub；Gitea 令牌请在此页的 Gitea 标签页中配置。Knot 会将其保存在 macOS 钥匙串中。";
+"The token authenticates GitHub API requests such as account verification. Gitea repositories use the separate token configured in the Gitea tab on this page. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper." = "该令牌用于账号验证等 GitHub API 请求。Gitea 仓库使用此页 Gitea 标签页中单独配置的令牌。SSH 远端继续使用 SSH 密钥；HTTPS 远端继续使用 Git 的凭据助手。";
+"创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用此页 GitHub 标签页中的令牌。令牌不会写入仓库或 Git 配置。" = "创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用此页 GitHub 标签页中的令牌。令牌不会写入仓库或 Git 配置。";

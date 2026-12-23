@@ -1386,3 +1386,13 @@
 "搜索分支或占位符" = "Search branches or placeholders";
 "本次发布版本号" = "This release version";
 "模板支持占位符：{branch} 当前发布分支；{base} 基线分支；{version} 本次发布版本号；{source} 原始来源分支（发起发布的分支）。" = "Templates support placeholders: {branch} is the current release branch; {base} is the base branch; {version} is this release version; {source} is the original source branch (the branch where the release started).";
+"Drone 构建 #%d 的 Promote 返回的 Deployment 类型为“%@”，与配置的目标“%@”不一致。" = "The promote response for Drone build #%d returned Deployment type “%@”, which does not match the configured target “%@”.";
+"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；仅触发本次推送对应的测试分支构建。" = "The Promote target is the Deployment type created by Drone Promote (for example, test); only the test branch build for this push is triggered.";
+"已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。" = "Triggered automatic Promote for Drone build #%d (Deployment type: %@).";
+"测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。" = "After pushing the test branch, only the Drone build for this pushed commit is monitored; once packaging succeeds, Promote is triggered automatically using the Promote target as the Deployment type. A saved Drone access token is required.";
+"Git 平台" = "Git platforms";
+"GitHub 设置" = "GitHub settings";
+"Gitea 设置" = "Gitea settings";
+"Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain." = "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain.";
+"The token authenticates GitHub API requests such as account verification. Gitea repositories use the separate token configured in the Gitea tab on this page. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper." = "The token authenticates GitHub API requests such as account verification. Gitea repositories use the separate token configured in the Gitea tab on this page. SSH remotes keep using your SSH key; HTTPS remotes keep using Git's credential helper.";
+"创建合并请求时，Gitea 仓库只读取此处的 Gitea Access Token，不会回退使用 GitHub 令牌；访问 GitHub 仓库仍使用此页 GitHub 标签页中的令牌。令牌不会写入仓库或 Git 配置。" = "When creating pull requests, Gitea repositories only use the Gitea Access Token configured here and never fall back to the GitHub token. GitHub repositories continue to use the token in the GitHub tab on this page. Tokens are never written to repositories or Git config.";
