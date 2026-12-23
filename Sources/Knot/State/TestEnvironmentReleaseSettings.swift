@@ -7,6 +7,7 @@ enum TestEnvironmentReleaseSettings {
     static let maximumConcurrency = 8
     static let defaultConcurrency = 2
     static let durationEstimatesKey = "settings.release.testEnvironmentDurationEstimates"
+    static let persistedTasksKey = "settings.release.testEnvironmentPersistedTasks"
 
     static func normalized(_ value: Int) -> Int {
         min(max(value, minimumConcurrency), maximumConcurrency)

@@ -151,6 +151,7 @@ struct TestEnvironmentReleaseDock: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
+            .frame(width: 350, alignment: .leading)
             .background {
                 ZStack {
                     Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
@@ -544,6 +545,11 @@ private struct TestEnvironmentTaskCard: View {
 
     private var queuedContent: some View {
         VStack(alignment: .leading, spacing: 5) {
+            if task.model == nil && !task.hasCompletedGitSteps {
+                Text(L10n.t("等待所属项目重新打开后继续…"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 6) {
                 if let position = center.queuePosition(for: task) {
                     Text(verbatim: L10n.tFormat("排队第 %d 位", position))

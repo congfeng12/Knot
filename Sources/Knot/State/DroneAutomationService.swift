@@ -10,6 +10,9 @@ struct DroneBuildInfo: Sendable, Equatable {
     let link: URL?
     /// Promote 创建的 Deployment 类型（Drone `deploy_to`）。
     let deployTo: String?
+    /// Drone 构建开始/结束时间（用于估算测试分支历史打包耗时）。
+    let startedAt: Date?
+    let finishedAt: Date?
 }
 
 enum DroneAutomationError: LocalizedError, Sendable {
@@ -422,8 +425,67 @@ enum DroneAutomationService {
             commit: commit,
             event: event,
             link: link,
-            deployTo: deployTo
+            deployTo: deployTo,
+            startedAt: parseTimestamp(object["started"]),
+            finishedAt: parseTimestamp(object["finished"])
         )
+    }
+
+
+    /// 读取该项目测试分支最近成功 push 构建的平均打包耗时（秒）。
+    /// 用于给排队/运行中的测试环境发布任务提供更准确的预估完成时间。
+    static func averageSuccessfulBuildDuration(
+        serverURL: String,
+        repository: String,
+        branch: String,
+        token: String,
+        sampleLimit: Int = 10
+    ) async throws -> TimeInterval? {
+        guard let server = normalizedServerURL(serverURL) else {
+            throw DroneAutomationError.invalidServerURL
+        }
+        guard let target = parseRepository(repository) else {
+            throw DroneAutomationError.invalidRepository
+        }
+        guard !token.isEmpty else { throw DroneAutomationError.missingToken }
+        let builds = try await fetchBuilds(
+            server: server,
+            owner: target.owner,
+            repo: target.repo,
+            branch: branch,
+            token: token
+        )
+        let durations = builds.compactMap { build -> TimeInterval? in
+            guard build.branch == branch,
+                  build.event == "push",
+                  build.status == "success",
+                  let started = build.startedAt,
+                  let finished = build.finishedAt else {
+                return nil
+            }
+            let duration = finished.timeIntervalSince(started)
+            guard duration > 1, duration < 6 * 3600 else { return nil }
+            return duration
+        }
+        guard !durations.isEmpty else { return nil }
+        let samples = durations.prefix(max(1, sampleLimit))
+        return samples.reduce(0, +) / Double(samples.count)
+    }
+
+    private static func parseTimestamp(_ value: Any?) -> Date? {
+        let raw: Double?
+        if let number = value as? NSNumber {
+            raw = number.doubleValue
+        } else if let double = value as? Double {
+            raw = double
+        } else if let int = value as? Int {
+            raw = Double(int)
+        } else {
+            raw = nil
+        }
+        guard let raw, raw > 0 else { return nil }
+        let seconds = raw > 1_000_000_000_000 ? raw / 1000 : raw
+        return Date(timeIntervalSince1970: seconds)
     }
 
     private static func parseDeployTo(_ object: [String: Any]) -> String? {

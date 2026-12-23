@@ -87,6 +87,9 @@ struct RootView: View {
         .background(MainWindowConfigurator(appearance: appearance))
         .task {
             await appModel.bootstrap()
+            appModel.testEnvironmentReleaseCenter.resumeAfterLaunch(
+                openModels: appModel.tabs.map(\.model)
+            )
             Task { await appModel.checkForUpdatesIfNeeded() }
             let pending = AppDelegate.consumePendingURLs()
             if !pending.isEmpty {
@@ -103,6 +106,9 @@ struct RootView: View {
                 return
             }
             await appModel.restoreLastRepositoryIfNeeded()
+            appModel.testEnvironmentReleaseCenter.resumeAfterLaunch(
+                openModels: appModel.tabs.map(\.model)
+            )
             #if DEBUG
             if DebugFlags.string("KNOT_PREVIEW_SETTINGS") == "1" {
                 SettingsPreviewWindow.show(appModel: appModel, shortcutStore: shortcutStore)
@@ -118,6 +124,11 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .knotLanguageDidChange)) { _ in
             languageRevision &+= 1
+        }
+        .onChange(of: appModel.tabs.map(\.id)) { _, _ in
+            appModel.testEnvironmentReleaseCenter.attachOpenModels(
+                appModel.tabs.map(\.model)
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appModel.refreshActiveRepositoryOnActivation()

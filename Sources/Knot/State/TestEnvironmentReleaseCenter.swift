@@ -33,7 +33,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         case dronePromote
     }
 
-    enum StepState: Equatable {
+    enum StepState: Equatable, Codable {
         case pending
         case running(String)
         case succeeded(String)
@@ -58,15 +58,17 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         }
     }
 
-    let id = UUID()
-    let model: RepoViewModel
+    static let gitSteps: [Step] = [.pullTest, .mergeTest, .pushTest]
+
+    let id: UUID
+    var model: RepoViewModel?
     let repositoryURL: URL
     let repositoryKey: String
     let projectName: String
     let sourceBranch: String
     let testBranch: String
     let profile: ReleaseProjectProfile
-    let createdAt = Date()
+    let createdAt: Date
     let activeSteps: [Step]
 
     @Published var phase: Phase = .draft
@@ -78,19 +80,23 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     @Published var finishedAt: Date?
     @Published var estimatedDuration: TimeInterval
     @Published var errorMessage: String?
+    @Published var pushedCommitOID: String?
 
     var workTask: Task<Void, Never>?
 
     init(
-        model: RepoViewModel,
+        id: UUID = UUID(),
+        model: RepoViewModel?,
         repositoryURL: URL,
         repositoryKey: String,
         projectName: String,
         sourceBranch: String,
         testBranch: String,
         profile: ReleaseProjectProfile,
-        estimatedDuration: TimeInterval
+        estimatedDuration: TimeInterval,
+        createdAt: Date = Date()
     ) {
+        self.id = id
         self.model = model
         self.repositoryURL = repositoryURL
         self.repositoryKey = repositoryKey
@@ -98,6 +104,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         self.sourceBranch = sourceBranch
         self.testBranch = testBranch
         self.profile = profile
+        self.createdAt = createdAt
         self.estimatedDuration = estimatedDuration
         var steps: [Step] = [.pullTest, .mergeTest, .pushTest]
         if profile.droneEnabled {
@@ -115,6 +122,9 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         guard testBranch != sourceBranch else {
             return L10n.t("来源分支与测试分支不能相同。")
         }
+        if model == nil && !hasCompletedGitSteps {
+            return L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+        }
         guard profile.droneEnabled else { return nil }
         guard DroneAutomationService.normalizedServerURL(profile.droneServerURL) != nil else {
             return DroneAutomationError.invalidServerURL.errorDescription
@@ -126,6 +136,15 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
             return DroneAutomationError.missingPromoteTarget.errorDescription
         }
         return nil
+    }
+
+    var hasCompletedGitSteps: Bool {
+        Self.gitSteps.allSatisfy { (stepStates[$0] ?? .pending).isTerminalSuccess }
+    }
+
+    func attachModel(_ model: RepoViewModel) {
+        self.model = model
+        objectWillChange.send()
     }
 
     var progressFraction: Double {
@@ -163,6 +182,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         droneBuildURL = nil
         droneBuildNumber = nil
         errorMessage = nil
+        pushedCommitOID = nil
         startedAt = nil
         finishedAt = nil
         queuedAt = Date()
@@ -202,15 +222,26 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
 final class TestEnvironmentReleaseCenter: ObservableObject {
     @Published private(set) var tasks: [TestEnvironmentReleaseTask] = []
     @Published var isDockVisible = false
-    @Published var isDockCollapsed = false
+    @Published var isDockCollapsed = false {
+        didSet {
+            guard !isRestoringPersistedState, oldValue != isDockCollapsed else { return }
+            schedulePersist()
+        }
+    }
 
     private var activeRepositoryKeys: Set<String> = []
     private var durationEstimates: [String: TimeInterval] = [:]
     private var scheduleRetryTask: Task<Void, Never>?
     private var taskObservations: [UUID: AnyCancellable] = [:]
+    private var estimateRefreshTasks: [UUID: Task<Void, Never>] = [:]
+    private var persistTask: Task<Void, Never>?
+    private var isRestoringPersistedState = false
+
+    private static let gitStepsOverhead: TimeInterval = 15
 
     init() {
         durationEstimates = Self.loadDurationEstimates()
+        restorePersistedState()
     }
 
     var runningCount: Int {
@@ -255,14 +286,17 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             sourceBranch: sourceBranch,
             testBranch: testBranch,
             profile: profile,
-            estimatedDuration: estimateDuration(forRepositoryKey: key, profile: profile)
+            estimatedDuration: estimateDuration(
+                forKey: Self.estimateKey(repositoryKey: key, testBranch: testBranch),
+                profile: profile
+            )
         )
         tasks.append(task)
-        taskObservations[task.id] = task.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
+        observe(task)
         isDockVisible = true
         isDockCollapsed = false
+        schedulePersist()
+        refreshHistoryEstimate(for: task)
         return task
     }
 
@@ -319,23 +353,25 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         guard let task = task(id: taskID) else { return }
         guard task.phase != .running else { return }
         tasks.removeAll { $0.id == taskID }
-        taskObservations.removeValue(forKey: taskID)
+        forget(taskID)
         if tasks.isEmpty {
             isDockVisible = false
             isDockCollapsed = false
         }
+        schedulePersist()
     }
 
     func clearFinished() {
         let finishedIDs = tasks.filter { $0.phase.isTerminal }.map(\.id)
         for id in finishedIDs {
-            taskObservations.removeValue(forKey: id)
+            forget(id)
         }
         tasks.removeAll { $0.phase.isTerminal }
         if tasks.isEmpty {
             isDockVisible = false
             isDockCollapsed = false
         }
+        schedulePersist()
     }
 
     func dismissDock() {
@@ -345,14 +381,41 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         }
         let finishedIDs = tasks.filter { $0.phase.isTerminal }.map(\.id)
         for id in finishedIDs {
-            taskObservations.removeValue(forKey: id)
+            forget(id)
         }
         tasks.removeAll { $0.phase.isTerminal }
         isDockVisible = false
         isDockCollapsed = false
+        schedulePersist()
     }
 
     func refreshConcurrency() {
+        schedule()
+    }
+
+    /// 将已打开的项目模型关联到恢复出的任务，并调度可继续执行的任务。
+    func attachOpenModels(_ models: [RepoViewModel]) {
+        var changed = false
+        for task in tasks where task.model == nil && !task.hasCompletedGitSteps {
+            if let model = models.first(where: {
+                Self.repositoryKey(for: $0.repositoryURL) == task.repositoryKey
+            }) {
+                task.attachModel(model)
+                changed = true
+            }
+        }
+        if changed {
+            schedulePersist()
+            schedule()
+        }
+    }
+
+    /// 启动恢复：关联项目模型、刷新历史耗时并继续未完成任务。
+    func resumeAfterLaunch(openModels: [RepoViewModel]) {
+        attachOpenModels(openModels)
+        for task in tasks where task.profile.droneEnabled && task.phase.isActive {
+            refreshHistoryEstimate(for: task)
+        }
         schedule()
     }
 
@@ -387,9 +450,14 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
 
     private func enqueue(_ task: TestEnvironmentReleaseTask) {
         task.resetForQueue()
-        task.estimatedDuration = estimateDuration(forRepositoryKey: task.repositoryKey, profile: task.profile)
+        task.estimatedDuration = estimateDuration(
+            forKey: Self.estimateKey(repositoryKey: task.repositoryKey, testBranch: task.testBranch),
+            profile: task.profile
+        )
         task.phase = .queued
+        schedulePersist()
         schedule()
+        refreshHistoryEstimate(for: task)
     }
 
     private func schedule() {
@@ -403,7 +471,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         for task in tasks where task.phase == .queued {
             if running >= limit { break }
             if activeRepositoryKeys.contains(task.repositoryKey) { continue }
-            if task.model.isBusy {
+            if !task.hasCompletedGitSteps && task.model == nil { continue }
+            if task.model?.isBusy == true {
                 deferredByBusyRepo = true
                 continue
             }
@@ -441,107 +510,185 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 task.phase = .succeeded
                 recordDuration(for: task)
             }
+            schedulePersist()
             schedule()
         }
 
         let profile = task.profile
         do {
             try Task.checkCancellation()
-            let pullMessage = L10n.tFormat("正在拉取最新测试分支 %@…", task.testBranch)
-            task.beginStep(.pullTest, message: pullMessage)
-            try await task.model.prepareTestBranchForRelease(name: task.testBranch)
-            try Task.checkCancellation()
-            task.completeStep(
-                .pullTest,
-                message: L10n.tFormat("测试分支 %@ 已更新到最新。", task.testBranch)
-            )
-
-            let mergeMessage = L10n.tFormat("正在将 %@ 合并到 %@…", task.sourceBranch, task.testBranch)
-            task.beginStep(.mergeTest, message: mergeMessage)
-            _ = try await task.model.mergeMainBranchForSync(
-                source: task.sourceBranch,
-                target: task.testBranch
-            )
-            try Task.checkCancellation()
-            task.completeStep(
-                .mergeTest,
-                message: L10n.tFormat("已将 %@ 合并到 %@。", task.sourceBranch, task.testBranch)
-            )
-            let mergedOID = task.model.snapshot.refs.first {
-                $0.kind == .branch && $0.shortName == task.testBranch
-            }?.oid
-
-            let pushMessage = L10n.tFormat("正在推送测试分支 %@…", task.testBranch)
-            task.beginStep(.pushTest, message: pushMessage)
-            _ = try await task.model.pushReleaseBranch(task.testBranch)
-            try Task.checkCancellation()
-            task.completeStep(
-                .pushTest,
-                message: L10n.tFormat("已推送测试分支 %@ 到远端。", task.testBranch)
-            )
-            let pushedOID = task.model.snapshot.refs.first {
-                $0.kind == .branch && $0.shortName == task.testBranch
-            }?.oid ?? mergedOID ?? ""
-
-            if profile.droneEnabled {
-                task.beginStep(.droneBuild, message: L10n.t("正在读取 Drone 访问令牌…"))
-                let token = await Task.detached(priority: .utility) {
-                    DroneCredentialStore.token()
-                }.value
-                guard let token, !token.isEmpty else {
-                    throw DroneAutomationError.missingToken
+            if task.stepStates[.pullTest]?.isTerminalSuccess != true {
+                guard let model = task.model else {
+                    throw GitError.invalidOutput(
+                        command: "test release",
+                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                    )
                 }
-                try Task.checkCancellation()
-                let taskID = task.id
-                let build = try await DroneAutomationService.waitForSuccessfulBuild(
-                    serverURL: profile.droneServerURL,
-                    repository: profile.droneRepository,
-                    branch: task.testBranch,
-                    commitOID: pushedOID,
-                    token: token,
-                    onProgress: { [weak self] message in
-                        Task { @MainActor in
-                            self?.task(id: taskID)?.updateRunningStep(.droneBuild, message: message)
-                        }
-                    }
-                )
-                try Task.checkCancellation()
-                task.droneBuildNumber = build.number
-                task.droneBuildURL = DroneAutomationService.buildPageURL(
-                    serverURL: profile.droneServerURL,
-                    repository: profile.droneRepository,
-                    buildNumber: build.number
-                )
-                task.completeStep(
-                    .droneBuild,
-                    message: L10n.tFormat("Drone 构建 #%d 打包成功。", build.number)
-                )
-
-                let target = profile.dronePromoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
                 task.beginStep(
-                    .dronePromote,
+                    .pullTest,
+                    message: L10n.tFormat("正在拉取最新测试分支 %@…", task.testBranch)
+                )
+                try await model.prepareTestBranchForRelease(name: task.testBranch)
+                try Task.checkCancellation()
+                task.completeStep(
+                    .pullTest,
+                    message: L10n.tFormat("测试分支 %@ 已更新到最新。", task.testBranch)
+                )
+            }
+
+            if task.stepStates[.mergeTest]?.isTerminalSuccess != true {
+                guard let model = task.model else {
+                    throw GitError.invalidOutput(
+                        command: "test release",
+                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                    )
+                }
+                task.beginStep(
+                    .mergeTest,
                     message: L10n.tFormat(
-                        "正在触发构建 #%d 自动 Promote 到 %@…",
-                        build.number,
-                        target
+                        "正在将 %@ 合并到 %@…",
+                        task.sourceBranch,
+                        task.testBranch
                     )
                 )
-                _ = try await DroneAutomationService.promoteBuild(
-                    serverURL: profile.droneServerURL,
-                    repository: profile.droneRepository,
-                    buildNumber: build.number,
-                    targetEnvironment: target,
-                    token: token
+                _ = try await model.mergeMainBranchForSync(
+                    source: task.sourceBranch,
+                    target: task.testBranch
                 )
                 try Task.checkCancellation()
                 task.completeStep(
-                    .dronePromote,
-                    message: L10n.tFormat(
-                        "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。",
-                        build.number,
-                        target
-                    )
+                    .mergeTest,
+                    message: L10n.tFormat("已将 %@ 合并到 %@。", task.sourceBranch, task.testBranch)
                 )
+            }
+
+            if task.stepStates[.pushTest]?.isTerminalSuccess != true {
+                guard let model = task.model else {
+                    throw GitError.invalidOutput(
+                        command: "test release",
+                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                    )
+                }
+                let mergedOID = model.snapshot.refs.first {
+                    $0.kind == .branch && $0.shortName == task.testBranch
+                }?.oid
+                task.beginStep(
+                    .pushTest,
+                    message: L10n.tFormat("正在推送测试分支 %@…", task.testBranch)
+                )
+                _ = try await model.pushReleaseBranch(task.testBranch)
+                try Task.checkCancellation()
+                let pushedOID = model.snapshot.refs.first {
+                    $0.kind == .branch && $0.shortName == task.testBranch
+                }?.oid ?? mergedOID ?? ""
+                if !pushedOID.isEmpty {
+                    task.pushedCommitOID = pushedOID
+                }
+                task.completeStep(
+                    .pushTest,
+                    message: L10n.tFormat("已推送测试分支 %@ 到远端。", task.testBranch)
+                )
+            }
+
+            let pushedOID = task.pushedCommitOID ?? ""
+            if profile.droneEnabled {
+                let needsBuild = task.stepStates[.droneBuild]?.isTerminalSuccess != true
+                let needsPromote = task.stepStates[.dronePromote]?.isTerminalSuccess != true
+                if needsBuild || needsPromote {
+                    if needsBuild {
+                        task.beginStep(.droneBuild, message: L10n.t("正在读取 Drone 访问令牌…"))
+                    } else {
+                        task.beginStep(.dronePromote, message: L10n.t("正在读取 Drone 访问令牌…"))
+                    }
+                    let token = await Task.detached(priority: .utility) {
+                        DroneCredentialStore.token()
+                    }.value
+                    guard let token, !token.isEmpty else {
+                        throw DroneAutomationError.missingToken
+                    }
+                    try Task.checkCancellation()
+
+                    var buildNumber = task.droneBuildNumber
+                    if needsBuild {
+                        guard !pushedOID.isEmpty else {
+                            throw GitError.invalidOutput(
+                                command: "drone",
+                                detail: L10n.t("缺少已推送提交信息，无法继续监控 Drone 构建，请重新发布。")
+                            )
+                        }
+                        task.beginStep(
+                            .droneBuild,
+                            message: L10n.tFormat("正在等待 Drone 为分支 %@ 创建构建…", task.testBranch)
+                        )
+                        let taskID = task.id
+                        let build = try await DroneAutomationService.waitForSuccessfulBuild(
+                            serverURL: profile.droneServerURL,
+                            repository: profile.droneRepository,
+                            branch: task.testBranch,
+                            commitOID: pushedOID,
+                            token: token,
+                            onProgress: { [weak self] message in
+                                Task { @MainActor in
+                                    self?.task(id: taskID)?
+                                        .updateRunningStep(.droneBuild, message: message)
+                                }
+                            }
+                        )
+                        try Task.checkCancellation()
+                        buildNumber = build.number
+                        task.droneBuildNumber = build.number
+                        task.droneBuildURL = DroneAutomationService.buildPageURL(
+                            serverURL: profile.droneServerURL,
+                            repository: profile.droneRepository,
+                            buildNumber: build.number
+                        )
+                        task.completeStep(
+                            .droneBuild,
+                            message: L10n.tFormat("Drone 构建 #%d 打包成功。", build.number)
+                        )
+                    } else if let number = task.droneBuildNumber {
+                        task.droneBuildURL = DroneAutomationService.buildPageURL(
+                            serverURL: profile.droneServerURL,
+                            repository: profile.droneRepository,
+                            buildNumber: number
+                        )
+                    }
+
+                    if needsPromote {
+                        guard let number = buildNumber else {
+                            throw GitError.invalidOutput(
+                                command: "drone",
+                                detail: L10n.t("缺少 Drone 构建编号，无法触发 Promote，请重新发布。")
+                            )
+                        }
+                        let target = profile.dronePromoteTarget
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        task.beginStep(
+                            .dronePromote,
+                            message: L10n.tFormat(
+                                "正在触发构建 #%d 自动 Promote 到 %@…",
+                                number,
+                                target
+                            )
+                        )
+                        _ = try await DroneAutomationService.promoteBuild(
+                            serverURL: profile.droneServerURL,
+                            repository: profile.droneRepository,
+                            buildNumber: number,
+                            targetEnvironment: target,
+                            token: token
+                        )
+                        try Task.checkCancellation()
+                        task.completeStep(
+                            .dronePromote,
+                            message: L10n.tFormat(
+                                "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。",
+                                number,
+                                target
+                            )
+                        )
+                    }
+                }
             }
 
             try Task.checkCancellation()
@@ -555,7 +702,9 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 task.markCancelled()
                 task.phase = .cancelled
             } else {
-                let message = task.model.describe(error)
+                let message = task.model?.describe(error)
+                    ?? (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
                 task.failRunningStep(message: message)
                 task.errorMessage = message
                 task.phase = .failed
@@ -603,8 +752,48 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         return result
     }
 
+    private func refreshHistoryEstimate(for task: TestEnvironmentReleaseTask) {
+        guard task.profile.droneEnabled else { return }
+        let serverURL = task.profile.droneServerURL
+        let repository = task.profile.droneRepository
+        let branch = task.testBranch
+        guard DroneAutomationService.normalizedServerURL(serverURL) != nil,
+              DroneAutomationService.parseRepository(repository) != nil,
+              !branch.isEmpty else {
+            return
+        }
+        estimateRefreshTasks[task.id]?.cancel()
+        let taskID = task.id
+        let work = Task { @MainActor [weak self, weak task] in
+            let token = await Task.detached(priority: .utility) {
+                DroneCredentialStore.token()
+            }.value
+            guard let token, !token.isEmpty, !Task.isCancelled else { return }
+            let average = try? await DroneAutomationService.averageSuccessfulBuildDuration(
+                serverURL: serverURL,
+                repository: repository,
+                branch: branch,
+                token: token
+            )
+            guard let self, let task, let average, !Task.isCancelled else { return }
+            guard self.tasks.contains(where: { $0.id == taskID }), task.phase.isActive else {
+                return
+            }
+            let estimate = max(average + Self.gitStepsOverhead, 20)
+            task.estimatedDuration = estimate
+            let key = Self.estimateKey(
+                repositoryKey: task.repositoryKey,
+                testBranch: task.testBranch
+            )
+            self.durationEstimates[key] = estimate
+            self.saveDurationEstimates()
+            self.estimateRefreshTasks[taskID] = nil
+        }
+        estimateRefreshTasks[task.id] = work
+    }
+
     private func estimateDuration(
-        forRepositoryKey key: String,
+        forKey key: String,
         profile: ReleaseProjectProfile
     ) -> TimeInterval {
         if let measured = durationEstimates[key], measured > 5 {
@@ -618,12 +807,17 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
               let finished = task.finishedAt else { return }
         let duration = finished.timeIntervalSince(started)
         guard duration > 1 else { return }
-        if let old = durationEstimates[task.repositoryKey] {
-            durationEstimates[task.repositoryKey] = old * 0.6 + duration * 0.4
+        let key = Self.estimateKey(repositoryKey: task.repositoryKey, testBranch: task.testBranch)
+        if let old = durationEstimates[key] {
+            durationEstimates[key] = old * 0.6 + duration * 0.4
         } else {
-            durationEstimates[task.repositoryKey] = duration
+            durationEstimates[key] = duration
         }
         saveDurationEstimates()
+    }
+
+    private static func estimateKey(repositoryKey: String, testBranch: String) -> String {
+        "\(repositoryKey)|\(testBranch)"
     }
 
     private static func repositoryKey(for url: URL) -> String {
@@ -646,4 +840,153 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         guard let data = try? JSONEncoder().encode(durationEstimates) else { return }
         UserDefaults.standard.set(data, forKey: TestEnvironmentReleaseSettings.durationEstimatesKey)
     }
+
+    // MARK: - Persistence
+
+    private func observe(_ task: TestEnvironmentReleaseTask) {
+        taskObservations[task.id] = task.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.schedulePersist()
+        }
+    }
+
+    private func forget(_ taskID: UUID) {
+        taskObservations.removeValue(forKey: taskID)
+        estimateRefreshTasks[taskID]?.cancel()
+        estimateRefreshTasks.removeValue(forKey: taskID)
+    }
+
+    private func schedulePersist() {
+        guard !isRestoringPersistedState else { return }
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            self?.persistTasksNow()
+        }
+    }
+
+    private func persistTasksNow() {
+        let activeTasks = tasks.filter { $0.phase.isActive }
+        guard !activeTasks.isEmpty else {
+            UserDefaults.standard.removeObject(forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
+            return
+        }
+        let snapshot = PersistedState(
+            tasks: activeTasks.map { task in
+                PersistedTask(
+                    id: task.id,
+                    repositoryPath: task.repositoryURL.path,
+                    repositoryKey: task.repositoryKey,
+                    projectName: task.projectName,
+                    sourceBranch: task.sourceBranch,
+                    testBranch: task.testBranch,
+                    profile: task.profile,
+                    phase: Self.phaseKey(task.phase),
+                    stepStates: Dictionary(
+                        uniqueKeysWithValues: task.activeSteps.map {
+                            ($0.rawValue, task.stepStates[$0] ?? .pending)
+                        }
+                    ),
+                    droneBuildURL: task.droneBuildURL,
+                    droneBuildNumber: task.droneBuildNumber,
+                    queuedAt: task.queuedAt,
+                    startedAt: task.startedAt,
+                    finishedAt: task.finishedAt,
+                    estimatedDuration: task.estimatedDuration,
+                    errorMessage: task.errorMessage,
+                    pushedCommitOID: task.pushedCommitOID,
+                    createdAt: task.createdAt
+                )
+            },
+            isDockCollapsed: isDockCollapsed
+        )
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        UserDefaults.standard.set(data, forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
+    }
+
+    private func restorePersistedState() {
+        guard let data = UserDefaults.standard.data(
+            forKey: TestEnvironmentReleaseSettings.persistedTasksKey
+        ),
+        let saved = try? JSONDecoder().decode(PersistedState.self, from: data),
+        !saved.tasks.isEmpty else {
+            return
+        }
+        isRestoringPersistedState = true
+        defer { isRestoringPersistedState = false }
+        for item in saved.tasks where item.phase != "succeeded"
+            && item.phase != "failed"
+            && item.phase != "cancelled" {
+            let url = URL(fileURLWithPath: item.repositoryPath)
+            let task = TestEnvironmentReleaseTask(
+                id: item.id,
+                model: nil,
+                repositoryURL: url,
+                repositoryKey: item.repositoryKey,
+                projectName: item.projectName,
+                sourceBranch: item.sourceBranch,
+                testBranch: item.testBranch,
+                profile: item.profile,
+                estimatedDuration: item.estimatedDuration,
+                createdAt: item.createdAt
+            )
+            var restoredSteps: [TestEnvironmentReleaseTask.Step: TestEnvironmentReleaseTask.StepState] = [:]
+            for step in task.activeSteps {
+                restoredSteps[step] = item.stepStates[step.rawValue] ?? .pending
+            }
+            task.stepStates = restoredSteps
+            task.phase = item.phase == "draft" ? .draft : .queued
+            task.droneBuildURL = item.droneBuildURL
+            task.droneBuildNumber = item.droneBuildNumber
+            task.queuedAt = item.queuedAt
+            task.startedAt = item.startedAt
+            task.finishedAt = item.finishedAt
+            task.errorMessage = item.errorMessage
+            task.pushedCommitOID = item.pushedCommitOID
+            tasks.append(task)
+            observe(task)
+        }
+        if !tasks.isEmpty {
+            isDockVisible = true
+            isDockCollapsed = saved.isDockCollapsed
+        }
+    }
+
+    private static func phaseKey(_ phase: TestEnvironmentReleaseTask.Phase) -> String {
+        switch phase {
+        case .draft: return "draft"
+        case .queued: return "queued"
+        case .running: return "running"
+        case .succeeded: return "succeeded"
+        case .failed: return "failed"
+        case .cancelled: return "cancelled"
+        }
+    }
+}
+
+private struct PersistedState: Codable {
+    let tasks: [PersistedTask]
+    let isDockCollapsed: Bool
+}
+
+private struct PersistedTask: Codable {
+    let id: UUID
+    let repositoryPath: String
+    let repositoryKey: String
+    let projectName: String
+    let sourceBranch: String
+    let testBranch: String
+    let profile: ReleaseProjectProfile
+    let phase: String
+    let stepStates: [String: TestEnvironmentReleaseTask.StepState]
+    let droneBuildURL: URL?
+    let droneBuildNumber: Int?
+    let queuedAt: Date?
+    let startedAt: Date?
+    let finishedAt: Date?
+    let estimatedDuration: TimeInterval
+    let errorMessage: String?
+    let pushedCommitOID: String?
+    let createdAt: Date
 }
