@@ -119,38 +119,11 @@ struct ReleaseBranchSheet: View {
     }
 
     private var localBranches: [RefInfo] {
-        model.snapshot.refs
-            .filter { $0.kind == .branch && $0.shortName != sourceBranch }
-            .filter {
-                ReleaseAutomationSettings.matchesBranch(
-                    $0.shortName,
-                    prefixesRaw: branchPrefixesRaw
-                ) && matchesQuery($0.shortName)
-            }
-            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+        localMatches(for: query.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private var remoteBranches: [RefInfo] {
-        model.snapshot.refs
-            .filter {
-                $0.kind == .remoteBranch
-                    && !$0.shortName.hasSuffix("/HEAD")
-                    && $0.shortName != sourceBranch
-            }
-            .filter {
-                let localName = localName(forRemote: $0)
-                return ReleaseAutomationSettings.matchesBranch(
-                    localName,
-                    prefixesRaw: branchPrefixesRaw
-                ) && matchesQuery($0.shortName)
-            }
-            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
-    }
-
-    private func matchesQuery(_ name: String) -> Bool {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return true }
-        return name.localizedCaseInsensitiveContains(needle)
+        remoteMatches(for: query.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func localName(forRemote ref: RefInfo) -> String {
@@ -218,11 +191,86 @@ struct ReleaseBranchSheet: View {
             profile = ReleaseProjectProfileStore.profile(for: identity)
             profileLoaded = true
         }
+        .onChange(of: query) { _, newValue in
+            handleQueryChange(newValue)
+        }
         .onDisappear {
             workTask?.cancel()
             workTask = nil
         }
         .interactiveDismissDisabled(running)
+    }
+
+    // MARK: - Search routing
+
+    private func localMatches(for needle: String) -> [RefInfo] {
+        model.snapshot.refs
+            .filter { $0.kind == .branch && $0.shortName != sourceBranch }
+            .filter {
+                ReleaseAutomationSettings.matchesBranch(
+                    $0.shortName,
+                    prefixesRaw: branchPrefixesRaw
+                ) && (needle.isEmpty || $0.shortName.localizedCaseInsensitiveContains(needle))
+            }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+    }
+
+    private func remoteMatches(for needle: String) -> [RefInfo] {
+        model.snapshot.refs
+            .filter {
+                $0.kind == .remoteBranch
+                    && !$0.shortName.hasSuffix("/HEAD")
+                    && $0.shortName != sourceBranch
+            }
+            .filter {
+                let localName = localName(forRemote: $0)
+                let scoped = ReleaseAutomationSettings.matchesBranch(
+                    localName,
+                    prefixesRaw: branchPrefixesRaw
+                )
+                let queryMatched = needle.isEmpty
+                    || $0.shortName.localizedCaseInsensitiveContains(needle)
+                return scoped && queryMatched
+            }
+            .sorted { $0.shortName.localizedStandardCompare($1.shortName) == .orderedAscending }
+    }
+
+    private func handleQueryChange(_ raw: String) {
+        let needle = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return }
+        let local = localMatches(for: needle)
+        let remote = remoteMatches(for: needle)
+        if branchSource == .local {
+            guard local.isEmpty else { return }
+            branchSource = .remote
+            if remote.isEmpty {
+                suggestCreationBranch(for: needle)
+            }
+            return
+        }
+        guard remote.isEmpty else { return }
+        if !local.isEmpty {
+            branchSource = .local
+            return
+        }
+        suggestCreationBranch(for: needle)
+    }
+
+    private func suggestCreationBranch(for query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let prefixes = ReleaseAutomationSettings.normalizedPrefixes(branchPrefixesRaw)
+        let candidate: String
+        if prefixes.contains(where: { trimmed.hasPrefix($0) }) {
+            candidate = trimmed
+        } else if let first = prefixes.first {
+            candidate = first + trimmed
+        } else {
+            candidate = trimmed
+        }
+        guard candidate != sourceBranch else { return }
+        releaseBranchName = candidate
+        remoteStartPoint = nil
     }
 
     // MARK: - Header & flow
@@ -382,11 +430,22 @@ struct ReleaseBranchSheet: View {
     private var branchList: some View {
         let items = branchSource == .local ? localBranches : remoteBranches
         if items.isEmpty {
-            Text(L10n.t(branchSource == .local
-                ? "没有匹配的本地发布分支，可直接输入新分支名从基线分支创建。"
-                : "没有匹配的远端发布分支，可切换本地分支或直接输入新分支名。"))
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            Text(verbatim: !needle.isEmpty && !resolvedReleaseBranch.isEmpty
+                ? L10n.tFormat(
+                    "未找到匹配分支，将从 %@ 创建 %@ 并合并。",
+                    effectiveBaseBranch,
+                    resolvedReleaseBranch
+                )
+                : L10n.t(branchSource == .local
+                    ? "没有匹配的本地发布分支，可直接输入新分支名从基线分支创建。"
+                    : "没有匹配的远端发布分支，可切换本地分支或直接输入新分支名。"))
                 .font(KnotTheme.Fonts.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(
+                    !needle.isEmpty && !resolvedReleaseBranch.isEmpty
+                        ? KnotTheme.Colors.nimbleModified
+                        : KnotTheme.Colors.nimbleTextTertiary
+                )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
         } else {

@@ -1,0 +1,281 @@
+import AppKit
+import DesignSystem
+import GitKit
+import PlatformKit
+import SwiftUI
+
+/// 在设置页弹出版本号文件内容，让用户鼠标框选版本号并生成正则匹配规则。
+struct VersionRuleSelectionSheet: View {
+    let filePath: String
+    let fileURL: URL
+    let initialPattern: String
+    let onApply: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var content = ""
+    @State private var loadError: String?
+    @State private var selectedRange = NSRange(location: 0, length: 0)
+    @State private var selectedText = ""
+    @State private var generatedPattern: String?
+    @State private var patternError: String?
+    @State private var isLoaded = false
+
+    private var previewPattern: String {
+        generatedPattern ?? initialPattern
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            if let loadError {
+                Text(verbatim: loadError)
+                    .font(KnotTheme.Fonts.body)
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            } else {
+                selectionEditor
+                selectionSummary
+            }
+            KnotDivider()
+            footer
+        }
+        .padding(18)
+        .frame(width: 680, height: 560)
+        .knotSheetSurface()
+        .onAppear(perform: loadFile)
+        .onChange(of: selectedRange) { _, _ in
+            regeneratePattern()
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "text.cursor")
+                .font(KnotTheme.Fonts.sheetTitle)
+                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.t("框选版本号生成正则"))
+                    .font(KnotTheme.Fonts.largeTitle)
+                Text(verbatim: filePath)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(filePath)
+                Text(L10n.t("在下方文件内容中拖动鼠标框选当前版本号，系统会根据所在行上下文生成并应用正则规则（捕获组 1 为版本号）。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var selectionEditor: some View {
+        VersionFileTextView(
+            text: content,
+            selectedText: $selectedText,
+            selectedRange: $selectedRange
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KnotTheme.Colors.nimbleCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+        )
+    }
+
+    private var selectionSummary: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(L10n.t("已选文本"))
+                    .font(KnotTheme.Fonts.caption)
+                    .foregroundStyle(.secondary)
+                Text(verbatim: selectedText.isEmpty ? L10n.t("未选择") : selectedText)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(
+                        selectedText.isEmpty
+                            ? KnotTheme.Colors.nimbleTextTertiary
+                            : KnotTheme.Colors.nimblePositive
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(L10n.t("生成的正则规则"))
+                .font(KnotTheme.Fonts.caption)
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(verbatim: previewPattern.isEmpty ? "—" : previewPattern)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.vertical, 2)
+            }
+            .frame(height: 30)
+            .padding(.horizontal, 9)
+            .background(
+                KnotTheme.Colors.nimbleControlFill,
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+            )
+            if let patternError {
+                Text(verbatim: patternError)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if selectedRange.length > 0 && generatedPattern != nil {
+                Text(L10n.t("应用后该规则类型将切换为「正则」，并自动保存到当前项目配置。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button(L10n.t("取消")) {
+                dismiss()
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary))
+            .keyboardShortcut(.cancelAction)
+
+            Button(L10n.t("生成并应用正则")) {
+                guard let generatedPattern else { return }
+                onApply(generatedPattern)
+                dismiss()
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.primary))
+            .keyboardShortcut(.defaultAction)
+            .disabled(generatedPattern == nil)
+        }
+    }
+
+    private func loadFile() {
+        guard !isLoaded else { return }
+        isLoaded = true
+        do {
+            let data = try Data(contentsOf: fileURL)
+            guard data.count <= 2 * 1024 * 1024 else {
+                loadError = L10n.t("文件过大（超过 2 MB），无法在设置中打开框选。")
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
+                loadError = L10n.t("文件不是 UTF-8 文本，无法框选生成规则。")
+                return
+            }
+            content = text
+            selectedText = ""
+            selectedRange = NSRange(location: 0, length: 0)
+            generatedPattern = nil
+            patternError = nil
+        } catch {
+            loadError = L10n.tFormat("无法读取文件：%@", error.localizedDescription)
+        }
+    }
+
+    private func regeneratePattern() {
+        guard !content.isEmpty else {
+            generatedPattern = nil
+            patternError = nil
+            return
+        }
+        guard selectedRange.length > 0 else {
+            generatedPattern = nil
+            patternError = nil
+            return
+        }
+        do {
+            generatedPattern = try VersionRulePatternGenerator.pattern(
+                in: content,
+                selectedRange: selectedRange
+            )
+            patternError = nil
+        } catch {
+            generatedPattern = nil
+            patternError = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+}
+
+/// 可鼠标框选的只读 NSTextView，选区使用 UTF-16 NSRange 同步回 SwiftUI。
+private struct VersionFileTextView: NSViewRepresentable {
+    let text: String
+    @Binding var selectedText: String
+    @Binding var selectedRange: NSRange
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+
+        let textView = NSTextView()
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = false
+        textView.drawsBackground = false
+        textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.textColor = .labelColor
+        textView.textContainerInset = NSSize(width: 10, height: 10)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(
+            width: scrollView.contentSize.width,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.string = text
+        textView.delegate = context.coordinator
+        context.coordinator.textView = textView
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        if textView.string != text {
+            textView.string = text
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: VersionFileTextView
+        weak var textView: NSTextView?
+
+        init(parent: VersionFileTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            let range = textView.selectedRange()
+            let selected = (textView.string as NSString).substring(with: range)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.parent.selectedRange = range
+                self.parent.selectedText = selected
+            }
+        }
+    }
+}

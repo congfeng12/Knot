@@ -115,6 +115,19 @@ public enum ReleaseAutomationChecks {
             c.check("Plist 版本号被替换", updatedPlist.contains("<string>1.2.3</string>"))
             c.check("Plist 构建号保持不变", updatedPlist.contains("<string>10</string>"))
 
+            let yamlRule = ReleaseVersionFileRule(
+                filePath: "chart.yaml",
+                kind: .yaml,
+                fieldOrPattern: "version"
+            )
+            let updatedYAML = try yamlRule.applying(
+                to: "name: demo\nversion: \"1.0.0\" # build\napp:\n  version: 0.9.0\n",
+                version: "1.2.3"
+            )
+            c.check("YAML 顶层字段版本号被替换", updatedYAML.contains("version: \"1.2.3\" # build"))
+            c.check("YAML 保留其他字段", updatedYAML.contains("name: demo"))
+            c.check("YAML 嵌套同名字段不被误改", updatedYAML.contains("  version: 0.9.0"))
+
             let regexRule = ReleaseVersionFileRule(
                 filePath: "version.txt",
                 kind: .regex,
@@ -122,6 +135,71 @@ public enum ReleaseAutomationChecks {
             )
             let updatedText = try regexRule.applying(to: "version = \"1.0.0\"\n", version: "2.0.0")
             c.equal("正则捕获组被替换", updatedText, "version = \"2.0.0\"\n")
+
+            let jsonText = "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n"
+            let jsonNS = jsonText as NSString
+            let selectedRange = jsonNS.range(of: "1.0.0")
+            let generatedJSONPattern = try VersionRulePatternGenerator.pattern(
+                in: jsonText,
+                selectedRange: selectedRange
+            )
+            let generatedJSONRule = ReleaseVersionFileRule(
+                filePath: "package.json",
+                kind: .regex,
+                fieldOrPattern: generatedJSONPattern
+            )
+            let updatedJSONByPattern = try generatedJSONRule.applying(
+                to: jsonText,
+                version: "2.4.6"
+            )
+            c.check("框选 JSON 版本号生成正则可替换版本", updatedJSONByPattern.contains("\"version\": \"2.4.6\""))
+            c.check("框选 JSON 正则不影响其他字段", updatedJSONByPattern.contains("\"name\": \"demo\""))
+
+            let plistText = """
+            <plist version="1.0">
+            <dict>
+              <key>CFBundleVersion</key>
+              <string>1</string>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0.0</string>
+            </dict>
+            </plist>
+            """
+            let plistNS = plistText as NSString
+            let plistSelection = plistNS.range(of: "1.0.0")
+            let generatedPlistPattern = try VersionRulePatternGenerator.pattern(
+                in: plistText,
+                selectedRange: plistSelection
+            )
+            let generatedPlistRule = ReleaseVersionFileRule(
+                filePath: "Info.plist",
+                kind: .regex,
+                fieldOrPattern: generatedPlistPattern
+            )
+            let updatedPlistByPattern = try generatedPlistRule.applying(
+                to: plistText,
+                version: "3.0.0"
+            )
+            c.check("框选 Plist 版本号生成唯一上下文正则", updatedPlistByPattern.contains("<string>3.0.0</string>"))
+            c.check("框选 Plist 正则不误改构建号", updatedPlistByPattern.contains("<string>1</string>"))
+
+            let yamlText = "name: demo\nversion: 1.0.0\n"
+            let yamlNS = yamlText as NSString
+            let yamlSelection = yamlNS.range(of: "1.0.0")
+            let generatedYAMLPattern = try VersionRulePatternGenerator.pattern(
+                in: yamlText,
+                selectedRange: yamlSelection
+            )
+            let generatedYAMLRule = ReleaseVersionFileRule(
+                filePath: "values.yaml",
+                kind: .regex,
+                fieldOrPattern: generatedYAMLPattern
+            )
+            let updatedYAMLByPattern = try generatedYAMLRule.applying(
+                to: yamlText,
+                version: "9.9.9"
+            )
+            c.check("框选 YAML 版本号生成正则可替换版本", updatedYAMLByPattern.contains("version: 9.9.9"))
 
             await c.expectThrows("缺失字段抛错") {
                 _ = try jsonRule.applying(to: "{\"name\": \"demo\"}", version: "1.2.3")

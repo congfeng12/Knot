@@ -4,6 +4,7 @@ import Foundation
 public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case json
+        case yaml
         case plist
         case regex
     }
@@ -32,19 +33,27 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
             throw ReleaseBranchError.invalidVersionRule(filePath)
         }
         let pattern: String
+        let options: NSRegularExpression.Options
         let replacementEscape: (String) -> String
         switch kind {
         case .json:
             let escapedKey = NSRegularExpression.escapedPattern(for: field)
             pattern = "\"(\(escapedKey))\"\\s*:\\s*\"([^\"]*)\""
+            options = []
             replacementEscape = { value in
                 value
                     .replacingOccurrences(of: "\\", with: "\\\\")
                     .replacingOccurrences(of: "\"", with: "\\\"")
             }
+        case .yaml:
+            let escapedKey = NSRegularExpression.escapedPattern(for: field)
+            pattern = "^([ \\t]*\(escapedKey)[ \\t]*:[ \\t]*[\"']?)([^\\s\"'#]+)([\"']?[ \\t]*(?:#.*)?$)"
+            options = [.anchorsMatchLines]
+            replacementEscape = { $0 }
         case .plist:
             let escapedKey = NSRegularExpression.escapedPattern(for: field)
             pattern = "(<key>\\s*\(escapedKey)\\s*</key>\\s*<string>)([^<]*)(</string>)"
+            options = []
             replacementEscape = { value in
                 value
                     .replacingOccurrences(of: "&", with: "&amp;")
@@ -53,9 +62,10 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
             }
         case .regex:
             pattern = field
+            options = []
             replacementEscape = { $0 }
         }
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
             throw ReleaseBranchError.invalidVersionRule(filePath)
         }
         let ns = content as NSString
@@ -68,9 +78,9 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
         }
         let valueRange: NSRange
         switch kind {
-        case .json, .plist:
-            // JSON uses capture 1 = key and capture 2 = value; plist uses
-            // capture 1 = prefix, capture 2 = value, capture 3 = suffix.
+        case .json, .yaml, .plist:
+            // JSON uses capture 1 = key and capture 2 = value; YAML/plist
+            // use capture 1 = prefix, capture 2 = value, capture 3 = suffix.
             valueRange = match.range(at: 2)
         case .regex:
             guard match.numberOfRanges >= 2 else {

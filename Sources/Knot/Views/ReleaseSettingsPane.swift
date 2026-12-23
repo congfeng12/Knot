@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import GitKit
 import PlatformKit
@@ -13,6 +14,8 @@ struct ReleaseSettingsPane: View {
     @State private var profile = ReleaseProjectProfile()
     @State private var loadedProfile = ReleaseProjectProfile()
     @State private var isLoadingProjects = true
+    @State private var selectionRequest: VersionRuleSelectionRequest?
+    @State private var ruleError: String?
 
     private var selectedProject: ReleaseProjectMetadata? {
         projects.first { $0.key == selectedProjectKey }
@@ -44,6 +47,16 @@ struct ReleaseSettingsPane: View {
             guard !selectedProjectKey.isEmpty, newValue != loadedProfile else { return }
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
+        }
+        .sheet(item: $selectionRequest) { request in
+            VersionRuleSelectionSheet(
+                filePath: request.filePath,
+                fileURL: request.fileURL,
+                initialPattern: request.initialPattern
+            ) { pattern in
+                applyGeneratedPattern(pattern, to: request.ruleID)
+            }
+            .id(request.id)
         }
     }
 
@@ -143,8 +156,17 @@ struct ReleaseSettingsPane: View {
                     }
                 }
             }
+            if let ruleError {
+                Text(verbatim: ruleError)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .padding(.horizontal, 14)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             HStack(spacing: 8) {
                 Button(L10n.t("添加版本文件规则")) {
+                    ruleError = nil
                     profile.versionRules.append(
                         ReleaseVersionFileRule(
                             filePath: "",
@@ -334,6 +356,7 @@ struct ReleaseSettingsPane: View {
     private func kindTitle(_ kind: ReleaseVersionFileRule.Kind) -> String {
         switch kind {
         case .json: return "JSON"
+        case .yaml: return "YAML"
         case .plist: return "Plist"
         case .regex: return L10n.t("正则")
         }
@@ -342,9 +365,78 @@ struct ReleaseSettingsPane: View {
     private func kindPlaceholder(_ kind: ReleaseVersionFileRule.Kind) -> String {
         switch kind {
         case .json: return "字段名，例如 version"
+        case .yaml: return "字段名，例如 version"
         case .plist: return "字段名，例如 CFBundleShortVersionString"
         case .regex: return L10n.t("正则（捕获组 1 为版本号）")
         }
+    }
+
+    private var repositoryRootURL: URL? {
+        guard let path = selectedProject?.repositoryPath, !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            return nil
+        }
+        return url
+    }
+
+    private func beginSelection(for rule: ReleaseVersionFileRule) {
+        guard let root = repositoryRootURL else {
+            ruleError = L10n.t("当前项目路径不存在，请先打开该项目后再选择版本文件。")
+            return
+        }
+        guard let index = profile.versionRules.firstIndex(where: { $0.id == rule.id }) else {
+            return
+        }
+        var filePath = profile.versionRules[index].filePath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if filePath.isEmpty {
+            guard let chosen = chooseVersionFile(from: root) else { return }
+            filePath = chosen
+            profile.versionRules[index].filePath = chosen
+        }
+        let fileURL = root.appendingPathComponent(filePath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            ruleError = L10n.tFormat("找不到版本文件：%@", filePath)
+            return
+        }
+        ruleError = nil
+        let updated = profile.versionRules[index]
+        selectionRequest = VersionRuleSelectionRequest(
+            ruleID: updated.id,
+            filePath: filePath,
+            fileURL: fileURL,
+            initialPattern: updated.kind == .regex ? updated.fieldOrPattern : ""
+        )
+    }
+
+    private func chooseVersionFile(from root: URL) -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = root
+        panel.message = L10n.t("选择要框选版本号的文件")
+        panel.prompt = L10n.t("选择")
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let filePath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard filePath.hasPrefix(rootPath + "/") else {
+            ruleError = L10n.t("请选择当前仓库目录内的文件。")
+            return nil
+        }
+        return String(filePath.dropFirst(rootPath.count + 1))
+    }
+
+    private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
+        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
+            return
+        }
+        profile.versionRules[index].kind = .regex
+        profile.versionRules[index].fieldOrPattern = pattern
+        ruleError = nil
     }
 
     private func versionRuleRow(
@@ -361,13 +453,33 @@ struct ReleaseSettingsPane: View {
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .knotFieldSurface()
 
+                Button {
+                    beginSelection(for: rule.wrappedValue)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "text.cursor")
+                        Text(L10n.t("框选"))
+                    }
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(
+                        KnotTheme.Colors.nimbleModified.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("打开文件并框选版本号生成正则"))
+
                 Picker("", selection: rule.kind) {
                     ForEach(ReleaseVersionFileRule.Kind.allCases, id: \.self) { kind in
                         Text(verbatim: kindTitle(kind)).tag(kind)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 100)
+                .frame(width: 92)
 
                 Button {
                     let id = rule.wrappedValue.id
@@ -400,4 +512,12 @@ struct ReleaseSettingsPane: View {
                 .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
         )
     }
+}
+
+private struct VersionRuleSelectionRequest: Identifiable {
+    let id = UUID()
+    let ruleID: UUID
+    let filePath: String
+    let fileURL: URL
+    let initialPattern: String
 }
