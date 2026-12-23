@@ -3,6 +3,7 @@ import DesignSystem
 import GitKit
 import PlatformKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 设置 → 发布：按 Git 地址为每个项目独立配置发布分支前缀、基线分支、
 /// 版本号文件规则与一键创建发布步骤，并持久化已配置项目列表。
@@ -14,7 +15,8 @@ struct ReleaseSettingsPane: View {
     @State private var profile = ReleaseProjectProfile()
     @State private var loadedProfile = ReleaseProjectProfile()
     @State private var isLoadingProjects = true
-    @State private var selectionRequest: VersionRuleSelectionRequest?
+    @State private var activeSheet: RuleSheet?
+    @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
 
     private var selectedProject: ReleaseProjectMetadata? {
@@ -48,15 +50,30 @@ struct ReleaseSettingsPane: View {
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
         }
-        .sheet(item: $selectionRequest) { request in
-            VersionRuleSelectionSheet(
-                filePath: request.filePath,
-                fileURL: request.fileURL,
-                initialPattern: request.initialPattern
-            ) { pattern in
-                applyGeneratedPattern(pattern, to: request.ruleID)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .filePicker(let request):
+                VersionFilePickerSheet(
+                    projects: projects,
+                    initialProjectKey: request.initialProjectKey
+                ) { url in
+                    applyPickedFile(
+                        url,
+                        to: request.ruleID,
+                        openPatternAfterPick: request.openPatternAfterPick
+                    )
+                }
+                .id(request.id)
+            case .pattern(let request):
+                VersionRuleSelectionSheet(
+                    filePath: request.filePath,
+                    fileURL: request.fileURL,
+                    initialPattern: request.initialPattern
+                ) { pattern in
+                    applyGeneratedPattern(pattern, to: request.ruleID)
+                }
+                .id(request.id)
             }
-            .id(request.id)
         }
     }
 
@@ -143,6 +160,11 @@ struct ReleaseSettingsPane: View {
                 title: "一键创建发布时修改版本号",
                 description: "按顺序替换指定文件中的版本号并提交到发布分支。JSON/Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"
             )
+            Text(verbatim: L10n.t("文件路径可为相对当前项目路径或绝对路径，支持先选择本地项目再选文件、选择其他项目文件或直接拖入文件，并按扩展名自动匹配 JSON / YAML / Plist / 正则格式。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
             if profile.versionRules.isEmpty {
                 Text(L10n.t("当前项目尚未配置版本号文件规则；一键创建发布将跳过版本修改。"))
                     .font(KnotTheme.Fonts.body)
@@ -382,52 +404,142 @@ struct ReleaseSettingsPane: View {
         return url
     }
 
-    private func beginSelection(for rule: ReleaseVersionFileRule) {
+    private func resolvedVersionFileURL(for rawPath: String) -> URL? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: expanded).standardizedFileURL
+        }
+        guard let root = repositoryRootURL else { return nil }
+        return root.appendingPathComponent(expanded).standardizedFileURL
+    }
+
+    private func storedPath(for url: URL) -> String {
         guard let root = repositoryRootURL else {
-            ruleError = L10n.t("当前项目路径不存在，请先打开该项目后再选择版本文件。")
+            return url.standardizedFileURL.path
+        }
+        let rootPath = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        let fileURL = url.standardizedFileURL
+        let filePath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        if filePath.hasPrefix(rootPath + "/") {
+            return String(filePath.dropFirst(rootPath.count + 1))
+        }
+        return fileURL.path
+    }
+
+    private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
+        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
             return
         }
-        guard let index = profile.versionRules.firstIndex(where: { $0.id == rule.id }) else {
+        let previous = profile.versionRules[index]
+        profile.versionRules[index].filePath = rawPath
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let detected = ReleaseVersionFileRule.inferredKind(forPath: trimmed)
+        profile.versionRules[index].kind = detected
+        let existingField = previous.fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultField = ReleaseVersionFileRule.defaultField(for: detected)
+        if detected == .regex {
+            if previous.kind != .regex && (existingField.isEmpty || existingField == "version" || existingField == "CFBundleShortVersionString") {
+                profile.versionRules[index].fieldOrPattern = ""
+            }
+        } else if existingField.isEmpty
+                    || existingField == "version"
+                    || existingField == "CFBundleShortVersionString" {
+            profile.versionRules[index].fieldOrPattern = defaultField
+        }
+    }
+
+    private func applyPickedFile(
+        _ url: URL,
+        to ruleID: UUID,
+        openPatternAfterPick: Bool
+    ) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            ruleError = L10n.t("请选择有效的本地文件。")
             return
         }
-        var filePath = profile.versionRules[index].filePath
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if filePath.isEmpty {
-            guard let chosen = chooseVersionFile(from: root) else { return }
-            filePath = chosen
-            profile.versionRules[index].filePath = chosen
-        }
-        let fileURL = root.appendingPathComponent(filePath).standardizedFileURL
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            ruleError = L10n.tFormat("找不到版本文件：%@", filePath)
-            return
-        }
+        updateRulePath(storedPath(for: url), for: ruleID)
         ruleError = nil
-        let updated = profile.versionRules[index]
-        selectionRequest = VersionRuleSelectionRequest(
-            ruleID: updated.id,
-            filePath: filePath,
-            fileURL: fileURL,
-            initialPattern: updated.kind == .regex ? updated.fieldOrPattern : ""
+        activeSheet = nil
+        if openPatternAfterPick {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                presentPatternSelection(for: ruleID)
+            }
+        }
+    }
+
+    private func beginFilePick(for rule: ReleaseVersionFileRule) {
+        activeSheet = .filePicker(
+            VersionFilePickerRequest(
+                ruleID: rule.id,
+                initialProjectKey: selectedProjectKey,
+                openPatternAfterPick: false
+            )
         )
     }
 
-    private func chooseVersionFile(from root: URL) -> String? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = root
-        panel.message = L10n.t("选择要框选版本号的文件")
-        panel.prompt = L10n.t("选择")
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let filePath = url.standardizedFileURL.resolvingSymlinksInPath().path
-        guard filePath.hasPrefix(rootPath + "/") else {
-            ruleError = L10n.t("请选择当前仓库目录内的文件。")
-            return nil
+    private func beginSelection(for rule: ReleaseVersionFileRule) {
+        if profile.versionRules.first(where: { $0.id == rule.id })?.filePath
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            activeSheet = .filePicker(
+                VersionFilePickerRequest(
+                    ruleID: rule.id,
+                    initialProjectKey: selectedProjectKey,
+                    openPatternAfterPick: true
+                )
+            )
+            return
         }
-        return String(filePath.dropFirst(rootPath.count + 1))
+        presentPatternSelection(for: rule.id)
+    }
+
+    private func presentPatternSelection(for ruleID: UUID) {
+        guard let index = profile.versionRules.firstIndex(where: { $0.id == ruleID }) else {
+            return
+        }
+        let updated = profile.versionRules[index]
+        let path = updated.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return }
+        guard let fileURL = resolvedVersionFileURL(for: path),
+              FileManager.default.fileExists(atPath: fileURL.path) else {
+            ruleError = L10n.tFormat("找不到版本文件：%@", path)
+            return
+        }
+        ruleError = nil
+        activeSheet = .pattern(
+            VersionRuleSelectionRequest(
+                ruleID: updated.id,
+                filePath: path,
+                fileURL: fileURL,
+                initialPattern: updated.kind == .regex ? updated.fieldOrPattern : ""
+            )
+        )
+    }
+
+    private func handleFileDrop(_ providers: [NSItemProvider], ruleID: UUID) -> Bool {
+        guard let provider = providers.first else { return false }
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            var url: URL?
+            if let data = item as? Data {
+                url = URL(dataRepresentation: data, relativeTo: nil)
+            } else if let itemURL = item as? URL {
+                url = itemURL
+            } else if let text = item as? String {
+                url = URL(string: text)
+            }
+            guard let url else { return }
+            Task { @MainActor in
+                applyPickedFile(url, to: ruleID, openPatternAfterPick: false)
+            }
+        }
+        return true
     }
 
     private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
@@ -442,16 +554,49 @@ struct ReleaseSettingsPane: View {
     private func versionRuleRow(
         rule: Binding<ReleaseVersionFileRule>
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let ruleID = rule.wrappedValue.id
+        let isDropTarget = dropTargetRuleID == ruleID
+        return VStack(alignment: .leading, spacing: 7) {
+            TextField(
+                "",
+                text: Binding(
+                    get: { rule.wrappedValue.filePath },
+                    set: { updateRulePath($0, for: ruleID) }
+                ),
+                prompt: Text(L10n.t("相对项目路径或绝对路径，例如 package.json / /Users/.../pom.xml"))
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .knotFieldSurface()
+
             HStack(spacing: 8) {
-                TextField(
-                    "",
-                    text: rule.filePath,
-                    prompt: Text(L10n.t("文件路径，例如 package.json 或 Resources/Info.plist"))
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                .knotFieldSurface()
+                Picker("", selection: rule.kind) {
+                    ForEach(ReleaseVersionFileRule.Kind.allCases, id: \.self) { kind in
+                        Text(verbatim: kindTitle(kind)).tag(kind)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 92)
+
+                Button {
+                    beginFilePick(for: rule.wrappedValue)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "folder")
+                        Text(L10n.t("选择项目文件…"))
+                    }
+                    .font(KnotTheme.Fonts.captionMedium)
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .padding(.horizontal, 7)
+                    .frame(height: 24)
+                    .background(
+                        KnotTheme.Colors.nimbleModified.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("先选择本地项目，再选择版本文件"))
 
                 Button {
                     beginSelection(for: rule.wrappedValue)
@@ -462,7 +607,7 @@ struct ReleaseSettingsPane: View {
                     }
                     .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .frame(height: 24)
                     .background(
                         KnotTheme.Colors.nimbleModified.opacity(0.10),
@@ -473,17 +618,10 @@ struct ReleaseSettingsPane: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("打开文件并框选版本号生成正则"))
 
-                Picker("", selection: rule.kind) {
-                    ForEach(ReleaseVersionFileRule.Kind.allCases, id: \.self) { kind in
-                        Text(verbatim: kindTitle(kind)).tag(kind)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 92)
+                Spacer(minLength: 0)
 
                 Button {
-                    let id = rule.wrappedValue.id
-                    profile.versionRules.removeAll { $0.id == id }
+                    profile.versionRules.removeAll { $0.id == ruleID }
                 } label: {
                     Image(systemName: "trash")
                         .font(KnotTheme.Fonts.captionMedium)
@@ -493,6 +631,7 @@ struct ReleaseSettingsPane: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("删除版本文件规则"))
             }
+
             TextField(
                 "",
                 text: rule.fieldOrPattern,
@@ -509,9 +648,48 @@ struct ReleaseSettingsPane: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.6)
+                .strokeBorder(
+                    isDropTarget
+                        ? KnotTheme.Colors.nimbleModified
+                        : KnotTheme.Colors.nimbleDivider,
+                    lineWidth: isDropTarget ? 1.2 : 0.6
+                )
         )
+        .onDrop(
+            of: [UTType.fileURL.identifier],
+            isTargeted: Binding(
+                get: { dropTargetRuleID == ruleID },
+                set: { targeted in
+                    if targeted {
+                        dropTargetRuleID = ruleID
+                    } else if dropTargetRuleID == ruleID {
+                        dropTargetRuleID = nil
+                    }
+                }
+            )
+        ) { providers in
+            handleFileDrop(providers, ruleID: ruleID)
+        }
     }
+}
+
+private enum RuleSheet: Identifiable {
+    case filePicker(VersionFilePickerRequest)
+    case pattern(VersionRuleSelectionRequest)
+
+    var id: UUID {
+        switch self {
+        case .filePicker(let request): return request.id
+        case .pattern(let request): return request.id
+        }
+    }
+}
+
+private struct VersionFilePickerRequest: Identifiable {
+    let id = UUID()
+    let ruleID: UUID
+    let initialProjectKey: String
+    let openPatternAfterPick: Bool
 }
 
 private struct VersionRuleSelectionRequest: Identifiable {

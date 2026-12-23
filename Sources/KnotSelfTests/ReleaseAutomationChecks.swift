@@ -89,6 +89,34 @@ public enum ReleaseAutomationChecks {
             )
         }
 
+        await c.run("ReleaseVersionFileRule format inference") {
+            c.equal(
+                "JSON 扩展名自动识别",
+                ReleaseVersionFileRule.inferredKind(forPath: "package.json"),
+                .json
+            )
+            c.equal(
+                "YAML 扩展名自动识别",
+                ReleaseVersionFileRule.inferredKind(forPath: "values.yaml"),
+                .yaml
+            )
+            c.equal(
+                "Plist 扩展名自动识别",
+                ReleaseVersionFileRule.inferredKind(forPath: "Resources/Info.plist"),
+                .plist
+            )
+            c.equal(
+                "其他扩展名回退正则",
+                ReleaseVersionFileRule.inferredKind(forPath: "pom.xml"),
+                .regex
+            )
+            c.equal(
+                "默认字段按格式推断",
+                ReleaseVersionFileRule.defaultField(for: .plist),
+                "CFBundleShortVersionString"
+            )
+        }
+
         await c.run("ReleaseVersionFileRule") {
             let json = """
             {
@@ -364,6 +392,80 @@ public enum ReleaseAutomationChecks {
                 "merge-base", "--is-ancestor", baseMain, "release/2.0"
             ])
             c.equal("远端起点祖先保留", containsRemoteBase.exitCode, 0)
+
+            // 绝对路径指向仓库内文件时映射到临时 worktree 修改，不触碰原工作区。
+            let absoluteInRepo = fixture.url.appendingPathComponent("package.json").path
+            let absoluteResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/4.0.0",
+                baseBranch: "main",
+                version: "4.0.0",
+                versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: absoluteInRepo,
+                        kind: .json,
+                        fieldOrPattern: "version"
+                    )
+                ]
+            )
+            c.check("仓库内绝对路径创建发布分支", absoluteResult.createdBranch)
+            let release400Package = try await output(
+                fixture,
+                ["show", "release/4.0.0:package.json"]
+            )
+            c.check("仓库内绝对路径修改发布分支文件", release400Package.contains("\"version\": \"4.0.0\""))
+            c.check("仓库内绝对路径不污染原工作区文件", try fixture.read("package.json").contains("\"version\": \"1.0.0\""))
+
+            // 外部绝对路径（其他项目文件）按规则修改并在失败时回滚。
+            let externalURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-version-\(UUID().uuidString).txt")
+            defer { try? FileManager.default.removeItem(at: externalURL) }
+            try "version = \"1.0.0\"\n".write(to: externalURL, atomically: true, encoding: .utf8)
+            let externalRule = ReleaseVersionFileRule(
+                filePath: externalURL.path,
+                kind: .regex,
+                fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+            )
+            let externalResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/5.0.0",
+                baseBranch: "main",
+                version: "5.0.0",
+                versionRules: [externalRule]
+            )
+            c.check("外部绝对路径规则被记录", externalResult.updatedFiles.contains(externalURL.path))
+            c.equal(
+                "其他项目绝对路径文件版本已修改",
+                try String(contentsOf: externalURL, encoding: .utf8),
+                "version = \"5.0.0\"\n"
+            )
+
+            let externalBeforeFailure = try String(contentsOf: externalURL, encoding: .utf8)
+            await c.expectThrows("外部文件与仓库规则混合失败回滚") {
+                _ = try await repo.mergeIntoReleaseBranch(
+                    source: "feature",
+                    releaseBranch: "release/5.0.0",
+                    baseBranch: "main",
+                    version: "6.0.0",
+                    versionRules: [
+                        ReleaseVersionFileRule(
+                            filePath: externalURL.path,
+                            kind: .regex,
+                            fieldOrPattern: #"version\s*=\s*"([^"]+)""#
+                        ),
+                        ReleaseVersionFileRule(
+                            filePath: "package.json",
+                            kind: .json,
+                            fieldOrPattern: "missingVersionField"
+                        ),
+                    ]
+                )
+            }
+            c.equal(
+                "失败时外部文件保持原值",
+                try String(contentsOf: externalURL, encoding: .utf8),
+                externalBeforeFailure
+            )
         }
 
         await runConcurrencyCheck(c)

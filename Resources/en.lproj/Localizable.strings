@@ -1252,3 +1252,16 @@
 "正在更新主分支 %@…" = "Updating main branch %@…";
 "等待" = "Waiting";
 "重试失败项目" = "Retry Failed Projects";
+"先选择本地项目，再选择版本文件" = "Choose a local project first, then a version file";
+"先选择本地项目，再选择要修改版本号的文件；支持选择其他项目文件，后续会按文件后缀自动匹配格式。" = "Choose a local project first, then the file whose version number to update; other project files are supported and the format is inferred from the file extension.";
+"在项目 %@ 中选择版本文件" = "Choose a version file in project %@";
+"文件路径可为相对当前项目路径或绝对路径，支持先选择本地项目再选文件、选择其他项目文件或直接拖入文件，并按扩展名自动匹配 JSON / YAML / Plist / 正则格式。" = "The path may be relative to the current project or absolute; choose a local project before picking a file, choose files from other projects, or drag a file in, and the format is inferred from its extension (JSON / YAML / Plist / Regex).";
+"没有已加入的本地项目，请先选择本地项目文件夹。" = "No local projects are available. Choose a local project folder first.";
+"相对项目路径或绝对路径，例如 package.json / /Users/.../pom.xml" = "Relative or absolute path, e.g. package.json / /Users/.../pom.xml";
+"请选择有效的本地文件。" = "Choose a valid local file.";
+"选择其他本地项目…" = "Choose Another Local Project…";
+"选择文件…" = "Choose File…";
+"选择本地项目与版本文件" = "Choose Local Project and Version File";
+"选择本地项目文件夹" = "Choose Local Project Folder";
+"选择项目后再选择该项目的版本文件" = "Select a project, then choose its version file";
+"选择项目文件…" = "Choose Project File…";
