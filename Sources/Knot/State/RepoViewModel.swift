@@ -269,6 +269,12 @@ final class RepoViewModel: ObservableObject {
         let mode: Mode
     }
 
+    /// 分支右键发布到测试环境的请求。
+    struct TestEnvironmentReleaseRequest: Identifiable {
+        let id = UUID()
+        let sourceBranch: String
+    }
+
     /// Pending merge code-review dialog. The sheet first lets the person
     /// confirm the source/target branches, then expands into the diff preview.
     struct MergeReviewRequest: Identifiable {
@@ -428,6 +434,8 @@ final class RepoViewModel: ObservableObject {
     @Published var mainBranchSyncRequest: MainBranchSyncRequest?
     /// 分支右键的发布分支合并/一键创建发布弹窗状态。
     @Published var releaseBranchRequest: ReleaseBranchRequest?
+    /// 分支右键发布到测试环境弹窗状态。
+    @Published var testEnvironmentReleaseRequest: TestEnvironmentReleaseRequest?
     /// Merge code-review dialog state opened from the current branch's menu.
     @Published var mergeReviewRequest: MergeReviewRequest?
     private var undoNoticeTask: Task<Void, Never>?
@@ -2010,6 +2018,52 @@ final class RepoViewModel: ObservableObject {
         releaseBranchRequest = nil
     }
 
+    /// 打开「发布到测试环境」弹窗。
+    func requestTestEnvironmentRelease(sourceBranch name: String) {
+        guard !isBusy else { return }
+        guard operation.isIdle else {
+            errorMessage = L10n.t("当前有进行中的操作，请先完成或中止后再执行。")
+            return
+        }
+        guard localBranchExists(named: name) else {
+            errorMessage = L10n.t("来源分支不存在或已被删除。")
+            return
+        }
+        errorMessage = nil
+        testEnvironmentReleaseRequest = TestEnvironmentReleaseRequest(sourceBranch: name)
+    }
+
+    func dismissTestEnvironmentReleaseRequest() {
+        testEnvironmentReleaseRequest = nil
+    }
+
+    /// 测试环境发布第一步：创建/拉取最新测试分支（不切换当前分支）。
+    func prepareTestBranchForRelease(name: String) async throws {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "pull",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            try await session.repository.prepareTestBranch(name: name)
+            let refreshed = try await session.refresh()
+            snapshot = refreshed
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
+            errorMessage = nil
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                await reconcileSelectionAfterMutation()
+            }
+            throw error
+        }
+    }
+
     /// 准备发布分支：在临时 detached worktree 中合并来源分支、按规则修改
     /// 版本号并提交，然后更新本地发布分支引用；不会触碰当前工作区。
     @discardableResult
@@ -2725,6 +2779,7 @@ final class RepoViewModel: ObservableObject {
         mergeReviewRequest = nil
         mainBranchSyncRequest = nil
         releaseBranchRequest = nil
+        testEnvironmentReleaseRequest = nil
         branchDeletionRequest = nil
         pullConfirmation = nil
         conflictMarkerPrompt = nil

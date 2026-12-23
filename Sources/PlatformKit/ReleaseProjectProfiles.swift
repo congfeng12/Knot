@@ -166,6 +166,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public var commitMessageTemplate: String
     public var pullRequestTitleTemplate: String
     public var versionRules: [ReleaseVersionFileRule]
+    public var testBranch: String
+    public var droneEnabled: Bool
+    public var droneServerURL: String
+    public var droneRepository: String
+    public var dronePromoteTarget: String
 
     public init(
         branchPrefixes: String = ReleaseAutomationSettings.defaultPrefixes,
@@ -175,7 +180,12 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         createPullRequestEnabled: Bool = ReleaseAutomationSettings.defaultCreatePullRequest,
         commitMessageTemplate: String = ReleaseAutomationSettings.defaultCommitMessage,
         pullRequestTitleTemplate: String = ReleaseAutomationSettings.defaultPullRequestTitle,
-        versionRules: [ReleaseVersionFileRule] = []
+        versionRules: [ReleaseVersionFileRule] = [],
+        testBranch: String = ReleaseAutomationSettings.defaultTestBranch,
+        droneEnabled: Bool = false,
+        droneServerURL: String = ReleaseAutomationSettings.defaultDroneServerURL,
+        droneRepository: String = "",
+        dronePromoteTarget: String = ReleaseAutomationSettings.defaultDronePromoteTarget
     ) {
         self.branchPrefixes = branchPrefixes
         self.baseBranch = baseBranch
@@ -185,6 +195,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         self.commitMessageTemplate = commitMessageTemplate
         self.pullRequestTitleTemplate = pullRequestTitleTemplate
         self.versionRules = versionRules
+        self.testBranch = testBranch
+        self.droneEnabled = droneEnabled
+        self.droneServerURL = droneServerURL
+        self.droneRepository = droneRepository
+        self.dronePromoteTarget = dronePromoteTarget
     }
 
     public init(from decoder: Decoder) throws {
@@ -212,6 +227,14 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
             [ReleaseVersionFileRule].self,
             forKey: .versionRules
         ) ?? []
+        testBranch = try container.decodeIfPresent(String.self, forKey: .testBranch)
+            ?? ReleaseAutomationSettings.defaultTestBranch
+        droneEnabled = try container.decodeIfPresent(Bool.self, forKey: .droneEnabled) ?? false
+        droneServerURL = try container.decodeIfPresent(String.self, forKey: .droneServerURL)
+            ?? ReleaseAutomationSettings.defaultDroneServerURL
+        droneRepository = try container.decodeIfPresent(String.self, forKey: .droneRepository) ?? ""
+        dronePromoteTarget = try container.decodeIfPresent(String.self, forKey: .dronePromoteTarget)
+            ?? ReleaseAutomationSettings.defaultDronePromoteTarget
     }
 }
 
@@ -304,6 +327,9 @@ public enum ReleaseAutomationSettings {
     public static let defaultUpdateVersion = true
     public static let defaultPush = true
     public static let defaultCreatePullRequest = true
+    public static let defaultTestBranch = "test"
+    public static let defaultDroneServerURL = "https://drone-inc.dingteam.com"
+    public static let defaultDronePromoteTarget = "production"
 
     public static func normalizedPrefixes(_ raw: String) -> [String] {
         raw.components(separatedBy: CharacterSet(charactersIn: ",\n"))

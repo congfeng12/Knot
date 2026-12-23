@@ -46,6 +46,11 @@ public enum ReleaseAutomationChecks {
 
             var perfProfile = ReleaseProjectProfile()
             perfProfile.branchPrefixes = "release/, hotfix/"
+            perfProfile.testBranch = "test-env"
+            perfProfile.droneEnabled = true
+            perfProfile.droneServerURL = "https://drone-inc.dingteam.com"
+            perfProfile.droneRepository = "perf/dingteam-apps-perf"
+            perfProfile.dronePromoteTarget = "prod"
             perfProfile.versionRules = [
                 ReleaseVersionFileRule(
                     filePath: "pom.xml",
@@ -551,6 +556,58 @@ public enum ReleaseAutomationChecks {
                 "rev-parse", "--verify", "--quiet", "refs/heads/release/7.0.0"
             ])
             c.notEqual("外部推送失败回滚发布分支", rolledBackRelease.exitCode, 0)
+        }
+
+        await c.run("GitWrite prepareTestBranch publish flow") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let bareRemote = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-test-branch-remote-\(UUID().uuidString).git")
+            defer { try? FileManager.default.removeItem(at: bareRemote) }
+            let bareInit = try await fixture.executor.run(
+                ["init", "--bare", bareRemote.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            c.equal("创建测试分支裸远端", bareInit.exitCode, 0)
+
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            let baseOID = try await output(fixture, ["rev-parse", "main"])
+            try await fixture.gitChecked(["remote", "add", "origin", bareRemote.path])
+            try await fixture.gitChecked(["push", "-u", "origin", "main"])
+
+            try await fixture.gitChecked(["switch", "-c", "test"])
+            try fixture.write("test.txt", "test latest\n")
+            try await fixture.commitAll("test latest")
+            let testLatestOID = try await output(fixture, ["rev-parse", "test"])
+            try await fixture.gitChecked(["push", "-u", "origin", "test"])
+
+            try await fixture.gitChecked(["switch", "main"])
+            try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("feature.txt", "feature work\n")
+            try await fixture.commitAll("feature work")
+            let featureOID = try await output(fixture, ["rev-parse", "feature"])
+
+            // 本地测试分支回退到旧提交，远端仍保留最新提交。
+            try await fixture.gitChecked(["branch", "-f", "test", baseOID])
+            let repo = try await fixture.repository()
+            try await repo.prepareTestBranch(name: "test")
+            let pulledTestOID = try await output(fixture, ["rev-parse", "test"])
+            c.equal("测试分支拉取到远端最新提交", pulledTestOID, testLatestOID)
+
+            try await repo.mergeIntoBranch(source: "feature", target: "test")
+            let containsFeature = try await fixture.git([
+                "merge-base", "--is-ancestor", featureOID, "test"
+            ])
+            c.equal("来源分支已合并到测试分支", containsFeature.exitCode, 0)
+
+            try await repo.push(branch: "test", setUpstream: true)
+            let localTestOID = try await output(fixture, ["rev-parse", "test"])
+            let remoteTestOID = try await fixture.executor.output(
+                ["rev-parse", "refs/heads/test"],
+                in: bareRemote
+            )
+            c.equal("测试分支合并后已推送远端", remoteTestOID, localTestOID)
         }
 
         await runConcurrencyCheck(c)

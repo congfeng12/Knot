@@ -1,0 +1,356 @@
+import Foundation
+import PlatformKit
+
+struct DroneBuildInfo: Sendable, Equatable {
+    let number: Int
+    let status: String
+    let branch: String
+    let commit: String
+    let event: String
+    let link: URL?
+}
+
+enum DroneAutomationError: LocalizedError, Sendable {
+    case invalidServerURL
+    case invalidRepository
+    case missingPromoteTarget
+    case missingToken
+    case apiFailure(Int, String)
+    case invalidResponse
+    case buildNotFound(branch: String, commit: String)
+    case buildFailed(number: Int, status: String, link: URL?)
+    case timeout(branch: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidServerURL:
+            return L10n.t("Drone 服务地址无效，请填写完整的 http(s) 地址。")
+        case .invalidRepository:
+            return L10n.t("Drone 仓库格式应为 owner/repo 或仓库链接。")
+        case .missingPromoteTarget:
+            return L10n.t("请配置 Drone 自动 Promote 的目标环境。")
+        case .missingToken:
+            return L10n.t("尚未保存 Drone 访问令牌，请在 设置 → 发布 中填写 Drone 令牌。")
+        case .apiFailure(let status, let message):
+            return L10n.tFormat("Drone API 请求失败（HTTP %d）：%@", status, message)
+        case .invalidResponse:
+            return L10n.t("无法解析 Drone API 响应。")
+        case .buildNotFound(let branch, let commit):
+            return L10n.tFormat("等待超时：未发现分支 %@ 对应提交 %@ 的 Drone 构建。", branch, String(commit.prefix(8)))
+        case .buildFailed(let number, let status, let link):
+            if let link {
+                return L10n.tFormat("Drone 构建 #%d 未成功（状态：%@）：%@", number, status, link.absoluteString)
+            }
+            return L10n.tFormat("Drone 构建 #%d 未成功（状态：%@）。", number, status)
+        case .timeout(let branch):
+            return L10n.tFormat("等待 Drone 分支 %@ 构建超时。", branch)
+        }
+    }
+}
+
+/// 监控 Drone 测试分支构建并在打包成功后触发 promote。
+enum DroneAutomationService {
+    private static var userAgent: String {
+        "Knot/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")"
+    }
+
+    static func parseRepository(_ raw: String) -> (owner: String, repo: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            guard parts.count >= 2 else { return nil }
+            return (parts[parts.count - 2], parts[parts.count - 1])
+        }
+        let parts = trimmed.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        guard parts.count == 2 else { return nil }
+        return (parts[0], parts[1])
+    }
+
+    static func normalizedServerURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host,
+              !host.isEmpty else {
+            return nil
+        }
+        var base = URLComponents()
+        base.scheme = scheme
+        base.host = host
+        base.port = components.port
+        return base.url
+    }
+
+    static func waitForSuccessfulBuild(
+        serverURL: String,
+        repository: String,
+        branch: String,
+        commitOID: String,
+        token: String,
+        pollInterval: TimeInterval = 5,
+        creationTimeout: TimeInterval = 180,
+        buildTimeout: TimeInterval = 30 * 60,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> DroneBuildInfo {
+        guard let server = normalizedServerURL(serverURL) else {
+            throw DroneAutomationError.invalidServerURL
+        }
+        guard let target = parseRepository(repository) else {
+            throw DroneAutomationError.invalidRepository
+        }
+        guard !token.isEmpty else { throw DroneAutomationError.missingToken }
+
+        let startedAt = Date()
+        var foundBuildNumber: Int?
+        var lastMessage = ""
+
+        while true {
+            try Task.checkCancellation()
+            let builds = try await fetchBuilds(
+                server: server,
+                owner: target.owner,
+                repo: target.repo,
+                branch: branch,
+                token: token
+            )
+            let now = Date()
+            if let number = foundBuildNumber {
+                if let build = builds.first(where: { $0.number == number }) {
+                    if build.status == "success" {
+                        let message = L10n.tFormat("Drone 构建 #%d 打包成功。", build.number)
+                        if message != lastMessage { onProgress?(message) }
+                        return build
+                    }
+                    if Self.failureStatuses.contains(build.status) {
+                        throw DroneAutomationError.buildFailed(
+                            number: build.number,
+                            status: build.status,
+                            link: build.link
+                        )
+                    }
+                    let message = L10n.tFormat(
+                        "Drone 构建 #%d 正在运行（状态：%@）…",
+                        build.number,
+                        build.status
+                    )
+                    if message != lastMessage {
+                        lastMessage = message
+                        onProgress?(message)
+                    }
+                }
+                if now.timeIntervalSince(startedAt) > buildTimeout {
+                    throw DroneAutomationError.timeout(branch: branch)
+                }
+            } else if let match = builds
+                .filter({
+                    $0.branch == branch
+                        && $0.event != "promote"
+                        && Self.commitMatches($0.commit, commitOID)
+                })
+                .max(by: { $0.number < $1.number }) {
+                foundBuildNumber = match.number
+                if match.status == "success" {
+                    let message = L10n.tFormat("Drone 构建 #%d 打包成功。", match.number)
+                    onProgress?(message)
+                    return match
+                }
+                if Self.failureStatuses.contains(match.status) {
+                    throw DroneAutomationError.buildFailed(
+                        number: match.number,
+                        status: match.status,
+                        link: match.link
+                    )
+                }
+                let message = L10n.tFormat(
+                    "已发现 Drone 构建 #%d（状态：%@），等待打包完成…",
+                    match.number,
+                    match.status
+                )
+                lastMessage = message
+                onProgress?(message)
+            } else {
+                let message = L10n.tFormat(
+                    "正在等待 Drone 为分支 %@ 创建构建…",
+                    branch
+                )
+                if message != lastMessage {
+                    lastMessage = message
+                    onProgress?(message)
+                }
+                if now.timeIntervalSince(startedAt) > creationTimeout {
+                    throw DroneAutomationError.buildNotFound(branch: branch, commit: commitOID)
+                }
+            }
+            try await Task.sleep(nanoseconds: UInt64(max(pollInterval, 0.5) * 1_000_000_000))
+        }
+    }
+
+    @discardableResult
+    static func promoteBuild(
+        serverURL: String,
+        repository: String,
+        buildNumber: Int,
+        targetEnvironment: String,
+        token: String
+    ) async throws -> DroneBuildInfo? {
+        guard let server = normalizedServerURL(serverURL) else {
+            throw DroneAutomationError.invalidServerURL
+        }
+        guard let target = parseRepository(repository) else {
+            throw DroneAutomationError.invalidRepository
+        }
+        let promoteTarget = targetEnvironment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !promoteTarget.isEmpty else {
+            throw DroneAutomationError.missingPromoteTarget
+        }
+        guard !token.isEmpty else { throw DroneAutomationError.missingToken }
+        guard let url = apiURL(
+            server: server,
+            path: "/api/repos/\(target.owner)/\(target.repo)/builds/\(buildNumber)/promote",
+            queryItems: [URLQueryItem(name: "target", value: promoteTarget)]
+        ) else {
+            throw DroneAutomationError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "target": promoteTarget,
+            "params": [String: String](),
+        ])
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 1024 * 1024)
+        guard (200..<300).contains(http.statusCode) else {
+            throw DroneAutomationError.apiFailure(
+                http.statusCode,
+                parseMessage(data) ?? ""
+            )
+        }
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let build = parseBuild(object) {
+            return build
+        }
+        return nil
+    }
+
+    // MARK: - Private
+
+    private static let failureStatuses: Set<String> = [
+        "failure", "error", "killed", "skipped",
+    ]
+
+    private static func fetchBuilds(
+        server: URL,
+        owner: String,
+        repo: String,
+        branch: String,
+        token: String
+    ) async throws -> [DroneBuildInfo] {
+        guard let url = apiURL(
+            server: server,
+            path: "/api/repos/\(owner)/\(repo)/builds",
+            queryItems: [
+                URLQueryItem(name: "branch", value: branch),
+                URLQueryItem(name: "limit", value: "20"),
+            ]
+        ) else {
+            throw DroneAutomationError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, http) = try await HTTPResponseReader.read(request, maxBytes: 2 * 1024 * 1024)
+        guard (200..<300).contains(http.statusCode) else {
+            throw DroneAutomationError.apiFailure(
+                http.statusCode,
+                parseMessage(data) ?? ""
+            )
+        }
+        guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw DroneAutomationError.invalidResponse
+        }
+        return items.compactMap(parseBuild)
+    }
+
+    private static func apiURL(
+        server: URL,
+        path: String,
+        queryItems: [URLQueryItem]
+    ) -> URL? {
+        var components = URLComponents()
+        components.scheme = server.scheme
+        components.host = server.host
+        components.port = server.port
+        components.percentEncodedPath = path
+        components.queryItems = queryItems
+        return components.url
+    }
+
+    private static func parseBuild(_ object: [String: Any]) -> DroneBuildInfo? {
+        let number = (object["number"] as? NSNumber)?.intValue
+            ?? (object["number"] as? Int)
+            ?? 0
+        guard number > 0 else { return nil }
+        let status = (object["status"] as? String ?? "").lowercased()
+        let commit = (object["after"] as? String)
+            ?? (object["commit"] as? String)
+            ?? ""
+        let branch = buildBranch(object)
+        let event = (object["event"] as? String ?? "").lowercased()
+        let link = (object["link"] as? String).flatMap(URL.init(string:))
+        return DroneBuildInfo(
+            number: number,
+            status: status,
+            branch: branch,
+            commit: commit,
+            event: event,
+            link: link
+        )
+    }
+
+    private static func buildBranch(_ object: [String: Any]) -> String {
+        if let ref = object["ref"] as? String, ref.hasPrefix("refs/heads/") {
+            return String(ref.dropFirst("refs/heads/".count))
+        }
+        if let branch = object["branch"] as? String, !branch.isEmpty {
+            return branch
+        }
+        if let target = object["target"] as? String, !target.isEmpty {
+            return target
+        }
+        if let source = object["source"] as? String, !source.isEmpty {
+            return source
+        }
+        return ""
+    }
+
+    private static func commitMatches(_ candidate: String, _ expected: String) -> Bool {
+        let lhs = candidate.lowercased()
+        let rhs = expected.lowercased()
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        let minLength = min(lhs.count, rhs.count)
+        guard minLength >= 7 else { return false }
+        return lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
+    }
+
+    private static func parseMessage(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = object["message"] as? String,
+              !message.isEmpty else {
+            return nil
+        }
+        return message
+    }
+}

@@ -18,6 +18,12 @@ struct ReleaseSettingsPane: View {
     @State private var activeSheet: RuleSheet?
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
+    @State private var availableLocalBranches: [String] = []
+    @State private var branchRefreshTask: Task<Void, Never>?
+    @State private var droneToken = ""
+    @State private var hasStoredDroneToken = false
+    @State private var droneTokenMessage = ""
+    @State private var droneTokenIsError = false
 
     private var selectedProject: ReleaseProjectMetadata? {
         projects.first { $0.key == selectedProjectKey }
@@ -29,6 +35,7 @@ struct ReleaseSettingsPane: View {
 
             if selectedProject != nil {
                 branchRulesSection
+                testEnvironmentSection
                 versionRulesSection
                 stepsSection
             } else {
@@ -40,6 +47,11 @@ struct ReleaseSettingsPane: View {
         }
         .task {
             await refreshProjects()
+            await loadStoredDroneTokenState()
+        }
+        .onDisappear {
+            branchRefreshTask?.cancel()
+            branchRefreshTask = nil
         }
         .onChange(of: selectedProjectKey) { _, newValue in
             guard !newValue.isEmpty else { return }
@@ -151,6 +163,118 @@ struct ReleaseSettingsPane: View {
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
+        }
+    }
+
+    private var testEnvironmentSection: some View {
+        section("测试环境发布") {
+            SettingsInfoCard(
+                title: "发布到测试环境",
+                description: "分支右键「发布 → 发布到测试环境…」会先拉取最新测试分支，再将来源分支合并到测试分支并推送。"
+            )
+            HStack(spacing: 8) {
+                Text(L10n.t("测试分支"))
+                    .font(KnotTheme.Fonts.calloutSemibold)
+                    .frame(width: 72, alignment: .leading)
+                TextField("", text: $profile.testBranch, prompt: Text("test"))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .knotFieldSurface()
+                if !availableLocalBranches.isEmpty {
+                    Menu {
+                        ForEach(availableLocalBranches, id: \.self) { branch in
+                            Button {
+                                profile.testBranch = branch
+                            } label: {
+                                if branch == profile.testBranch {
+                                    Label(branch, systemImage: "checkmark")
+                                } else {
+                                    Text(verbatim: branch)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(L10n.t("选择分支"))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                        }
+                        .font(KnotTheme.Fonts.captionMedium)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .background(
+                KnotTheme.Colors.nimbleCardBackground,
+                in: RoundedRectangle(cornerRadius: KnotTheme.Radii.card, style: .continuous)
+            )
+            Text(verbatim: L10n.t("测试分支会自动保存到当前项目配置；不存在时会尝试从远端同名分支创建本地跟踪分支并拉取最新。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SettingsCard(
+                "Drone 自动监控并 Promote",
+                description: "测试分支推送后监控 Drone 对应仓库的最新构建；打包成功后自动触发 Promote。需要保存 Drone 访问令牌。",
+                isOn: $profile.droneEnabled
+            )
+            if profile.droneEnabled {
+                SettingsFieldRow(
+                    title: "Drone 地址",
+                    placeholder: "https://drone-inc.dingteam.com",
+                    text: $profile.droneServerURL
+                )
+                SettingsFieldRow(
+                    title: "Drone 仓库",
+                    placeholder: "perf/dingteam-apps-perf",
+                    text: $profile.droneRepository
+                )
+                SettingsFieldRow(
+                    title: "Promote 目标",
+                    placeholder: "production / prod",
+                    text: $profile.dronePromoteTarget
+                )
+                SettingsFieldRow(
+                    title: "Drone 令牌",
+                    placeholder: hasStoredDroneToken
+                        ? L10n.t("已保存，输入新令牌可替换")
+                        : "Drone Personal Access Token",
+                    text: $droneToken,
+                    secure: true
+                )
+                HStack(spacing: 8) {
+                    Button(L10n.t("保存 Drone 令牌")) {
+                        Task { await saveDroneToken() }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+                    .disabled(droneToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if hasStoredDroneToken {
+                        Button(L10n.t("移除 Drone 令牌")) {
+                            Task { await removeDroneToken() }
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                if !droneTokenMessage.isEmpty {
+                    Text(verbatim: droneTokenMessage)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(
+                            droneTokenIsError
+                                ? KnotTheme.Colors.nimbleNegative
+                                : .secondary
+                        )
+                        .padding(.horizontal, 14)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -345,6 +469,7 @@ struct ReleaseSettingsPane: View {
         let stored = ReleaseProjectProfileStore.profile(for: identity)
         profile = stored
         loadedProfile = stored
+        refreshLocalBranches(for: project)
     }
 
     private func saveProfile(_ value: ReleaseProjectProfile, for key: String) {
@@ -356,6 +481,69 @@ struct ReleaseSettingsPane: View {
             repositoryPath: project.repositoryPath
         )
         ReleaseProjectProfileStore.save(value, for: identity)
+    }
+
+    private func refreshLocalBranches(for project: ReleaseProjectMetadata) {
+        branchRefreshTask?.cancel()
+        branchRefreshTask = nil
+        availableLocalBranches = []
+        guard let path = project.repositoryPath, !path.isEmpty else { return }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        let canonicalTarget = url.resolvingSymlinksInPath().path.lowercased()
+        if let tab = appModel.tabs.first(where: { tab in
+            tab.url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == canonicalTarget
+        }) {
+            availableLocalBranches = tab.model.snapshot.refs
+                .filter { $0.kind == .branch }
+                .map(\.shortName)
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            return
+        }
+        let key = project.key
+        branchRefreshTask = Task {
+            guard let repository = try? await GitRepository.open(at: url),
+                  let refs = try? await repository.refs() else { return }
+            let names = refs
+                .filter { $0.kind == .branch }
+                .map(\.shortName)
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            guard !Task.isCancelled, selectedProjectKey == key else { return }
+            availableLocalBranches = names
+        }
+    }
+
+    private func loadStoredDroneTokenState() async {
+        let hasToken = await Task.detached(priority: .utility) {
+            DroneCredentialStore.token() != nil
+        }.value
+        hasStoredDroneToken = hasToken
+    }
+
+    private func saveDroneToken() async {
+        let value = droneToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        do {
+            try await Task.detached(priority: .utility) {
+                try DroneCredentialStore.save(token: value)
+            }.value
+            droneToken = ""
+            hasStoredDroneToken = true
+            droneTokenMessage = L10n.t("已保存 Drone 令牌到钥匙串。")
+            droneTokenIsError = false
+        } catch {
+            droneTokenMessage = SecretRedactor.redact(error.localizedDescription)
+            droneTokenIsError = true
+        }
+    }
+
+    private func removeDroneToken() async {
+        await Task.detached(priority: .utility) {
+            DroneCredentialStore.remove()
+        }.value
+        hasStoredDroneToken = false
+        droneToken = ""
+        droneTokenMessage = L10n.t("已移除 Drone 令牌。")
+        droneTokenIsError = false
     }
 
     // MARK: - Helpers

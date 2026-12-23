@@ -653,6 +653,13 @@ struct SidebarBranchRow: View {
                     isEnabled: canRunRelease,
                     submenu: [
                         KnotContextMenuItem(
+                            L10n.t("发布到测试环境…"),
+                            systemImage: "hammer",
+                            isEnabled: canRunRelease
+                        ) {
+                            model.requestTestEnvironmentRelease(sourceBranch: branch.shortName)
+                        },
+                        KnotContextMenuItem(
                             L10n.t("合并到发布分支…"),
                             systemImage: "arrow.triangle.branch",
                             isEnabled: canRunRelease

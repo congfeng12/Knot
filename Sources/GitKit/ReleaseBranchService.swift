@@ -584,6 +584,65 @@ private struct PendingVersionWrite {
     var newContent: String
 }
 
+public extension GitRepository {
+    /// 测试环境发布第一步：确保本地测试分支存在（缺失时从远端跟踪分支创建），
+    /// 然后从 upstream 拉取并快进到最新；不会切换当前分支。
+    func prepareTestBranch(
+        name: String,
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        try BranchName.validate(name)
+        try await BranchName.gitCheck(name, repository: self)
+        if let path = try await worktreeBranchCheckout(branch: name), !path.isEmpty {
+            throw GitError.invalidOutput(
+                command: "pull",
+                detail: "测试分支 \(name) 已在工作区（\(path)）中检出，请切换到发布分支后再发布到测试环境。"
+            )
+        }
+        _ = try await listWorktreesPruningStale()
+        let localRef = "refs/heads/\(name)"
+        if !(try await refExists(localRef)) {
+            let result = try await executor.run(
+                ["for-each-ref", "--format=%(refname)", "refs/remotes"],
+                in: rootURL,
+                options: GitRunOptions(timeout: 15)
+            )
+            guard result.exitCode == 0 else {
+                throw GitError.commandFailed(
+                    arguments: ["for-each-ref", "--format=%(refname)", "refs/remotes"],
+                    exitCode: result.exitCode,
+                    message: result.stderrString
+                )
+            }
+            let suffix = "/\(name)"
+            let candidates = result.stdoutString
+                .split(separator: "\n")
+                .map(String.init)
+                .filter { $0.hasSuffix(suffix) && !$0.hasSuffix("/HEAD") }
+            let preferred = "refs/remotes/origin/\(name)"
+            guard let remoteRef = candidates.first(where: { $0 == preferred }) ?? candidates.first else {
+                throw GitError.invalidOutput(
+                    command: "pull",
+                    detail: "找不到本地或远端的测试分支：\(name)"
+                )
+            }
+            let create = try await executor.run(
+                ["branch", "--track", name, remoteRef],
+                in: rootURL,
+                options: GitRunOptions(timeout: 60)
+            )
+            guard create.exitCode == 0 else {
+                throw GitError.commandFailed(
+                    arguments: ["branch", "--track", name, remoteRef],
+                    exitCode: create.exitCode,
+                    message: create.diagnosticText
+                )
+            }
+        }
+        try await fastForwardToUpstream(branch: name, progress: progress)
+    }
+}
+
 private struct ExternalVersionRepositoryGroup {
     let repository: GitRepository
     let rootPath: String

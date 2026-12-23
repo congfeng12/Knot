@@ -332,6 +332,13 @@ struct SidebarView: View {
             ReleaseBranchSheet(model: model, request: request)
                 .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
         }
+        .sheet(
+            item: $model.testEnvironmentReleaseRequest,
+            onDismiss: { model.dismissTestEnvironmentReleaseRequest() }
+        ) { request in
+            TestEnvironmentReleaseSheet(model: model, request: request)
+                .id("\(model.repositoryURL.path)#\(request.id.uuidString)")
+        }
         .background(
             MergeReviewWindowPresenter(model: model)
         )
