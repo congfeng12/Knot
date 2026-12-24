@@ -1504,7 +1504,8 @@
 "配置了多个 Drone Promote 目标，请在测试环境发布窗口选择本次目标后再开始。" = "Multiple Drone Promote targets are configured. Select a target in the test environment release window before starting.";
 "请选择目标" = "Select a target";
 "选择本次测试发布完成后自动 Promote 的 Drone 目标" = "Choose the Drone target to promote to after this test release completes";
-"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；多个目标用逗号分隔。仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。" = "The Promote target is the Deployment type created by Drone Promote (for example, test); separate multiple targets with commas. A single target is used automatically; when multiple targets are configured, select the target in the test environment release window. Only the test branch build for this push is triggered.";
+"Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）。可添加多个目标：仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。" = "Promote targets are Deployment types created by Drone Promote (for example, test). Add multiple targets as needed: with a single target Promote runs automatically; with multiple targets choose one in the test environment release window. Only the test branch build for this push is tracked.";
+"添加目标" = "Add target";
 "发布配置" = "Release Configurations";
 "多发布分支规则与流程" = "Multiple Release Branch Rules and Workflows";
 "同一项目可保存多套发布配置，每套独立包含分支前缀、基线分支、版本规则、发布流程节点与模板。触发发布时仅一套配置直接使用；配置多套时需选择本次使用的配置后再触发。" = "A project can save multiple release configurations, each with its own branch prefixes, base branch, version rules, workflow nodes, and templates. When only one configuration exists, publishing uses it directly; when multiple exist, select the configuration to use before publishing.";

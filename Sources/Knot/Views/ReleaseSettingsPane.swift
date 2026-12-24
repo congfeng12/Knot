@@ -32,6 +32,8 @@ struct ReleaseSettingsPane: View {
     @State private var hasStoredDroneToken = false
     @State private var droneTokenMessage = ""
     @State private var droneTokenIsError = false
+    @State private var dronePromoteTargetFields: [String] = [""]
+    @FocusState private var focusedPromoteTargetIndex: Int?
 
     private enum PublishMode: String, CaseIterable, Hashable, Identifiable {
         case test
@@ -151,6 +153,9 @@ struct ReleaseSettingsPane: View {
             guard !selectedProjectKey.isEmpty, newValue != loadedProfile else { return }
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
+        }
+        .onChange(of: dronePromoteTargetFields) { _, _ in
+            syncPromoteTargetsToProfile()
         }
         .sheet(item: $editingWorkflowNode) { request in
             workflowNodeEditorSheet(nodeID: request.nodeID)
@@ -521,12 +526,8 @@ struct ReleaseSettingsPane: View {
                     placeholder: "owner/repo",
                     text: $profile.droneRepository
                 )
-                SettingsFieldRow(
-                    title: "Promote 目标",
-                    placeholder: "test, staging",
-                    text: $profile.dronePromoteTarget
-                )
-                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）；多个目标用逗号分隔。仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。"))
+                dronePromoteTargetsEditor
+                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）。可添加多个目标：仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。"))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 14)
@@ -568,6 +569,121 @@ struct ReleaseSettingsPane: View {
                 }
             }
         }
+    }
+
+    private var dronePromoteTargetsEditor: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(L10n.t("Promote 目标"))
+                .font(KnotTheme.Fonts.calloutSemibold)
+                .frame(width: 70, alignment: .leading)
+                .padding(.top, 5)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(dronePromoteTargetFields.enumerated()), id: \.offset) { index, _ in
+                    HStack(spacing: 6) {
+                        TextField(
+                            "",
+                            text: Binding(
+                                get: {
+                                    dronePromoteTargetFields.indices.contains(index)
+                                        ? dronePromoteTargetFields[index]
+                                        : ""
+                                },
+                                set: { newValue in
+                                    guard dronePromoteTargetFields.indices.contains(index) else { return }
+                                    dronePromoteTargetFields[index] = newValue
+                                }
+                            ),
+                            prompt: Text(verbatim: index == 0 ? "test" : "staging")
+                        )
+                        .focused($focusedPromoteTargetIndex, equals: index)
+                        .knotFieldSurface()
+                        .frame(maxWidth: 320)
+                        .accessibilityLabel(Text(verbatim: "\(L10n.t("Promote 目标")) \(index + 1)"))
+
+                        if dronePromoteTargetFields.count > 1 {
+                            Button {
+                                removePromoteTarget(at: index)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 26)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.t("移除"))
+                            .accessibilityLabel(Text(verbatim: L10n.t("移除")))
+                        }
+                    }
+                }
+
+                Button {
+                    addPromoteTarget()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(L10n.t("添加目标"))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(
+                        KnotTheme.Colors.nimbleModified.opacity(0.10),
+                        in: Capsule(style: .continuous)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                KnotTheme.Colors.nimbleModified.opacity(0.32),
+                                lineWidth: 0.6
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(L10n.t("添加目标"))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private func addPromoteTarget() {
+        dronePromoteTargetFields.append("")
+        focusedPromoteTargetIndex = dronePromoteTargetFields.count - 1
+    }
+
+    private func removePromoteTarget(at index: Int) {
+        guard dronePromoteTargetFields.count > 1,
+              dronePromoteTargetFields.indices.contains(index) else { return }
+        dronePromoteTargetFields.remove(at: index)
+        if let focusedPromoteTargetIndex {
+            if focusedPromoteTargetIndex == index {
+                self.focusedPromoteTargetIndex = nil
+            } else if focusedPromoteTargetIndex > index {
+                self.focusedPromoteTargetIndex = focusedPromoteTargetIndex - 1
+            }
+        }
+    }
+
+    private func syncPromoteTargetsToProfile() {
+        let raw = dronePromoteTargetFields
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard profile.dronePromoteTarget != raw else { return }
+        profile.dronePromoteTarget = raw
+    }
+
+    private static func promoteTargetFields(from profile: ReleaseProjectProfile) -> [String] {
+        let targets = profile.dronePromoteTargets
+        return targets.isEmpty ? [""] : targets
     }
 
     private var hasVersionNode: Bool {
@@ -1397,6 +1513,8 @@ struct ReleaseSettingsPane: View {
         let stored = ReleaseProjectProfileStore.profile(for: identity)
         profile = stored
         loadedProfile = stored
+        dronePromoteTargetFields = Self.promoteTargetFields(from: stored)
+        focusedPromoteTargetIndex = nil
         if let id = selectedConfigurationID,
            stored.releaseConfigurations.contains(where: { $0.id == id }) {
             selectedConfigurationID = id
