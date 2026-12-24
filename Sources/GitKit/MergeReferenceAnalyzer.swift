@@ -286,6 +286,7 @@ actor MergeReferenceAnalyzer {
             return left.name.localizedStandardCompare(right.name) == .orderedAscending
         }
         let rootIDs = rootOrder
+        let modifiedRootSymbols = rootIDs.compactMap { symbolsByID[$0] }
         let modifiedRootIDs = Set(rootIDs)
 
         // MARK: Inbound reference traversal
@@ -478,7 +479,8 @@ actor MergeReferenceAnalyzer {
             tree: tree,
             fileTopology: topology,
             modifiedFileCount: modifiedFiles.count,
-            isTruncated: isTruncated || tree.isTruncated || topology.isTruncated
+            isTruncated: isTruncated || tree.isTruncated || topology.isTruncated,
+            modifiedSymbols: modifiedRootSymbols
         )
     }
 

@@ -21,6 +21,7 @@ struct SelfTestRunner {
         await ProjectGroupChecks.run(checker)
         await MergeReviewChecks.run(checker)
         await MergeReferenceChecks.run(checker)
+        await MergeReviewModuleChecks.run(checker)
         await AIChecks.run(checker)
         await CloneProgressChecks.run(checker)
 

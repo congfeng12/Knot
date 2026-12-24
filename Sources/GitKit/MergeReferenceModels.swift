@@ -199,16 +199,21 @@ public struct MergeReferenceAnalysis: Sendable, Equatable {
     public let fileTopology: MergeFileReferenceTopology
     public let modifiedFileCount: Int
     public let isTruncated: Bool
+    /// All modified root declarations discovered from the diff, retained even
+    /// when the rendered reference tree reaches its node budget.
+    public let modifiedSymbols: [MergeReferenceSymbol]
 
     public init(
         tree: MergeReferenceTree,
         fileTopology: MergeFileReferenceTopology,
         modifiedFileCount: Int,
-        isTruncated: Bool
+        isTruncated: Bool,
+        modifiedSymbols: [MergeReferenceSymbol] = []
     ) {
         self.tree = tree
         self.fileTopology = fileTopology
         self.modifiedFileCount = modifiedFileCount
         self.isTruncated = isTruncated
+        self.modifiedSymbols = modifiedSymbols
     }
 }

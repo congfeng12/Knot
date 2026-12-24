@@ -30,6 +30,7 @@ struct MergeReviewSheet: View {
     }
 
     private enum PreviewMode: Hashable {
+        case modules
         case references
         case diff
     }
@@ -54,8 +55,9 @@ struct MergeReviewSheet: View {
     @State private var organizeHunks = true
     /// Local Git analysis drives the default reference tree; AI assistance is
     /// only an optional action inside the preview.
-    @State private var previewMode: PreviewMode = .references
+    @State private var previewMode: PreviewMode = .modules
     @State private var referenceDetail: MergeReferenceDetailRequest?
+    @State private var reviewedModuleFilePaths: Set<String> = []
     @State private var pendingDiffScrollFileID: String?
     @State private var horizontalPanOffset: CGFloat = 0
 
@@ -251,12 +253,16 @@ struct MergeReviewSheet: View {
     private var contentWithPreviewObservers: some View {
         contentWithConfigurationObservers
             .onChange(of: previewMode) { _, mode in
-                if mode == .references {
+                switch mode {
+                case .modules, .references:
+                    if mode == .modules {
+                        referenceDetail = nil
+                    }
                     startReferenceAnalysisIfNeeded()
-                } else {
+                case .diff:
                     referenceDetail = nil
                     if referenceAnalysisLoading {
-                        // Switching back to the diff view should stop expensive
+                        // Switching to the code diff should stop expensive
                         // static reference scans rather than keep them running hidden.
                         referenceAnalysisToken &+= 1
                         referenceAnalysisTask?.cancel()
@@ -408,6 +414,10 @@ struct MergeReviewSheet: View {
         previewMode == .references
     }
 
+    private var showsModuleWorkspace: Bool {
+        previewMode == .modules
+    }
+
     private var selectedDisplayPath: String? {
         guard let selectedFileID,
               let file = displayedFiles.first(where: { $0.id == selectedFileID }) else {
@@ -509,6 +519,12 @@ struct MergeReviewSheet: View {
             KnotSegmentedControl(
                 options: [
                     KnotSegmentedOption(
+                        value: PreviewMode.modules,
+                        title: L10n.t("模块评审"),
+                        systemImage: "square.stack.3d.up",
+                        help: L10n.t("模块评审工作台")
+                    ),
+                    KnotSegmentedOption(
                         value: PreviewMode.references,
                         title: L10n.t("引用树"),
                         systemImage: "arrow.triangle.branch",
@@ -525,9 +541,9 @@ struct MergeReviewSheet: View {
                 fontSize: 10.5,
                 horizontalPadding: 8
             )
-            .help(L10n.t("查看修改方法与引用层级，或查看代码差异"))
+            .help(L10n.t("查看模块评审工作台、修改方法与引用层级，或查看代码差异"))
 
-            if !showsReferenceTree {
+            if previewMode == .diff {
                 if isOrganizing || isRenderingDiff {
                     ProgressView()
                         .controlSize(.mini)
@@ -622,93 +638,99 @@ struct MergeReviewSheet: View {
     private var previewBody: some View {
         let files = displayedFiles
         return ScrollViewReader { proxy in
-            HStack(spacing: 0) {
-                fileSidebar(files, currentSelectionID: selectedFileID) { file in
-                    selectedFileID = file.id
-                    KnotMotion.withMotion(KnotMotion.panel) {
-                        proxy.scrollTo("file:\(file.id)", anchor: .topLeading)
-                    }
-                }
-                .frame(width: 278)
-                .fixedSize(horizontal: true, vertical: false)
-
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(width: 1)
-
-                if files.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle")
-                            .font(.system(size: 24))
-                            .foregroundStyle(.tertiary)
-                        Text(L10n.t("两个分支没有差异"))
-                            .font(KnotTheme.Fonts.bodyLarge)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if showsReferenceTree {
-                    referenceTreePane
-                } else if flatRows.isEmpty {
-                    VStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(L10n.t(isOrganizing ? "正在按关联整理差异…" : "正在准备代码差异…"))
-                            .font(KnotTheme.Fonts.body)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if showsModuleWorkspace {
+                    moduleWorkspacePane
                 } else {
-                    GeometryReader { geometry in
-                        let viewportWidth = max(geometry.size.width, 1)
-                        let contentWidth = diffContentWidth(files: files, viewportWidth: viewportWidth)
-                        let columnWidth = sideColumnWidth(viewportWidth: viewportWidth)
-                        let maxPan = sideMaxHorizontalOffset(files: files, columnWidth: columnWidth)
-                        let showsHorizontalBar = layout == .sideBySide && maxPan > 0.5
-                        let barHeight: CGFloat = showsHorizontalBar ? HorizontalDiffScrollBar.height : 0
-                        let appliedPan = layout == .sideBySide
-                            ? min(max(horizontalPanOffset, 0), maxPan)
-                            : 0
-                        VStack(spacing: 0) {
-                            ScrollView([.vertical, .horizontal]) {
-                                LazyVStack(alignment: .leading, spacing: 0) {
-                                    ForEach(flatRows) { row in
-                                        flatRowView(
-                                            row,
-                                            contentWidth: contentWidth,
-                                            columnWidth: columnWidth,
-                                            horizontalOffset: appliedPan
-                                        )
-                                        .id(row.id)
-                                    }
-                                }
-                                .frame(width: contentWidth, alignment: .leading)
-                                .frame(
-                                    minHeight: max(geometry.size.height - barHeight, 0),
-                                    alignment: .topLeading
-                                )
-                            }
-                            .background(KnotTheme.Colors.nimbleBackground)
-                            .background(
-                                HorizontalDiffScrollMonitor(
-                                    maxOffset: layout == .sideBySide ? maxPan : 0,
-                                    panOffset: $horizontalPanOffset
-                                )
-                            )
-                            .onAppear {
-                                consumePendingDiffScroll(proxy: proxy)
-                            }
-                            if showsHorizontalBar {
-                                HorizontalDiffScrollBar(
-                                    maxOffset: maxPan,
-                                    columnWidth: columnWidth,
-                                    panOffset: $horizontalPanOffset
-                                )
-                                .frame(height: barHeight)
+                    HStack(spacing: 0) {
+                        fileSidebar(files, currentSelectionID: selectedFileID) { file in
+                            selectedFileID = file.id
+                            KnotMotion.withMotion(KnotMotion.panel) {
+                                proxy.scrollTo("file:\(file.id)", anchor: .topLeading)
                             }
                         }
-                        .onChange(of: maxPan) { _, newValue in
-                            if horizontalPanOffset > newValue {
-                                horizontalPanOffset = newValue
+                        .frame(width: 278)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Rectangle()
+                            .fill(KnotTheme.Colors.nimbleDivider)
+                            .frame(width: 1)
+
+                        if files.isEmpty {
+                            VStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 24))
+                                    .foregroundStyle(.tertiary)
+                                Text(L10n.t("两个分支没有差异"))
+                                    .font(KnotTheme.Fonts.bodyLarge)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if showsReferenceTree {
+                            referenceTreePane
+                        } else if flatRows.isEmpty {
+                            VStack(spacing: 8) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(L10n.t(isOrganizing ? "正在按关联整理差异…" : "正在准备代码差异…"))
+                                    .font(KnotTheme.Fonts.body)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            GeometryReader { geometry in
+                                let viewportWidth = max(geometry.size.width, 1)
+                                let contentWidth = diffContentWidth(files: files, viewportWidth: viewportWidth)
+                                let columnWidth = sideColumnWidth(viewportWidth: viewportWidth)
+                                let maxPan = sideMaxHorizontalOffset(files: files, columnWidth: columnWidth)
+                                let showsHorizontalBar = layout == .sideBySide && maxPan > 0.5
+                                let barHeight: CGFloat = showsHorizontalBar ? HorizontalDiffScrollBar.height : 0
+                                let appliedPan = layout == .sideBySide
+                                    ? min(max(horizontalPanOffset, 0), maxPan)
+                                    : 0
+                                VStack(spacing: 0) {
+                                    ScrollView([.vertical, .horizontal]) {
+                                        LazyVStack(alignment: .leading, spacing: 0) {
+                                            ForEach(flatRows) { row in
+                                                flatRowView(
+                                                    row,
+                                                    contentWidth: contentWidth,
+                                                    columnWidth: columnWidth,
+                                                    horizontalOffset: appliedPan
+                                                )
+                                                .id(row.id)
+                                            }
+                                        }
+                                        .frame(width: contentWidth, alignment: .leading)
+                                        .frame(
+                                            minHeight: max(geometry.size.height - barHeight, 0),
+                                            alignment: .topLeading
+                                        )
+                                    }
+                                    .background(KnotTheme.Colors.nimbleBackground)
+                                    .background(
+                                        HorizontalDiffScrollMonitor(
+                                            maxOffset: layout == .sideBySide ? maxPan : 0,
+                                            panOffset: $horizontalPanOffset
+                                        )
+                                    )
+                                    .onAppear {
+                                        consumePendingDiffScroll(proxy: proxy)
+                                    }
+                                    if showsHorizontalBar {
+                                        HorizontalDiffScrollBar(
+                                            maxOffset: maxPan,
+                                            columnWidth: columnWidth,
+                                            panOffset: $horizontalPanOffset
+                                        )
+                                        .frame(height: barHeight)
+                                    }
+                                }
+                                .onChange(of: maxPan) { _, newValue in
+                                    if horizontalPanOffset > newValue {
+                                        horizontalPanOffset = newValue
+                                    }
+                                }
                             }
                         }
                     }
@@ -725,6 +747,50 @@ struct MergeReviewSheet: View {
             }
         }
         .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var moduleWorkspacePane: some View {
+        Group {
+            if referenceAnalysisLoading {
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailLoadingCard(
+                        title: L10n.t("正在分析修改方法与引用关系…"),
+                        detail: L10n.t("扫描全部修改方法并构建模块评审工作台")
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+                .transition(.opacity)
+            } else if let error = referenceAnalysisError {
+                referenceAnalysisErrorView(error)
+            } else if let analysis = referenceAnalysis {
+                MergeReviewModuleWorkspaceView(
+                    workspace: MergeReviewModuleBuilder.build(
+                        files: displayedFiles,
+                        analysis: analysis
+                    ),
+                    highlightedFilePath: selectedDisplayPath,
+                    onOpenFileDiff: { filePath in
+                        openReferenceFileDiff(filePath)
+                    },
+                    reviewedFilePaths: $reviewedModuleFilePaths
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailLoadingCard(
+                        title: L10n.t("正在分析修改方法与引用关系…"),
+                        detail: L10n.t("扫描全部修改方法并构建模块评审工作台")
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            startReferenceAnalysisIfNeeded()
+        }
     }
 
     @ViewBuilder
@@ -1301,7 +1367,8 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = .references
+        reviewedModuleFilePaths.removeAll()
+        previewMode = .modules
         assistant.reset()
         isLoading = false
         loadError = nil
@@ -1334,7 +1401,7 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = .references
+        previewMode = .modules
         assistant.reset()
         model.dismissMergeReview()
     }
@@ -1349,7 +1416,8 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        previewMode = .references
+        reviewedModuleFilePaths.removeAll()
+        previewMode = .modules
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -1390,7 +1458,7 @@ struct MergeReviewSheet: View {
                 // hunks/files in the background when the toggle is on.
                 refreshFlatContent()
                 startOrganizing(token: token)
-                previewMode = .references
+                previewMode = .modules
                 startReferenceAnalysisIfNeeded()
             } catch is CancellationError {
                 return
