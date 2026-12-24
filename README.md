@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.8.4--beta-purple" alt="0.8.4-beta">
+  <img src="https://img.shields.io/badge/version-0.8.5--beta-purple" alt="0.8.5-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.8.4 Beta 已发布**。本次 Beta 改进发布测试的 Drone Promote 目标配置：设置 → 发布 → 测试 中每个 Promote 目标使用独立输入框，支持动态添加 / 移除并在新增行自动聚焦，旧版逗号、分号或换行分隔配置自动拆分并保留去重；多目标时测试任务仍需选择本次目标并随任务持久化。README 同步补充「发布测试与生产」独立章节、界面预览及虚拟项目演示截图（发布设置、生产发布窗口、测试停靠面板与折叠胶囊）。包含 0.8.3 的多发布配置卡片界面重设计；0.8.2 的多套生产发布配置与触发选择、父目录最多 10 层递归扫描（含第 4 层等嵌套 worktree）、项目组拖动位置线残留修复；以及 0.8.1/0.8.0 的发布流程节点分色胶囊、多 Drone Promote 目标、左右对比固定分割线与同步平移、发布分支与一键创建发布、测试环境全局队列与 Drone 自动监控 Promote、Gitea 双平台设置、应用内问题上报、YAML 高亮、Git 身份分开展示、Maven 引用包过滤与启动项目列一次性恢复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.8.5 Beta 已发布**。本次 Beta 在合并代码评审中新增「模块评审工作台」并设为默认分类：基于本地 Git Diff 与静态代码解析（无需 AI Key 或开启 AI 协助），按模块聚合修改声明、调用方、影响上下文与内嵌差异，支持标记已看和跳转完整差异，同时保留「引用树」与「代码差异」分类。包含 0.8.4 的发布测试 Promote 目标多输入框与 README 发布测试/生产章节；0.8.3 的多发布配置卡片界面重设计；0.8.2 的多套生产发布配置与触发选择、父目录最多 10 层递归扫描（含第 4 层等嵌套 worktree）、项目组拖动位置线残留修复；以及 0.8.1/0.8.0 的发布流程节点分色胶囊、左右对比固定分割线与同步平移、发布分支与一键创建发布、测试环境全局队列与 Drone 自动监控 Promote、Gitea 双平台设置、应用内问题上报、YAML 高亮、Git 身份分开展示、Maven 引用包过滤与启动项目列一次性恢复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -223,7 +223,7 @@
 - 浅色 / 深色 / 跟随系统外观；项目列与分支列、Changes、Diff 统一浅蓝灰视觉与柔和分割线。
 - 所有右键菜单统一为圆角分组弹窗：语义图标、组间分割线、普通项蓝色悬浮、删除等危险项红色文字与红色悬浮，支持点击外部或 Esc 关闭。
 - 统一 DesignSystem 设计令牌：语义字体/圆角/阴影/动效参数、自适应深浅色板（AI/语言/文件/作者），四类详情浮层、错误卡、关闭按钮、弹窗表面与输入框保持一致；动效支持 Reduce Motion 自动降级。
-- 分段切换按钮统一为胶囊样式：首页网格/列表切换、合并评审引用树/代码差异及左右/代码块对比、Diff/预览切换、设置页外观/语言/提交详情与 AI 服务商选择共用 `KnotSegmentedControl`。
+- 分段切换按钮统一为胶囊样式：首页网格/列表切换、合并评审模块评审/引用树/代码差异及左右/代码块对比、Diff/预览切换、设置页外观/语言/提交详情与 AI 服务商选择共用 `KnotSegmentedControl`。
 - 界面语言即时切换；可录制与清除操作快捷键；工具提示延迟可配置；弹窗统一加载进度条与文字关闭按钮。
 - 支持全局与项目级 Git 身份覆盖；设置中获取 Git 身份时会并发探测本地 Git 身份（当前项目/全局/本机配置）与所有已配置的 GitHub / Gitea 令牌账号，并将各身份分开展示、可单独点击「使用」填入；仅当本地与令牌身份都未获取到时显示异常原因及问题上报入口；支持 GitHub 令牌验证与本地诊断日志。
 - 无账号体系、无遥测；凭据保存在系统 Keychain / credential helper / ssh-agent。
@@ -234,11 +234,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.8.4-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.8.4-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.8.5-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.8.5-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.8.4 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
+> 当前 0.8.5 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -367,6 +367,7 @@ python3 scripts/check-localization.py  # 1255 个用户文案键的中英文覆�
 - [x] **0.8.2 Beta**：同一项目多套生产发布配置与触发选择、父目录递归扫描最多 10 层及嵌套 worktree 加载、修复项目组拖动放置后位置线残留
 - [x] **0.8.3 Beta**：重新设计多发布配置设置界面，配置卡片列表展示名称、分支前缀、基线分支与节点数，统一新增/删除/命名操作并适配浅色与深色主题
 - [x] **0.8.4 Beta**：发布测试 Promote 目标支持多个独立输入框（动态添加 / 移除、旧分隔格式自动拆分），补充 README 发布测试与生产章节、界面预览及虚拟项目截图
+- [x] **0.8.5 Beta**：合并代码评审新增默认「模块评审工作台」，本地按模块聚合修改声明、调用方、影响上下文与内嵌差异，支持标记已看与跳转完整差异，保留「引用树 / 代码差异」分类
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
