@@ -540,8 +540,11 @@ final class AppModel: ObservableObject {
     /// Opens the folders selected in the repository picker. Each selection can
     /// be a repository (or a subdirectory inside one) or a plain parent folder
     /// whose visible child repositories are scanned up to ten levels below it
-    /// and loaded. Repositories are deduplicated against already-open tabs and
-    /// within the selection itself before batch opening.
+    /// and loaded. A folder whose `.git` is an unborn empty repository (for
+    /// example a mistakenly initialized container directory) is treated as a
+    /// parent and scanned for nested projects instead. Repositories are
+    /// deduplicated against already-open tabs and within the selection itself
+    /// before batch opening.
     func openRepositorySelection(at urls: [URL]) async {
         guard !urls.isEmpty else { return }
         hasRestoredLaunchWorkspace = true
@@ -558,9 +561,45 @@ final class AppModel: ObservableObject {
             discovered.append(url)
         }
 
+        func scanChildren(of folder: URL) async throws -> [URL] {
+            try await Task.detached(priority: .userInitiated) {
+                try RepositoryDirectoryScanner.repositorySubdirectories(in: folder)
+            }.value
+        }
+
         for url in urls {
+            let selectedIsUnborn = RepositoryDirectoryScanner.isUnbornRepository(at: url)
+            if selectedIsUnborn {
+                do {
+                    let children = try await scanChildren(of: url)
+                    if !children.isEmpty {
+                        for child in children {
+                            appendDiscovered(child)
+                        }
+                        continue
+                    }
+                } catch {
+                    failures.append("\(url.lastPathComponent)：\(describe(error))")
+                    continue
+                }
+            }
             do {
                 let repository = try await GitRepository.open(at: url, executor: executor)
+                if !selectedIsUnborn,
+                   RepositoryDirectoryScanner.isUnbornRepository(at: repository.rootURL) {
+                    do {
+                        let children = try await scanChildren(of: url)
+                        if !children.isEmpty {
+                            for child in children {
+                                appendDiscovered(child)
+                            }
+                            continue
+                        }
+                    } catch {
+                        failures.append("\(url.lastPathComponent)：\(describe(error))")
+                        continue
+                    }
+                }
                 preopenedRepositories[self.locationKey(repository.rootURL)] = repository
                 appendDiscovered(repository.rootURL)
                 continue
@@ -575,9 +614,7 @@ final class AppModel: ObservableObject {
             }
 
             do {
-                let children = try await Task.detached(priority: .userInitiated) {
-                    try RepositoryDirectoryScanner.repositorySubdirectories(in: url)
-                }.value
+                let children = try await scanChildren(of: url)
                 if children.isEmpty {
                     failures.append(L10n.tFormat(
                         "%@ 不是 Git 仓库，也没有找到包含 Git 仓库的子目录。",

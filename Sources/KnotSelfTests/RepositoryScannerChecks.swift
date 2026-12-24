@@ -148,6 +148,152 @@ public enum RepositoryScannerChecks {
             )
         }
 
+        await c.run("RepositoryDirectoryScanner unborn containers") {
+            let fileManager = FileManager.default
+            let root = fileManager.temporaryDirectory
+                .appendingPathComponent("knot-fixture-unborn-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fileManager.removeItem(at: root) }
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+
+            func makeDirectory(_ relativePath: String) throws -> URL {
+                let url = relativePath.split(separator: "/").reduce(root) {
+                    $0.appendingPathComponent(String($1), isDirectory: true)
+                }
+                try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+                return url
+            }
+
+            func markLegacyRepository(at url: URL) throws {
+                try fileManager.createDirectory(
+                    at: url.appendingPathComponent(".git", isDirectory: true),
+                    withIntermediateDirectories: true
+                )
+            }
+
+            func makeUnbornRepository(at url: URL) throws {
+                let gitDir = url.appendingPathComponent(".git", isDirectory: true)
+                try fileManager.createDirectory(
+                    at: gitDir.appendingPathComponent("refs/heads", isDirectory: true),
+                    withIntermediateDirectories: true
+                )
+                try fileManager.createDirectory(
+                    at: gitDir.appendingPathComponent("objects", isDirectory: true),
+                    withIntermediateDirectories: true
+                )
+                try "ref: refs/heads/main\n".write(
+                    to: gitDir.appendingPathComponent("HEAD"),
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
+
+            let accidental = try makeDirectory("accidental")
+            try makeUnbornRepository(at: accidental)
+            let nested = accidental.appendingPathComponent("nested-repo", isDirectory: true)
+            try fileManager.createDirectory(at: nested, withIntermediateDirectories: true)
+            try markLegacyRepository(at: nested)
+
+            let real = try makeDirectory("real-repo")
+            let realGit = real.appendingPathComponent(".git", isDirectory: true)
+            try fileManager.createDirectory(
+                at: realGit.appendingPathComponent("refs/heads", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            try "ref: refs/heads/main\n".write(
+                to: realGit.appendingPathComponent("HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try "0123456789012345678901234567890123456789\n".write(
+                to: realGit.appendingPathComponent("refs/heads/main"),
+                atomically: true,
+                encoding: .utf8
+            )
+            let ignoredChild = real.appendingPathComponent("ignored-child", isDirectory: true)
+            try fileManager.createDirectory(at: ignoredChild, withIntermediateDirectories: true)
+            try markLegacyRepository(at: ignoredChild)
+
+            c.equal(
+                "识别仅 git init 的空仓库目录",
+                RepositoryDirectoryScanner.isUnbornRepository(at: accidental),
+                true
+            )
+            c.equal(
+                "正常带提交的仓库不视为误创建",
+                RepositoryDirectoryScanner.isUnbornRepository(at: real),
+                false
+            )
+            c.equal(
+                "缺少 HEAD 的旧式 .git 标记保持兼容",
+                RepositoryDirectoryScanner.isUnbornRepository(at: nested),
+                false
+            )
+
+            let repositories = try RepositoryDirectoryScanner.repositorySubdirectories(in: root)
+            let base = root.standardizedFileURL.path + "/"
+            func relative(_ url: URL) -> String {
+                let path = url.standardizedFileURL.path
+                return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
+            }
+            c.equal(
+                "扫描跳过误创建的空仓库并继续发现子目录仓库",
+                repositories.map(relative),
+                ["accidental/nested-repo", "real-repo"]
+            )
+            c.check(
+                "有效仓库内部不再继续下钻",
+                !repositories.contains { $0.lastPathComponent == "ignored-child" }
+            )
+
+            let packed = try makeDirectory("packed-repo")
+            let packedGit = packed.appendingPathComponent(".git", isDirectory: true)
+            try fileManager.createDirectory(
+                at: packedGit.appendingPathComponent("refs/heads", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            try "ref: refs/heads/main\n".write(
+                to: packedGit.appendingPathComponent("HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try "0123456789012345678901234567890123456789 refs/heads/main\n".write(
+                to: packedGit.appendingPathComponent("packed-refs"),
+                atomically: true,
+                encoding: .utf8
+            )
+            c.equal(
+                "packed-refs 中存在提交引用的仓库不视为空仓库",
+                RepositoryDirectoryScanner.isUnbornRepository(at: packed),
+                false
+            )
+
+            let detached = try makeDirectory("detached-repo")
+            let detachedGit = detached.appendingPathComponent(".git", isDirectory: true)
+            try fileManager.createDirectory(at: detachedGit, withIntermediateDirectories: true)
+            try "0123456789012345678901234567890123456789\n".write(
+                to: detachedGit.appendingPathComponent("HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            c.equal(
+                "detached HEAD 仓库不视为误创建",
+                RepositoryDirectoryScanner.isUnbornRepository(at: detached),
+                false
+            )
+
+            let worktree = try makeDirectory("linked-worktree")
+            try "gitdir: ../real-repo/.git/worktrees/linked-worktree\n".write(
+                to: worktree.appendingPathComponent(".git"),
+                atomically: true,
+                encoding: .utf8
+            )
+            c.equal(
+                "linked worktree 的 .git 文件不视为空仓库",
+                RepositoryDirectoryScanner.isUnbornRepository(at: worktree),
+                false
+            )
+        }
+
         await checkNestedWorktree(c)
     }
 
