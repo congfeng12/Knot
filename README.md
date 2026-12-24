@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.8.3--beta-purple" alt="0.8.3-beta">
+  <img src="https://img.shields.io/badge/version-0.8.4--beta-purple" alt="0.8.4-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.8.3 Beta 已发布**。本次 Beta 重点重新设计 设置 → 发布 → 生产 的多发布配置界面：以圆角配置卡片列表替代系统下拉选择器，展示配置名称、分支前缀、基线分支与流程节点数量，支持蓝色选中态、悬浮反馈、统一分组标题、蓝色新增按钮与带确认的删除入口，并适配浅色/深色主题。包含 0.8.2 的多套生产发布配置与触发选择、父目录最多 10 层递归扫描（含第 4 层等嵌套 worktree）、项目组拖动位置线残留修复；以及 0.8.1/0.8.0 的发布流程节点分色胶囊、多 Drone Promote 目标、左右对比固定分割线与同步平移、发布分支与一键创建发布、测试环境全局队列与 Drone 自动监控 Promote、Gitea 双平台设置、应用内问题上报、YAML 高亮、Git 身份分开展示、Maven 引用包过滤与启动项目列一次性恢复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.8.4 Beta 已发布**。本次 Beta 改进发布测试的 Drone Promote 目标配置：设置 → 发布 → 测试 中每个 Promote 目标使用独立输入框，支持动态添加 / 移除并在新增行自动聚焦，旧版逗号、分号或换行分隔配置自动拆分并保留去重；多目标时测试任务仍需选择本次目标并随任务持久化。README 同步补充「发布测试与生产」独立章节、界面预览及虚拟项目演示截图（发布设置、生产发布窗口、测试停靠面板与折叠胶囊）。包含 0.8.3 的多发布配置卡片界面重设计；0.8.2 的多套生产发布配置与触发选择、父目录最多 10 层递归扫描（含第 4 层等嵌套 worktree）、项目组拖动位置线残留修复；以及 0.8.1/0.8.0 的发布流程节点分色胶囊、多 Drone Promote 目标、左右对比固定分割线与同步平移、发布分支与一键创建发布、测试环境全局队列与 Drone 自动监控 Promote、Gitea 双平台设置、应用内问题上报、YAML 高亮、Git 身份分开展示、Maven 引用包过滤与启动项目列一次性恢复等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -233,11 +233,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.8.3-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.8.3-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.8.4-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.8.4-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.8.3 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
+> 当前 0.8.4 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -365,6 +365,7 @@ python3 scripts/check-localization.py  # 1215 个用户文案键的中英文覆�
 - [x] **0.8.1 Beta**：发布流程节点类型分色与扁平胶囊样式、测试环境多 Promote 目标选择与持久化、左右对比固定中间分割线与同步横向平移
 - [x] **0.8.2 Beta**：同一项目多套生产发布配置与触发选择、父目录递归扫描最多 10 层及嵌套 worktree 加载、修复项目组拖动放置后位置线残留
 - [x] **0.8.3 Beta**：重新设计多发布配置设置界面，配置卡片列表展示名称、分支前缀、基线分支与节点数，统一新增/删除/命名操作并适配浅色与深色主题
+- [x] **0.8.4 Beta**：发布测试 Promote 目标支持多个独立输入框（动态添加 / 移除、旧分隔格式自动拆分），补充 README 发布测试与生产章节、界面预览及虚拟项目截图
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
