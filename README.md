@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.8.6--beta-purple" alt="0.8.6-beta">
+  <img src="https://img.shields.io/badge/version-0.8.7--beta-purple" alt="0.8.7-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.8.6 Beta 已发布**。本次 Beta 集中改进更新与评审体验：更新提示改为独立非模态窗口，不占用或阻塞主窗口；关于页更新卡片重新设计，内置当前版本、状态徽章、「立即检查更新」按钮、更新说明与进度操作；GitHub/Gitea 个人访问令牌保存后显示渐变「令牌已保存」角标；拓扑与引用树打开的修改详情窗口会记住上次调整的尺寸；合并评审「已看」标记按仓库与对比分支进行持久化，无修改时下次评审继续显示已看，并覆盖模块工作台、文件列表、引用拓扑、引用树、修改详情与代码差异；测试环境发布新增 Argo CD 部署监控，检查应用同步、健康状态与目标容器/新 Pod 启动情况后再标记发布完成。包含 0.8.5 的默认「模块评审工作台」与本地静态分析，以及此前发布测试/生产、多发布配置、Drone 自动 Promote、项目组与 Git 工作流等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.8.7 Beta 已发布**。本次 Beta 修复误创建的空 Git 仓库目录导致子目录项目无法批量发现的问题：打开仅执行过 `git init` 且尚无任何提交/引用的仓库根目录或父目录时，不再只打开空根仓库，而是将其识别为容器并继续向下最多 10 层扫描，发现 `front_end`、`back_end` 下的独立业务仓库以及 `workTrees` 中的有效 worktree 入口；正常有提交仓库、`packed-refs`、detached HEAD 与 linked worktree 的 `.git` 不会被误判。包含 0.8.6 的独立非模态更新窗口与更新卡片、令牌已保存渐变角标、修改详情窗口尺寸记忆、Argo CD 容器启动监控、合并评审已查看状态持久化，以及 0.8.5 的默认「模块评审工作台」等能力。Developer ID 签名、Hardened Runtime、Apple 公证/stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -237,11 +237,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.8.6-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.8.6-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.8.7-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.8.7-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.8.6 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
+> 当前 0.8.7 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从 ad-hoc Beta 升级时，macOS 可能因签名身份变化重新询问文件/文件夹/通知等 TCC 权限，如钥匙串中旧版保存的 GitHub 令牌或 AI Key 访问被拒绝，请在设置中重新授权或重新输入凭据，不会静默清除本地数据。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -372,6 +372,7 @@ python3 scripts/check-localization.py  # 1295 个用户文案键的中英文覆�
 - [x] **0.8.4 Beta**：发布测试 Promote 目标支持多个独立输入框（动态添加 / 移除、旧分隔格式自动拆分），补充 README 发布测试与生产章节、界面预览及虚拟项目截图
 - [x] **0.8.5 Beta**：合并代码评审新增默认「模块评审工作台」，本地按模块聚合修改声明、调用方、影响上下文与内嵌差异，支持标记已看与跳转完整差异，保留「引用树 / 代码差异」分类
 - [x] **0.8.6 Beta**：独立非模态更新窗口与更新卡片重设计、令牌已保存渐变角标、修改详情窗口尺寸记忆、测试环境 Argo CD 容器启动监控、合并评审已查看标记持久化并覆盖各视图
+- [x] **0.8.7 Beta**：识别误创建的空仓库 `.git` 并继续向下扫描子目录项目，修复打开父目录只显示空根仓库的问题，保留正常仓库与 worktree 判定
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
