@@ -66,8 +66,16 @@ struct ReleaseSettingsPane: View {
         projects.first { $0.key == selectedProjectKey }
     }
 
+    private var activeConfigurationID: UUID? {
+        if let id = selectedConfigurationID,
+           profile.releaseConfigurations.contains(where: { $0.id == id }) {
+            return id
+        }
+        return profile.releaseConfigurations.first?.id
+    }
+
     private var selectedConfigurationIndex: Int {
-        guard let id = selectedConfigurationID,
+        guard let id = activeConfigurationID,
               let index = profile.releaseConfigurations.firstIndex(where: { $0.id == id }) else {
             return 0
         }
@@ -96,20 +104,11 @@ struct ReleaseSettingsPane: View {
         )
     }
 
-    private var selectedConfigurationSelection: Binding<UUID> {
-        Binding(
-            get: {
-                selectedConfigurationID
-                    ?? profile.releaseConfigurations.first?.id
-                    ?? UUID()
-            },
-            set: { newValue in
-                selectedConfigurationID = newValue
-                activeBranchPicker = nil
-                editingWorkflowNode = nil
-                ruleError = nil
-            }
-        )
+    private func selectReleaseConfiguration(_ id: UUID) {
+        selectedConfigurationID = id
+        activeBranchPicker = nil
+        editingWorkflowNode = nil
+        ruleError = nil
     }
 
     var body: some View {
@@ -232,36 +231,23 @@ struct ReleaseSettingsPane: View {
 
     private var releaseConfigurationSection: some View {
         section("发布配置") {
-            SettingsInfoCard(
-                title: "多发布分支规则与流程",
-                description: "同一项目可保存多套发布配置，每套独立包含分支前缀、基线分支、版本规则、发布流程节点与模板。触发发布时仅一套配置直接使用；配置多套时需选择本次使用的配置后再触发。"
-            )
-            HStack(spacing: 8) {
-                Picker("", selection: selectedConfigurationSelection) {
-                    ForEach(Array(profile.releaseConfigurations.enumerated()), id: \.element.id) { index, configuration in
-                        Text(verbatim: ReleaseConfigurationPresentation.title(
+            releaseConfigurationHeader
+            VStack(spacing: 8) {
+                ForEach(Array(profile.releaseConfigurations.enumerated()), id: \.element.id) { index, configuration in
+                    ReleaseConfigurationOptionCard(
+                        title: ReleaseConfigurationPresentation.title(
                             for: configuration,
                             index: index
-                        ))
-                        .tag(configuration.id)
+                        ),
+                        summary: configurationSummary(for: configuration),
+                        isSelected: configuration.id == activeConfigurationID
+                    ) {
+                        selectReleaseConfiguration(configuration.id)
                     }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 320, alignment: .leading)
-                Spacer(minLength: 0)
-                Button(L10n.t("新增发布配置")) {
-                    addReleaseConfiguration()
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                if profile.releaseConfigurations.count > 1 {
-                    Button(L10n.t("删除配置")) {
-                        deleteActiveReleaseConfiguration()
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
-                    .help(L10n.t("删除当前发布配置"))
                 }
             }
             .padding(.horizontal, 14)
+            .padding(.bottom, 6)
             SettingsFieldRow(
                 title: "配置名称",
                 placeholder: L10n.t("用于区分发布配置，例如生产 / 预发"),
@@ -271,17 +257,115 @@ struct ReleaseSettingsPane: View {
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
+                .padding(.bottom, 10)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var releaseConfigurationHeader: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(KnotTheme.Colors.nimbleModified.opacity(0.11))
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+            }
+            .frame(width: 30, height: 30)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("多发布分支规则与流程"))
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                Text(verbatim: L10n.t("同一项目可保存多套发布配置，每套独立包含分支前缀、基线分支、版本规则、发布流程节点与模板。触发发布时仅一套配置直接使用；配置多套时需选择本次使用的配置后再触发。"))
+                    .font(KnotTheme.Fonts.bodyLarge)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if profile.releaseConfigurations.count > 1 {
+                    Button {
+                        deleteActiveReleaseConfiguration()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                KnotTheme.Colors.nimbleNegative.opacity(0.08),
+                                in: Circle()
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        KnotTheme.Colors.nimbleNegative.opacity(0.24),
+                                        lineWidth: 0.6
+                                    )
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("删除当前发布配置"))
+                    .accessibilityLabel(Text(verbatim: L10n.t("删除当前发布配置")))
+                }
+
+                Button {
+                    addReleaseConfiguration()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(L10n.t("新增发布配置"))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(
+                        KnotTheme.Colors.nimbleModified.opacity(0.10),
+                        in: Capsule(style: .continuous)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                KnotTheme.Colors.nimbleModified.opacity(0.35),
+                                lineWidth: 0.6
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(L10n.t("新增发布配置"))
+            }
+        }
+        .padding(14)
+    }
+
+    private func configurationSummary(for configuration: ReleaseConfiguration) -> String {
+        let prefixes = ReleaseAutomationSettings.normalizedPrefixes(configuration.branchPrefixes)
+        let prefixText = prefixes.isEmpty
+            ? L10n.t("全部分支")
+            : prefixes.joined(separator: ", ")
+        let baseBranch = configuration.baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseText = baseBranch.isEmpty
+            ? L10n.t("自动（main / master）")
+            : baseBranch
+        let nodeText = L10n.tFormat(
+            "节点 %d / %d",
+            configuration.workflowNodes.count,
+            ReleaseAutomationSettings.maximumWorkflowNodes
+        )
+        return "\(prefixText) · \(baseText) · \(nodeText)"
     }
 
     private func addReleaseConfiguration() {
         let configuration = ReleaseConfiguration()
         profile.releaseConfigurations.append(configuration)
-        selectedConfigurationID = configuration.id
-        activeBranchPicker = nil
-        editingWorkflowNode = nil
-        ruleError = nil
+        selectReleaseConfiguration(configuration.id)
     }
 
     private func deleteActiveReleaseConfiguration() {
@@ -302,10 +386,7 @@ struct ReleaseSettingsPane: View {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         profile.releaseConfigurations.remove(at: index)
         let nextIndex = min(index, profile.releaseConfigurations.count - 1)
-        selectedConfigurationID = profile.releaseConfigurations[nextIndex].id
-        activeBranchPicker = nil
-        editingWorkflowNode = nil
-        ruleError = nil
+        selectReleaseConfiguration(profile.releaseConfigurations[nextIndex].id)
     }
 
     private var branchRulesSection: some View {
@@ -1792,6 +1873,76 @@ private struct WorkflowNodePillCard: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .knotHoverAnimation(hovered)
+    }
+}
+
+private struct ReleaseConfigurationOptionCard: View {
+    let title: String
+    let summary: String
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    private var accent: Color { KnotTheme.Colors.nimbleModified }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        accent.opacity(isSelected ? 0.18 : (hovered ? 0.15 : 0.11)),
+                        in: Circle()
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                        .lineLimit(1)
+                    Text(verbatim: summary)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(
+                        isSelected
+                            ? accent
+                            : KnotTheme.Colors.nimbleTextTertiary.opacity(0.7)
+                    )
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        isSelected
+                            ? accent.opacity(hovered ? 0.14 : 0.09)
+                            : (hovered
+                                ? KnotTheme.Colors.nimbleControlFill
+                                : KnotTheme.Colors.nimbleHoverFill)
+                    )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? accent.opacity(hovered ? 0.50 : 0.38)
+                            : KnotTheme.Colors.nimbleCardBorder.opacity(0.7),
+                        lineWidth: isSelected ? 0.8 : 0.5
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .knotHoverAnimation(hovered)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
