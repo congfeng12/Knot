@@ -97,6 +97,13 @@ struct RootView: View {
                     }
             }
         )
+        .background(
+            UpdatePromptWindowPresenter(
+                appModel: appModel,
+                locale: appLocale,
+                colorScheme: effectiveColorScheme
+            )
+        )
         .background(MainWindowConfigurator(appearance: appearance))
         .task {
             await appModel.bootstrap()
@@ -134,6 +141,9 @@ struct RootView: View {
             #if DEBUG
             if DebugFlags.string("KNOT_PREVIEW_SETTINGS") == "1" {
                 SettingsPreviewWindow.show(appModel: appModel, shortcutStore: shortcutStore)
+            }
+            if DebugFlags.string("KNOT_PREVIEW_UPDATE_PROMPT") == "1" {
+                appModel.previewUpdatePromptForDebug()
             }
             #endif
         }
@@ -176,12 +186,6 @@ struct RootView: View {
         .sheet(isPresented: $appModel.showMergeSheet) {
             MergeSheet()
                 .id(appModel.viewModel?.repositoryURL.path ?? "")
-        }
-        .sheet(item: $appModel.updatePrompt, onDismiss: {
-            appModel.dismissUpdatePrompt()
-        }) { update in
-            UpdatePromptSheet(update: update)
-                .environmentObject(appModel)
         }
         .alert("Error", isPresented: errorBinding, presenting: appModel.errorMessage) { message in
             if appModel.isGitMissingError {

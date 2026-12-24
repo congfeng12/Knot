@@ -34,6 +34,10 @@ struct ReleaseSettingsPane: View {
     @State private var droneTokenIsError = false
     @State private var dronePromoteTargetFields: [String] = [""]
     @FocusState private var focusedPromoteTargetIndex: Int?
+    @State private var argoCDToken = ""
+    @State private var hasStoredArgoCDToken = false
+    @State private var argoCDTokenMessage = ""
+    @State private var argoCDTokenIsError = false
 
     private enum PublishMode: String, CaseIterable, Hashable, Identifiable {
         case test
@@ -138,6 +142,7 @@ struct ReleaseSettingsPane: View {
         .task {
             await refreshProjects()
             await loadStoredDroneTokenState()
+            await loadStoredArgoCDTokenState()
         }
         .onDisappear {
             for task in branchOptionTasks.values {
@@ -561,6 +566,69 @@ struct ReleaseSettingsPane: View {
                         .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(
                             droneTokenIsError
+                                ? KnotTheme.Colors.nimbleNegative
+                                : .secondary
+                        )
+                        .padding(.horizontal, 14)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            SettingsCard(
+                "Argo CD 部署监控",
+                description: "测试分支推送（以及启用 Drone 时完成 Promote）后轮询 Argo CD 应用，确认同步成功、健康状态正常且对应容器/工作负载已启动后再标记发布完成。需要保存 Argo CD 访问令牌。",
+                isOn: $profile.argocdEnabled
+            )
+            if profile.argocdEnabled {
+                SettingsFieldRow(
+                    title: "Argo 地址",
+                    placeholder: "https://argo.example.com",
+                    text: $profile.argocdServerURL
+                )
+                SettingsFieldRow(
+                    title: "应用名称",
+                    placeholder: "my-app",
+                    text: $profile.argocdApplication
+                )
+                SettingsFieldRow(
+                    title: "容器名称",
+                    placeholder: "可选，例如 my-api",
+                    text: $profile.argocdTarget
+                )
+                Text(verbatim: L10n.t("容器名称可填写容器、Pod 或工作负载名称关键字，匹配资源名称或镜像；留空时等待 Argo CD 应用整体同步且健康。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+                    .fixedSize(horizontal: false, vertical: true)
+                SettingsFieldRow(
+                    title: "访问令牌",
+                    placeholder: hasStoredArgoCDToken
+                        ? L10n.t("已保存，输入新令牌可替换")
+                        : "Argo CD Account Token",
+                    text: $argoCDToken,
+                    secure: true
+                )
+                HStack(spacing: 8) {
+                    Button(L10n.t("保存 Argo 令牌")) {
+                        Task { await saveArgoCDToken() }
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+                    .disabled(argoCDToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if hasStoredArgoCDToken {
+                        Button(L10n.t("移除 Argo 令牌")) {
+                            Task { await removeArgoCDToken() }
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                if !argoCDTokenMessage.isEmpty {
+                    Text(verbatim: argoCDTokenMessage)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(
+                            argoCDTokenIsError
                                 ? KnotTheme.Colors.nimbleNegative
                                 : .secondary
                         )
@@ -1566,6 +1634,40 @@ struct ReleaseSettingsPane: View {
         droneToken = ""
         droneTokenMessage = L10n.t("已移除 Drone 令牌。")
         droneTokenIsError = false
+    }
+
+    private func loadStoredArgoCDTokenState() async {
+        let hasToken = await Task.detached(priority: .utility) {
+            ArgoCDCredentialStore.token() != nil
+        }.value
+        hasStoredArgoCDToken = hasToken
+    }
+
+    private func saveArgoCDToken() async {
+        let value = argoCDToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        do {
+            try await Task.detached(priority: .utility) {
+                try ArgoCDCredentialStore.save(token: value)
+            }.value
+            argoCDToken = ""
+            hasStoredArgoCDToken = true
+            argoCDTokenMessage = L10n.t("已保存 Argo CD 令牌到钥匙串。")
+            argoCDTokenIsError = false
+        } catch {
+            argoCDTokenMessage = SecretRedactor.redact(error.localizedDescription)
+            argoCDTokenIsError = true
+        }
+    }
+
+    private func removeArgoCDToken() async {
+        await Task.detached(priority: .utility) {
+            ArgoCDCredentialStore.remove()
+        }.value
+        hasStoredArgoCDToken = false
+        argoCDToken = ""
+        argoCDTokenMessage = L10n.t("已移除 Argo CD 令牌。")
+        argoCDTokenIsError = false
     }
 
     // MARK: - Helpers

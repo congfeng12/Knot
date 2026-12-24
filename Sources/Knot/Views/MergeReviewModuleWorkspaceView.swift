@@ -9,7 +9,8 @@ struct MergeReviewModuleWorkspaceView: View {
     let workspace: MergeReviewModuleWorkspace
     let highlightedFilePath: String?
     let onOpenFileDiff: (String) -> Void
-    @Binding var reviewedFilePaths: Set<String>
+    let reviewedFilePaths: Set<String>
+    let onToggleReviewed: (String) -> Void
 
     @State private var selectedModuleID: String?
     @State private var selectedFilePath: String?
@@ -18,18 +19,22 @@ struct MergeReviewModuleWorkspaceView: View {
         workspace: MergeReviewModuleWorkspace,
         highlightedFilePath: String?,
         onOpenFileDiff: @escaping (String) -> Void,
-        reviewedFilePaths: Binding<Set<String>>
+        reviewedFilePaths: Set<String>,
+        onToggleReviewed: @escaping (String) -> Void
     ) {
         self.workspace = workspace
         self.highlightedFilePath = highlightedFilePath
         self.onOpenFileDiff = onOpenFileDiff
-        self._reviewedFilePaths = reviewedFilePaths
+        self.reviewedFilePaths = reviewedFilePaths
+        self.onToggleReviewed = onToggleReviewed
         let initialFile = highlightedFilePath.flatMap { path in
-            workspace.modules.flatMap(\.files).first { $0.displayPath == path }
+            workspace.modules.flatMap(\.files).first {
+                $0.displayPath == path || $0.filePath == path
+            }
         }
         let initialModule = initialFile.flatMap { file in
             workspace.modules.first { module in
-                module.files.contains { $0.displayPath == file.displayPath }
+                module.files.contains { $0.filePath == file.filePath }
             }
         }
         _selectedModuleID = State(initialValue: initialModule?.id)
@@ -47,14 +52,16 @@ struct MergeReviewModuleWorkspaceView: View {
     private var activeFile: MergeReviewModuleFile? {
         guard let module = activeModule else { return nil }
         if let selectedFilePath,
-           let file = module.files.first(where: { $0.displayPath == selectedFilePath }) {
+           let file = module.files.first(where: {
+               $0.displayPath == selectedFilePath || $0.filePath == selectedFilePath
+           }) {
             return file
         }
         return module.files.first
     }
 
     private var reviewedCount: Int {
-        workspace.allFiles.filter { reviewedFilePaths.contains($0.displayPath) }.count
+        workspace.allFiles.filter { reviewedFilePaths.contains($0.filePath) }.count
     }
 
     var body: some View {
@@ -93,10 +100,16 @@ struct MergeReviewModuleWorkspaceView: View {
         .onChange(of: highlightedFilePath) { _, path in
             guard let path,
                   let module = workspace.modules.first(where: { module in
-                      module.files.contains(where: { $0.displayPath == path })
+                      module.files.contains(where: {
+                          $0.displayPath == path || $0.filePath == path
+                      })
                   }) else { return }
             selectedModuleID = module.id
-            selectedFilePath = path
+            if let file = module.files.first(where: {
+                $0.displayPath == path || $0.filePath == path
+            }) {
+                selectedFilePath = file.displayPath
+            }
         }
     }
 
@@ -178,7 +191,7 @@ struct MergeReviewModuleWorkspaceView: View {
 
     private func moduleRow(_ module: MergeReviewModule) -> some View {
         let selected = module.id == activeModule?.id
-        let reviewed = module.files.filter { reviewedFilePaths.contains($0.displayPath) }.count
+        let reviewed = module.files.filter { reviewedFilePaths.contains($0.filePath) }.count
         return Button {
             selectedModuleID = module.id
             selectedFilePath = module.files.first?.displayPath
@@ -271,7 +284,7 @@ struct MergeReviewModuleWorkspaceView: View {
     // MARK: - Center module stream
 
     private func moduleCenter(_ module: MergeReviewModule) -> some View {
-        let reviewed = module.files.filter { reviewedFilePaths.contains($0.displayPath) }.count
+        let reviewed = module.files.filter { reviewedFilePaths.contains($0.filePath) }.count
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .center, spacing: 7) {
@@ -358,7 +371,7 @@ struct MergeReviewModuleWorkspaceView: View {
 
     private func moduleFileCard(_ file: MergeReviewModuleFile) -> some View {
         let selected = activeFile?.displayPath == file.displayPath
-        let reviewed = reviewedFilePaths.contains(file.displayPath)
+        let reviewed = reviewedFilePaths.contains(file.filePath)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 7) {
                 Text(verbatim: file.role.title)
@@ -464,7 +477,7 @@ struct MergeReviewModuleWorkspaceView: View {
                 Button(L10n.t("查看完整差异")) {
                     selectedModuleID = activeModule?.id
                     selectedFilePath = file.displayPath
-                    onOpenFileDiff(file.displayPath)
+                    onOpenFileDiff(file.filePath)
                 }
                 .buttonStyle(.plain)
                 .font(KnotTheme.Fonts.footnoteMedium)
@@ -472,7 +485,7 @@ struct MergeReviewModuleWorkspaceView: View {
                 .help(L10n.t("在代码差异标签页查看该文件完整修改"))
 
                 Button {
-                    toggleReviewed(file.displayPath)
+                    toggleReviewed(file.filePath)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: reviewed ? "checkmark.circle.fill" : "circle")
@@ -653,7 +666,7 @@ struct MergeReviewModuleWorkspaceView: View {
     }
 
     private func inspectorSelectedFile(_ file: MergeReviewModuleFile) -> some View {
-        let reviewed = reviewedFilePaths.contains(file.displayPath)
+        let reviewed = reviewedFilePaths.contains(file.filePath)
         return VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.t("当前选中"))
@@ -777,7 +790,7 @@ struct MergeReviewModuleWorkspaceView: View {
 
             HStack(spacing: 6) {
                 Button(L10n.t("查看完整差异")) {
-                    onOpenFileDiff(file.displayPath)
+                    onOpenFileDiff(file.filePath)
                 }
                 .buttonStyle(.plain)
                 .font(KnotTheme.Fonts.footnoteMedium)
@@ -786,7 +799,7 @@ struct MergeReviewModuleWorkspaceView: View {
                 Spacer(minLength: 0)
 
                 Button {
-                    toggleReviewed(file.displayPath)
+                    toggleReviewed(file.filePath)
                 } label: {
                     Text(verbatim: reviewed ? L10n.t("已看") : L10n.t("标为已看"))
                         .font(KnotTheme.Fonts.footnoteMedium)
@@ -848,7 +861,7 @@ struct MergeReviewModuleWorkspaceView: View {
     }
 
     private func inspectorModuleSummary(_ module: MergeReviewModule) -> some View {
-        let reviewed = module.files.filter { reviewedFilePaths.contains($0.displayPath) }.count
+        let reviewed = module.files.filter { reviewedFilePaths.contains($0.filePath) }.count
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Text(L10n.t("本模块文件"))
@@ -860,7 +873,7 @@ struct MergeReviewModuleWorkspaceView: View {
                     .foregroundStyle(.tertiary)
             }
             ForEach(module.files.prefix(10)) { file in
-                let done = reviewedFilePaths.contains(file.displayPath)
+                let done = reviewedFilePaths.contains(file.filePath)
                 Button {
                     selectedModuleID = module.id
                     selectedFilePath = file.displayPath
@@ -909,11 +922,7 @@ struct MergeReviewModuleWorkspaceView: View {
     // MARK: - Helpers
 
     private func toggleReviewed(_ path: String) {
-        if reviewedFilePaths.contains(path) {
-            reviewedFilePaths.remove(path)
-        } else {
-            reviewedFilePaths.insert(path)
-        }
+        onToggleReviewed(path)
     }
 
     private func moduleSymbolIcon(_ kind: MergeReferenceSymbol.Kind) -> String {

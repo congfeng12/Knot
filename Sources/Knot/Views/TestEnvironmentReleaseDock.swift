@@ -42,6 +42,7 @@ private extension TestEnvironmentReleaseTask.Step {
         case .pushTest: return L10n.t("推送测试分支")
         case .droneBuild: return L10n.t("监控 Drone 测试分支打包")
         case .dronePromote: return L10n.t("自动触发 Promote")
+        case .argocdDeploy: return L10n.t("监控 Argo CD 容器启动")
         }
     }
 }
@@ -694,9 +695,27 @@ private struct TestEnvironmentTaskCard: View {
         return L10n.tFormat("Drone %@ · Promote %@", repository, targetText)
     }
 
+    private var argoCDSummary: String? {
+        guard task.profile.argocdEnabled else { return nil }
+        let application = ArgoCDAutomationService.normalizedApplication(task.profile.argocdApplication)
+        let target = task.profile.argocdTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appText = application.isEmpty ? L10n.t("未配置应用") : application
+        if target.isEmpty {
+            return L10n.tFormat("Argo CD %@", appText)
+        }
+        return L10n.tFormat("Argo CD %@ · 容器 %@", appText, target)
+    }
+
     private var draftContent: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let summary = dronePromoteSummary {
+                Text(verbatim: summary)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if let summary = argoCDSummary {
                 Text(verbatim: summary)
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
@@ -810,6 +829,12 @@ private struct TestEnvironmentTaskCard: View {
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
+                if let url = task.argocdApplicationURL {
+                    Button(L10n.t("打开 Argo CD")) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                }
                 Button(L10n.t("取消")) {
                     center.cancel(taskID: task.id)
                 }
@@ -827,6 +852,12 @@ private struct TestEnvironmentTaskCard: View {
             HStack(spacing: 6) {
                 if let url = task.droneBuildURL {
                     Button(L10n.t("打开 Drone 构建")) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                }
+                if let url = task.argocdApplicationURL {
+                    Button(L10n.t("打开 Argo CD")) {
                         NSWorkspace.shared.open(url)
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
@@ -863,6 +894,12 @@ private struct TestEnvironmentTaskCard: View {
             HStack(spacing: 6) {
                 if let url = task.droneBuildURL {
                     Button(L10n.t("打开 Drone 构建")) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                }
+                if let url = task.argocdApplicationURL {
+                    Button(L10n.t("打开 Argo CD")) {
                         NSWorkspace.shared.open(url)
                     }
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
@@ -915,6 +952,7 @@ private struct TestEnvironmentTaskCard: View {
         case .pushTest: return L10n.t("推送测试分支")
         case .droneBuild: return L10n.t("监控 Drone 测试分支打包")
         case .dronePromote: return L10n.t("自动触发 Promote")
+        case .argocdDeploy: return L10n.t("监控 Argo CD 容器启动")
         }
     }
 }

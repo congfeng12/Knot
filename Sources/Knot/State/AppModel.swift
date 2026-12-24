@@ -368,15 +368,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Shows the update prompt and brings the main window forward if the check
-    /// was started from the Settings window.
+    /// 更新提示以独立非模态窗口展示，不占用或阻塞主窗口。
     private func presentUpdatePrompt(_ release: AppUpdateInfo) {
         updatePrompt = release
-        if let window = NSApp.windows.first(where: {
-            $0.identifier?.rawValue == "knot.main"
-        }) {
-            window.makeKeyAndOrderFront(nil)
-        }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -499,6 +493,23 @@ final class AppModel: ObservableObject {
         updateInstallTask = nil
         updateInstallState = .idle
     }
+
+    #if DEBUG
+    /// UI review hook: show a non-modal update window without network access.
+    func previewUpdatePromptForDebug() {
+        guard let url = URL(string: "https://github.com/congfeng12/Knot/releases") else { return }
+        let release = AppUpdateInfo(
+            version: "0.9.0-beta",
+            name: "Knot 0.9.0-beta",
+            htmlURL: url,
+            notes: "本次更新改进合并代码评审体验，并修复若干问题。",
+            assets: []
+        )
+        availableUpdate = release
+        updatePrompt = release
+        updateStatus = L10n.tFormat("发现新版本 %@", release.version)
+    }
+    #endif
 
     func checkForUpdatesIfNeeded() async {
         guard !didCheckForUpdates else { return }

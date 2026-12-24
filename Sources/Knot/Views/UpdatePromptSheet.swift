@@ -29,7 +29,7 @@ struct UpdatePromptSheet: View {
             actionRow
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(minWidth: 460, maxWidth: 460, maxHeight: .infinity, alignment: .topLeading)
         .background(KnotTheme.Colors.nimbleBackground)
         .interactiveDismissDisabled(appModel.isUpdating)
     }
@@ -57,6 +57,7 @@ struct UpdatePromptSheet: View {
 
             Spacer(minLength: 0)
         }
+        .overlay(MergeReviewWindowDragArea())
     }
 
     private var notesSection: some View {

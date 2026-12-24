@@ -20,6 +20,7 @@ struct MergeReferenceDetailRequest: Identifiable, Equatable {
     let descendantNodeCount: Int?
     let descendantFileCount: Int?
     let modifiedMethods: [String]
+    var isReviewed = false
 }
 
 /// 将修改方法与引用节点的详情呈现在独立的可拖动、可缩放窗口中。
@@ -170,7 +171,7 @@ struct MergeReferenceDetailWindowPresenter: NSViewRepresentable {
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.minSize = MergeReferenceDetailWindowPresenter.minimumSize
+            window.minSize = MergeReferenceDetailWindowSizeStore.minimumSize
             window.delegate = self
             for button in [
                 NSWindow.ButtonType.closeButton,
@@ -192,16 +193,11 @@ struct MergeReferenceDetailWindowPresenter: NSViewRepresentable {
 
         private func initialWindowSize() -> NSSize {
             let screen = hostView?.window?.screen ?? NSScreen.main
-            guard let visible = screen?.visibleFrame else { return MergeReferenceDetailWindowPresenter.defaultSize }
-            return NSSize(
-                width: max(
-                    MergeReferenceDetailWindowPresenter.minimumSize.width,
-                    min(MergeReferenceDetailWindowPresenter.defaultSize.width, visible.width - 40)
-                ),
-                height: max(
-                    MergeReferenceDetailWindowPresenter.minimumSize.height,
-                    min(MergeReferenceDetailWindowPresenter.defaultSize.height, visible.height - 40)
-                )
+            let preferred = MergeReferenceDetailWindowSizeStore.load()
+                ?? MergeReferenceDetailWindowSizeStore.defaultSize
+            return MergeReferenceDetailWindowSizeStore.clamped(
+                preferred,
+                visibleFrame: screen?.visibleFrame
             )
         }
 
@@ -225,13 +221,19 @@ struct MergeReferenceDetailWindowPresenter: NSViewRepresentable {
         func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
             guard sender === window else { return frameSize }
             return NSSize(
-                width: max(frameSize.width, MergeReferenceDetailWindowPresenter.minimumSize.width),
-                height: max(frameSize.height, MergeReferenceDetailWindowPresenter.minimumSize.height)
+                width: max(frameSize.width, MergeReferenceDetailWindowSizeStore.minimumSize.width),
+                height: max(frameSize.height, MergeReferenceDetailWindowSizeStore.minimumSize.height)
             )
+        }
+
+        func windowDidEndLiveResize(_ notification: Notification) {
+            guard let resized = notification.object as? NSWindow, resized === window else { return }
+            MergeReferenceDetailWindowSizeStore.save(resized.frame.size)
         }
 
         func windowWillClose(_ notification: Notification) {
             guard let closed = notification.object as? NSWindow, closed === window else { return }
+            MergeReferenceDetailWindowSizeStore.save(closed.frame.size)
             window = nil
             hosting = nil
             presentedRequest = nil
@@ -252,8 +254,42 @@ struct MergeReferenceDetailWindowPresenter: NSViewRepresentable {
         }
     }
 
-    private static let defaultSize = NSSize(width: 840, height: 560)
-    private static let minimumSize = NSSize(width: 520, height: 360)
+}
+
+/// 记住修改详情窗口上次调整后的尺寸，重新打开拓扑/引用树详情时沿用。
+enum MergeReferenceDetailWindowSizeStore {
+    static let widthKey = "settings.mergeReferenceDetailWindowSize.width"
+    static let heightKey = "settings.mergeReferenceDetailWindowSize.height"
+    static let defaultSize = NSSize(width: 840, height: 560)
+    static let minimumSize = NSSize(width: 520, height: 360)
+
+    static func load(defaults: UserDefaults = .standard) -> NSSize? {
+        guard defaults.object(forKey: widthKey) != nil,
+              defaults.object(forKey: heightKey) != nil else {
+            return nil
+        }
+        let width = defaults.double(forKey: widthKey)
+        let height = defaults.double(forKey: heightKey)
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        return NSSize(width: width, height: height)
+    }
+
+    static func save(_ size: NSSize, defaults: UserDefaults = .standard) {
+        guard size.width.isFinite, size.height.isFinite,
+              size.width >= minimumSize.width,
+              size.height >= minimumSize.height else { return }
+        defaults.set(Double(size.width), forKey: widthKey)
+        defaults.set(Double(size.height), forKey: heightKey)
+    }
+
+    static func clamped(_ size: NSSize, visibleFrame: NSRect?) -> NSSize {
+        let maxWidth = visibleFrame.map { max(minimumSize.width, $0.width - 40) } ?? size.width
+        let maxHeight = visibleFrame.map { max(minimumSize.height, $0.height - 40) } ?? size.height
+        return NSSize(
+            width: min(max(size.width, minimumSize.width), maxWidth),
+            height: min(max(size.height, minimumSize.height), maxHeight)
+        )
+    }
 }
 
 private extension MergeReferenceDetailWindowPresenter {
@@ -397,6 +433,9 @@ struct MergeReferenceDetailCard: View {
 
     @ViewBuilder
     private var headerBadges: some View {
+        if request.isReviewed {
+            badge(L10n.t("已看"), color: KnotTheme.Colors.nimblePositive)
+        }
         if request.kind == .method, let symbol = request.symbol {
             if symbol.isModified {
                 badge(L10n.t("修改"), color: KnotTheme.Colors.nimbleModified)

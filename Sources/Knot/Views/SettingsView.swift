@@ -607,6 +607,12 @@ struct SettingsView: View {
                     title: "Personal access token",
                     description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain."
                 )
+                .overlay(alignment: .topLeading) {
+                    if hasStoredGitHubToken {
+                        SavedCredentialBadge()
+                            .offset(x: -6, y: -9)
+                    }
+                }
 
                 SettingsFieldRow(
                     title: "Token",
@@ -756,67 +762,192 @@ struct SettingsView: View {
                     isOn: $autoCheckUpdates
                 )
 
-                HStack(spacing: 10) {
-                    Button(L10n.t("立即检查更新")) {
-                        Task { await appModel.checkForUpdates(manual: true) }
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                    .disabled(appModel.isCheckingForUpdates || appModel.isUpdating)
-
-                    if let update = appModel.availableUpdate {
-                        Button(
-                            appModel.isUpdating
-                                ? L10n.t("正在更新…")
-                                : L10n.tFormat("更新到 %@", update.version)
-                        ) {
-                            appModel.startUpdateInstall()
-                        }
-                        .buttonStyle(KnotCapsuleButtonStyle(.primary))
-                        .disabled(appModel.isUpdating)
-                    }
-
-                    if appModel.isCheckingForUpdates {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else if let status = appModel.updateStatus {
-                        Text(status)
-                            .font(KnotTheme.Fonts.bodyLarge)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                if let update = appModel.availableUpdate {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.tFormat("新版本 %@ 可用", update.version))
-                            .font(KnotTheme.Fonts.calloutSemibold)
-                        Text(L10n.t("点击更新将自动下载安装包，并在完成后重启 Knot。"))
-                            .font(KnotTheme.Fonts.bodyLarge)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        updateProgressCard(update)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(
-                        KnotTheme.Colors.nimbleBackground.opacity(0.55),
-                        in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
-                    )
-                }
-
-                HStack(spacing: 10) {
-                    Button("Release notes") {
-                        if let url = URL(string: "https://github.com/congfeng12/Knot/releases") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary))
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
+                updatesDashboardCard
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
             }
         }
+    }
+
+    private var updatesDashboardCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    KnotTheme.Colors.actionPrimary,
+                                    Color(red: 0.56, green: 0.34, blue: 0.96),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("软件更新"))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
+                    Text(verbatim: L10n.tFormat("当前版本 %@", Self.appVersion))
+                        .font(KnotTheme.Fonts.footnoteMono)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                updateStatusPill
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await appModel.checkForUpdates(manual: true) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(L10n.t("立即检查更新"))
+                    }
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .disabled(appModel.isCheckingForUpdates || appModel.isUpdating)
+
+                if appModel.isCheckingForUpdates {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L10n.t("正在检查更新…"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 0)
+
+                Button("Release notes") {
+                    if let url = URL(string: "https://github.com/congfeng12/Knot/releases") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+
+            if let status = appModel.updateStatus,
+               !appModel.isCheckingForUpdates,
+               appModel.availableUpdate == nil {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: updateStatusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(updateStatusIsError ? KnotTheme.Colors.nimbleNegative : KnotTheme.Colors.nimblePositive)
+                    Text(verbatim: status)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(updateStatusIsError ? KnotTheme.Colors.nimbleNegative : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let update = appModel.availableUpdate {
+                availableUpdatePanel(update)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleBackground.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KnotTheme.Radii.control, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleDivider.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    private var updateStatusIsError: Bool {
+        guard let status = appModel.updateStatus else { return false }
+        return status != L10n.t("当前已是最新版本") && appModel.availableUpdate == nil
+    }
+
+    private var updateStatusPill: some View {
+        let text: String
+        let color: Color
+        if appModel.isCheckingForUpdates {
+            text = L10n.t("检查中")
+            color = KnotTheme.Colors.nimbleModified
+        } else if appModel.availableUpdate != nil {
+            text = L10n.t("有可用更新")
+            color = KnotTheme.Colors.nimbleGroupOrange
+        } else if appModel.updateStatus == L10n.t("当前已是最新版本") {
+            text = L10n.t("已是最新")
+            color = KnotTheme.Colors.nimblePositive
+        } else if updateStatusIsError {
+            text = L10n.t("检查失败")
+            color = KnotTheme.Colors.nimbleNegative
+        } else {
+            text = L10n.t("未检查")
+            color = KnotTheme.Colors.nimbleTextSecondary
+        }
+        return Text(verbatim: text)
+            .font(KnotTheme.Fonts.footnoteSemibold)
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(color.opacity(0.11), in: Capsule())
+    }
+
+    private func availableUpdatePanel(_ update: AppUpdateInfo) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                Text(verbatim: L10n.tFormat("新版本 %@ 可用", update.version))
+                    .font(KnotTheme.Fonts.calloutSemibold)
+                Spacer(minLength: 0)
+                Text(verbatim: "\(Self.appVersion) → \(update.version)")
+                    .font(KnotTheme.Fonts.footnoteMono)
+                    .foregroundStyle(.secondary)
+            }
+            Text(L10n.t("点击更新将自动下载安装包，并在完成后重启 Knot。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            let notes = update.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !notes.isEmpty {
+                Text(verbatim: notes)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        KnotTheme.Colors.nimbleCardBackground.opacity(0.75),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+            }
+            updateProgressCard(update)
+            HStack(spacing: 8) {
+                Button(
+                    appModel.isUpdating
+                        ? L10n.t("正在更新…")
+                        : L10n.tFormat("更新到 %@", update.version)
+                ) {
+                    appModel.startUpdateInstall()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+                .disabled(appModel.isUpdating)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            KnotTheme.Colors.nimbleModified.opacity(0.06),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(KnotTheme.Colors.nimbleModified.opacity(0.20), lineWidth: 0.6)
+        )
     }
 
     @ViewBuilder

@@ -31,6 +31,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         case pushTest
         case droneBuild
         case dronePromote
+        case argocdDeploy
     }
 
     enum StepState: Equatable, Codable {
@@ -114,6 +115,9 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
             steps.append(.droneBuild)
             steps.append(.dronePromote)
         }
+        if profile.argocdEnabled {
+            steps.append(.argocdDeploy)
+        }
         self.activeSteps = steps
         self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
         let targets = profile.droneEnabled ? profile.dronePromoteTargets : []
@@ -166,21 +170,39 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         if model == nil && !hasCompletedGitSteps {
             return L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
         }
-        guard profile.droneEnabled else { return nil }
-        guard DroneAutomationService.normalizedServerURL(profile.droneServerURL) != nil else {
-            return DroneAutomationError.invalidServerURL.errorDescription
+        if profile.droneEnabled {
+            guard DroneAutomationService.normalizedServerURL(profile.droneServerURL) != nil else {
+                return DroneAutomationError.invalidServerURL.errorDescription
+            }
+            guard DroneAutomationService.parseRepository(profile.droneRepository) != nil else {
+                return DroneAutomationError.invalidRepository.errorDescription
+            }
+            let promoteTargets = profile.dronePromoteTargets
+            guard !promoteTargets.isEmpty else {
+                return DroneAutomationError.missingPromoteTarget.errorDescription
+            }
+            if promoteTargets.count > 1, effectivePromoteTarget == nil {
+                return DroneAutomationError.promoteTargetSelectionRequired.errorDescription
+            }
         }
-        guard DroneAutomationService.parseRepository(profile.droneRepository) != nil else {
-            return DroneAutomationError.invalidRepository.errorDescription
-        }
-        let promoteTargets = profile.dronePromoteTargets
-        guard !promoteTargets.isEmpty else {
-            return DroneAutomationError.missingPromoteTarget.errorDescription
-        }
-        if promoteTargets.count > 1, effectivePromoteTarget == nil {
-            return DroneAutomationError.promoteTargetSelectionRequired.errorDescription
+        if profile.argocdEnabled {
+            guard ArgoCDAutomationService.normalizedServerURL(profile.argocdServerURL) != nil else {
+                return ArgoCDAutomationError.invalidServerURL.errorDescription
+            }
+            guard !ArgoCDAutomationService.normalizedApplication(profile.argocdApplication).isEmpty else {
+                return ArgoCDAutomationError.missingApplication.errorDescription
+            }
         }
         return nil
+    }
+
+    /// 当前项目配置的 Argo CD 应用页面入口。
+    var argocdApplicationURL: URL? {
+        guard profile.argocdEnabled else { return nil }
+        return ArgoCDAutomationService.applicationPageURL(
+            serverURL: profile.argocdServerURL,
+            application: profile.argocdApplication
+        )
     }
 
     var hasCompletedGitSteps: Bool {
@@ -737,6 +759,45 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 }
             }
 
+            if profile.argocdEnabled,
+               task.stepStates[.argocdDeploy]?.isTerminalSuccess != true {
+                task.beginStep(.argocdDeploy, message: L10n.t("正在读取 Argo CD 访问令牌…"))
+                let token = await Task.detached(priority: .utility) {
+                    ArgoCDCredentialStore.token()
+                }.value
+                guard let token, !token.isEmpty else {
+                    throw ArgoCDAutomationError.missingToken
+                }
+                try Task.checkCancellation()
+                let application = ArgoCDAutomationService.normalizedApplication(profile.argocdApplication)
+                let target = profile.argocdTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+                task.beginStep(
+                    .argocdDeploy,
+                    message: target.isEmpty
+                        ? L10n.tFormat("正在等待 Argo CD 应用 %@ 部署完成…", application)
+                        : L10n.tFormat("正在等待 Argo CD 应用 %@ 的容器“%@”启动…", application, target)
+                )
+                let taskID = task.id
+                _ = try await ArgoCDAutomationService.waitForDeployment(
+                    serverURL: profile.argocdServerURL,
+                    application: application,
+                    targetName: target,
+                    minimumPodCreatedAt: task.startedAt,
+                    token: token,
+                    onProgress: { [weak self] message in
+                        Task { @MainActor in
+                            self?.task(id: taskID)?
+                                .updateRunningStep(.argocdDeploy, message: message)
+                        }
+                    }
+                )
+                try Task.checkCancellation()
+                let message = target.isEmpty
+                    ? L10n.tFormat("Argo CD 应用 %@ 已同步且运行正常。", application)
+                    : L10n.tFormat("Argo CD 应用 %@ 已同步，容器“%@”已启动。", application, target)
+                task.completeStep(.argocdDeploy, message: message)
+            }
+
             try Task.checkCancellation()
             task.finishedAt = Date()
             succeeded = true
@@ -845,7 +906,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         if let measured = durationEstimates[key], measured > 5 {
             return measured
         }
-        return profile.droneEnabled ? 180 : 20
+        return (profile.droneEnabled || profile.argocdEnabled) ? 180 : 20
     }
 
     private func recordDuration(for task: TestEnvironmentReleaseTask) {

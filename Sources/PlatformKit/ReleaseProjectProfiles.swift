@@ -319,6 +319,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public var droneServerURL: String
     public var droneRepository: String
     public var dronePromoteTarget: String
+    /// 测试环境发布后通过 Argo CD 监控应用与容器启动状态。
+    public var argocdEnabled: Bool
+    public var argocdServerURL: String
+    public var argocdApplication: String
+    public var argocdTarget: String
 
     /// 解析后的 Promote 目标列表（支持英文/中文逗号、分号与换行分隔）。
     public var dronePromoteTargets: [String] {
@@ -381,7 +386,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         droneEnabled: Bool = false,
         droneServerURL: String = ReleaseAutomationSettings.defaultDroneServerURL,
         droneRepository: String = "",
-        dronePromoteTarget: String = ReleaseAutomationSettings.defaultDronePromoteTarget
+        dronePromoteTarget: String = ReleaseAutomationSettings.defaultDronePromoteTarget,
+        argocdEnabled: Bool = false,
+        argocdServerURL: String = ReleaseAutomationSettings.defaultArgoCDServerURL,
+        argocdApplication: String = "",
+        argocdTarget: String = ""
     ) {
         if let releaseConfigurations, !releaseConfigurations.isEmpty {
             self.releaseConfigurations = releaseConfigurations
@@ -401,6 +410,10 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         self.droneServerURL = droneServerURL
         self.droneRepository = droneRepository
         self.dronePromoteTarget = dronePromoteTarget
+        self.argocdEnabled = argocdEnabled
+        self.argocdServerURL = argocdServerURL
+        self.argocdApplication = argocdApplication
+        self.argocdTarget = argocdTarget
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -415,6 +428,10 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         case droneServerURL
         case droneRepository
         case dronePromoteTarget
+        case argocdEnabled
+        case argocdServerURL
+        case argocdApplication
+        case argocdTarget
         case updateVersionEnabled
         case createPullRequestEnabled
         case versionRules
@@ -491,6 +508,11 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         droneRepository = try container.decodeIfPresent(String.self, forKey: .droneRepository) ?? ""
         dronePromoteTarget = try container.decodeIfPresent(String.self, forKey: .dronePromoteTarget)
             ?? ReleaseAutomationSettings.defaultDronePromoteTarget
+        argocdEnabled = try container.decodeIfPresent(Bool.self, forKey: .argocdEnabled) ?? false
+        argocdServerURL = try container.decodeIfPresent(String.self, forKey: .argocdServerURL)
+            ?? ReleaseAutomationSettings.defaultArgoCDServerURL
+        argocdApplication = try container.decodeIfPresent(String.self, forKey: .argocdApplication) ?? ""
+        argocdTarget = try container.decodeIfPresent(String.self, forKey: .argocdTarget) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -511,6 +533,10 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         try container.encode(droneServerURL, forKey: .droneServerURL)
         try container.encode(droneRepository, forKey: .droneRepository)
         try container.encode(dronePromoteTarget, forKey: .dronePromoteTarget)
+        try container.encode(argocdEnabled, forKey: .argocdEnabled)
+        try container.encode(argocdServerURL, forKey: .argocdServerURL)
+        try container.encode(argocdApplication, forKey: .argocdApplication)
+        try container.encode(argocdTarget, forKey: .argocdTarget)
     }
 }
 
@@ -606,6 +632,7 @@ public enum ReleaseAutomationSettings {
     public static let defaultTestBranch = "test"
     public static let defaultDroneServerURL = ""
     public static let defaultDronePromoteTarget = "test"
+    public static let defaultArgoCDServerURL = ""
     /// 一键创建发布流程最多支持的节点数。
     public static let maximumWorkflowNodes = 10
 

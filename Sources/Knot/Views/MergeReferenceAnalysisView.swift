@@ -12,6 +12,7 @@ struct MergeReferenceAnalysisView: View {
     let highlightedFilePath: String?
     let onSelectFile: ((String) -> Void)?
     let onShowDetail: ((MergeReferenceDetailRequest) -> Void)?
+    let reviewedFilePaths: Set<String>
     private let fileDiffs: [FileDiff]
 
     @State private var isTopologyExpanded = true
@@ -23,6 +24,7 @@ struct MergeReferenceAnalysisView: View {
         analysis: MergeReferenceAnalysis,
         highlightedFilePath: String?,
         fileDiffs: [FileDiff] = [],
+        reviewedFilePaths: Set<String> = [],
         onSelectFile: ((String) -> Void)? = nil,
         onShowDetail: ((MergeReferenceDetailRequest) -> Void)? = nil
     ) {
@@ -30,6 +32,7 @@ struct MergeReferenceAnalysisView: View {
         self.highlightedFilePath = highlightedFilePath
         self.onSelectFile = onSelectFile
         self.onShowDetail = onShowDetail
+        self.reviewedFilePaths = reviewedFilePaths
         self.fileDiffs = fileDiffs
     }
 
@@ -276,6 +279,7 @@ struct MergeReferenceAnalysisView: View {
                         removals: fileDiff.map(\.removals),
                         isSelected: selectedPath == path,
                         isHighlighted: highlightedFilePath == path,
+                        isReviewed: reviewedFilePaths.contains(path),
                         focusActive: focusActive,
                         relationDistance: focusActive ? distances[path] : nil
                     )
@@ -293,7 +297,8 @@ struct MergeReferenceAnalysisView: View {
                                 directChildCount: nil,
                                 descendantNodeCount: nil,
                                 descendantFileCount: placement.node.descendantFileCount,
-                                modifiedMethods: modifiedMethodNames(for: path)
+                                modifiedMethods: modifiedMethodNames(for: path),
+                                isReviewed: reviewedFilePaths.contains(path)
                             )
                         )
                     }
@@ -401,6 +406,7 @@ struct MergeReferenceAnalysisView: View {
                     activeID: activeTreeID,
                     selectedTreeFilePath: selectedTreeFilePath,
                     selectedTreeID: $selectedTreeID,
+                    reviewedFilePaths: reviewedFilePaths,
                     onSelectNode: { node in
                         onSelectFile?(node.symbol.filePath)
                         onShowDetail?(
@@ -412,7 +418,8 @@ struct MergeReferenceAnalysisView: View {
                                 directChildCount: node.directChildCount,
                                 descendantNodeCount: node.descendantNodeCount,
                                 descendantFileCount: node.descendantFileCount,
-                                modifiedMethods: modifiedMethodNames(for: node.symbol.filePath)
+                                modifiedMethods: modifiedMethodNames(for: node.symbol.filePath),
+                                isReviewed: reviewedFilePaths.contains(node.symbol.filePath)
                             )
                         )
                     }
@@ -489,6 +496,7 @@ private struct MergeReferenceTreeCanvas: View {
     let activeID: String?
     let selectedTreeFilePath: String?
     @Binding var selectedTreeID: String?
+    let reviewedFilePaths: Set<String>
     let onSelectNode: ((MergeReferenceTreeNode) -> Void)?
     @State private var viewport = ReferenceCanvasViewport()
 
@@ -539,7 +547,8 @@ private struct MergeReferenceTreeCanvas: View {
                         MergeReferenceTreeCard(
                             node: node,
                             isSelected: isSelected,
-                            isFileHighlighted: isFileHighlighted
+                            isFileHighlighted: isFileHighlighted,
+                            isFileReviewed: reviewedFilePaths.contains(node.symbol.filePath)
                         )
                         .frame(width: layout.nodeSize.width, height: layout.nodeSize.height)
                         .contentShape(Rectangle())
@@ -1075,6 +1084,7 @@ private struct MergeReferenceTreeCard: View {
     let node: MergeReferenceTreeNode
     let isSelected: Bool
     let isFileHighlighted: Bool
+    let isFileReviewed: Bool
 
     @State private var isHovered = false
 
@@ -1132,6 +1142,9 @@ private struct MergeReferenceTreeCard: View {
                     .truncationMode(.middle)
             }
             HStack(spacing: 5) {
+                if isFileReviewed {
+                    badge(L10n.t("已看"), color: KnotTheme.Colors.nimblePositive)
+                }
                 if node.symbol.isModified {
                     badge(L10n.t("修改"), color: KnotTheme.Colors.nimbleModified)
                 } else if node.symbol.isInModifiedFile {
@@ -1186,6 +1199,7 @@ private struct MergeFileTopologyCard: View {
     let removals: Int?
     let isSelected: Bool
     let isHighlighted: Bool
+    let isReviewed: Bool
     let focusActive: Bool
     let relationDistance: Int?
 
@@ -1320,6 +1334,14 @@ private struct MergeFileTopologyCard: View {
 
     private var metadataRow: some View {
         HStack(spacing: 4) {
+            if isReviewed {
+                Text(verbatim: L10n.t("已看"))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(KnotTheme.Colors.nimblePositive)
+                    .padding(.horizontal, 5)
+                    .frame(height: 15)
+                    .background(KnotTheme.Colors.nimblePositive.opacity(0.12), in: Capsule())
+            }
             Text(verbatim: L10n.tFormat("修改 %d", node.modifiedSymbolCount))
                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)

@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import GitKit
+import PlatformKit
 import SwiftUI
 
 /// Merge code review: a small source/target confirmation sheet (modelled on
@@ -57,7 +58,8 @@ struct MergeReviewSheet: View {
     /// only an optional action inside the preview.
     @State private var previewMode: PreviewMode = .modules
     @State private var referenceDetail: MergeReferenceDetailRequest?
-    @State private var reviewedModuleFilePaths: Set<String> = []
+    @State private var reviewedFilePaths: Set<String> = []
+    @State private var reviewScopeKey = ""
     @State private var pendingDiffScrollFileID: String?
     @State private var horizontalPanOffset: CGFloat = 0
 
@@ -509,6 +511,28 @@ struct MergeReviewSheet: View {
                         Text(verbatim: "-\(diff.removals)")
                             .font(KnotTheme.Fonts.footnoteSemiboldMono)
                             .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        if !diff.files.isEmpty {
+                            Text(verbatim: L10n.tFormat(
+                                "已看 %d / %d",
+                                reviewedFilePaths.count,
+                                diff.files.count
+                            ))
+                            .font(KnotTheme.Fonts.footnoteSemiboldMono)
+                            .foregroundStyle(
+                                reviewedFilePaths.count == diff.files.count
+                                    ? KnotTheme.Colors.nimblePositive
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 6)
+                            .frame(height: 18)
+                            .background(
+                                (reviewedFilePaths.count == diff.files.count
+                                    ? KnotTheme.Colors.nimblePositive
+                                    : KnotTheme.Colors.nimbleControlFill
+                                ).opacity(0.12),
+                                in: Capsule()
+                            )
+                        }
                     }
                 }
             }
@@ -774,7 +798,10 @@ struct MergeReviewSheet: View {
                     onOpenFileDiff: { filePath in
                         openReferenceFileDiff(filePath)
                     },
-                    reviewedFilePaths: $reviewedModuleFilePaths
+                    reviewedFilePaths: reviewedFilePaths,
+                    onToggleReviewed: { path in
+                        toggleReviewed(path)
+                    }
                 )
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -813,6 +840,7 @@ struct MergeReviewSheet: View {
                     analysis: analysis,
                     highlightedFilePath: selectedDisplayPath,
                     fileDiffs: displayedFiles,
+                    reviewedFilePaths: reviewedFilePaths,
                     onSelectFile: { filePath in
                         if let file = displayedFiles.first(where: { displayPath($0) == filePath }) {
                             selectedFileID = file.id
@@ -966,6 +994,16 @@ struct MergeReviewSheet: View {
                     .padding(.horizontal, 5)
                     .frame(height: 15)
                     .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+                if !files.isEmpty {
+                    Text(verbatim: L10n.tFormat(
+                        "已看 %d / %d",
+                        files.filter { reviewedFilePaths.contains(displayPath($0)) }.count,
+                        files.count
+                    ))
+                    .font(KnotTheme.Fonts.captionMediumMono)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 if isOrganizing {
                     ProgressView()
@@ -998,7 +1036,11 @@ struct MergeReviewSheet: View {
                             MergeReviewFileRow(
                                 file: file,
                                 index: index,
-                                isSelected: file.id == currentSelectionID
+                                isSelected: file.id == currentSelectionID,
+                                isReviewed: reviewedFilePaths.contains(displayPath(file)),
+                                onToggleReviewed: {
+                                    toggleReviewed(displayPath(file))
+                                }
                             )
                             .onTapGesture {
                                 onSelect(file)
@@ -1254,12 +1296,14 @@ struct MergeReviewSheet: View {
     }
 
     private func fileHeaderRow(_ file: FileDiff, index: Int) -> some View {
-        HStack(spacing: 8) {
+        let path = displayPath(file)
+        let reviewed = reviewedFilePaths.contains(path)
+        return HStack(spacing: 8) {
             Text(verbatim: "\(index + 1)")
                 .font(KnotTheme.Fonts.captionMediumMono)
                 .foregroundStyle(.tertiary)
                 .frame(width: 22, alignment: .trailing)
-            FileTypeIcon(path: displayPath(file), size: 14)
+            FileTypeIcon(path: path, size: 14)
             Text(verbatim: file.displayPath)
                 .font(KnotTheme.Fonts.bodyLargeSemiboldMono)
                 .lineLimit(1)
@@ -1272,6 +1316,28 @@ struct MergeReviewSheet: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 8)
+            Button {
+                toggleReviewed(path)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: reviewed ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(verbatim: reviewed ? L10n.t("已看") : L10n.t("标为已看"))
+                        .font(KnotTheme.Fonts.captionMedium)
+                }
+                .foregroundStyle(
+                    reviewed ? KnotTheme.Colors.nimblePositive : KnotTheme.Colors.nimbleTextSecondary
+                )
+                .padding(.horizontal, 6)
+                .frame(height: 20)
+                .background(
+                    (reviewed ? KnotTheme.Colors.nimblePositive : KnotTheme.Colors.nimbleControlFill)
+                        .opacity(reviewed ? 0.12 : 1),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .help(reviewed ? L10n.t("取消已看标记") : L10n.t("标为已看"))
             Text(verbatim: "+\(file.additions)")
                 .font(KnotTheme.Fonts.smallSemiboldMono)
                 .foregroundStyle(KnotTheme.Colors.nimblePositive)
@@ -1293,6 +1359,22 @@ struct MergeReviewSheet: View {
 
     private func displayPath(_ file: FileDiff) -> String {
         file.newPath.isEmpty ? file.oldPath : file.newPath
+    }
+
+    private func toggleReviewed(_ path: String) {
+        guard !reviewScopeKey.isEmpty else { return }
+        guard let file = rawFiles.first(where: { displayPath($0) == path }) else { return }
+        let reviewed = !reviewedFilePaths.contains(path)
+        if reviewed {
+            reviewedFilePaths.insert(path)
+        } else {
+            reviewedFilePaths.remove(path)
+        }
+        MergeReviewViewedStore.setReviewed(
+            reviewed,
+            file: file,
+            scopeKey: reviewScopeKey
+        )
     }
 
     @ViewBuilder
@@ -1367,7 +1449,8 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        reviewedModuleFilePaths.removeAll()
+        reviewedFilePaths.removeAll()
+        reviewScopeKey = ""
         previewMode = .modules
         assistant.reset()
         isLoading = false
@@ -1401,6 +1484,8 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
+        reviewedFilePaths.removeAll()
+        reviewScopeKey = ""
         previewMode = .modules
         assistant.reset()
         model.dismissMergeReview()
@@ -1416,8 +1501,14 @@ struct MergeReviewSheet: View {
         isOrganizing = false
         cancelRendering()
         resetReferenceAnalysis()
-        reviewedModuleFilePaths.removeAll()
+        reviewedFilePaths.removeAll()
         previewMode = .modules
+        let scopeKey = MergeReviewViewedStore.scopeKey(
+            repositoryPath: model.repositoryURL.path,
+            sourceRef: source.fullName,
+            targetRef: target.fullName
+        )
+        reviewScopeKey = scopeKey
         isLoading = true
         loadError = nil
         reviewDiff = nil
@@ -1453,6 +1544,10 @@ struct MergeReviewSheet: View {
                 sortedRawFiles = sortedFiles
                 organizedFiles = []
                 selectedFileID = sortedRawFiles.first?.id
+                reviewedFilePaths = MergeReviewViewedStore.reviewedPaths(
+                    files: diff.files,
+                    scopeKey: scopeKey
+                )
                 isLoading = false
                 // Show the default-sorted raw diff immediately, then organize
                 // hunks/files in the background when the toggle is on.
@@ -1683,6 +1778,8 @@ private struct MergeReviewFileRow: View {
     let file: FileDiff
     let index: Int
     let isSelected: Bool
+    var isReviewed = false
+    var onToggleReviewed: (() -> Void)?
     @State private var isHovered = false
 
     private var fullPath: String {
@@ -1737,6 +1834,22 @@ private struct MergeReviewFileRow: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let onToggleReviewed {
+                Button(action: onToggleReviewed) {
+                    Image(systemName: isReviewed ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(
+                            isReviewed
+                                ? KnotTheme.Colors.nimblePositive
+                                : KnotTheme.Colors.nimbleTextTertiary
+                        )
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isReviewed ? L10n.t("取消已看标记") : L10n.t("标为已看"))
+                .accessibilityLabel(Text(verbatim: isReviewed ? L10n.t("已看") : L10n.t("标为已看")))
+            }
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
