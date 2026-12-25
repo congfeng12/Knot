@@ -1,0 +1,623 @@
+import Combine
+import Foundation
+import GitKit
+import PlatformKit
+
+/// 生产发布后台任务：承接「合并到发布分支 / 一键创建发布」的完整流程，
+/// 在右下角发布停靠面板中展示并保留本次流程详情。
+@MainActor
+final class ProductionReleaseTask: ObservableObject, Identifiable {
+    enum Mode: Equatable {
+        case createRelease
+        case mergeToReleaseBranch
+    }
+
+    enum Phase: Equatable {
+        case running
+        case succeeded
+        case failed
+        case cancelled
+
+        var isActive: Bool { self == .running }
+    }
+
+    enum Step: Hashable, Identifiable {
+        case merge
+        case version(UUID)
+        case push
+        case pullRequest(UUID)
+        case waitTagBuild(UUID)
+
+        var id: String {
+            switch self {
+            case .merge: return "merge"
+            case .version(let id): return "version-\(id.uuidString)"
+            case .push: return "push"
+            case .pullRequest(let id): return "pullRequest-\(id.uuidString)"
+            case .waitTagBuild(let id): return "waitTagBuild-\(id.uuidString)"
+            }
+        }
+    }
+
+    enum StepState: Equatable {
+        case pending
+        case running
+        case succeeded(String)
+        case skipped(String)
+        case failed(String)
+        case cancelled(String)
+
+        var isTerminalSuccess: Bool {
+            switch self {
+            case .succeeded, .skipped: return true
+            default: return false
+            }
+        }
+
+        var isFailure: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+
+        var isRunning: Bool { self == .running }
+    }
+
+    let id: UUID
+    let model: RepoViewModel
+    let repositoryURL: URL
+    let projectName: String
+    let mode: Mode
+    let sourceBranch: String
+    let releaseBranch: String
+    let baseBranch: String
+    let startPoint: String?
+    let version: String
+    let configuration: ReleaseConfiguration
+    let workflowNodes: [ReleaseWorkflowNode]
+    let profile: ReleaseProjectProfile
+    let projectIdentity: ReleaseProjectIdentity?
+    let releaseProjects: [ReleaseProjectMetadata]
+    let steps: [Step]
+    let createdAt: Date
+
+    @Published var phase: Phase = .running
+    @Published var stepStates: [Step: StepState] = [:]
+    @Published var startedAt: Date?
+    @Published var finishedAt: Date?
+    @Published var pullRequestURLs: [UUID: URL] = [:]
+    @Published var droneBuildURLs: [UUID: URL] = [:]
+    @Published var waitTagBuildMessages: [UUID: String] = [:]
+    @Published var errorMessage: String?
+
+    private var workTask: Task<Void, Never>?
+
+    var isCreateRelease: Bool { mode == .createRelease }
+    var isTerminal: Bool { !phase.isActive }
+
+    var versionNode: ReleaseWorkflowNode? {
+        configuration.workflowNodes.first { $0.kind == .modifyVersion }
+    }
+
+    private var postPushWorkflowNodes: [ReleaseWorkflowNode] {
+        configuration.workflowNodes.filter {
+            $0.kind == .createPullRequest || $0.kind == .waitVersionTagBuild
+        }
+    }
+
+    init(
+        id: UUID = UUID(),
+        model: RepoViewModel,
+        mode: Mode,
+        sourceBranch: String,
+        releaseBranch: String,
+        baseBranch: String,
+        startPoint: String?,
+        version: String,
+        configuration: ReleaseConfiguration,
+        profile: ReleaseProjectProfile,
+        projectIdentity: ReleaseProjectIdentity?,
+        releaseProjects: [ReleaseProjectMetadata],
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.model = model
+        self.repositoryURL = model.repositoryURL
+        self.projectName = projectIdentity?.displayName ?? model.repositoryName
+        self.mode = mode
+        self.sourceBranch = sourceBranch
+        self.releaseBranch = releaseBranch
+        self.baseBranch = baseBranch
+        self.startPoint = startPoint
+        self.version = version
+        self.configuration = configuration
+        self.workflowNodes = configuration.workflowNodes
+        self.profile = profile
+        self.projectIdentity = projectIdentity
+        self.releaseProjects = releaseProjects
+        self.createdAt = createdAt
+
+        var steps: [Step] = [.merge]
+        if mode == .createRelease {
+            if let versionNode = configuration.workflowNodes.first(where: { $0.kind == .modifyVersion }) {
+                steps.append(.version(versionNode.id))
+            }
+            steps.append(.push)
+            for node in configuration.workflowNodes {
+                switch node.kind {
+                case .createPullRequest:
+                    steps.append(.pullRequest(node.id))
+                case .waitVersionTagBuild:
+                    steps.append(.waitTagBuild(node.id))
+                default:
+                    break
+                }
+            }
+        } else {
+            steps.append(.push)
+        }
+        self.steps = steps
+        self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
+    }
+
+    func start() {
+        guard workTask == nil, phase == .running else { return }
+        startedAt = Date()
+        workTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.execute()
+        }
+    }
+
+    func cancel() {
+        guard phase == .running else { return }
+        workTask?.cancel()
+        markCancelled()
+    }
+
+    private func markCancelled() {
+        guard phase == .running else { return }
+        for step in steps {
+            if case .running = stepStates[step] ?? .pending {
+                stepStates[step] = .cancelled(L10n.t("已取消"))
+            }
+        }
+        phase = .cancelled
+        finishedAt = Date()
+        if errorMessage == nil {
+            errorMessage = L10n.t("已取消")
+        }
+    }
+
+    private func fail(_ step: Step, message: String) {
+        stepStates[step] = .failed(message)
+        errorMessage = message
+        phase = .failed
+        finishedAt = Date()
+    }
+
+    var progressFraction: Double {
+        guard !steps.isEmpty else { return 0 }
+        let finished = steps.filter { (stepStates[$0] ?? .pending).isTerminalSuccess }.count
+        return Double(finished) / Double(steps.count)
+    }
+
+    var runningStep: Step? {
+        steps.first { (stepStates[$0] ?? .pending).isRunning }
+    }
+
+    var runningMessage: String? {
+        guard let step = runningStep else { return nil }
+        switch step {
+        case .waitTagBuild(let nodeID):
+            if let message = waitTagBuildMessages[nodeID], !message.isEmpty {
+                return message
+            }
+            return L10n.tFormat("正在等待 Drone 标签 %@ 的构建完成…", resolvedTagName(forNodeID: nodeID))
+        default:
+            if case .running = stepStates[step] ?? .pending {
+                return stepDescription(step, state: .running)
+            }
+            return nil
+        }
+    }
+
+    var duration: TimeInterval? {
+        guard let startedAt else { return nil }
+        return (finishedAt ?? Date()).timeIntervalSince(startedAt)
+    }
+
+    // MARK: - Presentation helpers
+
+    func workflowNode(id: UUID) -> ReleaseWorkflowNode? {
+        configuration.workflowNodes.first { $0.id == id }
+    }
+
+    func resolvedBranchTemplate(_ template: String) -> String {
+        ReleaseAutomationSettings.applyTemplate(
+            template,
+            version: version,
+            branch: releaseBranch,
+            base: baseBranch,
+            source: sourceBranch
+        )
+    }
+
+    func resolvedTagName(for node: ReleaseWorkflowNode) -> String {
+        let template = node.tagTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = template.isEmpty ? "{version}" : template
+        return ReleaseAutomationSettings.applyTemplate(
+            effective,
+            version: version,
+            branch: releaseBranch,
+            base: baseBranch,
+            source: sourceBranch
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func resolvedTagName(forNodeID nodeID: UUID) -> String {
+        guard let node = workflowNode(id: nodeID) else { return "" }
+        return resolvedTagName(for: node)
+    }
+
+    func projectDisplayName(for node: ReleaseWorkflowNode) -> String {
+        let key = node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty || key == projectIdentity?.key {
+            return projectIdentity?.displayName ?? L10n.t("当前项目")
+        }
+        return releaseProjects.first { $0.key == key }?.optionTitle ?? L10n.t("未知项目")
+    }
+
+    func stepTitle(_ step: Step) -> String {
+        switch step {
+        case .merge: return L10n.t("合并来源分支")
+        case .version: return L10n.t("修改并保存版本号")
+        case .push: return L10n.t("推送发布分支")
+        case .pullRequest: return L10n.t("创建合并请求")
+        case .waitTagBuild: return L10n.t("等待版本标签构建完成")
+        }
+    }
+
+    func stepSystemImage(_ step: Step) -> String {
+        switch step {
+        case .merge: return "arrow.triangle.merge"
+        case .version: return "number"
+        case .push: return "arrow.up.to.line"
+        case .waitTagBuild: return "tag"
+        case .pullRequest: return "arrow.triangle.pull"
+        }
+    }
+
+    func stepDescription(_ step: Step, state: StepState) -> String {
+        switch state {
+        case .running:
+            switch step {
+            case .merge: return L10n.t("正在拉取最新分支并合并来源分支…")
+            case .version: return L10n.t("正在更新版本号文件…")
+            case .push: return L10n.t("正在推送发布分支…")
+            case .waitTagBuild(let nodeID):
+                if let message = waitTagBuildMessages[nodeID], !message.isEmpty {
+                    return message
+                }
+                return L10n.tFormat("正在等待 Drone 标签 %@ 的构建完成…", resolvedTagName(forNodeID: nodeID))
+            case .pullRequest(let nodeID):
+                let project = workflowNode(id: nodeID).map { projectDisplayName(for: $0) }
+                    ?? L10n.t("当前项目")
+                return L10n.tFormat("正在为 %@ 创建合并请求…", project)
+            }
+        case .succeeded(let detail), .skipped(let detail), .failed(let detail), .cancelled(let detail):
+            return detail
+        case .pending:
+            switch step {
+            case .merge:
+                return L10n.tFormat("将 %@ 合并到 %@", sourceBranch, releaseBranch)
+            case .version(let nodeID):
+                let node = workflowNode(id: nodeID)
+                let rules = node?.versionRules ?? []
+                if rules.isEmpty {
+                    return L10n.t("当前版本号节点未配置文件规则，将跳过版本修改。")
+                }
+                return L10n.tFormat(
+                    "将先拉取最新分支，再按 %d 条规则替换版本号为 %@。",
+                    rules.count,
+                    version
+                )
+            case .push:
+                return L10n.tFormat("将推送 %@ 到远端。", releaseBranch)
+            case .waitTagBuild(let nodeID):
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                let tag = resolvedTagName(for: node)
+                let configName = profile.droneConfiguration(id: node.integrationID)?.displayName
+                    ?? L10n.t("未选择 Drone 配置")
+                return L10n.tFormat(
+                    "将使用 Drone 配置“%@”等待标签 %@ 的构建成功。",
+                    configName,
+                    tag
+                )
+            case .pullRequest(let nodeID):
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                let head = resolvedBranchTemplate(node.sourceBranch)
+                let target = resolvedBranchTemplate(node.targetBranch)
+                return L10n.tFormat(
+                    "将在项目 %@ 创建 %@ → %@ 的合并请求。",
+                    projectDisplayName(for: node),
+                    head.isEmpty ? node.sourceBranch : head,
+                    target.isEmpty ? node.targetBranch : target
+                )
+            }
+        }
+    }
+
+    // MARK: - Execution
+
+    private func execute() async {
+        defer {
+            workTask = nil
+            if finishedAt == nil { finishedAt = Date() }
+        }
+        do {
+            try Task.checkCancellation()
+            stepStates[.merge] = .running
+            let commitMessage = ReleaseAutomationSettings.applyTemplate(
+                configuration.commitMessageTemplate,
+                version: version,
+                branch: releaseBranch,
+                base: baseBranch,
+                source: sourceBranch
+            )
+            let rules = versionNode?.versionRules ?? []
+            let shouldUpdateVersion = isCreateRelease && versionNode != nil
+            let prepared: ReleaseBranchOperationResult
+            do {
+                prepared = try await model.prepareReleaseBranch(
+                    source: sourceBranch,
+                    releaseBranch: releaseBranch,
+                    baseBranch: baseBranch,
+                    startPoint: startPoint,
+                    version: shouldUpdateVersion ? version : nil,
+                    versionRules: shouldUpdateVersion ? rules : [],
+                    commitMessage: commitMessage.isEmpty ? nil : commitMessage
+                )
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    markCancelled()
+                } else {
+                    fail(.merge, message: model.describe(error))
+                }
+                return
+            }
+            try Task.checkCancellation()
+            let createdFrom = startPoint?
+                .replacingOccurrences(of: "refs/remotes/", with: "") ?? baseBranch
+            let mergeDetail: String = prepared.createdBranch
+                ? L10n.tFormat("已从 %@ 创建 %@ 并合并 %@。", createdFrom, releaseBranch, sourceBranch)
+                : L10n.tFormat("已将 %@ 合并到 %@。", sourceBranch, releaseBranch)
+            stepStates[.merge] = .succeeded(mergeDetail)
+
+            if isCreateRelease, let versionNode {
+                let versionStep = Step.version(versionNode.id)
+                if versionNode.versionRules.isEmpty {
+                    stepStates[versionStep] = .skipped(
+                        L10n.t("未配置版本号文件规则，已跳过版本修改。")
+                    )
+                } else if prepared.updatedFiles.isEmpty {
+                    stepStates[versionStep] = .succeeded(
+                        L10n.t("版本号无需变化，未产生新提交。")
+                    )
+                } else {
+                    stepStates[versionStep] = .succeeded(
+                        L10n.tFormat(
+                            "已更新 %d 个版本号文件：%@",
+                            prepared.updatedFiles.count,
+                            prepared.updatedFiles
+                                .map { ReleaseVersionFileRule.compactPath($0) }
+                                .joined(separator: "、")
+                        )
+                    )
+                }
+            }
+
+            stepStates[.push] = .running
+            do {
+                _ = try await model.pushReleaseBranch(releaseBranch)
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    markCancelled()
+                } else {
+                    fail(.push, message: model.describe(error))
+                }
+                return
+            }
+            try Task.checkCancellation()
+            stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", releaseBranch))
+
+            for node in (isCreateRelease ? postPushWorkflowNodes : []) {
+                switch node.kind {
+                case .createPullRequest:
+                    let step = Step.pullRequest(node.id)
+                    stepStates[step] = .running
+                    do {
+                        let target = try targetProjectResolution(for: node)
+                        let head = resolvedBranchTemplate(node.sourceBranch)
+                        let targetBranch = resolvedBranchTemplate(node.targetBranch)
+                        guard !head.isEmpty else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的来源分支不能为空。")
+                            )
+                        }
+                        guard !targetBranch.isEmpty else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的目标分支不能为空。")
+                            )
+                        }
+                        guard head != targetBranch else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
+                            )
+                        }
+                        try BranchName.validate(head)
+                        try BranchName.validate(targetBranch)
+                        let title = ReleaseAutomationSettings.applyTemplate(
+                            configuration.pullRequestTitleTemplate,
+                            version: version,
+                            branch: head,
+                            base: targetBranch,
+                            source: sourceBranch
+                        )
+                        let resolvedTitle = title.isEmpty ? "Release \(head)" : title
+                        let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
+                        let summary = try await GitHubPullRequestService.createOrReusePullRequest(
+                            remoteURL: target.remoteURL,
+                            headBranch: head,
+                            baseBranch: targetBranch,
+                            title: resolvedTitle,
+                            body: body
+                        )
+                        try Task.checkCancellation()
+                        pullRequestURLs[node.id] = summary.url
+                        stepStates[step] = .succeeded(
+                            L10n.tFormat(
+                                "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
+                                target.name,
+                                summary.number,
+                                head,
+                                targetBranch
+                            )
+                        )
+                    } catch {
+                        if Task.isCancelled || error is CancellationError {
+                            markCancelled()
+                        } else {
+                            fail(step, message: model.describe(error))
+                        }
+                        return
+                    }
+
+                case .waitVersionTagBuild:
+                    let step = Step.waitTagBuild(node.id)
+                    stepStates[step] = .running
+                    do {
+                        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+                            throw GitError.invalidOutput(
+                                command: "drone",
+                                detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
+                            )
+                        }
+                        let tag = resolvedTagName(for: node)
+                        let configID = config.id
+                        let token = await Task.detached(priority: .utility) {
+                            DroneCredentialStore.token(for: configID)
+                        }.value
+                        guard let token, !token.isEmpty else {
+                            throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
+                        }
+                        waitTagBuildMessages[node.id] = L10n.tFormat(
+                            "正在等待 Drone 配置“%@”为标签 %@ 创建构建…",
+                            config.displayName,
+                            tag
+                        )
+                        let build = try await DroneAutomationService.waitForSuccessfulTagBuild(
+                            serverURL: config.serverURL,
+                            repository: config.repository,
+                            tag: tag,
+                            token: token,
+                            onProgress: { [weak self] message in
+                                Task { @MainActor [weak self] in
+                                    guard let self, self.phase == .running else { return }
+                                    self.waitTagBuildMessages[node.id] = message
+                                }
+                            }
+                        )
+                        try Task.checkCancellation()
+                        if let url = DroneAutomationService.buildPageURL(
+                            serverURL: config.serverURL,
+                            repository: config.repository,
+                            buildNumber: build.number
+                        ) {
+                            droneBuildURLs[node.id] = url
+                        }
+                        stepStates[step] = .succeeded(
+                            L10n.tFormat(
+                                "Drone 标签 %@ 构建 #%d 已完成。",
+                                tag,
+                                build.number
+                            )
+                        )
+                    } catch {
+                        if Task.isCancelled || error is CancellationError {
+                            markCancelled()
+                        } else {
+                            fail(step, message: model.describe(error))
+                        }
+                        return
+                    }
+
+                default:
+                    break
+                }
+            }
+            try Task.checkCancellation()
+            phase = .succeeded
+            finishedAt = Date()
+        } catch is CancellationError {
+            markCancelled()
+        } catch {
+            if Task.isCancelled {
+                markCancelled()
+            } else {
+                errorMessage = model.describe(error)
+                phase = .failed
+                finishedAt = Date()
+            }
+        }
+    }
+
+    private func targetProjectResolution(
+        for node: ReleaseWorkflowNode
+    ) throws -> (name: String, remoteURL: String) {
+        let key = node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty || key == projectIdentity?.key {
+            let remote = model.snapshot.remotes.first(where: { $0.name == "origin" })
+                ?? model.snapshot.remotes.first
+            guard let remote else {
+                throw GitError.invalidOutput(
+                    command: "pull request",
+                    detail: L10n.t("当前仓库没有可用的远端地址。")
+                )
+            }
+            let url = remote.fetchURL.isEmpty ? remote.pushURL : remote.fetchURL
+            guard !url.isEmpty else {
+                throw GitError.invalidOutput(
+                    command: "pull request",
+                    detail: L10n.t("当前仓库没有可用的远端地址。")
+                )
+            }
+            return (projectIdentity?.displayName ?? L10n.t("当前项目"), url)
+        }
+        guard let project = releaseProjects.first(where: { $0.key == key }) else {
+            throw GitError.invalidOutput(
+                command: "pull request",
+                detail: L10n.t("找不到合并请求目标项目配置，请在 设置 → 发布 中重新选择项目。")
+            )
+        }
+        let label = project.remoteLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else {
+            throw GitError.invalidOutput(
+                command: "pull request",
+                detail: L10n.t("目标项目没有可用的远端地址。")
+            )
+        }
+        let lowered = label.lowercased()
+        let remoteURL: String
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            remoteURL = label
+        } else if label.hasPrefix("/") || label.hasPrefix("~") || lowered.hasPrefix("file://") {
+            remoteURL = label
+        } else {
+            remoteURL = "https://\(label)"
+        }
+        return (project.optionTitle, remoteURL)
+    }
+}

@@ -97,6 +97,10 @@ struct SidebarView: View {
         )
     }
 
+    private var orderedVisibleBranchNames: [String] {
+        treeRows.compactMap { $0.branch?.shortName }
+    }
+
     private func toggleBranchFolder(_ folderID: String) {
         KnotMotion.withMotion(KnotMotion.quick) {
             if collapsedFolders.contains(folderID) {
@@ -168,7 +172,8 @@ struct SidebarView: View {
                                             model: model,
                                             branch: branch,
                                             displayName: node.name,
-                                            depth: node.depth + 1
+                                            depth: node.depth + 1,
+                                            orderedBranchNames: orderedVisibleBranchNames
                                         )
                                     } else {
                                         SidebarFolderRow(
@@ -337,7 +342,10 @@ struct SidebarView: View {
             MergeReviewWindowPresenter(model: model)
         )
         .background(
-            ReleaseBranchWindowPresenter(model: model)
+            ReleaseBranchWindowPresenter(
+                model: model,
+                center: appModel.testEnvironmentReleaseCenter
+            )
         )
     }
 

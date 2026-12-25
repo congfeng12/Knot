@@ -928,7 +928,7 @@ struct SettingsView: View {
                 Text(verbatim: notes)
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(4)
+                    .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)

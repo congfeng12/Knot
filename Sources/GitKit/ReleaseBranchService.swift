@@ -406,14 +406,26 @@ public extension GitRepository {
 
         let localRef = "refs/heads/\(releaseBranch)"
         let localExists = try await refExists(localRef)
-        // 发布分支可能已存在于远端且领先或分叉于本地；准备前先同步远端最新提交，
-        // 避免本地生成的发布提交落后于远端而在推送时被 non-fast-forward 拒绝。
+        // 发布分支、基线分支与来源分支都先拉取远端最新提交；任何合并与版本号修改
+        // 都基于最新分支执行，避免本地陈旧引用生成落后的发布提交。
         let remoteTip = try await remoteReleaseBranchTip(
             branch: releaseBranch,
             credentialProvider: credentialProvider
         )
+        let normalizedBase = baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteBaseTip: String? = normalizedBase.isEmpty
+            ? nil
+            : try await remoteBranchTip(
+                branch: normalizedBase,
+                credentialProvider: credentialProvider
+            )
+        let remoteSourceTip = try await remoteBranchTip(
+            branch: source,
+            credentialProvider: credentialProvider
+        )
         let startRef: String
         var remoteTipToMerge: String?
+        var baseRemoteTipToMerge: String?
         if localExists {
             let localTip = try await executor.output(
                 ["rev-parse", "--verify", localRef],
@@ -447,6 +459,9 @@ public extension GitRepository {
                 throw ReleaseBranchError.baseBranchMissing(baseBranch)
             }
             startRef = resolved
+            if let remoteBaseTip, remoteBaseTip != resolved {
+                baseRemoteTipToMerge = remoteBaseTip
+            }
         }
 
         let tempDirectory = FileManager.default.temporaryDirectory
@@ -468,28 +483,32 @@ public extension GitRepository {
             )
             addedWorktree = true
 
-            if let remoteTipToMerge {
-                let remoteMerge = try await executor.run(
-                    ["merge", "--no-edit", remoteTipToMerge],
+            var mergeRefs: [String] = []
+            if let remoteTipToMerge { mergeRefs.append(remoteTipToMerge) }
+            if let baseRemoteTipToMerge { mergeRefs.append(baseRemoteTipToMerge) }
+
+            let localSourceRef = "refs/heads/\(source)"
+            if try await refExists(localSourceRef) {
+                mergeRefs.append(source)
+            }
+            if let remoteSourceTip,
+               !mergeRefs.contains(remoteSourceTip) {
+                mergeRefs.append(remoteSourceTip)
+            }
+            if mergeRefs.isEmpty {
+                mergeRefs.append(source)
+            }
+            for ref in mergeRefs {
+                let merge = try await executor.run(
+                    ["merge", "--no-edit", ref],
                     in: tempDirectory,
                     options: GitRunOptions(timeout: 600)
                 )
-                guard remoteMerge.exitCode == 0 else {
+                guard merge.exitCode == 0 else {
                     await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
                     addedWorktree = false
-                    throw ReleaseBranchError.mergeFailed(remoteMerge.diagnosticText)
+                    throw ReleaseBranchError.mergeFailed(merge.diagnosticText)
                 }
-            }
-
-            let merge = try await executor.run(
-                ["merge", "--no-edit", source],
-                in: tempDirectory,
-                options: GitRunOptions(timeout: 600)
-            )
-            guard merge.exitCode == 0 else {
-                await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
-                addedWorktree = false
-                throw ReleaseBranchError.mergeFailed(merge.diagnosticText)
             }
 
             var updatedFiles: [String] = []
@@ -565,8 +584,17 @@ public extension GitRepository {
 
                 var pending: [String: PendingVersionWrite] = [:]
                 var pendingOrder: [String] = []
+                var preparedExternalRoots: Set<String> = []
                 for rule in versionRules {
                     let target = try resolveTarget(rule.filePath)
+                    if target.worktreeRelativePath == nil {
+                        try await prepareExternalRepositoryForVersionEdit(
+                            fileURL: target.url,
+                            displayPath: target.displayPath,
+                            preparedRoots: &preparedExternalRoots,
+                            credentialProvider: credentialProvider
+                        )
+                    }
                     let pathKey = target.url.path
                     let baseContent: String
                     let originalContent: String
@@ -1089,10 +1117,70 @@ private extension GitRepository {
             || text.contains("remote ref does not exist")
     }
 
-    /// 拉取发布分支对应的远端引用并返回最新提交；远端尚不存在该分支时返回 nil。
-    func remoteReleaseBranchTip(
-        branch: String,
+
+    /// 修改外部项目版本文件前，先拉取并同步其当前分支到远端最新提交。
+    func prepareExternalRepositoryForVersionEdit(
+        fileURL: URL,
+        displayPath: String,
+        preparedRoots: inout Set<String>,
         credentialProvider: GitCredentialProvider?
+    ) async throws {
+        let directory = fileURL.deletingLastPathComponent()
+        guard let externalRepo = try? await GitRepository.open(
+            at: directory,
+            executor: executor
+        ) else { return }
+        let rootPath = Self.canonicalPath(externalRepo.rootURL)
+        let filePath = Self.canonicalPath(fileURL)
+        guard filePath.hasPrefix(rootPath + "/") else { return }
+        guard preparedRoots.insert(rootPath).inserted else { return }
+
+        let branch: String
+        do {
+            branch = try await externalRepo.output(["symbolic-ref", "--short", "HEAD"])
+        } catch {
+            throw ReleaseBranchError.externalRepositoryDetached(displayPath)
+        }
+        guard !branch.isEmpty else {
+            throw ReleaseBranchError.externalRepositoryDetached(displayPath)
+        }
+        guard let remoteTip = try await externalRepo.remoteBranchTip(
+            branch: branch,
+            credentialProvider: credentialProvider
+        ) else { return }
+        let head = try await externalRepo.output(["rev-parse", "HEAD"])
+        if head == remoteTip { return }
+        if try await externalRepo.isAncestor(remoteTip, of: head) { return }
+
+        let dirty = try await externalRepo.output(
+            ["status", "--porcelain", "--untracked-files=no"]
+        )
+        guard dirty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ReleaseBranchError.externalRepositoryPushFailed(
+                path: displayPath,
+                detail: "外部项目工作区存在未提交改动，无法在修改版本号前拉取最新分支，请先提交或暂存。"
+            )
+        }
+        let rebase = try await externalRepo.run(
+            ["rebase", remoteTip],
+            options: GitRunOptions(timeout: 300)
+        )
+        guard rebase.exitCode == 0 else {
+            _ = try? await externalRepo.run(
+                ["rebase", "--abort"],
+                options: GitRunOptions(timeout: 60)
+            )
+            throw ReleaseBranchError.externalRepositoryPushFailed(
+                path: displayPath,
+                detail: "修改版本号前拉取外部项目最新分支失败：\(rebase.diagnosticText)"
+            )
+        }
+    }
+
+    /// 拉取指定分支对应的远端跟踪引用并返回最新提交；远端尚不存在该分支时返回 nil。
+    func remoteBranchTip(
+        branch: String,
+        credentialProvider: GitCredentialProvider? = nil
     ) async throws -> String? {
         guard let target = try? await resolvePullTarget(for: branch) else { return nil }
         let trackingRef = "refs/remotes/\(target.remote)/\(target.remoteBranch)"
@@ -1113,6 +1201,17 @@ private extension GitRepository {
             options: GitRunOptions(timeout: 15)
         )
         return tip.isEmpty ? nil : tip
+    }
+
+    /// 拉取发布分支对应的远端引用并返回最新提交；远端尚不存在该分支时返回 nil。
+    func remoteReleaseBranchTip(
+        branch: String,
+        credentialProvider: GitCredentialProvider?
+    ) async throws -> String? {
+        try await remoteBranchTip(
+            branch: branch,
+            credentialProvider: credentialProvider
+        )
     }
 
     func isAncestor(_ ancestor: String, of descendant: String) async throws -> Bool {

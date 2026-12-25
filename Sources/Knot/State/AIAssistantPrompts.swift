@@ -40,6 +40,33 @@ enum AIPromptBuilder {
         return AIPrompt(system: systemPrompt, user: lines.joined(separator: "\n"))
     }
 
+    // MARK: - Merge conflict
+
+    static func mergeConflictPrompt(
+        path: String,
+        operation: String,
+        content: String
+    ) -> AIPrompt {
+        let system = """
+        \(systemPrompt)
+        你现在负责解决 Git 合并冲突。必须保留双方合理的业务改动，不得省略未冲突文件内容，不得留下任何冲突标记。
+        只输出以下两个部分，不要输出其他前后缀：
+        【解决说明】
+        用 2~5 条短句说明如何合并双方改动、为何这样取舍。
+        【完整文件内容】
+        用一个 ``` 围栏代码块给出解决冲突后的完整文件内容。
+        """
+        let body = clip(content, max: 60_000)
+        let user = """
+        正在进行的 Git 操作：\(operation)
+        冲突文件：\(path)
+        下面是带冲突标记的文件内容。请解决所有冲突并返回完整文件：
+
+        \(body)
+        """
+        return AIPrompt(system: system, user: user)
+    }
+
     // MARK: - Merge preview
 
     static func mergePreviewPrompt(

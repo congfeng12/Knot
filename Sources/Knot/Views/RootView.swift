@@ -9,6 +9,7 @@ struct RootView: View {
     @AppStorage("settings.showTabBar") private var showTabBar = true
     @AppStorage("settings.appLanguage") private var appLanguage = AppLanguage.systemDefault.rawValue
     @AppStorage("settings.appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
+    @AppStorage("settings.hideCommitBox") private var hideCommitBox = false
     /// Incremented by the language notification. Reading it in `body` forces
     /// this window to rebuild even when it is not the window that changed the
     /// preference.
@@ -29,6 +30,10 @@ struct RootView: View {
 
     private var showsProjectColumn: Bool {
         showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome)
+    }
+
+    private var reservesCommitBar: Bool {
+        appModel.viewModel?.section == .changes && !hideCommitBox
     }
 
     var body: some View {
@@ -83,13 +88,19 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .topLeading) {
             if !appModel.showSettings {
                 TestEnvironmentReleaseDock(
                     center: appModel.testEnvironmentReleaseCenter,
-                    containerSize: rootContentSize
+                    containerSize: rootContentSize,
+                    showsProjectColumn: showsProjectColumn,
+                    reservesCommitBar: reservesCommitBar
                 )
-                .padding(16)
+                .frame(
+                    width: rootContentSize.width,
+                    height: rootContentSize.height,
+                    alignment: .topLeading
+                )
                 .zIndex(25)
             }
         }
@@ -105,13 +116,6 @@ struct RootView: View {
                         rootContentSize = size
                     }
             }
-        )
-        .background(
-            UpdatePromptWindowPresenter(
-                appModel: appModel,
-                locale: appLocale,
-                colorScheme: effectiveColorScheme
-            )
         )
         .background(MainWindowConfigurator(appearance: appearance))
         .task {
@@ -138,6 +142,13 @@ struct RootView: View {
                         } else {
                             model.requestCreateRelease(sourceBranch: branch)
                         }
+                    }
+                    if DebugFlags.isOn("KNOT_PREVIEW_TEST_RELEASE"),
+                       let branch = model.currentLocalBranchName {
+                        _ = appModel.testEnvironmentReleaseCenter.addDraft(
+                            model: model,
+                            sourceBranch: branch
+                        )
                     }
                 }
                 #endif

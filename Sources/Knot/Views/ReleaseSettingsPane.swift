@@ -799,7 +799,7 @@ struct ReleaseSettingsPane: View {
         switch kind {
         case .modifyVersion:
             node = .modifyVersion()
-            activeWorkflowNodes.insert(node, at: 0)
+            activeWorkflowNodes.append(node)
         case .createPullRequest:
             node = .createPullRequest()
             activeWorkflowNodes.append(node)

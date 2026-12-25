@@ -6,9 +6,10 @@ import SwiftUI
 /// 与主应用窗口位置解绑；窗口固定宽度并限制最大高度，内容超出后滚动查看。
 struct ReleaseBranchWindowPresenter: NSViewRepresentable {
     let model: RepoViewModel
+    let center: TestEnvironmentReleaseCenter
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model)
+        Coordinator(model: model, center: center)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -18,7 +19,7 @@ struct ReleaseBranchWindowPresenter: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.update(model: model, hostView: nsView)
+        context.coordinator.update(model: model, center: center, hostView: nsView)
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -28,13 +29,15 @@ struct ReleaseBranchWindowPresenter: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSWindowDelegate {
         private weak var model: RepoViewModel?
+        private var center: TestEnvironmentReleaseCenter
         private weak var hostView: NSView?
         private var cancellable: AnyCancellable?
         private var window: NSWindow?
         private var presentedRequestID: UUID?
 
-        init(model: RepoViewModel) {
+        init(model: RepoViewModel, center: TestEnvironmentReleaseCenter) {
             self.model = model
+            self.center = center
             super.init()
             self.subscribe(to: model)
         }
@@ -50,8 +53,13 @@ struct ReleaseBranchWindowPresenter: NSViewRepresentable {
             self.hostView = hostView
         }
 
-        func update(model: RepoViewModel, hostView: NSView) {
+        func update(
+            model: RepoViewModel,
+            center: TestEnvironmentReleaseCenter,
+            hostView: NSView
+        ) {
             self.hostView = hostView
+            self.center = center
             if self.model !== model {
                 self.model = model
                 self.subscribe(to: model)
@@ -89,7 +97,11 @@ struct ReleaseBranchWindowPresenter: NSViewRepresentable {
         ) {
             let size = ReleaseBranchWindowSizes.content
             let hosting = NSHostingView(
-                rootView: ReleaseBranchSheet(model: model, request: request)
+                rootView: ReleaseBranchSheet(
+                    model: model,
+                    request: request,
+                    center: center
+                )
             )
             hosting.sizingOptions = []
             hosting.translatesAutoresizingMaskIntoConstraints = true

@@ -19,6 +19,15 @@ struct RepoView: View {
         showTabBar && (!appModel.tabs.isEmpty || !appModel.isShowingHome)
     }
 
+    /// 分支列收起时窗口工具栏会把项目标题吸附到项目列上方；补偿项目列宽度后，
+    /// 让标题保持与历史/变更详情列左边缘对齐。
+    private var collapsedTitleLeadingInset: CGFloat {
+        if showsProjectColumn, columnVisibility == .detailOnly {
+            return max(0, KnotTheme.Metrics.sidebarWidth - 132)
+        }
+        return 0
+    }
+
     private var appLocale: Locale {
         (AppLanguage(rawValue: appLanguage) ?? .english).locale
     }
@@ -176,7 +185,7 @@ struct RepoView: View {
                 }
                 .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
             }
-            .padding(.leading, 6)
+            .padding(.leading, 6 + self.collapsedTitleLeadingInset)
         }
         .knotToolbarSurface()
 

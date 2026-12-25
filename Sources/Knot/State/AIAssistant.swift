@@ -2,10 +2,11 @@ import Foundation
 import GitKit
 import PlatformKit
 
-/// The four places where Knot offers optional AI assistance. The raw value is
+/// The places where Knot offers optional AI assistance. The raw value is
 /// not persisted; each surface maps to its own `settings.ai.*` toggle.
 enum AIAssistSurface: String, CaseIterable, Identifiable {
     case mergeBranch
+    case mergeConflict
     case mergePreview
     case branchDetail
     case commitDetail
@@ -15,6 +16,7 @@ enum AIAssistSurface: String, CaseIterable, Identifiable {
     var settingKey: String {
         switch self {
         case .mergeBranch: return "settings.ai.mergeBranchAssist"
+        case .mergeConflict: return "settings.ai.mergeConflictAssist"
         case .mergePreview: return "settings.ai.mergePreviewAssist"
         case .branchDetail: return "settings.ai.branchDetailAssist"
         case .commitDetail: return "settings.ai.commitDetailAssist"

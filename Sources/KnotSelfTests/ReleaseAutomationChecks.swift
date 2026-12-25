@@ -1276,6 +1276,116 @@ public enum ReleaseAutomationChecks {
             c.equal("测试分支合并后已推送远端", remoteTestOID, localTestOID)
         }
 
+        await c.run("AIResolvedConflictSuggestionParser") {
+            let response = """
+            【解决说明】
+            - 合并双方逻辑并保留新字段
+            【完整文件内容】
+            ```swift
+            let a = 1
+            let b = 2
+            ```
+            """
+            let parsed = AIResolvedConflictSuggestionParser.parse(response)
+            c.check("解析冲突解决说明", parsed.explanation.contains("合并双方逻辑"))
+            c.equal("提取完整文件内容", parsed.resolvedContent, "let a = 1\nlet b = 2")
+            let noBlock = AIResolvedConflictSuggestionParser.parse("仅返回说明，没有代码块")
+            c.check("无代码块时不返回可应用内容", noBlock.resolvedContent == nil)
+            c.check("无代码块时保留说明", noBlock.explanation.contains("仅返回说明"))
+        }
+
+        await c.run("GitWrite mergeIntoReleaseBranch remote source and base latest") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let bareRemote = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-release-source-base-\(UUID().uuidString).git")
+            defer { try? FileManager.default.removeItem(at: bareRemote) }
+            let bareInit = try await fixture.executor.run(
+                ["init", "--bare", bareRemote.path],
+                in: FileManager.default.temporaryDirectory
+            )
+            c.equal("创建远端仓库", bareInit.exitCode, 0)
+
+            try fixture.write("base.txt", "base\n")
+            try await fixture.commitAll("base")
+            try await fixture.gitChecked(["remote", "add", "origin", bareRemote.path])
+            try await fixture.gitChecked(["push", "-u", "origin", "main"])
+            let baseOID = try await output(fixture, ["rev-parse", "main"])
+
+            try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("feature.txt", "local feature\n")
+            try await fixture.commitAll("local feature")
+            let localFeatureOID = try await output(fixture, ["rev-parse", "feature"])
+            try await fixture.gitChecked(["push", "-u", "origin", "feature"])
+            _ = try await fixture.gitChecked(["switch", "main"])
+
+            func pushRemoteCommit(branch: String, file: String, message: String) async throws -> String {
+                let clone = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("knot-release-upstream-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: clone) }
+                _ = try await fixture.executor.runChecked(
+                    ["clone", "-q", "-b", branch, bareRemote.path, clone.path],
+                    in: FileManager.default.temporaryDirectory
+                )
+                _ = try await fixture.executor.runChecked(
+                    ["config", "user.name", "Remote Update"],
+                    in: clone
+                )
+                _ = try await fixture.executor.runChecked(
+                    ["config", "user.email", "remote@knot.local"],
+                    in: clone
+                )
+                try "\(message)\n".write(
+                    to: clone.appendingPathComponent(file),
+                    atomically: true,
+                    encoding: .utf8
+                )
+                _ = try await fixture.executor.runChecked(["add", "-A"], in: clone)
+                _ = try await fixture.executor.runChecked(
+                    ["commit", "-q", "-m", message],
+                    in: clone
+                )
+                _ = try await fixture.executor.runChecked(["push", "origin", branch], in: clone)
+                return try await fixture.executor.output(
+                    ["rev-parse", "refs/heads/\(branch)"],
+                    in: bareRemote
+                )
+            }
+
+            let remoteMainOID = try await pushRemoteCommit(
+                branch: "main",
+                file: "remote-base.txt",
+                message: "remote base update"
+            )
+            let remoteFeatureOID = try await pushRemoteCommit(
+                branch: "feature",
+                file: "remote-feature.txt",
+                message: "remote feature update"
+            )
+            let localMainBefore = try await output(fixture, ["rev-parse", "main"])
+            c.notEqual("本地基线落后远端", localMainBefore, remoteMainOID)
+
+            let repo = try await fixture.repository()
+            let result = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/1.0.0",
+                baseBranch: "main"
+            )
+            c.check("从最新基线创建发布分支", result.createdBranch)
+            for (label, oid) in [
+                ("远端基线提交", remoteMainOID),
+                ("本地来源提交", localFeatureOID),
+                ("远端来源提交", remoteFeatureOID),
+            ] {
+                let contains = try await fixture.git([
+                    "merge-base", "--is-ancestor", oid, "release/1.0.0"
+                ])
+                c.equal("发布分支包含\(label)", contains.exitCode, 0)
+            }
+            let localMainAfter = try await output(fixture, ["rev-parse", "main"])
+            c.equal("未修改本地基线引用", localMainAfter, baseOID)
+        }
+
         await runConcurrencyCheck(c)
     }
 

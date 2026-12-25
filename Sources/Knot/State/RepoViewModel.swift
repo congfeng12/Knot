@@ -481,10 +481,14 @@ final class RepoViewModel: ObservableObject {
     @Published var selectedBranchName: String?
     /// Command-click additions to the sidebar selection, used by batch Push.
     @Published var selectedBranchNames: Set<String> = []
+    /// Shift-click range selection anchor for the normal multi-selection.
+    @Published var branchSelectionAnchorName: String?
     /// Sidebar batch mode: local branch rows show checkboxes and the batch
     /// action bar operates on `batchSelectedBranchNames`.
     @Published var isBranchBatchSelectionActive = false
     @Published var batchSelectedBranchNames: Set<String> = []
+    /// Shift-click range selection anchor while batch selection mode is active.
+    @Published var branchBatchSelectionAnchorName: String?
     /// History-only filter: show commits reachable from the checked-out branch.
     @Published var historyCurrentBranchOnly = UserDefaults.standard.bool(
         forKey: "settings.historyCurrentBranchOnly"
@@ -1178,22 +1182,38 @@ final class RepoViewModel: ObservableObject {
 
     // MARK: - Branch selection
 
-    func selectBranch(_ name: String) {
+    func selectBranch(
+        _ name: String,
+        extendingRange: Bool = false,
+        orderedNames: [String] = []
+    ) {
+        if extendingRange,
+           let anchor = branchSelectionAnchorName,
+           let range = Self.branchRange(from: anchor, to: name, orderedNames: orderedNames) {
+            selectedBranchNames.formUnion(range)
+            selectedBranchName = name
+            return
+        }
         selectedBranchName = name
         selectedBranchNames = [name]
+        branchSelectionAnchorName = name
     }
 
     /// Command-click toggles a branch in the current selection. The last
     /// clicked branch remains the primary selection for single-branch actions.
-    func toggleBranchSelection(_ name: String) {
+    func toggleBranchSelection(_ name: String, orderedNames: [String] = []) {
         if selectedBranchNames.contains(name) {
             selectedBranchNames.remove(name)
             if selectedBranchName == name {
                 selectedBranchName = selectedBranchNames.sorted().first
             }
+            if branchSelectionAnchorName == name {
+                branchSelectionAnchorName = selectedBranchNames.sorted().first
+            }
         } else {
             selectedBranchNames.insert(name)
             selectedBranchName = name
+            branchSelectionAnchorName = name
         }
     }
 
@@ -1201,17 +1221,46 @@ final class RepoViewModel: ObservableObject {
         guard isBranchBatchSelectionActive != active else { return }
         isBranchBatchSelectionActive = active
         batchSelectedBranchNames.removeAll()
+        branchBatchSelectionAnchorName = nil
     }
 
-    func toggleBranchBatchSelection(_ name: String) {
+    func toggleBranchBatchSelection(
+        _ name: String,
+        extendingRange: Bool = false,
+        orderedNames: [String] = []
+    ) {
         guard snapshot.refs.contains(where: { $0.kind == .branch && $0.shortName == name }) else {
+            return
+        }
+        if extendingRange,
+           let anchor = branchBatchSelectionAnchorName,
+           let range = Self.branchRange(from: anchor, to: name, orderedNames: orderedNames) {
+            batchSelectedBranchNames.formUnion(range)
             return
         }
         if batchSelectedBranchNames.contains(name) {
             batchSelectedBranchNames.remove(name)
+            if branchBatchSelectionAnchorName == name {
+                branchBatchSelectionAnchorName = batchSelectedBranchNames.sorted().first
+            }
         } else {
             batchSelectedBranchNames.insert(name)
+            branchBatchSelectionAnchorName = name
         }
+    }
+
+    private static func branchRange(
+        from anchor: String,
+        to target: String,
+        orderedNames: [String]
+    ) -> [String]? {
+        guard !orderedNames.isEmpty,
+              let start = orderedNames.firstIndex(of: anchor),
+              let end = orderedNames.firstIndex(of: target) else {
+            return nil
+        }
+        let bounds = start <= end ? start...end : end...start
+        return Array(orderedNames[bounds])
     }
 
     func toggleSelectAllBranchBatchSelection() {
@@ -1219,14 +1268,19 @@ final class RepoViewModel: ObservableObject {
         guard !names.isEmpty else { return }
         if names.isSubset(of: batchSelectedBranchNames) {
             batchSelectedBranchNames.removeAll()
+            branchBatchSelectionAnchorName = nil
         } else {
             batchSelectedBranchNames = names
+            branchBatchSelectionAnchorName = names.sorted().first
         }
     }
 
     func reconcileBatchBranchSelection() {
         let localNames = Set(snapshot.refs.filter { $0.kind == .branch }.map(\.shortName))
         batchSelectedBranchNames.formIntersection(localNames)
+        if let anchor = branchBatchSelectionAnchorName, !localNames.contains(anchor) {
+            branchBatchSelectionAnchorName = nil
+        }
     }
 
     /// A right-click acts on the whole multi-selection only when the clicked
@@ -1242,6 +1296,12 @@ final class RepoViewModel: ObservableObject {
         let localNames = snapshot.refs.filter { $0.kind == .branch }.map(\.shortName)
         selectedBranchNames.formIntersection(Set(localNames))
         batchSelectedBranchNames.formIntersection(Set(localNames))
+        if let anchor = branchSelectionAnchorName, !localNames.contains(anchor) {
+            branchSelectionAnchorName = nil
+        }
+        if let anchor = branchBatchSelectionAnchorName, !localNames.contains(anchor) {
+            branchBatchSelectionAnchorName = nil
+        }
         if selectedBranchNames.isEmpty {
             let fallback = snapshot.status.branch.headline.flatMap { localNames.contains($0) ? $0 : nil }
                 ?? localNames.first
@@ -1498,6 +1558,44 @@ final class RepoViewModel: ObservableObject {
             try await session.resolveConflicts(paths: [entry.path], side: side)
         }
     }
+
+    /// 将 AI 生成的完整冲突解决内容写回工作区并暂存该文件。
+    /// 返回 false 时 errorMessage 包含拒绝原因或写入失败信息。
+    @discardableResult
+    func applyResolvedConflict(path: String, content: String) async -> Bool {
+        guard !isBusy else { return false }
+        let root = repositoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        let fileURL = root.appendingPathComponent(path).standardizedFileURL
+        guard !path.isEmpty,
+              !path.hasPrefix("/"),
+              !path.split(separator: "/").contains(".."),
+              fileURL.path.hasPrefix(root.path + "/") else {
+            errorMessage = L10n.t("冲突文件路径无效。")
+            return false
+        }
+        guard !ConflictMarkerScanner.containsMarkers(in: content) else {
+            errorMessage = L10n.t("AI 建议中仍包含冲突标记，请修改后再应用。")
+            return false
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            try content.write(to: fileURL, atomically: true, encoding: .utf8)
+            let refreshed = try await session.stage(paths: [path])
+            snapshot = refreshed
+            if selectedPath == path {
+                clearSelectedDiffSelection()
+            }
+            await reconcileSelectionAfterMutation()
+            await refreshSuggestedCommitMessage()
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = describe(error)
+            return false
+        }
+    }
+
 
     func continueOperation() async {
         await performConflictMutation(paths: nil, clearSelection: true) {

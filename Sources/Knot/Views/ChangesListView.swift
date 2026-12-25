@@ -30,6 +30,7 @@ struct ChangesListView: View {
     /// switching tabs/views neither leaks nor drops them.
     @State private var pendingDiscardPaths: [String] = []
     @State private var isConfirmingAbort = false
+    @State private var showAIConflictAssist = false
 
     private var hasChanges: Bool {
         !(model.conflicts.isEmpty && model.stagedEntries.isEmpty && model.unstagedEntries.isEmpty)
@@ -72,7 +73,18 @@ struct ChangesListView: View {
                             count: model.conflicts.count,
                             titleColor: KnotTheme.Colors.nimbleNegative
                         ) {
-                            EmptyView()
+                            Button {
+                                showAIConflictAssist = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text(L10n.t("AI 协助"))
+                                }
+                            }
+                            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                            .help(L10n.t("使用 AI 协助解决合并冲突"))
+                            .disabled(model.isBusy)
                         }
                         rows(model.conflicts, isStaged: false, selection: .constant([]))
                     }
@@ -113,6 +125,10 @@ struct ChangesListView: View {
         }
         .background(KnotTheme.Colors.nimbleBackground)
         .environment(\.locale, appLocale)
+        .sheet(isPresented: $showAIConflictAssist) {
+            MergeConflictAssistSheet(model: model)
+                .id(model.repositoryURL.path)
+        }
         .onAppear {
             pendingDiscardPaths = []
             isConfirmingAbort = false

@@ -10,6 +10,20 @@ public enum ConflictMarkerScanner {
         case unknown(String)
     }
 
+
+    /// 快速检查一段文本是否仍包含未解决的冲突起始或结束标记。
+    public static func containsMarkers(in content: String) -> Bool {
+        let lessMarker = String(repeating: "<", count: 7)
+        let greaterMarker = String(repeating: ">", count: 7)
+        return content.components(separatedBy: .newlines).contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix(lessMarker) || trimmed.hasPrefix(greaterMarker) {
+                return true
+            }
+            return trimmed.count >= 7 && trimmed.allSatisfy { $0 == "=" }
+        }
+    }
+
     /// Scans at most 8 MiB of the file; larger files return `.unknown` so the
     /// caller can ask for confirmation instead of silently allowing them.
     public static func scan(

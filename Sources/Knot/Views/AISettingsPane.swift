@@ -9,6 +9,7 @@ import SwiftUI
 struct AISettingsPane: View {
     @AppStorage(AISettings.providerKey) private var providerRaw = AIProvider.openCodeGo.rawValue
     @AppStorage("settings.ai.mergeBranchAssist") private var mergeBranchAssist = false
+    @AppStorage("settings.ai.mergeConflictAssist") private var mergeConflictAssist = false
     @AppStorage("settings.ai.mergePreviewAssist") private var mergePreviewAssist = false
     @AppStorage("settings.ai.branchDetailAssist") private var branchDetailAssist = false
     @AppStorage("settings.ai.commitDetailAssist") private var commitDetailAssist = false
@@ -116,6 +117,11 @@ struct AISettingsPane: View {
                     "合并分支智能协助",
                     description: "在合并分支弹窗中提供 AI 风险检查、变更摘要与测试建议。",
                     isOn: $mergeBranchAssist
+                )
+                SettingsCard(
+                    "合并代码协助",
+                    description: "发生合并冲突时，由 AI 分析冲突文件并生成可应用、可继续编辑的完整解决内容。",
+                    isOn: $mergeConflictAssist
                 )
                 SettingsCard(
                     "合并预览智能协助",

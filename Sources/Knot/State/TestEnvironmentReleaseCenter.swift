@@ -364,6 +364,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
 @MainActor
 final class TestEnvironmentReleaseCenter: ObservableObject {
     @Published private(set) var tasks: [TestEnvironmentReleaseTask] = []
+    @Published private(set) var productionTasks: [ProductionReleaseTask] = []
     @Published var isDockVisible = false
     @Published var isDockCollapsed = false {
         didSet {
@@ -376,6 +377,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     private var durationEstimates: [String: TimeInterval] = [:]
     private var scheduleRetryTask: Task<Void, Never>?
     private var taskObservations: [UUID: AnyCancellable] = [:]
+    private var productionTaskObservations: [UUID: AnyCancellable] = [:]
     private var estimateRefreshTasks: [UUID: Task<Void, Never>] = [:]
     private var persistTask: Task<Void, Never>?
     private var isRestoringPersistedState = false
@@ -397,10 +399,73 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
 
     var hasActiveTasks: Bool {
         tasks.contains { $0.phase.isActive }
+            || productionTasks.contains { $0.phase.isActive }
     }
 
     var hasFinishedTasks: Bool {
         tasks.contains { $0.phase.isTerminal }
+            || productionTasks.contains { $0.isTerminal }
+    }
+
+    var hasAnyTasks: Bool {
+        !tasks.isEmpty || !productionTasks.isEmpty
+    }
+
+    var productionRunningCount: Int {
+        productionTasks.filter { $0.phase == .running }.count
+    }
+
+    /// 注册并启动一个生产发布任务；返回任务后由停靠面板展示与查看流程详情。
+    @discardableResult
+    func startProductionRelease(
+        model: RepoViewModel,
+        mode: ProductionReleaseTask.Mode,
+        sourceBranch: String,
+        releaseBranch: String,
+        baseBranch: String,
+        startPoint: String?,
+        version: String,
+        configuration: ReleaseConfiguration,
+        profile: ReleaseProjectProfile,
+        projectIdentity: ReleaseProjectIdentity?,
+        releaseProjects: [ReleaseProjectMetadata]
+    ) -> ProductionReleaseTask {
+        let task = ProductionReleaseTask(
+            model: model,
+            mode: mode,
+            sourceBranch: sourceBranch,
+            releaseBranch: releaseBranch,
+            baseBranch: baseBranch,
+            startPoint: startPoint,
+            version: version,
+            configuration: configuration,
+            profile: profile,
+            projectIdentity: projectIdentity,
+            releaseProjects: releaseProjects
+        )
+        productionTasks.append(task)
+        productionTaskObservations[task.id] = task.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        isDockVisible = true
+        isDockCollapsed = false
+        task.start()
+        return task
+    }
+
+    func cancelProductionTask(id: UUID) {
+        productionTasks.first { $0.id == id }?.cancel()
+    }
+
+    func removeProductionTask(id: UUID) {
+        guard let task = productionTasks.first(where: { $0.id == id }),
+              task.isTerminal else { return }
+        productionTasks.removeAll { $0.id == id }
+        productionTaskObservations.removeValue(forKey: id)
+        if !hasAnyTasks {
+            isDockVisible = false
+            isDockCollapsed = false
+        }
     }
 
     @discardableResult
@@ -497,7 +562,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         guard task.phase != .running else { return }
         tasks.removeAll { $0.id == taskID }
         forget(taskID)
-        if tasks.isEmpty {
+        if !hasAnyTasks {
             isDockVisible = false
             isDockCollapsed = false
         }
@@ -510,7 +575,12 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             forget(id)
         }
         tasks.removeAll { $0.phase.isTerminal }
-        if tasks.isEmpty {
+        let finishedProductionIDs = productionTasks.filter(\.isTerminal).map(\.id)
+        for id in finishedProductionIDs {
+            productionTaskObservations.removeValue(forKey: id)
+        }
+        productionTasks.removeAll(where: \.isTerminal)
+        if !hasAnyTasks {
             isDockVisible = false
             isDockCollapsed = false
         }
@@ -527,6 +597,11 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             forget(id)
         }
         tasks.removeAll { $0.phase.isTerminal }
+        let finishedProductionIDs = productionTasks.filter(\.isTerminal).map(\.id)
+        for id in finishedProductionIDs {
+            productionTaskObservations.removeValue(forKey: id)
+        }
+        productionTasks.removeAll(where: \.isTerminal)
         isDockVisible = false
         isDockCollapsed = false
         schedulePersist()
@@ -723,6 +798,12 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 )
             }
             task.beginStep(
+                step,
+                message: L10n.tFormat("正在拉取最新测试分支 %@…", task.testBranch)
+            )
+            try await model.prepareTestBranchForRelease(name: task.testBranch)
+            try Task.checkCancellation()
+            task.updateRunningStep(
                 step,
                 message: L10n.tFormat(
                     "正在将 %@ 合并到 %@…",

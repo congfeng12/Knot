@@ -452,6 +452,16 @@ struct WorkspaceTabBar: View {
                 : (hoveredWorktreeGroupKey == key ? nil : hoveredWorktreeGroupKey)
         }
         .knotHoverAnimation(isHovered)
+        .knotContextMenu([
+            KnotContextMenuGroup([
+                KnotContextMenuItem(
+                    L10n.t("将工作树备注设为分支名"),
+                    systemImage: "square.and.pencil"
+                ) {
+                    Task { await appModel.setWorktreeBranchRemarks(for: tabs) }
+                }
+            ])
+        ])
         .help(L10n.tFormat("工作树分组 %@ · %d 个项目 · 点击展开或收起", title, memberCount))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -692,6 +702,17 @@ struct WorkspaceTabBar: View {
             projectItems.append(
                 KnotContextMenuItem(L10n.t("清除备注名"), systemImage: "xmark.circle") {
                     appModel.clearProjectRemark(for: tab.url)
+                }
+            )
+        }
+        let worktreeTabs = appModel.linkedWorktreeTabs(inRepositoryContaining: tab.url)
+        if !worktreeTabs.isEmpty {
+            projectItems.append(
+                KnotContextMenuItem(
+                    L10n.t("将工作树备注设为分支名"),
+                    systemImage: WorktreeProjectGrouping.systemImage
+                ) {
+                    Task { await appModel.setWorktreeBranchRemarks(for: worktreeTabs) }
                 }
             )
         }

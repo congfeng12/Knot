@@ -203,13 +203,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var availableUpdate: AppUpdateInfo?
     @Published private(set) var isCheckingForUpdates = false
     @Published private(set) var updateStatus: String?
-    /// Popup prompt shown when GitHub has a newer release.
-    @Published var updatePrompt: AppUpdateInfo?
     /// Download/extract/install progress for the update flow.
     @Published private(set) var updateInstallState: UpdateInstallState = .idle
     private var updateInstallTask: Task<Void, Never>?
     private var updateInstallGeneration = 0
-    private var promptedUpdateVersions: Set<String> = []
     private var didCheckForUpdates = false
 
     /// Persisted project tab state so reopening the app with the tab bar
@@ -353,12 +350,8 @@ final class AppModel: ObservableObject {
             if let release, UpdateChecker.isNewer(release.version, than: current) {
                 availableUpdate = release
                 updateStatus = L10n.tFormat("发现新版本 %@", release.version)
-                if manual || promptedUpdateVersions.insert(release.version).inserted {
-                    presentUpdatePrompt(release)
-                }
             } else {
                 availableUpdate = nil
-                updatePrompt = nil
                 updateInstallState = .idle
                 if manual { updateStatus = L10n.t("当前已是最新版本") }
             }
@@ -370,25 +363,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 更新提示以独立非模态窗口展示，不占用或阻塞主窗口。
-    private func presentUpdatePrompt(_ release: AppUpdateInfo) {
-        updatePrompt = release
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func dismissUpdatePrompt() {
-        guard !isUpdating else { return }
-        updatePrompt = nil
-        if case .failed = updateInstallState {
-            updateInstallState = .idle
-        }
-    }
-
     /// Downloads the release zip with progress, validates/extracts the app
     /// bundle, swaps it in after this process exits, and relaunches Knot.
     func startUpdateInstall() {
         guard !isUpdating else { return }
-        guard let update = availableUpdate ?? updatePrompt else { return }
+        guard let update = availableUpdate else { return }
         guard let downloadURL = update.preferredDownloadURL else {
             updateInstallState = .failed(UpdateInstallError.missingDownloadURL.localizedDescription)
             return
@@ -456,7 +435,6 @@ final class AppModel: ObservableObject {
                 keepRootForInstaller = true
                 guard self.updateInstallGeneration == generation else { return }
                 self.updateInstallState = .restarting
-                self.updatePrompt = nil
                 // Persist the project column before the bundle is replaced so
                 // the relaunched app restores every open tab.
                 self.persistWorkspaceForRelaunch()
@@ -497,7 +475,7 @@ final class AppModel: ObservableObject {
     }
 
     #if DEBUG
-    /// UI review hook: show a non-modal update window without network access.
+    /// UI review hook: show an available update in Settings → About without network access.
     func previewUpdatePromptForDebug() {
         guard let url = URL(string: "https://github.com/congfeng12/Knot/releases") else { return }
         let release = AppUpdateInfo(
@@ -508,8 +486,8 @@ final class AppModel: ObservableObject {
             assets: []
         )
         availableUpdate = release
-        updatePrompt = release
         updateStatus = L10n.tFormat("发现新版本 %@", release.version)
+        showSettings = true
     }
     #endif
 
@@ -1771,6 +1749,62 @@ final class AppModel: ObservableObject {
         saveWorkspaceSnapshot()
     }
 
+    private static func worktreeBranchName(in snapshot: RepoSnapshot) -> String? {
+        if let head = snapshot.refs.first(where: \.isHead)?.shortName,
+           !head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return head
+        }
+        let branch = snapshot.status.branch
+        guard !branch.isDetached,
+              let headline = branch.headline?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !headline.isEmpty else { return nil }
+        return headline
+    }
+
+    private func resolveWorktreeBranchName(for tab: RepoTab) async -> String? {
+        if let name = Self.worktreeBranchName(in: tab.model.snapshot) { return name }
+        guard let output = try? await tab.model.session.repository.output(
+            ["symbolic-ref", "--short", "HEAD"]
+        ) else { return nil }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 返回与指定项目共享同一仓库的已打开工作树标签。
+    func linkedWorktreeTabs(inRepositoryContaining url: URL) -> [RepoTab] {
+        guard let anchor = tabs.first(where: { self.sameLocation($0.url, url) }) else {
+            return []
+        }
+        let key = WorktreeProjectGrouping.normalizedKey(
+            anchor.model.commonGitDirectoryURL.path
+        )
+        return tabs.filter { tab in
+            tab.model.isLinkedWorktree
+                && WorktreeProjectGrouping.normalizedKey(
+                    tab.model.commonGitDirectoryURL.path
+                ) == key
+        }
+    }
+
+    /// 将指定工作树项目的备注名批量设置为各自当前分支名。
+    func setWorktreeBranchRemarks(for tabs: [RepoTab]) async {
+        var assignments: [(URL, String)] = []
+        for tab in tabs where tab.model.isLinkedWorktree {
+            guard let branch = await resolveWorktreeBranchName(for: tab) else { continue }
+            assignments.append((tab.url, branch))
+        }
+        guard !assignments.isEmpty else { return }
+        var updated = projectRemarks
+        for (url, branch) in assignments {
+            updated[locationKey(url)] = branch
+        }
+        guard updated != projectRemarks else { return }
+        projectRemarks = updated
+        guard !isEphemeralWorkspace else { return }
+        remarkStore.save(updated)
+        saveWorkspaceSnapshot()
+    }
+
     // MARK: - Project groups
 
     /// Project group assigned to `url`, if any. Assignments survive closing
@@ -2278,6 +2312,11 @@ final class AppModel: ObservableObject {
         }
         let tab = RepoTab(id: UUID(), url: repository.rootURL, model: model, serviceName: model.repositoryServiceName)
         tabs.append(tab)
+        if repository.isLinkedWorktree,
+           projectRemark(for: repository.rootURL) == nil,
+           let branch = Self.worktreeBranchName(in: initialSnapshot) {
+            setProjectRemark(branch, for: repository.rootURL)
+        }
         if self.projectColumnSortOrder == .recentFileChange {
             self.scheduleProjectLastFileChangeRefresh(for: tab)
         }

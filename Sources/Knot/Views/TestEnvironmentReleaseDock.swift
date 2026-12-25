@@ -13,7 +13,7 @@ private enum DockAggregateStatus {
     var color: Color {
         switch self {
         case .running, .queued:
-            return KnotTheme.Colors.nimbleModified
+            return ReleaseDockPalette.testAccent
         case .success:
             return KnotTheme.Colors.nimblePositive
         case .failure:
@@ -34,6 +34,61 @@ private enum DockAggregateStatus {
     }
 }
 
+private enum ReleaseDockKind: String {
+    case test
+    case production
+
+    var title: String {
+        switch self {
+        case .test: return L10n.t("测试发布")
+        case .production: return L10n.t("生产发布")
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .test: return L10n.t("测试")
+        case .production: return L10n.t("生产")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .test: return "hammer"
+        case .production: return "shippingbox"
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .test: return ReleaseDockPalette.testAccent
+        case .production: return ReleaseDockPalette.productionAccent
+        }
+    }
+}
+
+private enum DockSnapSide: String {
+    case left
+    case right
+}
+
+private struct DockScrollContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct DockCapsuleInfo {
+    let kind: ReleaseDockKind
+    let projectName: String
+    let status: DockAggregateStatus
+    let progress: Double
+    let detail: String
+    let activeCount: Int
+    let eta: String?
+}
+
 private extension TestEnvironmentReleaseTask.Step {
     var displayTitle: String {
         switch kind {
@@ -50,82 +105,70 @@ private extension TestEnvironmentReleaseTask.Step {
     }
 }
 
-private enum DockSnapSide: String {
-    case left
-    case right
-}
-
-private enum DockSnapRow: String, CaseIterable {
-    case top
-    case upper
-    case middle
-    case lower
-    case bottom
-
-    var fraction: CGFloat {
-        switch self {
-        case .top: return 0
-        case .upper: return 0.25
-        case .middle: return 0.5
-        case .lower: return 0.75
-        case .bottom: return 1
-        }
-    }
-}
-
-/// 主窗口停靠的测试环境发布面板：胶囊拖动后吸附到左右两侧各 5 个
-/// 固定点位，避免无级调整并防止遮挡其他操作。
+/// 主窗口右下角统一发布停靠面板：
+/// - 展开卡片固定在右下角（避开提交栏与项目列底部按钮），聚合测试与生产发布任务；
+/// - 收起后测试发布与生产发布各自使用独立配色的胶囊，可拖动并吸附左右两侧任意纵向位置；
+/// - 点击任意任务卡片可打开完整发布流程弹窗查看所有节点与历史详情。
 struct TestEnvironmentReleaseDock: View {
     @ObservedObject var center: TestEnvironmentReleaseCenter
     let containerSize: CGSize
+    var showsProjectColumn = true
+    var reservesCommitBar = false
+
     @State private var now = Date()
-    @State private var dockContentSize = CGSize.zero
-    @State private var dragOrigin: CGPoint?
-    @State private var isDraggingCapsule = false
-    @Namespace private var dockSurfaceNamespace
-    @AppStorage("settings.release.testEnvironmentDockSnapSide")
-    private var snapSideRaw = DockSnapSide.right.rawValue
-    @AppStorage("settings.release.testEnvironmentDockSnapRow")
-    private var snapRowRaw = DockSnapRow.bottom.rawValue
+    @State private var expandedSize = CGSize(width: 430, height: 360)
+    @State private var scrollContentHeight: CGFloat = 0
+    @State private var detailSelection: ReleaseFlowDetailSelection?
+    @State private var testDragOrigin: CGPoint?
+    @State private var productionDragOrigin: CGPoint?
+    @State private var draggingKind: ReleaseDockKind?
+
+    @AppStorage("settings.release.capsuleSide")
+    private var testSideRaw = DockSnapSide.right.rawValue
+    @AppStorage("settings.release.capsuleVerticalFraction")
+    private var testFraction: Double = 1
+    @AppStorage("settings.release.productionCapsuleSide")
+    private var productionSideRaw = DockSnapSide.right.rawValue
+    @AppStorage("settings.release.productionCapsuleVerticalFraction")
+    private var productionFraction: Double = 0.86
 
     private static let dockMargin: CGFloat = 16
-
-    private var dockTransitionAnchor: UnitPoint {
-        UnitPoint(
-            x: activeSide == .left ? 0 : 1,
-            y: min(max(activeRow.fraction, 0), 1)
-        )
-    }
+    private static let panelWidth: CGFloat = 430
+    private static let capsuleSize = CGSize(width: 228, height: 56)
+    private static let capsuleSpacing: CGFloat = 8
+    private static let projectFooterClearance: CGFloat = 108
 
     var body: some View {
-        Group {
-            if center.isDockVisible, !center.tasks.isEmpty {
+        ZStack(alignment: .topLeading) {
+            if center.isDockVisible, center.hasAnyTasks {
                 if center.isDockCollapsed {
-                    collapsedBar
-                        .transition(
-                            .scale(scale: 0.86, anchor: dockTransitionAnchor)
-                                .combined(with: .opacity)
-                        )
+                    if hasTestTasks {
+                        testCapsuleView
+                            .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
+                    }
+                    if hasProductionTasks {
+                        productionCapsuleView
+                            .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
+                    }
                 } else {
                     expandedPanel
-                        .transition(
-                            .scale(scale: 0.94, anchor: dockTransitionAnchor)
-                                .combined(with: .opacity)
+                        .frame(width: Self.panelWidth)
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear
+                                    .onAppear { expandedSize = proxy.size }
+                                    .onChange(of: proxy.size) { _, size in
+                                        expandedSize = size
+                                    }
+                            }
                         )
+                        .offset(x: expandedOrigin.x, y: expandedOrigin.y)
+                        .transition(.scale(scale: 0.94, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
         }
+        .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
         .animation(.spring(response: 0.36, dampingFraction: 0.82), value: center.isDockCollapsed)
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { dockContentSize = proxy.size }
-                    .onChange(of: proxy.size) { _, size in
-                        dockContentSize = size
-                    }
-            }
-        )
-        .offset(x: effectiveOffset.width, y: effectiveOffset.height)
         .task(id: center.isDockVisible) {
             guard center.isDockVisible else { return }
             while !Task.isCancelled {
@@ -133,274 +176,434 @@ struct TestEnvironmentReleaseDock: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-    }
-
-    private var activeSide: DockSnapSide {
-        DockSnapSide(rawValue: snapSideRaw) ?? .right
-    }
-
-    private var activeRow: DockSnapRow {
-        DockSnapRow(rawValue: snapRowRaw) ?? .bottom
-    }
-
-    private var effectiveOffset: CGSize {
-        guard containerSize.width > 0, containerSize.height > 0,
-              dockContentSize.width > 0, dockContentSize.height > 0 else {
-            return .zero
+        .sheet(item: $detailSelection) { selection in
+            ReleaseFlowDetailSheet(selection: selection, center: center)
+                .id(selection.id)
         }
-        let targetOrigin: CGPoint
-        if let dragOrigin {
-            targetOrigin = dragOrigin
-        } else {
-            targetOrigin = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
-        }
-        return offset(for: targetOrigin, size: dockContentSize)
     }
 
-    private func defaultOrigin(for size: CGSize) -> CGPoint {
-        CGPoint(
-            x: containerSize.width - Self.dockMargin - size.width,
-            y: containerSize.height - Self.dockMargin - size.height
+    // MARK: - Task collections
+
+    private var hasTestTasks: Bool { !center.tasks.isEmpty }
+    private var hasProductionTasks: Bool { !center.productionTasks.isEmpty }
+
+    private var orderedTestTasks: [TestEnvironmentReleaseTask] {
+        let active = center.tasks.filter { $0.phase.isActive }
+        let finished = center.tasks
+            .filter { !$0.phase.isActive }
+            .sorted { lhs, rhs in
+                (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
+            }
+        return active + finished
+    }
+
+    private var orderedProductionTasks: [ProductionReleaseTask] {
+        let active = center.productionTasks.filter { $0.phase.isActive }
+        let finished = center.productionTasks
+            .filter { $0.isTerminal }
+            .sorted { lhs, rhs in
+                (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
+            }
+        return active + finished
+    }
+
+    // MARK: - Positions
+
+    private var expandedOrigin: CGPoint {
+        let width = max(Self.panelWidth, expandedSize.width)
+        let height = max(expandedSize.height, 0)
+        let bottomInset = reservesCommitBar ? KnotTheme.Metrics.commitBarHeight : 0
+        let x = max(Self.dockMargin, containerSize.width - Self.dockMargin - width)
+        let y = max(
+            Self.dockMargin,
+            containerSize.height - Self.dockMargin - height - bottomInset
         )
+        return CGPoint(x: x, y: y)
     }
 
-    private func offset(for origin: CGPoint, size: CGSize) -> CGSize {
-        let base = defaultOrigin(for: size)
-        return CGSize(width: origin.x - base.x, height: origin.y - base.y)
+    private var testSide: DockSnapSide {
+        if UserDefaults.standard.object(forKey: "settings.release.capsuleSide") == nil,
+           let old = UserDefaults.standard.string(forKey: "settings.release.testEnvironmentDockSnapSide"),
+           let side = DockSnapSide(rawValue: old) {
+            return side
+        }
+        return DockSnapSide(rawValue: testSideRaw) ?? .right
     }
 
-    private func snapOrigin(
+    private var testVerticalFraction: Double {
+        if UserDefaults.standard.object(forKey: "settings.release.capsuleVerticalFraction") == nil,
+           let old = UserDefaults.standard.string(forKey: "settings.release.testEnvironmentDockSnapRow") {
+            switch old {
+            case "top": return 0
+            case "upper": return 0.25
+            case "middle": return 0.5
+            case "lower": return 0.75
+            default: return 1
+            }
+        }
+        return min(max(testFraction, 0), 1)
+    }
+
+    private var productionSide: DockSnapSide {
+        DockSnapSide(rawValue: productionSideRaw) ?? .right
+    }
+
+    private var productionVerticalFraction: Double {
+        min(max(productionFraction, 0), 1)
+    }
+
+    private func sideClearance(for side: DockSnapSide) -> CGFloat {
+        switch side {
+        case .right:
+            return reservesCommitBar ? KnotTheme.Metrics.commitBarHeight : 0
+        case .left:
+            return showsProjectColumn ? Self.projectFooterClearance : 0
+        }
+    }
+
+    private func capsuleOrigin(
         side: DockSnapSide,
-        row: DockSnapRow,
+        fraction: Double,
         size: CGSize
     ) -> CGPoint {
         let margin = Self.dockMargin
         let maxX = max(margin, containerSize.width - margin - size.width)
-        let maxY = max(margin, containerSize.height - margin - size.height)
+        let maxY = max(margin, containerSize.height - margin - size.height - sideClearance(for: side))
         let x = side == .left ? margin : maxX
-        let y = margin + (maxY - margin) * row.fraction
+        let y = margin + (maxY - margin) * CGFloat(min(max(fraction, 0), 1))
         return CGPoint(x: x, y: y)
     }
 
-    private func clampedOrigin(_ origin: CGPoint, for size: CGSize) -> CGPoint {
+    private func clampedCapsuleOrigin(
+        _ origin: CGPoint,
+        side: DockSnapSide,
+        size: CGSize
+    ) -> CGPoint {
         let margin = Self.dockMargin
         let maxX = max(margin, containerSize.width - margin - size.width)
-        let maxY = max(margin, containerSize.height - margin - size.height)
+        let maxY = max(margin, containerSize.height - margin - size.height - sideClearance(for: side))
         return CGPoint(
             x: min(max(origin.x, margin), maxX),
             y: min(max(origin.y, margin), maxY)
         )
     }
 
-    private func nearestSnap(to origin: CGPoint, for size: CGSize) -> (DockSnapSide, DockSnapRow) {
-        var best: (DockSnapSide, DockSnapRow) = (.right, .bottom)
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for side in [DockSnapSide.left, .right] {
-            for row in DockSnapRow.allCases {
-                let point = snapOrigin(side: side, row: row, size: size)
-                let dx = point.x - origin.x
-                let dy = point.y - origin.y
-                let distance = dx * dx + dy * dy
-                if distance < bestDistance {
-                    bestDistance = distance
-                    best = (side, row)
-                }
-            }
-        }
-        return best
+    private func fraction(
+        forY y: CGFloat,
+        side: DockSnapSide,
+        size: CGSize
+    ) -> Double {
+        let margin = Self.dockMargin
+        let maxY = max(margin, containerSize.height - margin - size.height - sideClearance(for: side))
+        guard maxY > margin else { return 0 }
+        return Double(min(max((y - margin) / (maxY - margin), 0), 1))
     }
 
-    private var capsuleDragGesture: some Gesture {
+    private var testCapsuleOrigin: CGPoint {
+        testDragOrigin ?? capsuleOrigin(
+            side: testSide,
+            fraction: testVerticalFraction,
+            size: Self.capsuleSize
+        )
+    }
+
+    private var productionCapsuleOrigin: CGPoint {
+        if let productionDragOrigin { return productionDragOrigin }
+        let base = capsuleOrigin(
+            side: productionSide,
+            fraction: productionVerticalFraction,
+            size: Self.capsuleSize
+        )
+        guard hasTestTasks, hasProductionTasks else { return base }
+        let test = testCapsuleOrigin
+        let overlapsX = abs(base.x - test.x) < Self.capsuleSize.width
+        let overlapsY = abs(base.y - test.y) < Self.capsuleSize.height + Self.capsuleSpacing
+        guard overlapsX, overlapsY else { return base }
+        let shiftedUp = test.y - Self.capsuleSize.height - Self.capsuleSpacing
+        if shiftedUp >= Self.dockMargin {
+            return CGPoint(x: base.x, y: shiftedUp)
+        }
+        let shiftedDown = test.y + Self.capsuleSize.height + Self.capsuleSpacing
+        let maxY = max(
+            Self.dockMargin,
+            containerSize.height - Self.dockMargin - Self.capsuleSize.height - sideClearance(for: productionSide)
+        )
+        if shiftedDown <= maxY {
+            return CGPoint(x: base.x, y: shiftedDown)
+        }
+        return base
+    }
+
+    private func capsuleDragGesture(kind: ReleaseDockKind) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
-                guard containerSize.width > 0, containerSize.height > 0,
-                      dockContentSize.width > 0, dockContentSize.height > 0 else {
-                    return
-                }
-                isDraggingCapsule = true
-                let base = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
-                let proposed = CGPoint(
-                    x: base.x + value.translation.width,
-                    y: base.y + value.translation.height
+                guard containerSize.width > 0, containerSize.height > 0 else { return }
+                draggingKind = kind
+                let baseOrigin = capsuleOrigin(
+                    side: kind == .test ? testSide : productionSide,
+                    fraction: kind == .test ? testVerticalFraction : productionVerticalFraction,
+                    size: Self.capsuleSize
                 )
-                dragOrigin = clampedOrigin(proposed, for: dockContentSize)
+                let proposed = CGPoint(
+                    x: baseOrigin.x + value.translation.width,
+                    y: baseOrigin.y + value.translation.height
+                )
+                let side: DockSnapSide = (proposed.x + Self.capsuleSize.width / 2)
+                    < containerSize.width / 2 ? .left : .right
+                let clamped = clampedCapsuleOrigin(proposed, side: side, size: Self.capsuleSize)
+                if kind == .test {
+                    testDragOrigin = clamped
+                } else {
+                    productionDragOrigin = clamped
+                }
             }
             .onEnded { value in
-                guard containerSize.width > 0, containerSize.height > 0,
-                      dockContentSize.width > 0, dockContentSize.height > 0 else {
-                    dragOrigin = nil
-                    DispatchQueue.main.async { isDraggingCapsule = false }
+                guard containerSize.width > 0, containerSize.height > 0 else {
+                    testDragOrigin = nil
+                    productionDragOrigin = nil
+                    DispatchQueue.main.async { draggingKind = nil }
                     return
                 }
-                let base = snapOrigin(side: activeSide, row: activeRow, size: dockContentSize)
-                let proposed = CGPoint(
-                    x: base.x + value.translation.width,
-                    y: base.y + value.translation.height
+                let baseOrigin = capsuleOrigin(
+                    side: kind == .test ? testSide : productionSide,
+                    fraction: kind == .test ? testVerticalFraction : productionVerticalFraction,
+                    size: Self.capsuleSize
                 )
-                let clamped = clampedOrigin(proposed, for: dockContentSize)
-                let snap = nearestSnap(to: clamped, for: dockContentSize)
+                let proposed = CGPoint(
+                    x: baseOrigin.x + value.translation.width,
+                    y: baseOrigin.y + value.translation.height
+                )
+                let side: DockSnapSide = (proposed.x + Self.capsuleSize.width / 2)
+                    < containerSize.width / 2 ? .left : .right
+                let clamped = clampedCapsuleOrigin(proposed, side: side, size: Self.capsuleSize)
+                let newFraction = fraction(forY: clamped.y, side: side, size: Self.capsuleSize)
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    snapSideRaw = snap.0.rawValue
-                    snapRowRaw = snap.1.rawValue
-                    dragOrigin = nil
+                    if kind == .test {
+                        testSideRaw = side.rawValue
+                        testFraction = newFraction
+                        testDragOrigin = nil
+                    } else {
+                        productionSideRaw = side.rawValue
+                        productionFraction = newFraction
+                        productionDragOrigin = nil
+                    }
                 }
                 DispatchQueue.main.async {
-                    isDraggingCapsule = false
+                    draggingKind = nil
                 }
             }
     }
 
-    private var collapsedBar: some View {
-        let status = aggregateStatus
-        let color = status.color
-        let task = primaryTask
-        let activeCount = center.tasks.filter { $0.phase.isActive }.count
-        let progress = aggregateProgress
-        let progressLabel = aggregateProgressName
+    // MARK: - Capsules
+
+    private var testCapsuleInfo: DockCapsuleInfo {
+        let tasks = center.tasks
+        let primary = primaryTestTask
+        let status = testAggregateStatus
+        let activeCount = tasks.filter { $0.phase.isActive }.count
         let eta: String? = {
             guard status == .running || status == .queued,
                   let finish = center.overallEstimatedFinishDate(now: now) else { return nil }
             return relativeTimeText(until: finish)
         }()
+        return DockCapsuleInfo(
+            kind: .test,
+            projectName: primary?.projectName ?? L10n.t("测试发布"),
+            status: status,
+            progress: testAggregateProgress,
+            detail: testAggregateProgressName,
+            activeCount: activeCount,
+            eta: eta
+        )
+    }
 
+    private var productionCapsuleInfo: DockCapsuleInfo {
+        let tasks = center.productionTasks
+        let primary = primaryProductionTask
+        let status = productionAggregateStatus
+        let activeCount = tasks.filter { $0.phase.isActive }.count
+        let detail: String = {
+            guard let primary else { return L10n.t("生产发布") }
+            switch primary.phase {
+            case .running:
+                return primary.runningStep.map { primary.stepTitle($0) } ?? L10n.t("正在运行")
+            case .succeeded: return L10n.t("已完成")
+            case .failed: return L10n.t("失败")
+            case .cancelled: return L10n.t("已取消")
+            }
+        }()
+        let eta: String? = {
+            guard let primary, primary.phase == .running, let duration = primary.duration else { return nil }
+            return L10n.tFormat("已用时 %@", shortDurationText(duration))
+        }()
+        return DockCapsuleInfo(
+            kind: .production,
+            projectName: primary?.projectName ?? L10n.t("生产发布"),
+            status: status,
+            progress: productionAggregateProgress,
+            detail: detail,
+            activeCount: activeCount,
+            eta: eta
+        )
+    }
+
+    private var testCapsuleView: some View {
+        capsuleLabel(testCapsuleInfo)
+            .onTapGesture {
+                guard draggingKind != .test else { return }
+                center.isDockCollapsed = false
+            }
+            .simultaneousGesture(capsuleDragGesture(kind: .test))
+            .offset(x: testCapsuleOrigin.x, y: testCapsuleOrigin.y)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { center.isDockCollapsed = false }
+            .help(L10n.t("拖动可调整胶囊位置，点击展开发布面板"))
+    }
+
+    private var productionCapsuleView: some View {
+        capsuleLabel(productionCapsuleInfo)
+            .onTapGesture {
+                guard draggingKind != .production else { return }
+                center.isDockCollapsed = false
+            }
+            .simultaneousGesture(capsuleDragGesture(kind: .production))
+            .offset(x: productionCapsuleOrigin.x, y: productionCapsuleOrigin.y)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { center.isDockCollapsed = false }
+            .help(L10n.t("拖动可调整胶囊位置，点击展开发布面板"))
+    }
+
+    private func capsuleLabel(_ info: DockCapsuleInfo) -> some View {
+        let accent = info.kind.accent
+        let statusColor = info.status.color
         return HStack(spacing: 8) {
-                statusGlyph(status: status, color: color)
+            statusGlyph(status: info.status, statusColor: statusColor, accent: accent)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(verbatim: task?.projectName ?? L10n.t("测试环境发布"))
-                            .font(KnotTheme.Fonts.bodyMedium)
-                            .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(verbatim: "·")
-                            .foregroundStyle(.tertiary)
-                        Text(verbatim: progressLabel)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(verbatim: info.projectName)
+                        .font(KnotTheme.Fonts.bodyMedium)
+                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if info.activeCount > 1 {
+                        Text(verbatim: "+\(info.activeCount - 1)")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 4)
+                            .frame(height: 14)
+                            .background(accent.opacity(0.14), in: Capsule())
+                    }
+                    Spacer(minLength: 2)
+                    Text(verbatim: info.kind.shortTitle)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 5)
+                        .frame(height: 15)
+                        .background(accent.opacity(0.14), in: Capsule())
+                }
+
+                HStack(spacing: 5) {
+                    if info.status == .running || info.status == .queued {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(accent.opacity(0.18))
+                                Capsule().fill(accent)
+                                    .frame(width: max(4, geometry.size.width * info.progress))
+                            }
+                        }
+                        .frame(width: 52, height: 4)
+                        Text(verbatim: "\(Int((info.progress * 100).rounded()))%")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(accent)
+                    }
+                    Text(verbatim: info.detail)
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let eta = info.eta {
+                        Text(verbatim: "· \(eta)")
                             .font(KnotTheme.Fonts.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
-                        if activeCount > 1 {
-                            Text(verbatim: "+\(activeCount - 1)")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(color)
-                                .padding(.horizontal, 5)
-                                .frame(height: 15)
-                                .background(color.opacity(0.14), in: Capsule())
-                        }
-                    }
-
-                    HStack(spacing: 5) {
-                        if status == .running || status == .queued {
-                            GeometryReader { geometry in
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(color.opacity(0.18))
-                                    Capsule()
-                                        .fill(color)
-                                        .frame(width: max(4, geometry.size.width * progress))
-                                }
-                            }
-                            .frame(width: 58, height: 4)
-                            Text(verbatim: "\(Int((progress * 100).rounded()))%")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(color)
-                        } else {
-                            Text(verbatim: status.summaryLabel)
-                                .font(KnotTheme.Fonts.footnote)
-                                .foregroundStyle(color)
-                        }
-                        if let eta {
-                            Text(verbatim: "· \(eta)")
-                                .font(KnotTheme.Fonts.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(width: 200, alignment: .leading)
-            .background {
-                ZStack {
-                    Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
-                    Capsule().fill(color.opacity(status == .failure ? 0.14 : 0.10))
-                }
-                .matchedGeometryEffect(
-                    id: "test-environment-release-dock-surface",
-                    in: dockSurfaceNamespace
-                )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: Self.capsuleSize.width, height: Self.capsuleSize.height, alignment: .leading)
+        .background {
+            ZStack {
+                Capsule().fill(KnotTheme.Colors.nimbleCardBackground)
+                Capsule().fill(accent.opacity(info.status == .failure ? 0.13 : 0.09))
             }
-            .overlay(
-                Capsule()
-                    .strokeBorder(color.opacity(0.55), lineWidth: 1)
-            )
-            .shadow(color: color.opacity(status == .failure ? 0.28 : 0.20), radius: 14, x: 0, y: 5)
-            .contentShape(Capsule())
-            .animation(.easeInOut(duration: 0.3), value: status)
-            .animation(.easeInOut(duration: 0.35), value: progress)
-            .onTapGesture {
-                guard !isDraggingCapsule else { return }
-                center.isDockCollapsed = false
-            }
-            .simultaneousGesture(capsuleDragGesture)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                center.isDockCollapsed = false
-            }
-            .help(L10n.t("拖动可移动位置，点击展开"))
+        }
+        .overlay(
+            Capsule().strokeBorder(accent.opacity(0.58), lineWidth: 1)
+        )
+        .shadow(color: accent.opacity(0.22), radius: 14, x: 0, y: 5)
+        .contentShape(Capsule())
+        .animation(.easeInOut(duration: 0.3), value: info.status)
+        .animation(.easeInOut(duration: 0.35), value: info.progress)
     }
 
     @ViewBuilder
-    private func statusGlyph(status: DockAggregateStatus, color: Color) -> some View {
+    private func statusGlyph(
+        status: DockAggregateStatus,
+        statusColor: Color,
+        accent: Color
+    ) -> some View {
         switch status {
         case .running:
             ZStack {
-                Circle().fill(color.opacity(0.14))
+                Circle().fill(accent.opacity(0.14))
                 ProgressView()
                     .controlSize(.mini)
-                    .tint(color)
+                    .tint(accent)
             }
             .frame(width: 26, height: 26)
         case .queued:
             ZStack {
-                Circle().fill(color.opacity(0.14))
+                Circle().fill(accent.opacity(0.14))
                 Image(systemName: "clock")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(color)
+                    .foregroundStyle(accent)
             }
             .frame(width: 26, height: 26)
         case .success:
             ZStack {
-                Circle().fill(color.opacity(0.16))
+                Circle().fill(statusColor.opacity(0.16))
                 Image(systemName: "checkmark")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(color)
+                    .foregroundStyle(statusColor)
             }
             .frame(width: 26, height: 26)
-            .shadow(color: color.opacity(0.35), radius: 3)
+            .shadow(color: statusColor.opacity(0.35), radius: 3)
         case .failure:
             ZStack {
-                Circle().fill(color.opacity(0.16))
+                Circle().fill(statusColor.opacity(0.16))
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(color)
+                    .foregroundStyle(statusColor)
             }
             .frame(width: 26, height: 26)
-            .shadow(color: color.opacity(0.30), radius: 3)
+            .shadow(color: statusColor.opacity(0.30), radius: 3)
         case .cancelled:
             ZStack {
-                Circle().fill(color.opacity(0.14))
+                Circle().fill(accent.opacity(0.12))
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(color)
+                    .foregroundStyle(.secondary)
             }
             .frame(width: 26, height: 26)
         }
     }
 
-    private var primaryTask: TestEnvironmentReleaseTask? {
+    // MARK: - Test aggregate
+
+    private var primaryTestTask: TestEnvironmentReleaseTask? {
         if let running = center.tasks.first(where: { $0.phase == .running }) {
             return running
         }
@@ -417,7 +620,7 @@ struct TestEnvironmentReleaseDock: View {
         }
     }
 
-    private var aggregateStatus: DockAggregateStatus {
+    private var testAggregateStatus: DockAggregateStatus {
         if center.tasks.contains(where: { $0.phase == .running }) {
             return .running
         }
@@ -433,8 +636,8 @@ struct TestEnvironmentReleaseDock: View {
         return .cancelled
     }
 
-    private var aggregateProgress: Double {
-        guard let task = primaryTask else { return 0 }
+    private var testAggregateProgress: Double {
+        guard let task = primaryTestTask else { return 0 }
         switch task.phase {
         case .running:
             let total = max(task.activeSteps.count, 1)
@@ -449,8 +652,8 @@ struct TestEnvironmentReleaseDock: View {
         }
     }
 
-    private var aggregateProgressName: String {
-        guard let task = primaryTask else { return L10n.t("测试环境发布") }
+    private var testAggregateProgressName: String {
+        guard let task = primaryTestTask else { return L10n.t("测试发布") }
         switch task.phase {
         case .running:
             return task.runningStep?.displayTitle ?? L10n.t("正在运行")
@@ -467,15 +670,57 @@ struct TestEnvironmentReleaseDock: View {
         }
     }
 
+    // MARK: - Production aggregate
+
+    private var primaryProductionTask: ProductionReleaseTask? {
+        if let running = center.productionTasks.first(where: { $0.phase == .running }) {
+            return running
+        }
+        return center.productionTasks.max { lhs, rhs in
+            let left = lhs.finishedAt ?? lhs.createdAt
+            let right = rhs.finishedAt ?? rhs.createdAt
+            return left < right
+        }
+    }
+
+    private var productionAggregateStatus: DockAggregateStatus {
+        if center.productionTasks.contains(where: { $0.phase == .running }) {
+            return .running
+        }
+        if center.productionTasks.contains(where: { $0.phase == .failed }) {
+            return .failure
+        }
+        if center.productionTasks.contains(where: { $0.phase == .succeeded }) {
+            return .success
+        }
+        return .cancelled
+    }
+
+    private var productionAggregateProgress: Double {
+        guard let task = primaryProductionTask else { return 0 }
+        switch task.phase {
+        case .running:
+            let total = max(task.steps.count, 1)
+            let runningBonus = task.runningStep == nil ? 0 : (0.5 / Double(total))
+            return min(1, max(0, task.progressFraction + runningBonus))
+        case .succeeded:
+            return 1
+        case .failed, .cancelled:
+            return task.progressFraction
+        }
+    }
+
+    // MARK: - Expanded panel
+
     private var expandedPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "shippingbox")
+                Image(systemName: "tray.and.arrow.down.fill")
                     .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.t("测试环境发布"))
-                        .font(KnotTheme.Fonts.bodyMedium)
+                    Text(L10n.t("发布任务"))
+                        .font(KnotTheme.Fonts.bodyLargeSemibold)
                         .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     Text(verbatim: summaryText)
                         .font(KnotTheme.Fonts.footnote)
@@ -483,7 +728,7 @@ struct TestEnvironmentReleaseDock: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                if center.runningCount > 0 {
+                if center.runningCount > 0 || center.productionRunningCount > 0 {
                     ProgressView().controlSize(.mini)
                 }
                 Button {
@@ -517,20 +762,63 @@ struct TestEnvironmentReleaseDock: View {
                 .frame(height: 0.6)
 
             ScrollView(.vertical) {
-                LazyVStack(spacing: 8) {
-                    ForEach(orderedTasks) { task in
-                        TestEnvironmentTaskCard(task: task, center: center, now: now)
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if !orderedTestTasks.isEmpty {
+                        sectionHeader(
+                            kind: .test,
+                            count: orderedTestTasks.count,
+                            activeCount: center.tasks.filter {
+                                $0.phase == .running || $0.phase == .queued
+                            }.count
+                        )
+                        ForEach(orderedTestTasks) { task in
+                            TestEnvironmentTaskCard(
+                                task: task,
+                                center: center,
+                                now: now,
+                                onOpenDetail: { detailSelection = .test(task) }
+                            )
+                        }
+                    }
+                    if !orderedProductionTasks.isEmpty {
+                        sectionHeader(
+                            kind: .production,
+                            count: orderedProductionTasks.count,
+                            activeCount: center.productionTasks.filter { $0.phase.isActive }.count
+                        )
+                        ForEach(orderedProductionTasks) { task in
+                            ProductionReleaseTaskCard(
+                                task: task,
+                                center: center,
+                                now: now,
+                                onOpenDetail: { detailSelection = .production(task) }
+                            )
+                        }
                     }
                 }
                 .padding(10)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: DockScrollContentHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
             }
-            .frame(maxHeight: 360)
+            .frame(height: min(max(scrollContentHeight, 64), 390))
+            .onPreferenceChange(DockScrollContentHeightKey.self) { height in
+                scrollContentHeight = height
+            }
 
             if center.hasFinishedTasks {
                 Rectangle()
                     .fill(KnotTheme.Colors.nimbleDivider)
                     .frame(height: 0.6)
-                HStack {
+                HStack(spacing: 8) {
+                    Text(L10n.t("点击任务卡片可查看完整流程"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.tertiary)
                     Spacer(minLength: 0)
                     Button(L10n.t("清除已完成")) {
                         center.clearFinished()
@@ -541,14 +829,9 @@ struct TestEnvironmentReleaseDock: View {
                 .padding(.vertical, 7)
             }
         }
-        .frame(width: 390)
         .background {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(KnotTheme.Colors.nimbleCardBackground)
-                .matchedGeometryEffect(
-                    id: "test-environment-release-dock-surface",
-                    in: dockSurfaceNamespace
-                )
         }
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -557,27 +840,46 @@ struct TestEnvironmentReleaseDock: View {
         .shadow(color: Color.black.opacity(0.18), radius: 18, x: 0, y: 8)
     }
 
-    private var orderedTasks: [TestEnvironmentReleaseTask] {
-        let active = center.tasks.filter { $0.phase.isActive }
-        let finished = center.tasks
-            .filter { !$0.phase.isActive }
-            .sorted { lhs, rhs in
-                (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
+    private func sectionHeader(
+        kind: ReleaseDockKind,
+        count: Int,
+        activeCount: Int
+    ) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: kind.icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(kind.accent)
+            Text(verbatim: kind.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(kind.accent)
+            Text(verbatim: "\(count)")
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+            if activeCount > 0 {
+                Text(verbatim: L10n.tFormat("%d 进行中", activeCount))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
             }
-        return active + finished
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 2)
+        .padding(.top, 2)
     }
 
     private var summaryText: String {
         var parts: [String] = []
         if center.runningCount > 0 {
-            parts.append(L10n.tFormat("%d 进行中", center.runningCount))
+            parts.append(L10n.tFormat("测试 %d 进行中", center.runningCount))
         }
         if center.queuedCount > 0 {
-            parts.append(L10n.tFormat("%d 排队中", center.queuedCount))
+            parts.append(L10n.tFormat("测试 %d 排队中", center.queuedCount))
         }
         let drafts = center.tasks.filter { $0.phase == .draft }.count
         if drafts > 0 {
-            parts.append(L10n.tFormat("%d 待开始", drafts))
+            parts.append(L10n.tFormat("测试 %d 待开始", drafts))
+        }
+        if center.productionRunningCount > 0 {
+            parts.append(L10n.tFormat("生产 %d 进行中", center.productionRunningCount))
         }
         if let finish = center.overallEstimatedFinishDate(now: now) {
             parts.append(relativeTimeText(until: finish))
@@ -594,18 +896,35 @@ struct TestEnvironmentReleaseDock: View {
         }
         return L10n.tFormat("预计约 %d 小时 %d 分钟", minutes / 60, minutes % 60)
     }
+
+    private func shortDurationText(_ duration: TimeInterval) -> String {
+        let seconds = max(0, Int(duration.rounded()))
+        if seconds < 60 { return L10n.tFormat("%d 秒", seconds) }
+        let minutes = seconds / 60
+        let remaining = seconds % 60
+        return L10n.tFormat("%d 分 %d 秒", minutes, remaining)
+    }
 }
 
-/// 单个测试环境发布任务卡片。
+// MARK: - Test task card
+
 private struct TestEnvironmentTaskCard: View {
     @ObservedObject var task: TestEnvironmentReleaseTask
     @ObservedObject var center: TestEnvironmentReleaseCenter
     @EnvironmentObject private var appModel: AppModel
     let now: Date
+    let onOpenDetail: () -> Void
+
+    private var accent: Color { ReleaseDockPalette.testAccent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                ReleaseTypeBadge(
+                    title: ReleaseDockKind.test.title,
+                    systemImage: ReleaseDockKind.test.icon,
+                    color: accent
+                )
                 Text(verbatim: task.projectName)
                     .font(KnotTheme.Fonts.bodyMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
@@ -613,6 +932,9 @@ private struct TestEnvironmentTaskCard: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
                 phaseBadge
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
 
             Text(verbatim: branchSummary)
@@ -640,14 +962,18 @@ private struct TestEnvironmentTaskCard: View {
             }
         }
         .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            KnotTheme.Colors.nimbleBackground.opacity(0.75),
+            accent.opacity(0.035),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.5)
+                .strokeBorder(accent.opacity(0.20), lineWidth: 0.6)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture(perform: onOpenDetail)
+        .help(L10n.t("点击查看完整发布流程"))
     }
 
     private var branchSummary: String {
@@ -678,8 +1004,8 @@ private struct TestEnvironmentTaskCard: View {
     private var phaseColor: Color {
         switch task.phase {
         case .draft: return .secondary
-        case .queued: return KnotTheme.Colors.nimbleModified
-        case .running: return KnotTheme.Colors.nimbleModified
+        case .queued: return accent
+        case .running: return accent
         case .succeeded: return KnotTheme.Colors.nimblePositive
         case .failed: return KnotTheme.Colors.nimbleNegative
         case .cancelled: return .secondary
@@ -822,7 +1148,7 @@ private struct TestEnvironmentTaskCard: View {
             }
             ProgressView(value: task.progressFraction)
                 .progressViewStyle(.linear)
-                .tint(KnotTheme.Colors.nimbleModified)
+                .tint(accent)
             HStack(spacing: 6) {
                 if let eta = etaText {
                     Text(verbatim: eta)
@@ -948,14 +1274,199 @@ private struct TestEnvironmentTaskCard: View {
             "步骤 %d / %d · %@",
             index,
             task.activeSteps.count,
-            stepTitle(step)
+            step.displayTitle
         )
-    }
-
-    private func stepTitle(_ step: TestEnvironmentReleaseTask.Step) -> String {
-        step.displayTitle
     }
 }
 
+// MARK: - Production task card
 
+private struct ProductionReleaseTaskCard: View {
+    @ObservedObject var task: ProductionReleaseTask
+    @ObservedObject var center: TestEnvironmentReleaseCenter
+    let now: Date
+    let onOpenDetail: () -> Void
 
+    private var accent: Color { ReleaseDockPalette.productionAccent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                ReleaseTypeBadge(
+                    title: ReleaseDockKind.production.title,
+                    systemImage: ReleaseDockKind.production.icon,
+                    color: accent
+                )
+                Text(verbatim: task.projectName)
+                    .font(KnotTheme.Fonts.bodyMedium)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                phaseBadge
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+
+            Text(verbatim: branchSummary)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(branchSummary)
+
+            if let meta = metaLine {
+                Text(verbatim: meta)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            switch task.phase {
+            case .running:
+                runningContent
+            case .succeeded:
+                finishedContent(message: L10n.tFormat("已完成，耗时 %@。", durationText))
+            case .failed:
+                failedContent
+            case .cancelled:
+                finishedContent(message: L10n.t("已取消。"))
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            accent.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(accent.opacity(0.24), lineWidth: 0.6)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture(perform: onOpenDetail)
+        .help(L10n.t("点击查看完整发布流程"))
+    }
+
+    private var branchSummary: String {
+        "\(task.sourceBranch) → \(task.releaseBranch)"
+    }
+
+    private var metaLine: String? {
+        var parts: [String] = []
+        if task.isCreateRelease {
+            parts.append(L10n.tFormat("版本 %@", task.version))
+            let name = task.configuration.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { parts.append(name) }
+        }
+        parts.append(L10n.tFormat("基线 %@", task.baseBranch))
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var phaseTitle: String {
+        switch task.phase {
+        case .running: return L10n.t("运行中")
+        case .succeeded: return L10n.t("已完成")
+        case .failed: return L10n.t("失败")
+        case .cancelled: return L10n.t("已取消")
+        }
+    }
+
+    private var phaseColor: Color {
+        switch task.phase {
+        case .running: return accent
+        case .succeeded: return KnotTheme.Colors.nimblePositive
+        case .failed: return KnotTheme.Colors.nimbleNegative
+        case .cancelled: return .secondary
+        }
+    }
+
+    private var phaseBadge: some View {
+        Text(verbatim: phaseTitle)
+            .font(KnotTheme.Fonts.captionMedium)
+            .foregroundStyle(phaseColor)
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(phaseColor.opacity(0.12), in: Capsule())
+    }
+
+    private var runningContent: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let step = task.runningStep {
+                Text(verbatim: L10n.tFormat(
+                    "步骤 %d / %d · %@",
+                    (task.steps.firstIndex(of: step) ?? 0) + 1,
+                    task.steps.count,
+                    task.stepTitle(step)
+                ))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.secondary)
+            }
+            if let message = task.runningMessage, !message.isEmpty {
+                Text(verbatim: message)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ProgressView(value: task.progressFraction)
+                .progressViewStyle(.linear)
+                .tint(accent)
+            HStack(spacing: 6) {
+                if let duration = task.duration {
+                    Text(verbatim: L10n.tFormat("已用时 %@", durationText(duration)))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+                Button(L10n.t("取消")) {
+                    center.cancelProductionTask(id: task.id)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+        }
+    }
+
+    private var failedContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: task.errorMessage ?? L10n.t("生产发布失败。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button(L10n.t("移除")) {
+                    center.removeProductionTask(id: task.id)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+        }
+    }
+
+    private func finishedContent(message: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: message)
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button(L10n.t("移除")) {
+                    center.removeProductionTask(id: task.id)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+        }
+    }
+
+    private var durationText: String {
+        guard let duration = task.duration else { return "—" }
+        return durationText(duration)
+    }
+
+    private func durationText(_ duration: TimeInterval) -> String {
+        let seconds = max(0, Int(duration.rounded()))
+        if seconds < 60 { return L10n.tFormat("%d 秒", seconds) }
+        return L10n.tFormat("%d 分 %d 秒", seconds / 60, seconds % 60)
+    }
+}

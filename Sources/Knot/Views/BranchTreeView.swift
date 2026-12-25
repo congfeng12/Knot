@@ -194,6 +194,10 @@ struct BranchTreeView: View {
         )
     }
 
+    private var orderedBranchNames: [String] {
+        rows.compactMap { $0.branch?.shortName }
+    }
+
     var body: some View {
         ForEach(rows) { node in
             if let branch = node.branch {
@@ -201,7 +205,8 @@ struct BranchTreeView: View {
                     model: model,
                     branch: branch,
                     displayName: node.name,
-                    depth: node.depth + depthOffset
+                    depth: node.depth + depthOffset,
+                    orderedBranchNames: orderedBranchNames
                 )
             } else {
                 SidebarFolderRow(
@@ -315,6 +320,8 @@ struct SidebarBranchRow: View {
     /// Leaf name inside the folder tree (the full branch name is used for actions).
     let displayName: String
     let depth: Int
+    /// 当前可见分支在树中的顺序，用于 Shift 连选区间。
+    var orderedBranchNames: [String] = []
 
     @State private var hovered = false
     @State private var showCheckoutConfirmation = false
@@ -579,11 +586,23 @@ struct SidebarBranchRow: View {
                 remoteSelected.toggle()
                 return
             }
+            let modifiers = NSEvent.modifierFlags
+            let shifts = modifiers.contains(.shift)
             if model.isBranchBatchSelectionActive {
-                model.toggleBranchBatchSelection(branch.shortName)
+                model.toggleBranchBatchSelection(
+                    branch.shortName,
+                    extendingRange: shifts,
+                    orderedNames: orderedBranchNames
+                )
                 return
             }
-            if NSEvent.modifierFlags.contains(.command) {
+            if shifts {
+                model.selectBranch(
+                    branch.shortName,
+                    extendingRange: true,
+                    orderedNames: orderedBranchNames
+                )
+            } else if modifiers.contains(.command) {
                 model.toggleBranchSelection(branch.shortName)
             } else {
                 model.selectBranch(branch.shortName)
