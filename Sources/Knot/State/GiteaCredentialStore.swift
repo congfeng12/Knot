@@ -1,7 +1,8 @@
 import Foundation
 import PlatformKit
 
-/// Gitea access token storage, separate from the GitHub token.
+/// Gitea access token storage in the unified encrypted credential vault,
+/// separate from the GitHub token.
 enum GiteaCredentialStore {
     private static let keychain = KeychainStore(service: "com.knot.gitclient.gitea")
     private static let account = "accessToken"

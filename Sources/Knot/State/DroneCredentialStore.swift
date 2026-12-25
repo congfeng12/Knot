@@ -1,7 +1,7 @@
 import Foundation
 import PlatformKit
 
-/// Drone 访问令牌存储：只保存到 macOS 钥匙串，不进入项目配置或 UserDefaults。
+/// Drone 访问令牌存储：保存到统一加密凭据库，不进入项目配置或 UserDefaults。
 enum DroneCredentialStore {
     private static let keychain = KeychainStore(service: "com.knot.gitclient.drone")
     private static let legacyAccount = "accessToken"

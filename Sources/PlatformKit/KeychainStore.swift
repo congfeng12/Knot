@@ -17,19 +17,19 @@ public struct KeychainError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Thin wrapper around the macOS Keychain for app-owned secrets (AI provider
-/// keys, integration tokens).
+/// Low-level macOS Keychain backend used for the unified vault master key and
+/// for reading/migrating legacy per-service credential entries.
 ///
 /// Entries are generic passwords scoped by `service`, stored with
 /// `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` so they never sync to iCloud
 /// and are unreadable while the device is locked. Updates use `SecItemUpdate`
 /// first, falling back to `SecItemAdd`, so a failed write cannot erase the
 /// previous credential.
-public struct KeychainStore: Sendable {
+struct SystemKeychainStore: Sendable {
     /// Service namespace that isolates this app's entries from other apps.
-    public let service: String
+    let service: String
 
-    public init(service: String) {
+    init(service: String) {
         self.service = service
     }
 
@@ -38,7 +38,7 @@ public struct KeychainStore: Sendable {
     /// Uses `SecItemUpdate` before `SecItemAdd`: deleting first would lose the
     /// old credential if the new write fails (locked keychain, denied access,
     /// or a changed signing identity).
-    public func set(_ value: String, for account: String) throws {
+    func set(_ value: String, for account: String) throws {
         let data = Data(value.utf8)
         var lastError: KeychainError?
 
@@ -74,7 +74,7 @@ public struct KeychainStore: Sendable {
     /// Reads the stored value and distinguishes "not found" from a real
     /// Keychain failure. Callers that can show an error (Settings, AI setup)
     /// should use this method instead of the convenience `value(for:)`.
-    public func read(for account: String) throws -> String? {
+    func read(for account: String) throws -> String? {
         var firstError: KeychainError?
         for dataProtection in [true, false] {
             do {
@@ -96,13 +96,13 @@ public struct KeychainStore: Sendable {
     /// Convenience wrapper for callers that only need best-effort reads.
     /// It returns `nil` for both "not found" and read failures; do not use it
     /// when the UI must explain a Keychain problem.
-    public func value(for account: String) -> String? {
+    func value(for account: String) -> String? {
         (try? read(for: account)) ?? nil
     }
 
     /// Removes the stored value. Missing items are ignored.
     @discardableResult
-    public func remove(account: String) -> Bool {
+    func remove(account: String) -> Bool {
         do {
             try removeChecked(account: account)
             return true
@@ -113,7 +113,7 @@ public struct KeychainStore: Sendable {
 
     /// Removes the stored value, surfacing real Keychain failures (locked or
     /// denied access) so callers can avoid reporting a false success.
-    public func removeChecked(account: String) throws {
+    func removeChecked(account: String) throws {
         var lastError: KeychainError?
         for dataProtection in [true, false] {
             let query = baseQuery(account: account, dataProtection: dataProtection)
@@ -162,5 +162,80 @@ public struct KeychainStore: Sendable {
             throw KeychainError(status: errSecDecode, operation: "读取")
         }
         return value
+    }
+}
+
+// MARK: - Unified credential vault facade
+
+/// Keychain-compatible store backed by the single encrypted credential vault.
+///
+/// Existing call sites keep using `set` / `read` / `value` / `remove` with a
+/// service namespace. New values are written into the shared AES-GCM vault so
+/// every project and every token is protected by one master key. Entries written
+/// by older versions remain readable on first access and are migrated into the
+/// vault automatically.
+public struct KeychainStore: Sendable {
+    /// Logical namespace that isolates this app's entries.
+    public let service: String
+    private let vault: CredentialVault
+    private let legacy: SystemKeychainStore
+
+    public init(service: String, vault: CredentialVault = .shared) {
+        self.service = service
+        self.vault = vault
+        self.legacy = SystemKeychainStore(service: service)
+    }
+
+    /// Stores `value` for `account`, replacing any previous value.
+    public func set(_ value: String, for account: String) throws {
+        try self.vault.set(value, service: self.service, account: account)
+    }
+
+    /// Reads the value, migrating a legacy per-service Keychain entry into the
+    /// shared vault after the first successful access.
+    public func read(for account: String) throws -> String? {
+        if let value = try self.vault.read(service: self.service, account: account) {
+            return value
+        }
+        guard let legacyValue = try self.legacy.read(for: account)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !legacyValue.isEmpty else {
+            return nil
+        }
+        // 首次访问旧版条目时迁移到统一凭据库；迁移失败仍返回旧值，避免阻断当前操作。
+        do {
+            try self.vault.set(legacyValue, service: self.service, account: account)
+            // 迁移成功后清理旧条目，后续应用更新只需要主密钥一次授权。
+            _ = self.legacy.remove(account: account)
+        } catch {
+            // 保留旧条目作为回退；下次访问会再次尝试迁移。
+        }
+        return legacyValue
+    }
+
+    /// Convenience wrapper for callers that only need best-effort reads.
+    public func value(for account: String) -> String? {
+        (try? self.read(for: account)) ?? nil
+    }
+
+    /// Removes the stored value from both the vault and any legacy Keychain entry.
+    @discardableResult
+    public func remove(account: String) -> Bool {
+        do {
+            try self.removeChecked(account: account)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Removes both copies and surfaces real failures so callers can avoid
+    /// reporting a false removal success.
+    ///
+    /// The legacy item is removed first: if that fails, the vault entry stays
+    /// intact and a later read cannot silently resurrect the old value.
+    public func removeChecked(account: String) throws {
+        try self.legacy.removeChecked(account: account)
+        try self.vault.remove(service: self.service, account: account)
     }
 }

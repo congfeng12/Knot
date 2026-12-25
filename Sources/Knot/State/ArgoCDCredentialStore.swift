@@ -1,7 +1,7 @@
 import Foundation
 import PlatformKit
 
-/// Argo CD 访问令牌存储：仅保存到 macOS 钥匙串，不写入项目配置或 UserDefaults。
+/// Argo CD 访问令牌存储：保存到统一加密凭据库，不写入项目配置或 UserDefaults。
 enum ArgoCDCredentialStore {
     private static let keychain = KeychainStore(service: "com.knot.gitclient.argocd")
     private static let legacyAccount = "accessToken"

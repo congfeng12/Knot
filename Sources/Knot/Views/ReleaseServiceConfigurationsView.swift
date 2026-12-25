@@ -24,7 +24,7 @@ struct ReleaseServiceConfigurationsView: View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsInfoCard(
                 title: "Drone 与 Argo CD 配置",
-                description: "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。每个配置的访问令牌独立保存在 macOS 钥匙串。"
+                description: "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。所有访问令牌共同保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次）。"
             )
             .knotSettingsCardSurface()
 
@@ -563,7 +563,7 @@ struct ReleaseServiceConfigurationsView: View {
                 }.value
                 droneTokenInputs[configID] = ""
                 droneTokenSaved[configID] = true
-                droneTokenMessages[configID] = L10n.t("已保存 Drone 令牌到钥匙串。")
+                droneTokenMessages[configID] = L10n.t("已保存 Drone 令牌到统一凭据库。")
                 droneTokenErrors[configID] = false
             } catch {
                 droneTokenMessages[configID] = SecretRedactor.redact(error.localizedDescription)
@@ -595,7 +595,7 @@ struct ReleaseServiceConfigurationsView: View {
                 }.value
                 argoTokenInputs[configID] = ""
                 argoTokenSaved[configID] = true
-                argoTokenMessages[configID] = L10n.t("已保存 Argo CD 令牌到钥匙串。")
+                argoTokenMessages[configID] = L10n.t("已保存 Argo CD 令牌到统一凭据库。")
                 argoTokenErrors[configID] = false
             } catch {
                 argoTokenMessages[configID] = SecretRedactor.redact(error.localizedDescription)

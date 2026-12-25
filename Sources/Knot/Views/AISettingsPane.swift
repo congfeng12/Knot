@@ -49,7 +49,7 @@ struct AISettingsPane: View {
             settingsSection("API Key") {
                 SettingsInfoCard(
                     title: "绑定 AI API Key",
-                    description: "当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在 macOS 钥匙串中，只在调用智能协助时发送给对应服务商。"
+                    description: "当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，应用更新后最多授权一次），只在调用智能协助或查询额度时发送给对应服务商。"
                 )
 
                 SettingsFieldRow(
@@ -219,7 +219,7 @@ struct AISettingsPane: View {
             keyStateGeneration &+= 1
             keyDraft = ""
             hasStoredKey = true
-            keyMessage = L10n.t("已保存 API Key 到钥匙串。")
+            keyMessage = L10n.t("已保存 API Key 到统一凭据库。")
             keyMessageIsError = false
             AIAssistAvailability.shared.refresh()
             quotaRefreshToken &+= 1

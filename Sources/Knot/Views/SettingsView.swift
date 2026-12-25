@@ -618,7 +618,7 @@ struct SettingsView: View {
             settingsSection("GitHub account") {
                 SettingsInfoCard(
                     title: "Personal access token",
-                    description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the macOS Keychain."
+                    description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the unified encrypted credential vault (one Keychain master key; at most one unlock after app updates)."
                 )
                 .overlay(alignment: .topLeading) {
                     if hasStoredGitHubToken {
@@ -684,7 +684,7 @@ struct SettingsView: View {
                 )
                 SettingsInfoCard(
                     title: "Unchanged Git configuration",
-                    description: "Knot never writes the token into a repository or the global Git config, and removing it only deletes the Keychain item."
+                    description: "Knot never writes the token into a repository or the global Git config, and removing it only deletes the entry from the unified encrypted credential vault."
                 )
             }
         }

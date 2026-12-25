@@ -1922,3 +1922,13 @@
 "应用后将使用「YAML 字段」规则，直接按所选字段名更新后面的值，无需编写正则。" = "应用后将使用「YAML 字段」规则，直接按所选字段名更新后面的值，无需编写正则。";
 
 "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。每个配置的访问令牌独立保存在 macOS 钥匙串。" = "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。每个配置的访问令牌独立保存在 macOS 钥匙串。";
+
+"当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，应用更新后最多授权一次），只在调用智能协助或查询额度时发送给对应服务商。" = "当前支持 OpenCode GO 与 DeepSeek 官方。密钥保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，应用更新后最多授权一次），只在调用智能协助或查询额度时发送给对应服务商。";
+"已保存 API Key 到统一凭据库。" = "已保存 API Key 到统一凭据库。";
+"Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the unified encrypted credential vault (one Keychain master key; at most one unlock after app updates)." = "创建具有只读仓库权限的细粒度令牌，然后粘贴到这里。该令牌仅用于 GitHub；Gitea 令牌请在此页的 Gitea 标签页中配置。Knot 会将其保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，应用更新后最多授权一次）。";
+"Knot never writes the token into a repository or the global Git config, and removing it only deletes the entry from the unified encrypted credential vault." = "Knot 不会把令牌写入仓库或全局 Git 配置，移除时只删除统一加密凭据库中的对应条目。";
+"Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串），仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。所需权限：write:repository（创建合并请求）和 read:user（验证连接并读取账号名；缺少 read:user 时验证会返回 HTTP 403）。" = "Gitea 与 GitHub 使用各自独立的 Access Token；Gitea 令牌保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串），仅用于自建 Gitea 的 API 请求（创建合并请求、验证连接等）。所需权限：write:repository（创建合并请求）和 read:user（验证连接并读取账号名；缺少 read:user 时验证会返回 HTTP 403）。";
+"已保存 Gitea Access Token 到统一凭据库。" = "已保存 Gitea Access Token 到统一凭据库。";
+"在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。所有访问令牌共同保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次）。" = "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。所有访问令牌共同保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次）。";
+"已保存 Drone 令牌到统一凭据库。" = "已保存 Drone 令牌到统一凭据库。";
+"已保存 Argo CD 令牌到统一凭据库。" = "已保存 Argo CD 令牌到统一凭据库。";

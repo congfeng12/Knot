@@ -3,9 +3,10 @@ import PlatformKit
 
 /// GitHub personal access token storage.
 ///
-/// The token is kept in the macOS Keychain, never in UserDefaults or a
-/// repository config. Only the non-secret login name is remembered so Settings
-/// can show which account is connected before verifying it again.
+/// The token is kept in the unified encrypted credential vault, never in
+/// UserDefaults or a repository config. Only the non-secret login name is
+/// remembered so Settings can show which account is connected before
+/// verifying it again.
 enum GitHubCredentialStore {
     private static let keychain = KeychainStore(service: "com.knot.gitclient.github")
     private static let account = "personalAccessToken"

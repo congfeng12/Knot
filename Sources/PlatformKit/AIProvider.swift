@@ -23,7 +23,7 @@ public enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
-    /// Keychain account name under the shared `com.knot.gitclient.ai` service.
+    /// Credential account name under the shared `com.knot.gitclient.ai` namespace.
     public var keychainAccount: String {
         switch self {
         case .openCodeGo: return "opencode-go"
@@ -49,8 +49,8 @@ public enum AIKeyStoreError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Keychain-backed storage for AI provider API keys. Keys never touch
-/// UserDefaults, logs or repository files.
+/// Unified encrypted vault-backed storage for AI provider API keys. Keys never
+/// touch UserDefaults, logs or repository files.
 public struct AIKeyStore: Sendable {
     public static let serviceName = "com.knot.gitclient.ai"
     /// Legacy account written before multiple providers were supported.

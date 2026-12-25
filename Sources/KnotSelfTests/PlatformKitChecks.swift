@@ -20,6 +20,7 @@ public enum PlatformKitChecks {
         await redactorChecks(c)
         await gitIdentityCandidateChecks(c)
         await menuBarQuickCommitStoreChecks(c)
+        await credentialVaultChecks(c)
         await keychainChecks(c)
     }
 
@@ -287,19 +288,177 @@ public enum PlatformKitChecks {
         }
     }
 
+    // MARK: - CredentialVault
+
+    private final class MemoryMasterKeyStore: CredentialVaultMasterKeyStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: Data?
+        private var reads = 0
+        private var writes = 0
+
+        init(initial: Data? = nil) {
+            self.stored = initial
+        }
+
+        func readMasterKey() throws -> Data? {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.reads += 1
+            return self.stored
+        }
+
+        func writeMasterKey(_ key: Data) throws {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.writes += 1
+            self.stored = key
+        }
+
+        var readCount: Int {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.reads
+        }
+
+        var writeCount: Int {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.writes
+        }
+    }
+
+    private static func credentialVaultChecks(_ c: Checker) async {
+        await c.run("PlatformKit.CredentialVault") {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-vault-\(UUID().uuidString)", isDirectory: true)
+            let fileURL = directory.appendingPathComponent("credentials.vault")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let keys = MemoryMasterKeyStore()
+            let vault = CredentialVault(fileURL: fileURL, masterKeyStore: keys)
+            c.check("空库读取返回 nil", try vault.read(service: "github", account: "token") == nil)
+            c.equal("空库读取不会请求主密钥", keys.readCount, 0)
+            c.check("空库读取不会创建凭据文件", !FileManager.default.fileExists(atPath: fileURL.path))
+
+            try vault.set("ghp_test-secret-123", service: "github", account: "token")
+            try vault.set("drone-secret-456", service: "drone", account: "config.a")
+            try vault.set("argo-secret-789", service: "argo", account: "config.b")
+            c.equal("多个令牌只写入一次主密钥", keys.writeCount, 1)
+            c.equal("首次保存即写入单个凭据文件", FileManager.default.fileExists(atPath: fileURL.path), true)
+            let raw = try String(contentsOf: fileURL, encoding: .utf8)
+            c.check(
+                "密文文件不包含明文令牌",
+                !raw.contains("ghp_test-secret-123")
+                    && !raw.contains("drone-secret-456")
+                    && !raw.contains("argo-secret-789")
+            )
+            let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+            c.equal("凭据文件权限为 0600", (attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+            let readsBeforeReopen = keys.readCount
+            let reopened = CredentialVault(fileURL: fileURL, masterKeyStore: keys)
+            c.equal(
+                "重新打开后读取 GitHub 令牌",
+                try reopened.read(service: "github", account: "token"),
+                "ghp_test-secret-123"
+            )
+            c.equal(
+                "读取第二个令牌复用缓存主密钥",
+                try reopened.read(service: "drone", account: "config.a"),
+                "drone-secret-456"
+            )
+            c.equal("同一进程只读取一次主密钥", keys.readCount, readsBeforeReopen + 1)
+
+            try reopened.set("ghp_updated-secret", service: "github", account: "token")
+            c.equal(
+                "更新令牌覆盖旧值",
+                try reopened.read(service: "github", account: "token"),
+                "ghp_updated-secret"
+            )
+            try reopened.remove(service: "argo", account: "config.b")
+            c.check("删除指定令牌后返回 nil", try reopened.read(service: "argo", account: "config.b") == nil)
+            c.equal(
+                "删除指定令牌不影响其他令牌",
+                try reopened.read(service: "drone", account: "config.a"),
+                "drone-secret-456"
+            )
+            try reopened.remove(service: "github", account: "token")
+            try reopened.remove(service: "drone", account: "config.a")
+            c.check("删除最后一个令牌后移除密文文件", !FileManager.default.fileExists(atPath: fileURL.path))
+
+            try reopened.set("final-secret", service: "github", account: "token")
+            let dataBeforeWrongKey = try Data(contentsOf: fileURL)
+            let wrongKeys = MemoryMasterKeyStore(initial: Data(repeating: 7, count: 32))
+            let wrongVault = CredentialVault(fileURL: fileURL, masterKeyStore: wrongKeys)
+            await c.expectThrows("主密钥不匹配无法解密", {
+                try wrongVault.read(service: "github", account: "token")
+            }, matching: { error in
+                guard case CredentialVaultError.corrupted = error else { return false }
+                return true
+            })
+            await c.expectThrows("主密钥不匹配时拒绝覆盖凭据文件") {
+                try wrongVault.set("overwrite", service: "github", account: "token")
+            }
+            c.check(
+                "解密失败后原密文文件保持不变",
+                try Data(contentsOf: fileURL) == dataBeforeWrongKey
+            )
+            let missingKeys = MemoryMasterKeyStore()
+            let missingVault = CredentialVault(fileURL: fileURL, masterKeyStore: missingKeys)
+            await c.expectThrows("缺少主密钥时报错") {
+                try missingVault.read(service: "github", account: "token")
+            }
+            let readsAfterFailure = missingKeys.readCount
+            await c.expectThrows("读取失败后缓存错误") {
+                try missingVault.read(service: "github", account: "token")
+            }
+            c.equal("失败缓存避免重复请求主密钥", missingKeys.readCount, readsAfterFailure)
+        }
+
+        await c.run("PlatformKit.CredentialVault.KeychainStore") {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-store-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let keys = MemoryMasterKeyStore()
+            let vault = CredentialVault(
+                fileURL: directory.appendingPathComponent("credentials.vault"),
+                masterKeyStore: keys
+            )
+            let store = KeychainStore(
+                service: "com.knot.selftest.\(UUID().uuidString)",
+                vault: vault
+            )
+            try store.set("token-value", for: "accessToken")
+            c.equal("KeychainStore 写入后从统一凭据库读回", try store.read(for: "accessToken"), "token-value")
+            c.equal("KeychainStore 写入使用单一主密钥", keys.writeCount, 1)
+            c.check("删除统一凭据库条目成功", store.remove(account: "accessToken"))
+            c.check("删除后读取不存在条目返回 nil", store.value(for: "accessToken") == nil)
+        }
+    }
+
     // MARK: - KeychainStore (read-only probe only)
 
     private static func keychainChecks(_ c: Checker) async {
         await c.run("PlatformKit.Keychain") {
-            // Only non-mutating probes are automated: writing to the Keychain
-            // can trigger a system authorization prompt, which self tests must
-            // never do.
-            let store = KeychainStore(service: "com.knot.selftest.\(UUID().uuidString)")
+            // Only non-mutating probes are automated: writing to the system
+            // Keychain can trigger an authorization prompt, so tests inject an
+            // isolated in-memory-backed vault and missing legacy account.
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-keychain-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let vault = CredentialVault(
+                fileURL: directory.appendingPathComponent("credentials.vault"),
+                masterKeyStore: MemoryMasterKeyStore()
+            )
+            let store = KeychainStore(
+                service: "com.knot.selftest.\(UUID().uuidString)",
+                vault: vault
+            )
             let account = "missing-account-\(UUID().uuidString)"
             c.check("读取不存在的条目返回 nil", store.value(for: account) == nil)
             store.remove(account: account)
             c.check("删除不存在的条目是安全的", true)
-            print("  ⚠️ 跳过 Keychain 写入/读回检查：需要系统钥匙串授权交互，按任务要求不做自动化写入")
+            print("  ⚠️ 跳过真实 Keychain 写入/读回检查：需要系统钥匙串授权交互，按任务要求不做自动化写入")
         }
     }
 }
