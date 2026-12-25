@@ -1749,3 +1749,32 @@
 "监控 Drone 配置“%@”为测试分支 %@ 创建的构建。" = "Monitor the build created by Drone configuration “%@” for test branch %@.";
 "等待 Argo CD 应用 %@ 整体同步且健康。" = "Wait for Argo CD application %@ to sync and become healthy.";
 "等待 Argo CD 应用 %@ 的容器“%@”启动。" = "Wait for container “%@” of Argo CD application %@ to start.";
+
+"关闭设置并返回主界面" = "Close Settings and Return to Main Window";
+"分析并生成" = "Analyze & Generate";
+"分钟" = "minutes";
+"另有 %d 个文件未发现可用版本字段。" = "%d other file(s) had no usable version field.";
+"已分析 %d 个版本文件，生成 %d 条规则，新增 %d 条。" = "Analyzed %d version file(s), generated %d rule(s), added %d.";
+"应用 YAML 字段规则" = "Apply YAML Field Rule";
+"开启后测试与生产发布等待 Drone 构建时不会因超时失败。" = "When enabled, test and production releases waiting for Drone builds will not fail due to a timeout.";
+"当前为无限等待，不设置 Drone 等待超时时间。" = "Currently waiting indefinitely with no Drone wait timeout.";
+"当前版本节点已关闭，无法写入自动分析结果。" = "The Modify Version node is closed; cannot write analysis results.";
+"打开文件并框选版本号或 YAML 变量名生成规则" = "Open a file and select the version value or YAML variable name to generate a rule";
+"无限等待（不设置最大超时）" = "Wait indefinitely (no maximum timeout)";
+"最大等待时间" = "Maximum wait time";
+"未在所选文件及同项目其他环境文件中发现可更新的版本字段。" = "No updatable version fields were found in the selected file or other environment files for this project.";
+"框选版本号生成规则" = "Select Version Value to Generate Rule";
+"测试发布合并" = "Test release merge";
+"生产发布合并" = "Production release merge";
+"生成的 YAML 字段规则" = "Generated YAML Field Rule";
+"等待 Drone 超时" = "Drone Wait Timeout";
+"自动分析并生成规则" = "Auto-Analyze and Generate Rules";
+"跳过 %d 条重复规则。" = "Skipped %d duplicate rule(s).";
+"选择 GitOps 项目下的任意一个发布文件，自动分析同项目各环境文件并生成版本号规则" = "Choose any release file in the GitOps project to automatically analyze environment files for the same project and generate version rules";
+"选择 GitOps 项目下的发布文件（例如 kustomization.yaml）" = "Choose a release file in the GitOps project (such as kustomization.yaml)";
+
+"在下方文件内容中框选版本号或前面的变量名，YAML 会自动使用字段规则更新对应值，无需正则；未识别到字段时再生成正则。" = "Select the version value or the preceding variable name below; YAML will use a field rule to update the value without regex, falling back to regex when no field is recognized.";
+
+"应用后将使用「YAML 字段」规则，直接按所选字段名更新后面的值，无需编写正则。" = "Applying will use a YAML Field rule to update the value for the selected field name without writing a regex.";
+
+"在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。每个配置的访问令牌独立保存在 macOS 钥匙串。" = "Maintain multiple named global monitoring service configurations here. Configurations and access tokens apply globally, so workflow nodes in any project can freely select the same configuration. Each configuration token is stored separately in the macOS Keychain.";

@@ -8,6 +8,20 @@ public enum ConflictSide: Sendable {
     case incoming
 }
 
+/// 合并冲突文件内容，供外部（例如 AI 协助）生成解决后的完整文件内容。
+public struct GitConflictFile: Sendable, Equatable {
+    public let path: String
+    public let content: String
+
+    public init(path: String, content: String) {
+        self.path = path
+        self.content = content
+    }
+}
+
+/// 返回解决后的完整文件内容；返回 nil 表示无法自动解决。
+public typealias GitConflictResolver = @Sendable (GitConflictFile) async -> String?
+
 public struct ConflictResolutionFailure: Sendable, Equatable {
     public let path: String
     public let message: String
@@ -63,6 +77,71 @@ public extension GitRepository {
             )
         }
         return stages
+    }
+
+    /// 对已产生合并冲突的工作区调用解决器（例如 AI 合并代码协助），写回并暂存全部冲突文件，
+    /// 然后完成合并提交。`directory` 可以是当前仓库工作区或临时 release worktree。
+    func resolveMergeConflictsAndCommit(
+        in directory: URL,
+        resolver: @escaping GitConflictResolver
+    ) async throws {
+        let listing = try await executor.runChecked(
+            ["--literal-pathspecs", "diff", "--name-only", "--diff-filter=U", "-z"],
+            in: directory,
+            options: GitRunOptions(timeout: 30)
+        )
+        var paths: [String] = []
+        var seen = Set<String>()
+        for record in listing.stdout.split(separator: UInt8(0)) {
+            let path = String(decoding: record, as: UTF8.self)
+            guard !path.isEmpty, seen.insert(path).inserted else { continue }
+            guard Self.isSafeConflictPath(path) else {
+                throw GitError.invalidOutput(
+                    command: "merge",
+                    detail: "非法冲突路径：\(path)"
+                )
+            }
+            paths.append(path)
+        }
+        guard !paths.isEmpty else {
+            throw GitError.invalidOutput(
+                command: "merge",
+                detail: "合并失败但未找到可自动解决的冲突文件。"
+            )
+        }
+        let rootURL = directory.standardizedFileURL.resolvingSymlinksInPath()
+        for path in paths {
+            try Task.checkCancellation()
+            let fileURL = rootURL.appendingPathComponent(path).standardizedFileURL
+            guard fileURL.path.hasPrefix(rootURL.path + "/") else {
+                throw GitError.invalidOutput(command: "merge", detail: "非法冲突路径：\(path)")
+            }
+            guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else {
+                throw GitError.invalidOutput(
+                    command: "merge",
+                    detail: "冲突文件不是 UTF-8 文本，无法自动解决：\(path)"
+                )
+            }
+            guard let resolved = await resolver(GitConflictFile(path: path, content: content)),
+                  !resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !ConflictMarkerScanner.containsMarkers(in: resolved) else {
+                throw GitError.invalidOutput(
+                    command: "merge",
+                    detail: "AI 无法自动解决冲突文件：\(path)"
+                )
+            }
+            try resolved.write(to: fileURL, atomically: true, encoding: .utf8)
+            _ = try await executor.runChecked(
+                ["--literal-pathspecs", "add", "--", path],
+                in: directory,
+                options: GitRunOptions(timeout: 60)
+            )
+        }
+        _ = try await executor.runChecked(
+            ["commit", "--no-edit"],
+            in: directory,
+            options: GitRunOptions(environment: ["GIT_EDITOR": "true"], timeout: 120)
+        )
     }
 
     /// Resolves conflicting paths by keeping the selected side. Existing sides

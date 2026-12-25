@@ -326,8 +326,10 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
             case .waitTagBuild(let nodeID):
                 guard let node = workflowNode(id: nodeID) else { return "" }
                 let tag = resolvedTagName(for: node)
-                let configName = profile.droneConfiguration(id: node.integrationID)?.displayName
-                    ?? L10n.t("未选择 Drone 配置")
+                let configName = ReleaseIntegrationConfigurationStore.resolveDrone(
+                    id: node.integrationID,
+                    profile: profile
+                )?.displayName ?? L10n.t("未选择 Drone 配置")
                 return L10n.tFormat(
                     "将使用 Drone 配置“%@”等待标签 %@ 的构建成功。",
                     configName,
@@ -375,7 +377,10 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     startPoint: startPoint,
                     version: shouldUpdateVersion ? version : nil,
                     versionRules: shouldUpdateVersion ? rules : [],
-                    commitMessage: commitMessage.isEmpty ? nil : commitMessage
+                    commitMessage: commitMessage.isEmpty ? nil : commitMessage,
+                    conflictResolver: ReleaseAIConflictResolver.resolver(
+                        operation: L10n.t("生产发布合并")
+                    )
                 )
             } catch {
                 if Task.isCancelled || error is CancellationError {
@@ -499,7 +504,10 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     let step = Step.waitTagBuild(node.id)
                     stepStates[step] = .running
                     do {
-                        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+                        guard let config = ReleaseIntegrationConfigurationStore.resolveDrone(
+                            id: node.integrationID,
+                            profile: profile
+                        ) else {
                             throw GitError.invalidOutput(
                                 command: "drone",
                                 detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
@@ -518,11 +526,14 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                             config.displayName,
                             tag
                         )
+                        let waitTimeout = TestEnvironmentReleaseSettings.currentDroneWaitTimeout()
                         let build = try await DroneAutomationService.waitForSuccessfulTagBuild(
                             serverURL: config.serverURL,
                             repository: config.repository,
                             tag: tag,
                             token: token,
+                            creationTimeout: waitTimeout,
+                            buildTimeout: waitTimeout,
                             onProgress: { [weak self] message in
                                 Task { @MainActor [weak self] in
                                     guard let self, self.phase == .running else { return }

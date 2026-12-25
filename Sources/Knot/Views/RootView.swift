@@ -117,7 +117,13 @@ struct RootView: View {
                     }
             }
         )
-        .background(MainWindowConfigurator(appearance: appearance))
+        .background(
+            MainWindowConfigurator(
+                appearance: appearance,
+                isShowingSettings: appModel.showSettings,
+                onCloseSettings: { appModel.showSettings = false }
+            )
+        )
         .task {
             await appModel.bootstrap()
             appModel.testEnvironmentReleaseCenter.resumeAfterLaunch(
@@ -258,27 +264,101 @@ struct RootView: View {
 /// project tab strip in the sidebar).
 private struct MainWindowConfigurator: NSViewRepresentable {
     let appearance: AppearanceMode
+    let isShowingSettings: Bool
+    let onCloseSettings: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { configure(view.window) }
+        DispatchQueue.main.async {
+            context.coordinator.configure(
+                window: view.window,
+                appearance: appearance,
+                isShowingSettings: isShowingSettings,
+                onCloseSettings: onCloseSettings
+            )
+        }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { configure(nsView.window) }
+        DispatchQueue.main.async {
+            context.coordinator.configure(
+                window: nsView.window,
+                appearance: appearance,
+                isShowingSettings: isShowingSettings,
+                onCloseSettings: onCloseSettings
+            )
+        }
     }
 
-    private func configure(_ window: NSWindow?) {
-        guard let window else { return }
-        window.identifier = NSUserInterfaceItemIdentifier("knot.main")
-        window.tabbingMode = .disallowed
-        window.appearance = appearance.appearance
-        // The system draws a light titlebar separator even when the content
-        // underneath is dark; suppress the stock one for an edge-to-edge
-        // sidebar surface.
-        window.titlebarSeparatorStyle = .none
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.restoreWindowAppearance()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        private weak var configuredWindow: NSWindow?
+        private weak var originalCloseTarget: AnyObject?
+        private var originalCloseAction: Selector?
+        private var isInterceptingClose = false
+        private var onCloseSettings: (() -> Void)?
+
+        func configure(
+            window: NSWindow?,
+            appearance: AppearanceMode,
+            isShowingSettings: Bool,
+            onCloseSettings: @escaping () -> Void
+        ) {
+            guard let window else { return }
+            self.configuredWindow = window
+            self.onCloseSettings = onCloseSettings
+            window.identifier = NSUserInterfaceItemIdentifier("knot.main")
+            window.tabbingMode = .disallowed
+            window.appearance = appearance.appearance
+            // The system draws a light titlebar separator even when the content
+            // underneath is dark; suppress the stock one for an edge-to-edge
+            // sidebar surface.
+            window.titlebarSeparatorStyle = .none
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+
+            guard let closeButton = window.standardWindowButton(.closeButton) else { return }
+            if isShowingSettings {
+                if !isInterceptingClose {
+                    originalCloseTarget = closeButton.target
+                    originalCloseAction = closeButton.action
+                    isInterceptingClose = true
+                }
+                closeButton.target = self
+                closeButton.action = #selector(handleCloseButton)
+                closeButton.toolTip = L10n.t("关闭设置并返回主界面")
+            } else if isInterceptingClose {
+                restoreCloseButton(closeButton)
+            }
+        }
+
+        @objc private func handleCloseButton(_ sender: Any?) {
+            onCloseSettings?()
+        }
+
+        private func restoreCloseButton(_ button: NSButton) {
+            button.target = originalCloseTarget
+            button.action = originalCloseAction
+            isInterceptingClose = false
+            button.toolTip = nil
+        }
+
+        func restoreWindowAppearance() {
+            guard let window = configuredWindow else { return }
+            if let closeButton = window.standardWindowButton(.closeButton),
+               isInterceptingClose {
+                restoreCloseButton(closeButton)
+            }
+            configuredWindow = nil
+        }
     }
 }

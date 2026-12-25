@@ -5,6 +5,11 @@ import SwiftUI
 /// 发布设置中的独立服务配置页：多个命名 Drone / Argo CD 配置，供发布流程节点引用。
 struct ReleaseServiceConfigurationsView: View {
     @Binding var profile: ReleaseProjectProfile
+    @Binding var droneConfigurations: [ReleaseDroneConfiguration]
+    @Binding var argoCDConfigurations: [ReleaseArgoCDConfiguration]
+    @AppStorage(DroneWaitTimeoutSettings.minutesKey)
+    private var droneWaitTimeoutMinutes = DroneWaitTimeoutSettings.defaultMinutes
+    @State private var lastFiniteDroneTimeout = 30
 
     @State private var droneTokenInputs: [UUID: String] = [:]
     @State private var droneTokenSaved: [UUID: Bool] = [:]
@@ -19,19 +24,106 @@ struct ReleaseServiceConfigurationsView: View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsInfoCard(
                 title: "Drone 与 Argo CD 配置",
-                description: "在这里维护多个带名称的监控服务配置，并在测试或生产发布流程的 Drone / Argo CD 节点中引用。每个配置的访问令牌独立保存在 macOS 钥匙串。"
+                description: "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。每个配置的访问令牌独立保存在 macOS 钥匙串。"
             )
             .knotSettingsCardSurface()
 
+            droneWaitTimeoutSection
             droneSection
             argoSection
         }
+        .onAppear {
+            if droneWaitTimeoutMinutes > 0 {
+                lastFiniteDroneTimeout = droneWaitTimeoutMinutes
+            }
+        }
         .task { await refreshTokenStates() }
-        .onChange(of: profile.droneConfigurations.map(\.id)) { _, _ in
+        .onChange(of: droneConfigurations.map(\.id)) { _, _ in
             Task { await refreshTokenStates() }
         }
-        .onChange(of: profile.argoCDConfigurations.map(\.id)) { _, _ in
+        .onChange(of: argoCDConfigurations.map(\.id)) { _, _ in
             Task { await refreshTokenStates() }
+        }
+    }
+
+    private var droneUnlimitedBinding: Binding<Bool> {
+        Binding(
+            get: { droneWaitTimeoutMinutes == 0 },
+            set: { unlimited in
+                if unlimited {
+                    if droneWaitTimeoutMinutes > 0 {
+                        lastFiniteDroneTimeout = droneWaitTimeoutMinutes
+                    }
+                    droneWaitTimeoutMinutes = 0
+                } else if droneWaitTimeoutMinutes == 0 {
+                    droneWaitTimeoutMinutes = max(1, lastFiniteDroneTimeout)
+                }
+            }
+        )
+    }
+
+    private var droneTimeoutMinutesBinding: Binding<Int> {
+        Binding(
+            get: { droneWaitTimeoutMinutes },
+            set: { newValue in
+                let normalized = DroneWaitTimeoutSettings.normalizedMinutes(newValue)
+                droneWaitTimeoutMinutes = normalized
+                if normalized > 0 { lastFiniteDroneTimeout = normalized }
+            }
+        )
+    }
+
+    private var droneWaitTimeoutSection: some View {
+        section("Drone 等待设置") {
+            SettingsInfoCard(
+                title: "等待 Drone 超时",
+                description: "测试发布与生产发布等待 Drone 创建构建及构建完成时生效。开启无限等待后不会自动超时；关闭后可设置最大等待分钟数。"
+            )
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.t("无限等待（不设置最大超时）"))
+                        .font(KnotTheme.Fonts.calloutLargeSemibold)
+                    Text(L10n.t("开启后测试与生产发布等待 Drone 构建时不会因超时失败。"))
+                        .font(KnotTheme.Fonts.bodyLarge)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("", isOn: droneUnlimitedBinding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            if droneWaitTimeoutMinutes > 0 {
+                HStack(spacing: 8) {
+                    Text(L10n.t("最大等待时间"))
+                        .font(KnotTheme.Fonts.calloutSemibold)
+                    TextField(
+                        "",
+                        value: droneTimeoutMinutesBinding,
+                        format: .number
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .multilineTextAlignment(.trailing)
+                    .knotFieldSurface()
+                    .frame(width: 84)
+                    Text(L10n.t("分钟"))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
+            } else {
+                Text(L10n.t("当前为无限等待，不设置 Drone 等待超时时间。"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
@@ -40,16 +132,16 @@ struct ReleaseServiceConfigurationsView: View {
     private var droneSection: some View {
         section("Drone 配置") {
             HStack(spacing: 8) {
-                Text(verbatim: L10n.tFormat("已配置 %d 个 Drone 配置", profile.droneConfigurations.count))
+                Text(verbatim: L10n.tFormat("已配置 %d 个 Drone 配置", droneConfigurations.count))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button {
-                    let index = profile.droneConfigurations.count + 1
+                    let index = droneConfigurations.count + 1
                     let config = ReleaseDroneConfiguration(
                         name: L10n.tFormat("Drone %d", index)
                     )
-                    profile.droneConfigurations.append(config)
+                    droneConfigurations.append(config)
                     assignDroneConfigurationIfNeeded(config.id)
                 } label: {
                     HStack(spacing: 5) {
@@ -77,7 +169,7 @@ struct ReleaseServiceConfigurationsView: View {
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
-            if profile.droneConfigurations.isEmpty {
+            if droneConfigurations.isEmpty {
                 Text(L10n.t("尚未配置 Drone。添加配置后，可在发布流程中添加 Drone 构建、Promote 或等待标签构建节点并选择对应配置。"))
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
@@ -86,7 +178,7 @@ struct ReleaseServiceConfigurationsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(spacing: 10) {
-                    ForEach($profile.droneConfigurations) { $config in
+                    ForEach($droneConfigurations) { $config in
                         droneConfigCard($config)
                     }
                 }
@@ -261,16 +353,16 @@ struct ReleaseServiceConfigurationsView: View {
     private var argoSection: some View {
         section("Argo CD 配置") {
             HStack(spacing: 8) {
-                Text(verbatim: L10n.tFormat("已配置 %d 个 Argo CD 配置", profile.argoCDConfigurations.count))
+                Text(verbatim: L10n.tFormat("已配置 %d 个 Argo CD 配置", argoCDConfigurations.count))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button {
-                    let index = profile.argoCDConfigurations.count + 1
+                    let index = argoCDConfigurations.count + 1
                     let config = ReleaseArgoCDConfiguration(
                         name: L10n.tFormat("Argo CD %d", index)
                     )
-                    profile.argoCDConfigurations.append(config)
+                    argoCDConfigurations.append(config)
                     assignArgoCDConfigurationIfNeeded(config.id)
                 } label: {
                     HStack(spacing: 5) {
@@ -298,7 +390,7 @@ struct ReleaseServiceConfigurationsView: View {
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
-            if profile.argoCDConfigurations.isEmpty {
+            if argoCDConfigurations.isEmpty {
                 Text(L10n.t("尚未配置 Argo CD。添加配置后，可在发布流程中添加 Argo CD 部署监控节点并选择对应配置。"))
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
@@ -307,7 +399,7 @@ struct ReleaseServiceConfigurationsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(spacing: 10) {
-                    ForEach($profile.argoCDConfigurations) { $config in
+                    ForEach($argoCDConfigurations) { $config in
                         argoConfigCard($config)
                     }
                 }
@@ -443,8 +535,8 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func refreshTokenStates() async {
-        let droneIDs = profile.droneConfigurations.map(\.id)
-        let argoIDs = profile.argoCDConfigurations.map(\.id)
+        let droneIDs = droneConfigurations.map(\.id)
+        let argoIDs = argoCDConfigurations.map(\.id)
         let state = await Task.detached(priority: .utility) { () -> ([UUID: Bool], [UUID: Bool]) in
             var drone: [UUID: Bool] = [:]
             for id in droneIDs {
@@ -553,7 +645,8 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func removeDroneConfiguration(id: UUID) {
-        profile.droneConfigurations.removeAll { $0.id == id }
+        droneConfigurations.removeAll { $0.id == id }
+        ReleaseProjectProfileStore.clearIntegrationReferences(droneID: id)
         var testNodes = profile.testWorkflowNodes
         for index in testNodes.indices where testNodes[index].integrationID == id {
             testNodes[index].integrationID = nil
@@ -575,7 +668,8 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func removeArgoCDConfiguration(id: UUID) {
-        profile.argoCDConfigurations.removeAll { $0.id == id }
+        argoCDConfigurations.removeAll { $0.id == id }
+        ReleaseProjectProfileStore.clearIntegrationReferences(argoCDID: id)
         var testNodes = profile.testWorkflowNodes
         for index in testNodes.indices where testNodes[index].integrationID == id {
             testNodes[index].integrationID = nil

@@ -256,6 +256,7 @@ final class AppModel: ObservableObject {
         collapsedWorktreeGroupKeys = Set(
             UserDefaults.standard.stringArray(forKey: WorktreeProjectGrouping.collapsedDefaultsKey) ?? []
         )
+        ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded()
     }
 
     static var gitMissingMessage: String { L10n.t("GitNotAvailable") }

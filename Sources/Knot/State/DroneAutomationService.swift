@@ -156,8 +156,8 @@ enum DroneAutomationService {
         commitOID: String,
         token: String,
         pollInterval: TimeInterval = 5,
-        creationTimeout: TimeInterval = 180,
-        buildTimeout: TimeInterval = 30 * 60,
+        creationTimeout: TimeInterval? = nil,
+        buildTimeout: TimeInterval? = nil,
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> DroneBuildInfo {
         guard let server = normalizedServerURL(serverURL) else {
@@ -210,7 +210,7 @@ enum DroneAutomationService {
                         onProgress?(message)
                     }
                 }
-                if now.timeIntervalSince(startedAt) > buildTimeout {
+                if let buildTimeout, now.timeIntervalSince(startedAt) > buildTimeout {
                     throw DroneAutomationError.timeout(branch: branch)
                 }
             } else {
@@ -262,7 +262,7 @@ enum DroneAutomationService {
                         lastMessage = message
                         onProgress?(message)
                     }
-                    if now.timeIntervalSince(startedAt) > creationTimeout {
+                    if let creationTimeout, now.timeIntervalSince(startedAt) > creationTimeout {
                         throw DroneAutomationError.buildNotFound(branch: branch, commit: commitOID)
                     }
                 }
@@ -278,8 +278,8 @@ enum DroneAutomationService {
         tag: String,
         token: String,
         pollInterval: TimeInterval = 5,
-        creationTimeout: TimeInterval = 300,
-        buildTimeout: TimeInterval = 30 * 60,
+        creationTimeout: TimeInterval? = nil,
+        buildTimeout: TimeInterval? = nil,
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> DroneBuildInfo {
         guard let server = normalizedServerURL(serverURL) else {
@@ -341,7 +341,7 @@ enum DroneAutomationService {
                         onProgress?(message)
                     }
                 }
-                if now.timeIntervalSince(startedAt) > buildTimeout {
+                if let buildTimeout, now.timeIntervalSince(startedAt) > buildTimeout {
                     throw DroneAutomationError.timeoutTag(tag: normalizedTag)
                 }
             } else {
@@ -396,7 +396,7 @@ enum DroneAutomationService {
                         lastMessage = message
                         onProgress?(message)
                     }
-                    if now.timeIntervalSince(startedAt) > creationTimeout {
+                    if let creationTimeout, now.timeIntervalSince(startedAt) > creationTimeout {
                         throw DroneAutomationError.buildNotFoundTag(tag: normalizedTag)
                     }
                 }

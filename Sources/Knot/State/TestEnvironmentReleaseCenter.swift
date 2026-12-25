@@ -139,7 +139,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         for node in workflowNodes where node.kind == .dronePromote {
             let explicit = node.promoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
             if !explicit.isEmpty { continue }
-            guard let config = profile.droneConfiguration(id: node.integrationID) else { continue }
+            guard let config = ReleaseIntegrationConfigurationStore.resolveDrone(id: node.integrationID, profile: profile) else { continue }
             for target in config.normalizedPromoteTargets where seen.insert(target).inserted {
                 result.append(target)
             }
@@ -152,11 +152,17 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     }
 
     func droneConfiguration(for node: ReleaseWorkflowNode) -> ReleaseDroneConfiguration? {
-        profile.droneConfiguration(id: node.integrationID)
+        ReleaseIntegrationConfigurationStore.resolveDrone(
+            id: node.integrationID,
+            profile: profile
+        )
     }
 
     func argoCDConfiguration(for node: ReleaseWorkflowNode) -> ReleaseArgoCDConfiguration? {
-        profile.argoCDConfiguration(id: node.integrationID)
+        ReleaseIntegrationConfigurationStore.resolveArgoCD(
+            id: node.integrationID,
+            profile: profile
+        )
     }
 
     var activeDroneConfiguration: ReleaseDroneConfiguration? {
@@ -813,7 +819,10 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             )
             _ = try await model.mergeMainBranchForSync(
                 source: task.sourceBranch,
-                target: task.testBranch
+                target: task.testBranch,
+                conflictResolver: ReleaseAIConflictResolver.resolver(
+                    operation: L10n.t("测试发布合并")
+                )
             )
             try Task.checkCancellation()
             task.completeStep(
@@ -884,12 +893,15 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 )
             )
             let taskID = task.id
+            let waitTimeout = TestEnvironmentReleaseSettings.currentDroneWaitTimeout()
             let build = try await DroneAutomationService.waitForSuccessfulBuild(
                 serverURL: config.serverURL,
                 repository: config.repository,
                 branch: task.testBranch,
                 commitOID: pushedOID,
                 token: token,
+                creationTimeout: waitTimeout,
+                buildTimeout: waitTimeout,
                 onProgress: { [weak self] message in
                     Task { @MainActor in
                         self?.task(id: taskID)?

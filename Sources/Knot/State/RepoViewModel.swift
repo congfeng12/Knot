@@ -2258,7 +2258,8 @@ final class RepoViewModel: ObservableObject {
         startPoint: String? = nil,
         version: String? = nil,
         versionRules: [ReleaseVersionFileRule] = [],
-        commitMessage: String? = nil
+        commitMessage: String? = nil,
+        conflictResolver: GitConflictResolver? = nil
     ) async throws -> ReleaseBranchOperationResult {
         guard !isBusy else {
             throw GitError.invalidOutput(
@@ -2277,7 +2278,8 @@ final class RepoViewModel: ObservableObject {
                 version: version,
                 versionRules: versionRules,
                 commitMessage: commitMessage,
-                credentialProvider: GiteaGitCredential.provider
+                credentialProvider: GiteaGitCredential.provider,
+                conflictResolver: conflictResolver
             )
             let refreshed = try await session.refresh()
             snapshot = refreshed
@@ -2431,7 +2433,8 @@ final class RepoViewModel: ObservableObject {
     @discardableResult
     func mergeMainBranchIntoCurrentForSync(
         source: String,
-        expectedCurrentBranch: String
+        expectedCurrentBranch: String,
+        conflictResolver: GitConflictResolver? = nil
     ) async throws -> RepoSnapshot {
         guard !isBusy else {
             throw GitError.invalidOutput(
@@ -2444,7 +2447,8 @@ final class RepoViewModel: ObservableObject {
         do {
             let refreshed = try await session.merge(
                 branch: source,
-                expectedCurrentBranch: expectedCurrentBranch
+                expectedCurrentBranch: expectedCurrentBranch,
+                conflictResolver: conflictResolver
             )
             snapshot = refreshed
             clearSelectedDiffSelection()
@@ -2465,7 +2469,11 @@ final class RepoViewModel: ObservableObject {
     /// current branch is merged in place; other branches use a temporary
     /// worktree so the user's checked-out branch and worktree stay untouched.
     @discardableResult
-    func mergeMainBranchForSync(source: String, target: String) async throws -> RepoSnapshot {
+    func mergeMainBranchForSync(
+        source: String,
+        target: String,
+        conflictResolver: GitConflictResolver? = nil
+    ) async throws -> RepoSnapshot {
         guard !isBusy else {
             throw GitError.invalidOutput(
                 command: "merge",
@@ -2475,7 +2483,8 @@ final class RepoViewModel: ObservableObject {
         if currentLocalBranchName == target {
             return try await mergeMainBranchIntoCurrentForSync(
                 source: source,
-                expectedCurrentBranch: target
+                expectedCurrentBranch: target,
+                conflictResolver: conflictResolver
             )
         }
         self.beginBusy()
@@ -2483,7 +2492,8 @@ final class RepoViewModel: ObservableObject {
         do {
             let refreshed = try await session.mergeIntoBranch(
                 source: source,
-                target: target
+                target: target,
+                conflictResolver: conflictResolver
             )
             snapshot = refreshed
             await reconcileSelectionAfterMutation()

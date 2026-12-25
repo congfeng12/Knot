@@ -439,14 +439,42 @@ extension GitRepository {
     /// Merges `source` into any local branch without changing the user's
     /// checked-out branch. The current branch is merged in place; every other
     /// branch is merged in a temporary worktree and cleaned up afterwards.
-    public func mergeIntoBranch(source: String, target: String) async throws {
+    public func mergeIntoBranch(
+        source: String,
+        target: String,
+        conflictResolver: GitConflictResolver? = nil
+    ) async throws {
         try BranchName.validate(source)
         try BranchName.validate(target)
         guard source != target else { return }
         if let current = try? await output(["symbolic-ref", "--short", "HEAD"]),
            current == target {
-            try await runChecked(["merge", "--no-edit", source])
-            return
+            let result = try await executor.run(
+                ["merge", "--no-edit", source],
+                in: rootURL,
+                options: GitRunOptions(timeout: 600)
+            )
+            if result.exitCode == 0 { return }
+            if result.exitCode == 1, let conflictResolver {
+                do {
+                    try await resolveMergeConflictsAndCommit(
+                        in: rootURL,
+                        resolver: conflictResolver
+                    )
+                    return
+                } catch {
+                    throw GitError.commandFailed(
+                        arguments: ["merge", "--no-edit", source],
+                        exitCode: result.exitCode,
+                        message: result.diagnosticText + "\n" + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                    )
+                }
+            }
+            throw GitError.commandFailed(
+                arguments: ["merge", "--no-edit", source],
+                exitCode: result.exitCode,
+                message: result.diagnosticText
+            )
         }
         if let path = try await worktreeBranchCheckout(branch: target), !path.isEmpty {
             throw GitError.invalidOutput(
@@ -462,9 +490,35 @@ extension GitRepository {
             addedWorktree = true
             let result = try await executor.run(
                 ["merge", "--no-edit", source],
-                in: tempDirectory
+                in: tempDirectory,
+                options: GitRunOptions(timeout: 600)
             )
             if result.exitCode != 0 {
+                if result.exitCode == 1, let conflictResolver {
+                    do {
+                        try await resolveMergeConflictsAndCommit(
+                            in: tempDirectory,
+                            resolver: conflictResolver
+                        )
+                        await self.cleanupTemporaryMergeWorktree(
+                            directory: tempDirectory,
+                            abortMerge: false
+                        )
+                        addedWorktree = false
+                        return
+                    } catch {
+                        await self.cleanupTemporaryMergeWorktree(
+                            directory: tempDirectory,
+                            abortMerge: true
+                        )
+                        addedWorktree = false
+                        throw GitError.commandFailed(
+                            arguments: ["merge", "--no-edit", source],
+                            exitCode: result.exitCode,
+                            message: result.diagnosticText + "\n" + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                        )
+                    }
+                }
                 await self.cleanupTemporaryMergeWorktree(
                     directory: tempDirectory,
                     abortMerge: true

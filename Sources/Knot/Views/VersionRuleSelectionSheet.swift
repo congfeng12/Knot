@@ -8,8 +8,9 @@ import SwiftUI
 struct VersionRuleSelectionSheet: View {
     let filePath: String
     let fileURL: URL
-    let initialPattern: String
-    let onApply: (String) -> Void
+    let initialKind: ReleaseVersionFileRule.Kind
+    let initialFieldOrPattern: String
+    let onApply: (ReleaseVersionFileRule.Kind, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var content = ""
@@ -17,19 +18,38 @@ struct VersionRuleSelectionSheet: View {
     @State private var selectedRange = NSRange(location: 0, length: 0)
     @State private var savedSelectionRange: NSRange?
     @State private var selectedText = ""
-    @State private var generatedPattern: String?
+    @State private var generatedKind: ReleaseVersionFileRule.Kind = .regex
+    @State private var generatedFieldOrPattern = ""
+    @State private var hasGeneratedRule = false
     @State private var patternError: String?
     @State private var isLoaded = false
 
-    private var previewPattern: String {
-        generatedPattern ?? initialPattern
+    private var fileExtension: String {
+        (fileURL.pathExtension.isEmpty
+            ? (filePath as NSString).pathExtension
+            : fileURL.pathExtension).lowercased()
+    }
+
+    private var isYAMLFile: Bool {
+        fileExtension == "yaml" || fileExtension == "yml"
     }
 
     private var syntaxLanguage: SyntaxLanguage {
-        let ext = fileURL.pathExtension.isEmpty
-            ? (filePath as NSString).pathExtension
-            : fileURL.pathExtension
-        return SyntaxLanguage(pathExtension: ext)
+        SyntaxLanguage(pathExtension: fileExtension)
+    }
+
+    private var previewText: String {
+        hasGeneratedRule ? generatedFieldOrPattern : ""
+    }
+
+    private var generatedRuleSummaryTitle: String {
+        generatedKind == .yaml ? L10n.t("生成的 YAML 字段规则") : L10n.t("生成的正则规则")
+    }
+
+    private var applyButtonTitle: String {
+        generatedKind == .yaml && hasGeneratedRule
+            ? L10n.t("应用 YAML 字段规则")
+            : L10n.t("生成并应用正则")
     }
 
     var body: some View {
@@ -65,7 +85,7 @@ struct VersionRuleSelectionSheet: View {
                 .foregroundStyle(KnotTheme.Colors.nimbleModified)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.t("框选版本号生成正则"))
+                Text(L10n.t("框选版本号生成规则"))
                     .font(KnotTheme.Fonts.largeTitle)
                 Text(verbatim: filePath)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -73,7 +93,9 @@ struct VersionRuleSelectionSheet: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(filePath)
-                Text(L10n.t("在下方文件内容中拖动鼠标框选当前版本号，系统会根据所在行上下文生成并应用正则规则（捕获组 1 为版本号）。"))
+                Text(L10n.t(isYAMLFile
+                    ? "在下方文件内容中框选版本号或前面的变量名，YAML 会自动使用字段规则更新对应值，无需正则；未识别到字段时再生成正则。"
+                    : "在下方文件内容中拖动鼠标框选当前版本号，系统会根据所在行上下文生成并应用正则规则（捕获组 1 为版本号）。"))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -114,11 +136,11 @@ struct VersionRuleSelectionSheet: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Text(L10n.t("生成的正则规则"))
+            Text(generatedRuleSummaryTitle)
                 .font(KnotTheme.Fonts.caption)
                 .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: true) {
-                Text(verbatim: previewPattern.isEmpty ? "—" : previewPattern)
+                Text(verbatim: previewText.isEmpty ? "—" : previewText)
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
                     .textSelection(.enabled)
@@ -136,8 +158,10 @@ struct VersionRuleSelectionSheet: View {
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if selectedRange.length > 0 && generatedPattern != nil {
-                Text(L10n.t("应用后该规则类型将切换为「正则」，并自动保存到当前项目配置。"))
+            } else if selectedRange.length > 0 && hasGeneratedRule {
+                Text(L10n.t(generatedKind == .yaml
+                    ? "应用后将使用「YAML 字段」规则，直接按所选字段名更新后面的值，无需编写正则。"
+                    : "应用后该规则类型将切换为「正则」，并自动保存到当前项目配置。"))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -154,14 +178,14 @@ struct VersionRuleSelectionSheet: View {
             .buttonStyle(KnotCapsuleButtonStyle(.secondary))
             .keyboardShortcut(.cancelAction)
 
-            Button(L10n.t("生成并应用正则")) {
-                guard let generatedPattern else { return }
-                onApply(generatedPattern)
+            Button(applyButtonTitle) {
+                guard hasGeneratedRule else { return }
+                onApply(generatedKind, generatedFieldOrPattern)
                 dismiss()
             }
             .buttonStyle(KnotCapsuleButtonStyle(.primary))
             .keyboardShortcut(.defaultAction)
-            .disabled(generatedPattern == nil)
+            .disabled(!hasGeneratedRule)
         }
     }
 
@@ -179,21 +203,36 @@ struct VersionRuleSelectionSheet: View {
                 return
             }
             content = text
-            if let savedRange = VersionRulePatternGenerator.captureRange(
-                of: initialPattern,
-                in: text
-            ) {
-                // 重新打开已保存规则时恢复上次框选的版本号范围并保持原正则。
+            let initialRule = ReleaseVersionFileRule(
+                filePath: filePath,
+                kind: initialKind,
+                fieldOrPattern: initialFieldOrPattern
+            )
+            let savedRange: NSRange?
+            if initialKind == .regex {
+                savedRange = VersionRulePatternGenerator.captureRange(
+                    of: initialFieldOrPattern,
+                    in: text
+                )
+            } else {
+                savedRange = initialRule.matchedValueRange(in: text)
+            }
+            if let savedRange {
+                // 重新打开已保存规则时恢复上次框选的版本号范围并保持原规则。
                 savedSelectionRange = savedRange
                 selectedRange = savedRange
                 selectedText = (text as NSString).substring(with: savedRange)
-                generatedPattern = initialPattern
+                generatedKind = initialKind
+                generatedFieldOrPattern = initialFieldOrPattern
+                hasGeneratedRule = true
                 patternError = nil
             } else {
                 savedSelectionRange = nil
                 selectedRange = NSRange(location: 0, length: 0)
                 selectedText = ""
-                generatedPattern = nil
+                generatedKind = .regex
+                generatedFieldOrPattern = ""
+                hasGeneratedRule = false
                 patternError = nil
             }
         } catch {
@@ -203,30 +242,51 @@ struct VersionRuleSelectionSheet: View {
 
     private func regeneratePattern() {
         guard !content.isEmpty else {
-            generatedPattern = nil
+            generatedKind = .regex
+            generatedFieldOrPattern = ""
+            hasGeneratedRule = false
             patternError = nil
             return
         }
         if let savedSelectionRange,
            selectedRange == savedSelectionRange,
-           !initialPattern.isEmpty {
-            generatedPattern = initialPattern
+           !initialFieldOrPattern.isEmpty {
+            generatedKind = initialKind
+            generatedFieldOrPattern = initialFieldOrPattern
+            hasGeneratedRule = true
             patternError = nil
             return
         }
         guard selectedRange.length > 0 else {
-            generatedPattern = nil
+            generatedKind = .regex
+            generatedFieldOrPattern = ""
+            hasGeneratedRule = false
+            patternError = nil
+            return
+        }
+        if isYAMLFile,
+           let key = VersionRulePatternGenerator.yamlFieldName(
+               in: content,
+               selectedRange: selectedRange
+           ) {
+            generatedKind = .yaml
+            generatedFieldOrPattern = key
+            hasGeneratedRule = true
             patternError = nil
             return
         }
         do {
-            generatedPattern = try VersionRulePatternGenerator.pattern(
+            generatedKind = .regex
+            generatedFieldOrPattern = try VersionRulePatternGenerator.pattern(
                 in: content,
                 selectedRange: selectedRange
             )
+            hasGeneratedRule = true
             patternError = nil
         } catch {
-            generatedPattern = nil
+            generatedKind = .regex
+            generatedFieldOrPattern = ""
+            hasGeneratedRule = false
             patternError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
         }

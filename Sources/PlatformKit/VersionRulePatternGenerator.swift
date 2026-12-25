@@ -117,6 +117,53 @@ public enum VersionRulePatternGenerator {
         return bestPattern
     }
 
+    /// 如果框选位置位于 YAML 映射的 key 或其 value 上，返回该行的 key 名称。
+    /// 返回 key 后可直接使用 `.yaml` 字段规则更新后面（或该变量名对应）的值，无需正则。
+    public static func yamlFieldName(in content: String, selectedRange: NSRange) -> String? {
+        let ns = content as NSString
+        guard selectedRange.length > 0,
+              selectedRange.location != NSNotFound,
+              selectedRange.location >= 0,
+              selectedRange.location + selectedRange.length <= ns.length else {
+            return nil
+        }
+        let selected = ns.substring(with: selectedRange)
+        guard !selected.contains("\n"), !selected.contains("\r") else { return nil }
+        let lineRange = ns.lineRange(for: selectedRange)
+        var line = ns.substring(with: lineRange)
+        if line.hasSuffix("\n") { line.removeLast() }
+        if line.hasSuffix("\r") { line.removeLast() }
+        let lineLength = (line as NSString).length
+        let contentEnd = lineRange.location + lineLength
+        guard selectedRange.location + selectedRange.length <= contentEnd else { return nil }
+        let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmedLine.hasPrefix("#"),
+              let regex = try? NSRegularExpression(
+                  pattern: #"^([ \t]*)([A-Za-z0-9_.-]+)[ \t]*:[ \t]*["']?([^\s"'#]+)"#,
+                  options: []
+              ),
+              let match = regex.firstMatch(
+                  in: line,
+                  range: NSRange(location: 0, length: lineLength)
+              ),
+              match.numberOfRanges > 3 else {
+            return nil
+        }
+        let keyRange = NSRange(
+            location: lineRange.location + match.range(at: 2).location,
+            length: match.range(at: 2).length
+        )
+        let valueRange = NSRange(
+            location: lineRange.location + match.range(at: 3).location,
+            length: match.range(at: 3).length
+        )
+        let selection = NSRange(location: selectedRange.location, length: selectedRange.length)
+        let overlapsKey = NSIntersectionRange(selection, keyRange).length > 0
+        let overlapsValue = NSIntersectionRange(selection, valueRange).length > 0
+        guard overlapsKey || overlapsValue else { return nil }
+        return ns.substring(with: keyRange)
+    }
+
     /// 根据已保存的正则规则定位捕获组 1（版本号）在当前文件内容中的范围，
     /// 用于再次打开框选面板时恢复并高亮上一次的选择。
     public static func captureRange(of pattern: String, in content: String) -> NSRange? {

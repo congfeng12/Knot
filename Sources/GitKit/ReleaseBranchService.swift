@@ -192,6 +192,21 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
         return ns.substring(with: range)
     }
 
+    /// 返回当前规则在文件内容中命中的版本号值范围（UTF-16）。
+    public func matchedValueRange(in content: String) -> NSRange? {
+        guard let (regex, valueCaptureIndex) = try? compiledMatcher() else { return nil }
+        let ns = content as NSString
+        guard let match = regex.firstMatch(
+            in: content,
+            range: NSRange(location: 0, length: ns.length)
+        ), match.numberOfRanges > valueCaptureIndex else {
+            return nil
+        }
+        let range = match.range(at: valueCaptureIndex)
+        guard range.location != NSNotFound, range.length > 0 else { return nil }
+        return range
+    }
+
     /// 在文件内容中定位并替换版本号。返回更新后的完整文件内容。
     public func applying(to content: String, version: String) throws -> String {
         let (regex, valueCaptureIndex) = try compiledMatcher()
@@ -388,7 +403,8 @@ public extension GitRepository {
         version: String? = nil,
         versionRules: [ReleaseVersionFileRule] = [],
         commitMessage: String? = nil,
-        credentialProvider: GitCredentialProvider? = nil
+        credentialProvider: GitCredentialProvider? = nil,
+        conflictResolver: GitConflictResolver? = nil
     ) async throws -> ReleaseBranchOperationResult {
         try BranchName.validate(source)
         try BranchName.validate(releaseBranch)
@@ -504,7 +520,25 @@ public extension GitRepository {
                     in: tempDirectory,
                     options: GitRunOptions(timeout: 600)
                 )
-                guard merge.exitCode == 0 else {
+                if merge.exitCode != 0 {
+                    if merge.exitCode == 1, let conflictResolver {
+                        do {
+                            try await resolveMergeConflictsAndCommit(
+                                in: tempDirectory,
+                                resolver: conflictResolver
+                            )
+                            continue
+                        } catch {
+                            await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
+                            addedWorktree = false
+                            let resolution = (error as? LocalizedError)?.errorDescription
+                                ?? error.localizedDescription
+                            let detail = merge.diagnosticText.isEmpty
+                                ? resolution
+                                : merge.diagnosticText + "\n" + resolution
+                            throw ReleaseBranchError.mergeFailed(detail)
+                        }
+                    }
                     await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
                     addedWorktree = false
                     throw ReleaseBranchError.mergeFailed(merge.diagnosticText)

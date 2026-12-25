@@ -1014,6 +1014,154 @@ public enum ReleaseProjectProfileStore {
         saveRecords(records, to: defaults)
     }
 
+    /// 将旧版按项目保存的 Drone / Argo CD 配置迁移到全局共享配置。
+    public static func migrateLegacyIntegrationConfigurationsIfNeeded(
+        defaults: UserDefaults = .standard
+    ) {
+        guard !defaults.bool(forKey: ReleaseIntegrationConfigurationStore.migrationKey) else {
+            return
+        }
+        var drones = ReleaseIntegrationConfigurationStore.loadDroneConfigurations(defaults: defaults)
+        var argoCDs = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations(defaults: defaults)
+        var records = loadRecords(from: defaults)
+        var changedRecords = false
+
+        for key in Array(records.keys) {
+            guard var record = records[key] else { continue }
+            var profile = record.profile
+            var droneRemap: [UUID: UUID] = [:]
+            var argoRemap: [UUID: UUID] = [:]
+
+            for config in profile.droneConfigurations {
+                if let index = drones.firstIndex(where: { $0.id == config.id }) {
+                    if drones[index] != config {
+                        let newID = UUID()
+                        let copy = ReleaseDroneConfiguration(
+                            id: newID,
+                            name: config.name,
+                            serverURL: config.serverURL,
+                            repository: config.repository,
+                            promoteTargets: config.promoteTargets
+                        )
+                        drones.append(copy)
+                        droneRemap[config.id] = newID
+                    }
+                } else {
+                    drones.append(config)
+                }
+            }
+            for config in profile.argoCDConfigurations {
+                if let index = argoCDs.firstIndex(where: { $0.id == config.id }) {
+                    if argoCDs[index] != config {
+                        let newID = UUID()
+                        let copy = ReleaseArgoCDConfiguration(
+                            id: newID,
+                            name: config.name,
+                            serverURL: config.serverURL,
+                            application: config.application,
+                            target: config.target
+                        )
+                        argoCDs.append(copy)
+                        argoRemap[config.id] = newID
+                    }
+                } else {
+                    argoCDs.append(config)
+                }
+            }
+
+            if !droneRemap.isEmpty || !argoRemap.isEmpty {
+                func remap(_ nodes: inout [ReleaseWorkflowNode]) {
+                    for index in nodes.indices {
+                        guard let oldID = nodes[index].integrationID else { continue }
+                        switch nodes[index].kind {
+                        case .waitVersionTagBuild, .droneBuild, .dronePromote:
+                            if let newID = droneRemap[oldID] {
+                                nodes[index].integrationID = newID
+                            }
+                        case .argocdDeploy:
+                            if let newID = argoRemap[oldID] {
+                                nodes[index].integrationID = newID
+                            }
+                        default:
+                            break
+                        }
+                    }
+                }
+                remap(&profile.testWorkflowNodes)
+                for index in profile.releaseConfigurations.indices {
+                    remap(&profile.releaseConfigurations[index].workflowNodes)
+                }
+                record.profile = profile
+                records[key] = record
+                changedRecords = true
+            }
+        }
+
+        ReleaseIntegrationConfigurationStore.saveDroneConfigurations(drones, defaults: defaults)
+        ReleaseIntegrationConfigurationStore.saveArgoCDConfigurations(argoCDs, defaults: defaults)
+        defaults.set(true, forKey: ReleaseIntegrationConfigurationStore.migrationKey)
+        if changedRecords {
+            saveRecords(records, to: defaults)
+        }
+    }
+
+    /// 从所有已保存项目的流程节点中清理已删除的全局服务配置引用。
+    public static func clearIntegrationReferences(
+        droneID: UUID? = nil,
+        argoCDID: UUID? = nil,
+        defaults: UserDefaults = .standard
+    ) {
+        guard droneID != nil || argoCDID != nil else { return }
+        var records = loadRecords(from: defaults)
+        var changed = false
+
+        for key in Array(records.keys) {
+            guard var record = records[key] else { continue }
+            var profile = record.profile
+            var profileChanged = false
+
+            func clear(_ nodes: inout [ReleaseWorkflowNode]) {
+                for index in nodes.indices {
+                    guard let id = nodes[index].integrationID else { continue }
+                    switch nodes[index].kind {
+                    case .waitVersionTagBuild, .droneBuild, .dronePromote:
+                        if let droneID, id == droneID {
+                            nodes[index].integrationID = nil
+                            profileChanged = true
+                        }
+                    case .argocdDeploy:
+                        if let argoCDID, id == argoCDID {
+                            nodes[index].integrationID = nil
+                            profileChanged = true
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+
+            clear(&profile.testWorkflowNodes)
+            for index in profile.releaseConfigurations.indices {
+                clear(&profile.releaseConfigurations[index].workflowNodes)
+            }
+            if let droneID, profile.droneConfigurations.contains(where: { $0.id == droneID }) {
+                profile.droneConfigurations.removeAll { $0.id == droneID }
+                profileChanged = true
+            }
+            if let argoCDID, profile.argoCDConfigurations.contains(where: { $0.id == argoCDID }) {
+                profile.argoCDConfigurations.removeAll { $0.id == argoCDID }
+                profileChanged = true
+            }
+            if profileChanged {
+                record.profile = profile
+                records[key] = record
+                changed = true
+            }
+        }
+        if changed {
+            saveRecords(records, to: defaults)
+        }
+    }
 }
 
 /// 发布分支工作流的通用规则与模板工具。

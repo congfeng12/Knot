@@ -1020,9 +1020,17 @@ public actor RepoSession {
     /// Merges `branch` into the checked-out branch without opening an editor.
     /// The snapshot is refreshed even when git stops on conflicts, so the UI
     /// can show the unmerged entries; the command still throws afterwards.
-    public func merge(branch: String) async throws -> RepoSnapshot {
+    public func merge(
+        branch: String,
+        conflictResolver: GitConflictResolver? = nil
+    ) async throws -> RepoSnapshot {
         try await withSyncMutation(
-            { try await self.runMergeCommand(branch: branch) },
+            {
+                try await self.runMergeCommand(
+                    branch: branch,
+                    conflictResolver: conflictResolver
+                )
+            },
             successRefresh: .full
         )
     }
@@ -1032,7 +1040,8 @@ public actor RepoSession {
     /// a confirmation sheet is open.
     public func merge(
         branch: String,
-        expectedCurrentBranch: String
+        expectedCurrentBranch: String,
+        conflictResolver: GitConflictResolver? = nil
     ) async throws -> RepoSnapshot {
         try await withSyncMutation(
             {
@@ -1044,7 +1053,10 @@ public actor RepoSession {
                         detail: "当前分支已切换，无法继续合并"
                     )
                 }
-                try await self.runMergeCommand(branch: branch)
+                try await self.runMergeCommand(
+                    branch: branch,
+                    conflictResolver: conflictResolver
+                )
             },
             successRefresh: .full
         )
@@ -1052,18 +1064,48 @@ public actor RepoSession {
 
     /// Merges `source` into a specific local branch, including branches that
     /// are not checked out, using a temporary worktree for non-current targets.
-    public func mergeIntoBranch(source: String, target: String) async throws -> RepoSnapshot {
+    public func mergeIntoBranch(
+        source: String,
+        target: String,
+        conflictResolver: GitConflictResolver? = nil
+    ) async throws -> RepoSnapshot {
         try await withSyncMutation(
             {
-                try await self.repository.mergeIntoBranch(source: source, target: target)
+                try await self.repository.mergeIntoBranch(
+                    source: source,
+                    target: target,
+                    conflictResolver: conflictResolver
+                )
             },
             successRefresh: .full
         )
     }
 
-    private func runMergeCommand(branch: String) async throws {
+    private func runMergeCommand(
+        branch: String,
+        conflictResolver: GitConflictResolver? = nil
+    ) async throws {
         let arguments = ["merge", "--no-edit", branch]
         let result = try await self.repository.run(arguments)
+        if result.exitCode == 1, let conflictResolver {
+            do {
+                try await repository.resolveMergeConflictsAndCommit(
+                    in: repository.rootURL,
+                    resolver: conflictResolver
+                )
+                return
+            } catch {
+                let failure = result.diagnosticText
+                let resolution = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                let message = failure.isEmpty ? resolution : failure + "\n" + resolution
+                throw GitError.commandFailed(
+                    arguments: arguments,
+                    exitCode: result.exitCode,
+                    message: message
+                )
+            }
+        }
         guard result.exitCode == 0 else {
             // `git merge` reports conflicts on stdout, so include both streams.
             var message = result.diagnosticText

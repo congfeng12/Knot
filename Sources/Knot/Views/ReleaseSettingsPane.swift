@@ -23,6 +23,11 @@ struct ReleaseSettingsPane: View {
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
     @State private var publishMode: PublishMode = .production
+    @State private var droneConfigurations: [ReleaseDroneConfiguration] = []
+    @State private var argoCDConfigurations: [ReleaseArgoCDConfiguration] = []
+    @State private var isAnalyzingVersionRules = false
+    @State private var versionRuleAnalysisMessage: String?
+    @State private var versionRuleAnalysisError: String?
     @State private var activeBranchPicker: BranchPickerTarget?
     @State private var branchSearchQuery = ""
     @State private var branchOptionsByProject: [String: [String]] = [:]
@@ -135,29 +140,31 @@ struct ReleaseSettingsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             projectSection
+            publishModeSelector
 
-            if selectedProject != nil {
-                publishModeSelector
-                switch publishMode {
-                case .test:
+            switch publishMode {
+            case .services:
+                serviceConfigurationsSection
+            case .test:
+                if selectedProject != nil {
                     testEnvironmentSection
                     workflowNodesSection
-                case .production:
+                } else {
+                    noProjectHint
+                }
+            case .production:
+                if selectedProject != nil {
                     releaseConfigurationSection
                     branchRulesSection
                     workflowNodesSection
                     templateSection
-                case .services:
-                    serviceConfigurationsSection
+                } else {
+                    noProjectHint
                 }
-            } else {
-                Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
-                    .font(KnotTheme.Fonts.body)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
             }
         }
         .task {
+            loadIntegrationConfigurations()
             await refreshProjects()
         }
         .onDisappear {
@@ -175,10 +182,29 @@ struct ReleaseSettingsPane: View {
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
         }
+        .onChange(of: droneConfigurations) { _, newValue in
+            ReleaseIntegrationConfigurationStore.saveDroneConfigurations(newValue)
+        }
+        .onChange(of: argoCDConfigurations) { _, newValue in
+            ReleaseIntegrationConfigurationStore.saveArgoCDConfigurations(newValue)
+        }
         .sheet(item: $editingWorkflowNode) { request in
             workflowNodeEditorSheet(nodeID: request.nodeID)
                 .id(request.id)
         }
+    }
+
+    private var noProjectHint: some View {
+        Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
+            .font(KnotTheme.Fonts.body)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+    }
+
+    private func loadIntegrationConfigurations() {
+        ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded()
+        droneConfigurations = ReleaseIntegrationConfigurationStore.loadDroneConfigurations()
+        argoCDConfigurations = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations()
     }
 
     // MARK: - Project selection
@@ -460,7 +486,11 @@ struct ReleaseSettingsPane: View {
     }
 
     private var serviceConfigurationsSection: some View {
-        ReleaseServiceConfigurationsView(profile: $profile)
+        ReleaseServiceConfigurationsView(
+            profile: $profile,
+            droneConfigurations: $droneConfigurations,
+            argoCDConfigurations: $argoCDConfigurations
+        )
     }
 
     private var testEnvironmentSection: some View {
@@ -720,14 +750,16 @@ struct ReleaseSettingsPane: View {
     }
 
     private func droneConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
-        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+        guard let id = node.integrationID,
+              let config = droneConfigurations.first(where: { $0.id == id }) else {
             return L10n.t("未选择 Drone 配置")
         }
         return config.displayName
     }
 
     private func argoCDConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
-        guard let config = profile.argoCDConfiguration(id: node.integrationID) else {
+        guard let id = node.integrationID,
+              let config = argoCDConfigurations.first(where: { $0.id == id }) else {
             return L10n.t("未选择 Argo CD 配置")
         }
         return config.displayName
@@ -771,7 +803,9 @@ struct ReleaseSettingsPane: View {
             let targetText = target.isEmpty ? L10n.t("按配置目标") : target
             return "\(droneConfigurationLabel(node)) · \(targetText)"
         case .argocdDeploy:
-            let config = profile.argoCDConfiguration(id: node.integrationID)
+            let config = node.integrationID.flatMap { id in
+                argoCDConfigurations.first(where: { $0.id == id })
+            }
             let application = config?.application.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if application.isEmpty {
                 return L10n.tFormat("Argo CD %@", argoCDConfigurationLabel(node))
@@ -804,7 +838,7 @@ struct ReleaseSettingsPane: View {
             node = .createPullRequest()
             activeWorkflowNodes.append(node)
         case .waitVersionTagBuild:
-            node = .waitVersionTagBuild(droneConfigID: profile.droneConfigurations.first?.id)
+            node = .waitVersionTagBuild(droneConfigID: droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .pullTestBranch:
             node = .pullTestBranch()
@@ -816,13 +850,13 @@ struct ReleaseSettingsPane: View {
             node = .pushTestBranch()
             activeWorkflowNodes.append(node)
         case .droneBuild:
-            node = .droneBuild(droneConfigID: profile.droneConfigurations.first?.id)
+            node = .droneBuild(droneConfigID: droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .dronePromote:
-            node = .dronePromote(droneConfigID: profile.droneConfigurations.first?.id)
+            node = .dronePromote(droneConfigID: droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .argocdDeploy:
-            node = .argocdDeploy(argoCDConfigID: profile.argoCDConfigurations.first?.id)
+            node = .argocdDeploy(argoCDConfigID: argoCDConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         }
         editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
@@ -848,6 +882,9 @@ struct ReleaseSettingsPane: View {
         activeSheet = nil
         activeBranchPicker = nil
         ruleError = nil
+        isAnalyzingVersionRules = false
+        versionRuleAnalysisMessage = nil
+        versionRuleAnalysisError = nil
         editingWorkflowNode = nil
     }
 
@@ -968,9 +1005,10 @@ struct ReleaseSettingsPane: View {
                 VersionRuleSelectionSheet(
                     filePath: request.filePath,
                     fileURL: request.fileURL,
-                    initialPattern: request.initialPattern
-                ) { pattern in
-                    applyGeneratedPattern(pattern, to: request.ruleID)
+                    initialKind: request.initialKind,
+                    initialFieldOrPattern: request.initialFieldOrPattern
+                ) { kind, value in
+                    applyVersionRule(kind: kind, fieldOrPattern: value, to: request.ruleID)
                 }
                 .id(request.id)
             }
@@ -1055,8 +1093,105 @@ struct ReleaseSettingsPane: View {
                 )
             }
             .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+
+            Button {
+                chooseGitOpsFileAndAnalyzeRules(nodeID: node.wrappedValue.id)
+            } label: {
+                HStack(spacing: 4) {
+                    if isAnalyzingVersionRules {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    Text(L10n.t("自动分析并生成规则"))
+                }
+            }
+            .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            .disabled(isAnalyzingVersionRules)
+            .help(L10n.t("选择 GitOps 项目下的任意一个发布文件，自动分析同项目各环境文件并生成版本号规则"))
             Spacer(minLength: 0)
         }
+        if let versionRuleAnalysisMessage {
+            Text(verbatim: versionRuleAnalysisMessage)
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(KnotTheme.Colors.nimblePositive)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let versionRuleAnalysisError {
+            Text(verbatim: versionRuleAnalysisError)
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func chooseGitOpsFileAndAnalyzeRules(nodeID: UUID) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("分析并生成")
+        panel.message = L10n.t("选择 GitOps 项目下的发布文件（例如 kustomization.yaml）")
+        if let path = selectedProject?.repositoryPath, !path.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: path)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        versionRuleAnalysisMessage = nil
+        versionRuleAnalysisError = nil
+        isAnalyzingVersionRules = true
+        Task { @MainActor in
+            let result = await Task.detached(priority: .userInitiated) {
+                GitOpsVersionRuleAnalyzer.analyze(selectedFileURL: url)
+            }.value
+            isAnalyzingVersionRules = false
+            applyAnalyzedVersionRules(result, nodeID: nodeID)
+        }
+    }
+
+    private func applyAnalyzedVersionRules(
+        _ result: ReleaseVersionRuleAnalysisResult,
+        nodeID: UUID
+    ) {
+        guard let nodeIndex = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+            versionRuleAnalysisError = L10n.t("当前版本节点已关闭，无法写入自动分析结果。")
+            return
+        }
+        guard !result.rules.isEmpty else {
+            versionRuleAnalysisMessage = nil
+            versionRuleAnalysisError = L10n.t("未在所选文件及同项目其他环境文件中发现可更新的版本字段。")
+            return
+        }
+        var existing = activeWorkflowNodes[nodeIndex].versionRules
+        var added = 0
+        var duplicates = 0
+        for rule in result.rules {
+            if existing.contains(where: {
+                $0.filePath == rule.filePath
+                    && $0.kind == rule.kind
+                    && $0.fieldOrPattern == rule.fieldOrPattern
+            }) {
+                duplicates += 1
+                continue
+            }
+            existing.append(rule)
+            added += 1
+        }
+        activeWorkflowNodes[nodeIndex].versionRules = existing
+        versionRuleAnalysisError = nil
+        var message = L10n.tFormat(
+            "已分析 %d 个版本文件，生成 %d 条规则，新增 %d 条。",
+            result.analyzedFiles.count,
+            result.rules.count,
+            added
+        )
+        if duplicates > 0 {
+            message += L10n.tFormat("跳过 %d 条重复规则。", duplicates)
+        }
+        if !result.skippedFiles.isEmpty {
+            message += L10n.tFormat("另有 %d 个文件未发现可用版本字段。", result.skippedFiles.count)
+        }
+        versionRuleAnalysisMessage = message
     }
 
     @ViewBuilder
@@ -1126,7 +1261,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func droneConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
-        let configs = profile.droneConfigurations
+        let configs = droneConfigurations
         let selectedID = node.wrappedValue.integrationID
         return VStack(alignment: .leading, spacing: 4) {
             nodePickerRow(title: "Drone 配置") {
@@ -1141,8 +1276,9 @@ struct ReleaseSettingsPane: View {
                         set: { newID in
                             node.wrappedValue.integrationID = newID
                             if node.wrappedValue.kind == .dronePromote {
-                                let targets = profile.droneConfiguration(id: newID)?
-                                    .normalizedPromoteTargets ?? []
+                                let targets = newID.flatMap { id in
+                                    droneConfigurations.first(where: { $0.id == id })
+                                }?.normalizedPromoteTargets ?? []
                                 let explicit = node.wrappedValue.promoteTarget
                                 if !explicit.isEmpty, !targets.contains(explicit) {
                                     node.wrappedValue.promoteTarget = ""
@@ -1160,7 +1296,8 @@ struct ReleaseSettingsPane: View {
                     .labelsHidden()
                 }
             }
-            if let config = profile.droneConfiguration(id: selectedID) {
+            if let selectedID,
+               let config = droneConfigurations.first(where: { $0.id == selectedID }) {
                 let repo = config.repository.trimmingCharacters(in: .whitespacesAndNewlines)
                 Text(verbatim: L10n.tFormat(
                     "地址：%@ · 仓库：%@ · Promote 目标：%@",
@@ -1179,7 +1316,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func argoCDConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
-        let configs = profile.argoCDConfigurations
+        let configs = argoCDConfigurations
         let selectedID = node.wrappedValue.integrationID
         return VStack(alignment: .leading, spacing: 4) {
             nodePickerRow(title: "Argo 配置") {
@@ -1203,7 +1340,8 @@ struct ReleaseSettingsPane: View {
                     .labelsHidden()
                 }
             }
-            if let config = profile.argoCDConfiguration(id: selectedID) {
+            if let selectedID,
+               let config = argoCDConfigurations.first(where: { $0.id == selectedID }) {
                 let target = config.target.trimmingCharacters(in: .whitespacesAndNewlines)
                 Text(verbatim: L10n.tFormat(
                     "地址：%@ · 应用：%@ · 容器：%@",
@@ -1251,7 +1389,9 @@ struct ReleaseSettingsPane: View {
 
     @ViewBuilder
     private func dronePromoteNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
-        let config = profile.droneConfiguration(id: node.wrappedValue.integrationID)
+        let config = node.wrappedValue.integrationID.flatMap { id in
+            droneConfigurations.first(where: { $0.id == id })
+        }
         let targets = config?.normalizedPromoteTargets ?? []
         let explicit = node.wrappedValue.promoteTarget
         Text(L10n.t("使用前面 Drone 构建节点的构建编号触发 Promote。可在配置中维护多个目标，或在此处固定本次目标。"))
@@ -1950,7 +2090,8 @@ struct ReleaseSettingsPane: View {
                 ruleID: updated.id,
                 filePath: path,
                 fileURL: fileURL,
-                initialPattern: updated.kind == .regex ? updated.fieldOrPattern : ""
+                initialKind: updated.kind,
+                initialFieldOrPattern: updated.fieldOrPattern
             )
         )
     }
@@ -1974,10 +2115,14 @@ struct ReleaseSettingsPane: View {
         return true
     }
 
-    private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
+    private func applyVersionRule(
+        kind: ReleaseVersionFileRule.Kind,
+        fieldOrPattern: String,
+        to ruleID: UUID
+    ) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
-        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = kind
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = fieldOrPattern
         ruleError = nil
     }
 
@@ -2050,7 +2195,7 @@ struct ReleaseSettingsPane: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("打开文件并框选版本号生成正则"))
+                .help(L10n.t("打开文件并框选版本号或 YAML 变量名生成规则"))
 
                 Button {
                     if let location = ruleLocation(ruleID: ruleID) {
@@ -2306,5 +2451,6 @@ private struct VersionRuleSelectionRequest: Identifiable {
     let ruleID: UUID
     let filePath: String
     let fileURL: URL
-    let initialPattern: String
+    let initialKind: ReleaseVersionFileRule.Kind
+    let initialFieldOrPattern: String
 }

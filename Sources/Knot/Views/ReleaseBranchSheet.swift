@@ -840,8 +840,10 @@ struct ReleaseBranchSheet: View {
             case .waitTagBuild(let nodeID):
                 guard let node = workflowNode(id: nodeID) else { return "" }
                 let tag = resolvedTagName(for: node)
-                let configName = profile.droneConfiguration(id: node.integrationID)?.displayName
-                    ?? L10n.t("未选择 Drone 配置")
+                let configName = ReleaseIntegrationConfigurationStore.resolveDrone(
+                    id: node.integrationID,
+                    profile: profile
+                )?.displayName ?? L10n.t("未选择 Drone 配置")
                 return L10n.tFormat(
                     "将使用 Drone 配置“%@”等待标签 %@ 的构建成功。",
                     configName,
@@ -1064,7 +1066,10 @@ struct ReleaseBranchSheet: View {
         guard !tag.isEmpty else {
             return L10n.t("等待标签构建节点生成的标签名为空，请检查标签模板。")
         }
-        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+        guard let config = ReleaseIntegrationConfigurationStore.resolveDrone(
+            id: node.integrationID,
+            profile: profile
+        ) else {
             return L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
         }
         guard DroneAutomationService.normalizedServerURL(config.serverURL) != nil else {

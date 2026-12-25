@@ -1386,6 +1386,345 @@ public enum ReleaseAutomationChecks {
             c.equal("未修改本地基线引用", localMainAfter, baseOID)
         }
 
+        await c.run("ReleaseIntegrationConfigurationStore") {
+            let suite = "com.knot.selftest.integrations.\(UUID().uuidString)"
+            guard let defaults = UserDefaults(suiteName: suite) else {
+                c.check("创建全局服务配置测试域", false)
+                return
+            }
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            let droneA = ReleaseDroneConfiguration(
+                id: ReleaseDroneConfiguration.legacyID,
+                name: "A Drone",
+                serverURL: "https://drone-a.example.com",
+                repository: "team/a",
+                promoteTargets: ["test"]
+            )
+            let droneB = ReleaseDroneConfiguration(
+                id: ReleaseDroneConfiguration.legacyID,
+                name: "B Drone",
+                serverURL: "https://drone-b.example.com",
+                repository: "team/b",
+                promoteTargets: ["prod"]
+            )
+            let argoA = ReleaseArgoCDConfiguration(
+                id: ReleaseArgoCDConfiguration.legacyID,
+                name: "A Argo",
+                serverURL: "https://argo-a.example.com",
+                application: "app-a",
+                target: "api"
+            )
+            let argoB = ReleaseArgoCDConfiguration(
+                id: ReleaseArgoCDConfiguration.legacyID,
+                name: "B Argo",
+                serverURL: "https://argo-b.example.com",
+                application: "app-b",
+                target: "api"
+            )
+            let profileA = ReleaseProjectProfile(
+                workflowNodes: [
+                    .waitVersionTagBuild(
+                        droneConfigID: ReleaseDroneConfiguration.legacyID,
+                        tagTemplate: "{version}"
+                    ),
+                ],
+                droneConfigurations: [droneA],
+                argoCDConfigurations: [argoA],
+                testWorkflowNodes: [
+                    .droneBuild(droneConfigID: ReleaseDroneConfiguration.legacyID),
+                    .argocdDeploy(argoCDConfigID: ReleaseArgoCDConfiguration.legacyID),
+                ]
+            )
+            let profileB = ReleaseProjectProfile(
+                workflowNodes: [
+                    .waitVersionTagBuild(
+                        droneConfigID: ReleaseDroneConfiguration.legacyID,
+                        tagTemplate: "{version}"
+                    ),
+                ],
+                droneConfigurations: [droneB],
+                argoCDConfigurations: [argoB],
+                testWorkflowNodes: [
+                    .droneBuild(droneConfigID: ReleaseDroneConfiguration.legacyID),
+                    .argocdDeploy(argoCDConfigID: ReleaseArgoCDConfiguration.legacyID),
+                ]
+            )
+            let identityA = ReleaseProjectIdentity.resolve(
+                remoteURL: "git@github.com:dingteam/app-a.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/app-a")
+            )
+            let identityB = ReleaseProjectIdentity.resolve(
+                remoteURL: "git@github.com:dingteam/app-b.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/app-b")
+            )
+            ReleaseProjectProfileStore.save(profileA, for: identityA, defaults: defaults)
+            ReleaseProjectProfileStore.save(profileB, for: identityB, defaults: defaults)
+            ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded(defaults: defaults)
+            ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded(defaults: defaults)
+
+            let drones = ReleaseIntegrationConfigurationStore.loadDroneConfigurations(defaults: defaults)
+            let argos = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations(defaults: defaults)
+            c.equal("旧版不同项目的同名 Drone 迁移并保留为两个全局配置", drones.count, 2)
+            c.equal("旧版不同项目的同名 Argo CD 迁移并保留为两个全局配置", argos.count, 2)
+
+            let storedA = ReleaseProjectProfileStore.profile(for: identityA, defaults: defaults)
+            let storedB = ReleaseProjectProfileStore.profile(for: identityB, defaults: defaults)
+            let droneIDA = storedA.workflowNodes.first { $0.kind == .waitVersionTagBuild }?.integrationID
+            let droneIDB = storedB.workflowNodes.first { $0.kind == .waitVersionTagBuild }?.integrationID
+            c.equal(
+                "项目 A 节点引用解析到自己的全局 Drone 配置",
+                droneIDA.flatMap { ReleaseIntegrationConfigurationStore.resolveDrone(id: $0, profile: storedA, defaults: defaults) }?.serverURL,
+                droneA.serverURL
+            )
+            c.equal(
+                "项目 B 节点引用解析到自己的全局 Drone 配置",
+                droneIDB.flatMap { ReleaseIntegrationConfigurationStore.resolveDrone(id: $0, profile: storedB, defaults: defaults) }?.serverURL,
+                droneB.serverURL
+            )
+            let argoIDA = storedA.testWorkflowNodes.first { $0.kind == .argocdDeploy }?.integrationID
+            let argoIDB = storedB.testWorkflowNodes.first { $0.kind == .argocdDeploy }?.integrationID
+            c.equal(
+                "项目 A 节点引用解析到自己的全局 Argo CD 配置",
+                argoIDA.flatMap { ReleaseIntegrationConfigurationStore.resolveArgoCD(id: $0, profile: storedA, defaults: defaults) }?.serverURL,
+                argoA.serverURL
+            )
+            c.equal(
+                "项目 B 节点引用解析到自己的全局 Argo CD 配置",
+                argoIDB.flatMap { ReleaseIntegrationConfigurationStore.resolveArgoCD(id: $0, profile: storedB, defaults: defaults) }?.serverURL,
+                argoB.serverURL
+            )
+
+            let sharedDroneID = UUID()
+            let sharedDrone = ReleaseDroneConfiguration(
+                id: sharedDroneID,
+                name: "共享 Drone",
+                serverURL: "https://shared.example.com",
+                repository: "team/shared",
+                promoteTargets: ["test"]
+            )
+            ReleaseIntegrationConfigurationStore.saveDroneConfigurations(
+                drones + [sharedDrone],
+                defaults: defaults
+            )
+            c.equal(
+                "不同项目可自由引用同一全局 Drone 配置",
+                ReleaseIntegrationConfigurationStore.resolveDrone(
+                    id: sharedDroneID,
+                    profile: storedA,
+                    defaults: defaults
+                )?.displayName,
+                "共享 Drone"
+            )
+            c.equal(
+                "未在项目配置中保存的全局 Drone 也可被其他项目解析",
+                ReleaseIntegrationConfigurationStore.resolveDrone(
+                    id: sharedDroneID,
+                    profile: storedB,
+                    defaults: defaults
+                )?.displayName,
+                "共享 Drone"
+            )
+
+            if let firstDroneID = droneIDA {
+                ReleaseProjectProfileStore.clearIntegrationReferences(
+                    droneID: firstDroneID,
+                    defaults: defaults
+                )
+                let afterClear = ReleaseProjectProfileStore.profile(for: identityA, defaults: defaults)
+                c.check(
+                    "删除全局 Drone 配置可清理项目节点引用",
+                    afterClear.testWorkflowNodes.first { $0.kind == .droneBuild }?.integrationID == nil
+                )
+            }
+        }
+
+        await c.run("ReleaseVersionRule YAML selection and range") {
+            let yaml = """
+            images:
+              - name: registry.example.com/team/app
+                newTag: 7.97.1
+            """
+            let ns = yaml as NSString
+            let valueRange = ns.range(of: "7.97.1")
+            c.equal(
+                "框选 YAML 值自动识别前面的变量名",
+                VersionRulePatternGenerator.yamlFieldName(in: yaml, selectedRange: valueRange),
+                "newTag"
+            )
+            let keyRange = ns.range(of: "newTag")
+            c.equal(
+                "框选 YAML 变量名本身也识别为字段规则",
+                VersionRulePatternGenerator.yamlFieldName(in: yaml, selectedRange: keyRange),
+                "newTag"
+            )
+            c.check(
+                "非 YAML 映射行不误识别字段",
+                VersionRulePatternGenerator.yamlFieldName(
+                    in: "just some text 1.2.3",
+                    selectedRange: (("just some text 1.2.3") as NSString).range(of: "1.2.3")
+                ) == nil
+            )
+            let rule = ReleaseVersionFileRule(
+                filePath: "kustomization.yaml",
+                kind: .yaml,
+                fieldOrPattern: "newTag"
+            )
+            c.equal("YAML 字段规则可定位已保存选区", rule.matchedValueRange(in: yaml), valueRange)
+            c.equal("YAML 字段规则读取当前版本", try rule.readingVersion(from: yaml), "7.97.1")
+            let updated = try rule.applying(to: yaml, version: "7.98.0")
+            c.check("YAML 字段规则按变量名更新值", updated.contains("newTag: 7.98.0"))
+        }
+
+        await c.run("GitOpsVersionRuleAnalyzer") {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-gitops-analyzer-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+            func write(_ relative: String, _ content: String) throws -> URL {
+                let url = root.appendingPathComponent(relative)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                return url
+            }
+            try fm.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            let selected = try write(
+                "production/dingtalk/dingteam-apps-perf/kustomization.yaml",
+                """
+                images:
+                  - name: registry.example.com/team/dingteam-apps-perf-start
+                    newTag: 7.97.1
+                  - name: registry.example.com/team/dingteam-apps-perf-start-gray
+                    newTag: 7.97.1
+                #    newTag: 7.48.5
+                """
+            )
+            _ = try write(
+                "production/feishu/dingteam-apps-perf/kustomization.yaml",
+                """
+                images:
+                  - name: registry.example.com/team/dingteam-apps-perf-start
+                    newTag: 7.97.1
+                """
+            )
+            _ = try write(
+                "pre/dingtalk/dingteam-apps-perf/kustomization.yaml",
+                """
+                images:
+                  - name: registry.example.com/team/dingteam-apps-perf-start
+                    newTag: 7.5.0
+                """
+            )
+            _ = try write(
+                "base/dingteam-apps-perf/kustomization.yaml",
+                """
+                resources:
+                - deployment.yaml
+                """
+            )
+            _ = try write(
+                "production/dingtalk/other-app/kustomization.yaml",
+                """
+                images:
+                  - name: other
+                    newTag: 1.0.0
+                """
+            )
+            let result = GitOpsVersionRuleAnalyzer.analyze(selectedFileURL: selected)
+            c.equal("自动分析生成全部环境规则", result.rules.count, 4)
+            c.equal("自动分析跳过非环境模板目录", result.analyzedFiles.count, 3)
+            c.check(
+                "自动分析为多镜像环境生成正则规则",
+                result.rules.filter { $0.kind == .regex }.count == 2
+            )
+            c.check(
+                "自动分析为单版本字段环境生成 YAML 字段规则",
+                result.rules.filter { $0.kind == .yaml && $0.fieldOrPattern == "newTag" }.count == 2
+            )
+            let dingtalkRules = result.rules.filter {
+                $0.filePath.hasSuffix("production/dingtalk/dingteam-apps-perf/kustomization.yaml")
+            }
+            c.equal("多镜像环境为每个 newTag 生成规则", dingtalkRules.count, 2)
+            for rule in dingtalkRules {
+                c.equal("自动生成规则可读取当前版本", try rule.readingVersion(from: try String(contentsOf: selected, encoding: .utf8)), "7.97.1")
+            }
+            if let firstRule = dingtalkRules.first {
+                let original = try String(contentsOf: selected, encoding: .utf8)
+                let updated = try firstRule.applying(to: original, version: "7.98.0")
+                c.check("多镜像规则只更新对应镜像的 newTag", updated.contains("newTag: 7.98.0") && updated.contains("newTag: 7.97.1"))
+            }
+        }
+
+        await c.run("Drone wait timeout settings") {
+            let suite = "com.knot.selftest.drone-timeout.\(UUID().uuidString)"
+            guard let defaults = UserDefaults(suiteName: suite) else {
+                c.check("创建 Drone 超时测试域", false)
+                return
+            }
+            defer { defaults.removePersistentDomain(forName: suite) }
+            c.check("默认 Drone 等待无限超时", DroneWaitTimeoutSettings.waitTimeout(from: defaults) == nil)
+            defaults.set(15, forKey: DroneWaitTimeoutSettings.minutesKey)
+            c.equal("可配置 Drone 最大等待分钟数", DroneWaitTimeoutSettings.waitTimeout(from: defaults), 900)
+            defaults.set(0, forKey: DroneWaitTimeoutSettings.minutesKey)
+            c.check("等待超时设为 0 表示无限等待", DroneWaitTimeoutSettings.waitTimeout(from: defaults) == nil)
+            c.equal(
+                "等待超时分钟数上限保护",
+                DroneWaitTimeoutSettings.normalizedMinutes(Int.max),
+                DroneWaitTimeoutSettings.maximumMinutes
+            )
+        }
+
+        await c.run("GitWrite merge conflict resolver") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let repo = try await fixture.repository()
+            try fixture.write("shared.txt", "base\n")
+            try await fixture.commitAll("base")
+            _ = try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("shared.txt", "feature\n")
+            try await fixture.commitAll("feature")
+            _ = try await fixture.gitChecked(["switch", "main"])
+            try fixture.write("shared.txt", "main\n")
+            try await fixture.commitAll("main")
+            _ = try await fixture.gitChecked(["branch", "target"])
+            _ = try await fixture.gitChecked(["branch", "release-base"])
+            try await repo.mergeIntoBranch(
+                source: "feature",
+                target: "target",
+                conflictResolver: { file in
+                    file.path == "shared.txt" ? "resolved by AI\n" : nil
+                }
+            )
+            let targetContent = try await output(fixture, ["show", "target:shared.txt"])
+            c.equal("测试分支临时工作树冲突由解决器完成合并", targetContent, "resolved by AI")
+            let mainContent = try fixture.read("shared.txt")
+            c.equal("临时工作树解决冲突不污染当前分支", mainContent, "main\n")
+
+            try await repo.mergeIntoBranch(
+                source: "feature",
+                target: "main",
+                conflictResolver: { file in
+                    file.path == "shared.txt" ? "resolved current\n" : nil
+                }
+            )
+            let mainAfter = try fixture.read("shared.txt")
+            c.equal("当前分支冲突由解决器完成合并提交", mainAfter, "resolved current\n")
+            let staged = try await output(fixture, ["status", "--porcelain"])
+            c.equal("当前分支冲突解决后工作区干净", staged, "")
+
+            let releaseResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/ai-resolve",
+                baseBranch: "release-base",
+                conflictResolver: { file in
+                    file.path == "shared.txt" ? "resolved release\n" : nil
+                }
+            )
+            c.check("发布分支冲突由解决器完成合并", releaseResult.createdBranch)
+            let releaseContent = try await output(fixture, ["show", "release/ai-resolve:shared.txt"])
+            c.equal("发布分支合并结果包含解决后内容", releaseContent, "resolved release")
+        }
+
         await runConcurrencyCheck(c)
     }
 
