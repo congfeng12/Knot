@@ -326,10 +326,8 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
             case .waitTagBuild(let nodeID):
                 guard let node = workflowNode(id: nodeID) else { return "" }
                 let tag = resolvedTagName(for: node)
-                let configName = ReleaseIntegrationConfigurationStore.resolveDrone(
-                    id: node.integrationID,
-                    profile: profile
-                )?.displayName ?? L10n.t("未选择 Drone 配置")
+                let configName = self.profile.droneConfiguration(id: node.integrationID)?
+                    .displayName ?? L10n.t("未选择 Drone 配置")
                 return L10n.tFormat(
                     "将使用 Drone 配置“%@”等待标签 %@ 的构建成功。",
                     configName,
@@ -504,19 +502,15 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     let step = Step.waitTagBuild(node.id)
                     stepStates[step] = .running
                     do {
-                        guard let config = ReleaseIntegrationConfigurationStore.resolveDrone(
-                            id: node.integrationID,
-                            profile: profile
-                        ) else {
+                        guard let config = self.profile.droneConfiguration(id: node.integrationID) else {
                             throw GitError.invalidOutput(
                                 command: "drone",
                                 detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
                             )
                         }
                         let tag = resolvedTagName(for: node)
-                        let configID = config.id
                         let token = await Task.detached(priority: .utility) {
-                            DroneCredentialStore.token(for: configID)
+                            DroneCredentialStore.token(for: config)
                         }.value
                         guard let token, !token.isEmpty else {
                             throw DroneAutomationError.missingTokenForConfiguration(config.displayName)

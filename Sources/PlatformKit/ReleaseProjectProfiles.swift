@@ -1014,153 +1014,172 @@ public enum ReleaseProjectProfileStore {
         saveRecords(records, to: defaults)
     }
 
-    /// 将旧版按项目保存的 Drone / Argo CD 配置迁移到全局共享配置。
-    public static func migrateLegacyIntegrationConfigurationsIfNeeded(
+    /// 将旧版「全局共享配置」中与项目流程节点关联的 Drone / Argo CD 配置
+    /// 恢复到各项目自身，随后忽略旧的全局配置存储。
+    public static func restoreProjectIntegrationConfigurationsIfNeeded(
         defaults: UserDefaults = .standard
     ) {
-        guard !defaults.bool(forKey: ReleaseIntegrationConfigurationStore.migrationKey) else {
-            return
-        }
-        var drones = ReleaseIntegrationConfigurationStore.loadDroneConfigurations(defaults: defaults)
-        var argoCDs = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations(defaults: defaults)
-        var records = loadRecords(from: defaults)
-        var changedRecords = false
+        let restoredKey = "settings.release.projectIntegrationConfigurationsRestored"
+        guard !defaults.bool(forKey: restoredKey) else { return }
 
-        for key in Array(records.keys) {
-            guard var record = records[key] else { continue }
-            var profile = record.profile
-            var droneRemap: [UUID: UUID] = [:]
-            var argoRemap: [UUID: UUID] = [:]
+        let legacyDroneKey = "settings.release.sharedDroneConfigurations"
+        let legacyArgoCDKey = "settings.release.sharedArgoCDConfigurations"
+        let legacyMigrationKey = "settings.release.sharedIntegrationConfigurationsMigrated"
+        let legacyDrones = Self.decodeLegacyConfigurations(
+            [ReleaseDroneConfiguration].self,
+            forKey: legacyDroneKey,
+            defaults: defaults
+        ) ?? []
+        let legacyArgoCDs = Self.decodeLegacyConfigurations(
+            [ReleaseArgoCDConfiguration].self,
+            forKey: legacyArgoCDKey,
+            defaults: defaults
+        ) ?? []
 
-            for config in profile.droneConfigurations {
-                if let index = drones.firstIndex(where: { $0.id == config.id }) {
-                    if drones[index] != config {
-                        let newID = UUID()
-                        let copy = ReleaseDroneConfiguration(
-                            id: newID,
-                            name: config.name,
-                            serverURL: config.serverURL,
-                            repository: config.repository,
-                            promoteTargets: config.promoteTargets
-                        )
-                        drones.append(copy)
-                        droneRemap[config.id] = newID
-                    }
-                } else {
-                    drones.append(config)
+        if !legacyDrones.isEmpty || !legacyArgoCDs.isEmpty {
+            var records = loadRecords(from: defaults)
+            var changed = false
+            for key in Array(records.keys) {
+                guard var record = records[key] else { continue }
+                var profile = record.profile
+                let profileChanged = Self.restoreProjectConfigurations(
+                    in: &profile,
+                    legacyDrones: legacyDrones,
+                    legacyArgoCDs: legacyArgoCDs
+                )
+                if profileChanged {
+                    record.profile = profile
+                    records[key] = record
+                    changed = true
                 }
             }
-            for config in profile.argoCDConfigurations {
-                if let index = argoCDs.firstIndex(where: { $0.id == config.id }) {
-                    if argoCDs[index] != config {
-                        let newID = UUID()
-                        let copy = ReleaseArgoCDConfiguration(
-                            id: newID,
-                            name: config.name,
-                            serverURL: config.serverURL,
-                            application: config.application,
-                            target: config.target
-                        )
-                        argoCDs.append(copy)
-                        argoRemap[config.id] = newID
-                    }
-                } else {
-                    argoCDs.append(config)
-                }
+            if changed {
+                saveRecords(records, to: defaults)
             }
-
-            if !droneRemap.isEmpty || !argoRemap.isEmpty {
-                func remap(_ nodes: inout [ReleaseWorkflowNode]) {
-                    for index in nodes.indices {
-                        guard let oldID = nodes[index].integrationID else { continue }
-                        switch nodes[index].kind {
-                        case .waitVersionTagBuild, .droneBuild, .dronePromote:
-                            if let newID = droneRemap[oldID] {
-                                nodes[index].integrationID = newID
-                            }
-                        case .argocdDeploy:
-                            if let newID = argoRemap[oldID] {
-                                nodes[index].integrationID = newID
-                            }
-                        default:
-                            break
-                        }
-                    }
-                }
-                remap(&profile.testWorkflowNodes)
-                for index in profile.releaseConfigurations.indices {
-                    remap(&profile.releaseConfigurations[index].workflowNodes)
-                }
-                record.profile = profile
-                records[key] = record
-                changedRecords = true
-            }
+            defaults.removeObject(forKey: legacyDroneKey)
+            defaults.removeObject(forKey: legacyArgoCDKey)
+            defaults.removeObject(forKey: legacyMigrationKey)
         }
-
-        ReleaseIntegrationConfigurationStore.saveDroneConfigurations(drones, defaults: defaults)
-        ReleaseIntegrationConfigurationStore.saveArgoCDConfigurations(argoCDs, defaults: defaults)
-        defaults.set(true, forKey: ReleaseIntegrationConfigurationStore.migrationKey)
-        if changedRecords {
-            saveRecords(records, to: defaults)
-        }
+        defaults.set(true, forKey: restoredKey)
     }
 
-    /// 从所有已保存项目的流程节点中清理已删除的全局服务配置引用。
-    public static func clearIntegrationReferences(
-        droneID: UUID? = nil,
-        argoCDID: UUID? = nil,
-        defaults: UserDefaults = .standard
-    ) {
-        guard droneID != nil || argoCDID != nil else { return }
-        var records = loadRecords(from: defaults)
+    private static func decodeLegacyConfigurations<T: Decodable>(
+        _ type: T.Type,
+        forKey key: String,
+        defaults: UserDefaults
+    ) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private static func restoreProjectConfigurations(
+        in profile: inout ReleaseProjectProfile,
+        legacyDrones: [ReleaseDroneConfiguration],
+        legacyArgoCDs: [ReleaseArgoCDConfiguration]
+    ) -> Bool {
+        let droneIDs = Self.referencedDroneConfigIDs(in: profile)
+        let argoCDIDs = Self.referencedArgoCDConfigIDs(in: profile)
+        let oldDrones = profile.droneConfigurations
+        let oldArgoCDs = profile.argoCDConfigurations
+
+        var drones = oldDrones
+        for id in droneIDs {
+            guard let shared = legacyDrones.first(where: { $0.id == id }) else { continue }
+            if let index = drones.firstIndex(where: { $0.id == id }) {
+                drones[index] = shared
+            } else {
+                drones.append(shared)
+            }
+        }
+        var argoCDs = oldArgoCDs
+        for id in argoCDIDs {
+            guard let shared = legacyArgoCDs.first(where: { $0.id == id }) else { continue }
+            if let index = argoCDs.firstIndex(where: { $0.id == id }) {
+                argoCDs[index] = shared
+            } else {
+                argoCDs.append(shared)
+            }
+        }
+
+        let referencedDroneSet = Set(droneIDs)
+        let referencedArgoCDSet = Set(argoCDIDs)
+        let restoredDroneContents = drones.filter { referencedDroneSet.contains($0.id) }
+        let restoredArgoCDContents = argoCDs.filter { referencedArgoCDSet.contains($0.id) }
+        // 旧版冲突重映射可能留下同一配置的旧副本（不同 ID、内容相同且未被节点引用）。
+        drones.removeAll { config in
+            guard !referencedDroneSet.contains(config.id) else { return false }
+            return restoredDroneContents.contains { $0.hasSameContent(as: config) }
+        }
+        argoCDs.removeAll { config in
+            guard !referencedArgoCDSet.contains(config.id) else { return false }
+            return restoredArgoCDContents.contains { $0.hasSameContent(as: config) }
+        }
+
         var changed = false
+        if drones != oldDrones {
+            profile.droneConfigurations = drones
+            changed = true
+        }
+        if argoCDs != oldArgoCDs {
+            profile.argoCDConfigurations = argoCDs
+            changed = true
+        }
+        return changed
+    }
 
-        for key in Array(records.keys) {
-            guard var record = records[key] else { continue }
-            var profile = record.profile
-            var profileChanged = false
-
-            func clear(_ nodes: inout [ReleaseWorkflowNode]) {
-                for index in nodes.indices {
-                    guard let id = nodes[index].integrationID else { continue }
-                    switch nodes[index].kind {
-                    case .waitVersionTagBuild, .droneBuild, .dronePromote:
-                        if let droneID, id == droneID {
-                            nodes[index].integrationID = nil
-                            profileChanged = true
-                        }
-                    case .argocdDeploy:
-                        if let argoCDID, id == argoCDID {
-                            nodes[index].integrationID = nil
-                            profileChanged = true
-                        }
-                    default:
-                        break
-                    }
+    private static func referencedDroneConfigIDs(in profile: ReleaseProjectProfile) -> [UUID] {
+        var seen = Set<UUID>()
+        var result: [UUID] = []
+        func collect(_ nodes: [ReleaseWorkflowNode]) {
+            for node in nodes {
+                guard let id = node.integrationID else { continue }
+                switch node.kind {
+                case .waitVersionTagBuild, .droneBuild, .dronePromote:
+                    if seen.insert(id).inserted { result.append(id) }
+                default:
+                    break
                 }
             }
+        }
+        collect(profile.testWorkflowNodes)
+        for configuration in profile.releaseConfigurations {
+            collect(configuration.workflowNodes)
+        }
+        return result
+    }
 
-            clear(&profile.testWorkflowNodes)
-            for index in profile.releaseConfigurations.indices {
-                clear(&profile.releaseConfigurations[index].workflowNodes)
-            }
-            if let droneID, profile.droneConfigurations.contains(where: { $0.id == droneID }) {
-                profile.droneConfigurations.removeAll { $0.id == droneID }
-                profileChanged = true
-            }
-            if let argoCDID, profile.argoCDConfigurations.contains(where: { $0.id == argoCDID }) {
-                profile.argoCDConfigurations.removeAll { $0.id == argoCDID }
-                profileChanged = true
-            }
-            if profileChanged {
-                record.profile = profile
-                records[key] = record
-                changed = true
+    private static func referencedArgoCDConfigIDs(in profile: ReleaseProjectProfile) -> [UUID] {
+        var seen = Set<UUID>()
+        var result: [UUID] = []
+        func collect(_ nodes: [ReleaseWorkflowNode]) {
+            for node in nodes where node.kind == .argocdDeploy {
+                guard let id = node.integrationID else { continue }
+                if seen.insert(id).inserted { result.append(id) }
             }
         }
-        if changed {
-            saveRecords(records, to: defaults)
+        collect(profile.testWorkflowNodes)
+        for configuration in profile.releaseConfigurations {
+            collect(configuration.workflowNodes)
         }
+        return result
+    }
+}
+
+private extension ReleaseDroneConfiguration {
+    func hasSameContent(as other: ReleaseDroneConfiguration) -> Bool {
+        self.name == other.name
+            && self.serverURL == other.serverURL
+            && self.repository == other.repository
+            && self.promoteTargets == other.promoteTargets
+    }
+}
+
+private extension ReleaseArgoCDConfiguration {
+    func hasSameContent(as other: ReleaseArgoCDConfiguration) -> Bool {
+        self.name == other.name
+            && self.serverURL == other.serverURL
+            && self.application == other.application
+            && self.target == other.target
     }
 }
 

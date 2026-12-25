@@ -1386,37 +1386,81 @@ public enum ReleaseAutomationChecks {
             c.equal("未修改本地基线引用", localMainAfter, baseOID)
         }
 
-        await c.run("ReleaseIntegrationConfigurationStore") {
-            let suite = "com.knot.selftest.integrations.\(UUID().uuidString)"
+        await c.run("ReleaseIntegrationCredentialScope") {
+            let droneBase = ReleaseIntegrationCredentialScope.droneTokenAccount(
+                serverURL: "https://drone.example.com/"
+            )
+            let droneVariant = ReleaseIntegrationCredentialScope.droneTokenAccount(
+                serverURL: "HTTPS://DRONE.EXAMPLE.COM/extra/path?ignored=1"
+            )
+            c.check("Drone 令牌账户非空", droneBase != nil)
+            c.equal("不同项目解析到同一 Drone 服务地址共享令牌账户", droneVariant, droneBase)
+            c.notEqual(
+                "不同端口的 Drone 使用不同令牌账户",
+                ReleaseIntegrationCredentialScope.droneTokenAccount(
+                    serverURL: "https://drone.example.com:8443"
+                ),
+                droneBase
+            )
+            c.check(
+                "非法 Drone 地址不生成共享令牌账户",
+                ReleaseIntegrationCredentialScope.droneTokenAccount(serverURL: "ftp://drone.example.com") == nil
+            )
+
+            let argoBase = ReleaseIntegrationCredentialScope.argoCDTokenAccount(
+                serverURL: "https://argo.example.com/argocd/"
+            )
+            let argoVariant = ReleaseIntegrationCredentialScope.argoCDTokenAccount(
+                serverURL: "https://ARGO.example.com/argocd"
+            )
+            c.check("Argo CD 令牌账户非空", argoBase != nil)
+            c.equal("Argo CD 子路径与尾部斜杠不影响共享令牌账户", argoVariant, argoBase)
+            c.notEqual(
+                "不同部署路径的 Argo CD 使用不同令牌账户",
+                ReleaseIntegrationCredentialScope.argoCDTokenAccount(
+                    serverURL: "https://argo.example.com/other"
+                ),
+                argoBase
+            )
+            c.check(
+                "空地址不生成 Argo CD 共享令牌账户",
+                ReleaseIntegrationCredentialScope.argoCDTokenAccount(serverURL: "  ") == nil
+            )
+        }
+
+        await c.run("ReleaseProjectConfigurationsRestore") {
+            let suite = "com.knot.selftest.project-integrations.\(UUID().uuidString)"
             guard let defaults = UserDefaults(suiteName: suite) else {
-                c.check("创建全局服务配置测试域", false)
+                c.check("创建项目服务配置测试域", false)
                 return
             }
             defer { defaults.removePersistentDomain(forName: suite) }
 
             let droneA = ReleaseDroneConfiguration(
-                id: ReleaseDroneConfiguration.legacyID,
                 name: "A Drone",
                 serverURL: "https://drone-a.example.com",
                 repository: "team/a",
                 promoteTargets: ["test"]
             )
             let droneB = ReleaseDroneConfiguration(
-                id: ReleaseDroneConfiguration.legacyID,
                 name: "B Drone",
                 serverURL: "https://drone-b.example.com",
                 repository: "team/b",
                 promoteTargets: ["prod"]
             )
+            let droneC = ReleaseDroneConfiguration(
+                name: "C Drone",
+                serverURL: "https://drone-c.example.com",
+                repository: "team/c",
+                promoteTargets: ["test"]
+            )
             let argoA = ReleaseArgoCDConfiguration(
-                id: ReleaseArgoCDConfiguration.legacyID,
                 name: "A Argo",
                 serverURL: "https://argo-a.example.com",
                 application: "app-a",
                 target: "api"
             )
             let argoB = ReleaseArgoCDConfiguration(
-                id: ReleaseArgoCDConfiguration.legacyID,
                 name: "B Argo",
                 serverURL: "https://argo-b.example.com",
                 application: "app-b",
@@ -1424,31 +1468,30 @@ public enum ReleaseAutomationChecks {
             )
             let profileA = ReleaseProjectProfile(
                 workflowNodes: [
-                    .waitVersionTagBuild(
-                        droneConfigID: ReleaseDroneConfiguration.legacyID,
-                        tagTemplate: "{version}"
-                    ),
+                    .waitVersionTagBuild(droneConfigID: droneA.id, tagTemplate: "{version}"),
                 ],
                 droneConfigurations: [droneA],
                 argoCDConfigurations: [argoA],
                 testWorkflowNodes: [
-                    .droneBuild(droneConfigID: ReleaseDroneConfiguration.legacyID),
-                    .argocdDeploy(argoCDConfigID: ReleaseArgoCDConfiguration.legacyID),
+                    .droneBuild(droneConfigID: droneA.id),
+                    .argocdDeploy(argoCDConfigID: argoA.id),
                 ]
             )
             let profileB = ReleaseProjectProfile(
                 workflowNodes: [
-                    .waitVersionTagBuild(
-                        droneConfigID: ReleaseDroneConfiguration.legacyID,
-                        tagTemplate: "{version}"
-                    ),
+                    .waitVersionTagBuild(droneConfigID: droneB.id, tagTemplate: "{version}"),
                 ],
                 droneConfigurations: [droneB],
                 argoCDConfigurations: [argoB],
                 testWorkflowNodes: [
-                    .droneBuild(droneConfigID: ReleaseDroneConfiguration.legacyID),
-                    .argocdDeploy(argoCDConfigID: ReleaseArgoCDConfiguration.legacyID),
+                    .droneBuild(droneConfigID: droneB.id),
+                    .argocdDeploy(argoCDConfigID: argoB.id),
                 ]
+            )
+            let profileC = ReleaseProjectProfile(
+                droneConfigurations: [],
+                argoCDConfigurations: [],
+                testWorkflowNodes: [.droneBuild(droneConfigID: droneC.id)]
             )
             let identityA = ReleaseProjectIdentity.resolve(
                 remoteURL: "git@github.com:dingteam/app-a.git",
@@ -1458,85 +1501,102 @@ public enum ReleaseAutomationChecks {
                 remoteURL: "git@github.com:dingteam/app-b.git",
                 repositoryURL: URL(fileURLWithPath: "/tmp/app-b")
             )
+            let identityC = ReleaseProjectIdentity.resolve(
+                remoteURL: "git@github.com:dingteam/app-c.git",
+                repositoryURL: URL(fileURLWithPath: "/tmp/app-c")
+            )
             ReleaseProjectProfileStore.save(profileA, for: identityA, defaults: defaults)
             ReleaseProjectProfileStore.save(profileB, for: identityB, defaults: defaults)
-            ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded(defaults: defaults)
-            ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded(defaults: defaults)
+            ReleaseProjectProfileStore.save(profileC, for: identityC, defaults: defaults)
 
-            let drones = ReleaseIntegrationConfigurationStore.loadDroneConfigurations(defaults: defaults)
-            let argos = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations(defaults: defaults)
-            c.equal("旧版不同项目的同名 Drone 迁移并保留为两个全局配置", drones.count, 2)
-            c.equal("旧版不同项目的同名 Argo CD 迁移并保留为两个全局配置", argos.count, 2)
+            let editedDroneA = ReleaseDroneConfiguration(
+                id: droneA.id,
+                name: "A Drone Edited",
+                serverURL: droneA.serverURL,
+                repository: "team/a-updated",
+                promoteTargets: ["test", "staging"]
+            )
+            let editedArgoA = ReleaseArgoCDConfiguration(
+                id: argoA.id,
+                name: "A Argo Edited",
+                serverURL: argoA.serverURL,
+                application: "app-a-updated",
+                target: "api"
+            )
+            let orphanDrone = ReleaseDroneConfiguration(
+                name: "Orphan",
+                serverURL: "https://orphan.example.com",
+                repository: "team/orphan"
+            )
+            defaults.set(
+                try JSONEncoder().encode([editedDroneA, droneB, droneC, orphanDrone]),
+                forKey: "settings.release.sharedDroneConfigurations"
+            )
+            defaults.set(
+                try JSONEncoder().encode([editedArgoA, argoB]),
+                forKey: "settings.release.sharedArgoCDConfigurations"
+            )
+            defaults.set(true, forKey: "settings.release.sharedIntegrationConfigurationsMigrated")
+
+            ReleaseProjectProfileStore.restoreProjectIntegrationConfigurationsIfNeeded(defaults: defaults)
+            ReleaseProjectProfileStore.restoreProjectIntegrationConfigurationsIfNeeded(defaults: defaults)
 
             let storedA = ReleaseProjectProfileStore.profile(for: identityA, defaults: defaults)
             let storedB = ReleaseProjectProfileStore.profile(for: identityB, defaults: defaults)
-            let droneIDA = storedA.workflowNodes.first { $0.kind == .waitVersionTagBuild }?.integrationID
-            let droneIDB = storedB.workflowNodes.first { $0.kind == .waitVersionTagBuild }?.integrationID
-            c.equal(
-                "项目 A 节点引用解析到自己的全局 Drone 配置",
-                droneIDA.flatMap { ReleaseIntegrationConfigurationStore.resolveDrone(id: $0, profile: storedA, defaults: defaults) }?.serverURL,
-                droneA.serverURL
-            )
-            c.equal(
-                "项目 B 节点引用解析到自己的全局 Drone 配置",
-                droneIDB.flatMap { ReleaseIntegrationConfigurationStore.resolveDrone(id: $0, profile: storedB, defaults: defaults) }?.serverURL,
-                droneB.serverURL
-            )
-            let argoIDA = storedA.testWorkflowNodes.first { $0.kind == .argocdDeploy }?.integrationID
-            let argoIDB = storedB.testWorkflowNodes.first { $0.kind == .argocdDeploy }?.integrationID
-            c.equal(
-                "项目 A 节点引用解析到自己的全局 Argo CD 配置",
-                argoIDA.flatMap { ReleaseIntegrationConfigurationStore.resolveArgoCD(id: $0, profile: storedA, defaults: defaults) }?.serverURL,
-                argoA.serverURL
-            )
-            c.equal(
-                "项目 B 节点引用解析到自己的全局 Argo CD 配置",
-                argoIDB.flatMap { ReleaseIntegrationConfigurationStore.resolveArgoCD(id: $0, profile: storedB, defaults: defaults) }?.serverURL,
-                argoB.serverURL
-            )
+            let storedC = ReleaseProjectProfileStore.profile(for: identityC, defaults: defaults)
 
-            let sharedDroneID = UUID()
-            let sharedDrone = ReleaseDroneConfiguration(
-                id: sharedDroneID,
-                name: "共享 Drone",
-                serverURL: "https://shared.example.com",
-                repository: "team/shared",
-                promoteTargets: ["test"]
-            )
-            ReleaseIntegrationConfigurationStore.saveDroneConfigurations(
-                drones + [sharedDrone],
-                defaults: defaults
+            c.equal("项目 A 保留自己的 Drone 配置", storedA.droneConfigurations.count, 1)
+            c.equal(
+                "项目 A 采用全局模式编辑后的 Drone 配置内容",
+                storedA.droneConfigurations.first?.repository,
+                "team/a-updated"
             )
             c.equal(
-                "不同项目可自由引用同一全局 Drone 配置",
-                ReleaseIntegrationConfigurationStore.resolveDrone(
-                    id: sharedDroneID,
-                    profile: storedA,
-                    defaults: defaults
-                )?.displayName,
-                "共享 Drone"
+                "项目 A 保留自己的 Argo CD 配置",
+                storedA.argoCDConfigurations.first?.application,
+                "app-a-updated"
+            )
+            c.equal("项目 B 保留自己的 Drone 配置", storedB.droneConfigurations.first?.serverURL, droneB.serverURL)
+            c.equal("项目 B 保留自己的 Argo CD 配置", storedB.argoCDConfigurations.first?.serverURL, argoB.serverURL)
+            c.equal("全局模式新建且被节点引用的 Drone 恢复到项目 C", storedC.droneConfigurations.first?.id, droneC.id)
+            c.check(
+                "未被任何项目节点引用的旧全局配置不会混入项目",
+                !storedA.droneConfigurations.contains(where: { $0.id == orphanDrone.id })
+                    && !storedB.droneConfigurations.contains(where: { $0.id == orphanDrone.id })
+                    && !storedC.droneConfigurations.contains(where: { $0.id == orphanDrone.id })
             )
             c.equal(
-                "未在项目配置中保存的全局 Drone 也可被其他项目解析",
-                ReleaseIntegrationConfigurationStore.resolveDrone(
-                    id: sharedDroneID,
-                    profile: storedB,
-                    defaults: defaults
-                )?.displayName,
-                "共享 Drone"
+                "项目 A 的 Drone 节点通过项目内配置解析",
+                storedA.testWorkflowNodes.first { $0.kind == .droneBuild }?
+                    .integrationID
+                    .flatMap { storedA.droneConfiguration(id: $0) }?
+                    .name,
+                "A Drone Edited"
             )
-
-            if let firstDroneID = droneIDA {
-                ReleaseProjectProfileStore.clearIntegrationReferences(
-                    droneID: firstDroneID,
-                    defaults: defaults
-                )
-                let afterClear = ReleaseProjectProfileStore.profile(for: identityA, defaults: defaults)
-                c.check(
-                    "删除全局 Drone 配置可清理项目节点引用",
-                    afterClear.testWorkflowNodes.first { $0.kind == .droneBuild }?.integrationID == nil
-                )
-            }
+            c.equal(
+                "项目 A 的 Argo CD 节点通过项目内配置解析",
+                storedA.testWorkflowNodes.first { $0.kind == .argocdDeploy }?
+                    .integrationID
+                    .flatMap { storedA.argoCDConfiguration(id: $0) }?
+                    .application,
+                "app-a-updated"
+            )
+            c.check(
+                "项目 A 不能解析到项目 B 的 Drone 配置",
+                storedA.droneConfiguration(id: droneB.id) == nil
+            )
+            c.check(
+                "恢复后清除旧全局 Drone 配置存储",
+                defaults.data(forKey: "settings.release.sharedDroneConfigurations") == nil
+            )
+            c.check(
+                "恢复后清除旧全局 Argo CD 配置存储",
+                defaults.data(forKey: "settings.release.sharedArgoCDConfigurations") == nil
+            )
+            c.check(
+                "恢复完成标记已写入",
+                defaults.bool(forKey: "settings.release.projectIntegrationConfigurationsRestored")
+            )
         }
 
         await c.run("ReleaseVersionRule YAML selection and range") {

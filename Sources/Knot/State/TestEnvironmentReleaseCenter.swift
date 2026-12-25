@@ -139,7 +139,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         for node in workflowNodes where node.kind == .dronePromote {
             let explicit = node.promoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
             if !explicit.isEmpty { continue }
-            guard let config = ReleaseIntegrationConfigurationStore.resolveDrone(id: node.integrationID, profile: profile) else { continue }
+            guard let config = profile.droneConfiguration(id: node.integrationID) else { continue }
             for target in config.normalizedPromoteTargets where seen.insert(target).inserted {
                 result.append(target)
             }
@@ -152,17 +152,11 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     }
 
     func droneConfiguration(for node: ReleaseWorkflowNode) -> ReleaseDroneConfiguration? {
-        ReleaseIntegrationConfigurationStore.resolveDrone(
-            id: node.integrationID,
-            profile: profile
-        )
+        self.profile.droneConfiguration(id: node.integrationID)
     }
 
     func argoCDConfiguration(for node: ReleaseWorkflowNode) -> ReleaseArgoCDConfiguration? {
-        ReleaseIntegrationConfigurationStore.resolveArgoCD(
-            id: node.integrationID,
-            profile: profile
-        )
+        self.profile.argoCDConfiguration(id: node.integrationID)
     }
 
     var activeDroneConfiguration: ReleaseDroneConfiguration? {
@@ -865,9 +859,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 )
             }
             task.beginStep(step, message: L10n.t("正在读取 Drone 访问令牌…"))
-            let configID = config.id
             let token = await Task.detached(priority: .utility) {
-                DroneCredentialStore.token(for: configID)
+                DroneCredentialStore.token(for: config)
             }.value
             guard let token, !token.isEmpty else {
                 throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
@@ -950,9 +943,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 )
             }
             task.beginStep(step, message: L10n.t("正在读取 Drone 访问令牌…"))
-            let configID = config.id
             let token = await Task.detached(priority: .utility) {
-                DroneCredentialStore.token(for: configID)
+                DroneCredentialStore.token(for: config)
             }.value
             guard let token, !token.isEmpty else {
                 throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
@@ -993,9 +985,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 )
             }
             task.beginStep(step, message: L10n.t("正在读取 Argo CD 访问令牌…"))
-            let configID = config.id
             let token = await Task.detached(priority: .utility) {
-                ArgoCDCredentialStore.token(for: configID)
+                ArgoCDCredentialStore.token(for: config)
             }.value
             guard let token, !token.isEmpty else {
                 throw ArgoCDAutomationError.missingTokenForConfiguration(config.displayName)
@@ -1086,10 +1077,9 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         }
         estimateRefreshTasks[task.id]?.cancel()
         let taskID = task.id
-        let configID = config.id
         let work = Task { @MainActor [weak self, weak task] in
             let token = await Task.detached(priority: .utility) {
-                DroneCredentialStore.token(for: configID)
+                DroneCredentialStore.token(for: config)
             }.value
             guard let token, !token.isEmpty, !Task.isCancelled else { return }
             let average = try? await DroneAutomationService.averageSuccessfulBuildDuration(

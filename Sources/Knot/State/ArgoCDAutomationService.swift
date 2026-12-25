@@ -50,25 +50,7 @@ enum ArgoCDAutomationService {
     }
 
     static func normalizedServerURL(_ raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let components = URLComponents(string: trimmed),
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = components.host,
-              !host.isEmpty else {
-            return nil
-        }
-        var base = URLComponents()
-        base.scheme = scheme
-        base.host = host
-        base.port = components.port
-        var path = components.path
-        while path.hasSuffix("/") {
-            path.removeLast()
-        }
-        base.path = path
-        return base.url
+        ReleaseIntegrationCredentialScope.normalizedArgoCDServerURL(raw)
     }
 
     static func normalizedApplication(_ raw: String) -> String {

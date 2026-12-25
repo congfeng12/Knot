@@ -24,7 +24,7 @@ struct ReleaseServiceConfigurationsView: View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsInfoCard(
                 title: "Drone 与 Argo CD 配置",
-                description: "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。所有访问令牌共同保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次）。"
+                description: "在当前项目中维护多个带名称的 Drone / Argo CD 配置；配置只保存在本项目。访问令牌按服务地址全局共享并保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次），不同项目引用同一服务地址时只需保存一次令牌。"
             )
             .knotSettingsCardSurface()
 
@@ -41,7 +41,13 @@ struct ReleaseServiceConfigurationsView: View {
         .onChange(of: droneConfigurations.map(\.id)) { _, _ in
             Task { await refreshTokenStates() }
         }
+        .onChange(of: droneConfigurations.map(\.serverURL)) { _, _ in
+            Task { await refreshTokenStates() }
+        }
         .onChange(of: argoCDConfigurations.map(\.id)) { _, _ in
+            Task { await refreshTokenStates() }
+        }
+        .onChange(of: argoCDConfigurations.map(\.serverURL)) { _, _ in
             Task { await refreshTokenStates() }
         }
     }
@@ -535,16 +541,16 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func refreshTokenStates() async {
-        let droneIDs = droneConfigurations.map(\.id)
-        let argoIDs = argoCDConfigurations.map(\.id)
+        let droneConfigs = droneConfigurations
+        let argoConfigs = argoCDConfigurations
         let state = await Task.detached(priority: .utility) { () -> ([UUID: Bool], [UUID: Bool]) in
             var drone: [UUID: Bool] = [:]
-            for id in droneIDs {
-                drone[id] = DroneCredentialStore.token(for: id) != nil
+            for config in droneConfigs {
+                drone[config.id] = DroneCredentialStore.token(for: config) != nil
             }
             var argo: [UUID: Bool] = [:]
-            for id in argoIDs {
-                argo[id] = ArgoCDCredentialStore.token(for: id) != nil
+            for config in argoConfigs {
+                argo[config.id] = ArgoCDCredentialStore.token(for: config) != nil
             }
             return (drone, argo)
         }.value
@@ -553,18 +559,19 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func saveDroneToken(configID: UUID) {
+        guard let config = droneConfigurations.first(where: { $0.id == configID }) else { return }
         let value = (droneTokenInputs[configID] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task {
             do {
                 try await Task.detached(priority: .utility) {
-                    try DroneCredentialStore.save(token: value, for: configID)
+                    try DroneCredentialStore.save(token: value, for: config)
                 }.value
                 droneTokenInputs[configID] = ""
-                droneTokenSaved[configID] = true
-                droneTokenMessages[configID] = L10n.t("已保存 Drone 令牌到统一凭据库。")
+                droneTokenMessages[configID] = L10n.t("已保存 Drone 令牌到统一凭据库（按服务地址全局共享）。")
                 droneTokenErrors[configID] = false
+                await refreshTokenStates()
             } catch {
                 droneTokenMessages[configID] = SecretRedactor.redact(error.localizedDescription)
                 droneTokenErrors[configID] = true
@@ -573,30 +580,32 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func removeDroneToken(configID: UUID) {
+        guard let config = droneConfigurations.first(where: { $0.id == configID }) else { return }
         Task {
             await Task.detached(priority: .utility) {
-                DroneCredentialStore.remove(configID: configID)
+                DroneCredentialStore.remove(for: config)
             }.value
-            droneTokenSaved[configID] = false
             droneTokenInputs[configID] = ""
-            droneTokenMessages[configID] = L10n.t("已移除 Drone 令牌。")
+            droneTokenMessages[configID] = L10n.t("已移除该 Drone 服务地址共享的令牌。")
             droneTokenErrors[configID] = false
+            await refreshTokenStates()
         }
     }
 
     private func saveArgoToken(configID: UUID) {
+        guard let config = argoCDConfigurations.first(where: { $0.id == configID }) else { return }
         let value = (argoTokenInputs[configID] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task {
             do {
                 try await Task.detached(priority: .utility) {
-                    try ArgoCDCredentialStore.save(token: value, for: configID)
+                    try ArgoCDCredentialStore.save(token: value, for: config)
                 }.value
                 argoTokenInputs[configID] = ""
-                argoTokenSaved[configID] = true
-                argoTokenMessages[configID] = L10n.t("已保存 Argo CD 令牌到统一凭据库。")
+                argoTokenMessages[configID] = L10n.t("已保存 Argo CD 令牌到统一凭据库（按服务地址全局共享）。")
                 argoTokenErrors[configID] = false
+                await refreshTokenStates()
             } catch {
                 argoTokenMessages[configID] = SecretRedactor.redact(error.localizedDescription)
                 argoTokenErrors[configID] = true
@@ -605,14 +614,15 @@ struct ReleaseServiceConfigurationsView: View {
     }
 
     private func removeArgoToken(configID: UUID) {
+        guard let config = argoCDConfigurations.first(where: { $0.id == configID }) else { return }
         Task {
             await Task.detached(priority: .utility) {
-                ArgoCDCredentialStore.remove(configID: configID)
+                ArgoCDCredentialStore.remove(for: config)
             }.value
-            argoTokenSaved[configID] = false
             argoTokenInputs[configID] = ""
-            argoTokenMessages[configID] = L10n.t("已移除 Argo CD 令牌。")
+            argoTokenMessages[configID] = L10n.t("已移除该 Argo CD 服务地址共享的令牌。")
             argoTokenErrors[configID] = false
+            await refreshTokenStates()
         }
     }
 
@@ -646,7 +656,6 @@ struct ReleaseServiceConfigurationsView: View {
 
     private func removeDroneConfiguration(id: UUID) {
         droneConfigurations.removeAll { $0.id == id }
-        ReleaseProjectProfileStore.clearIntegrationReferences(droneID: id)
         var testNodes = profile.testWorkflowNodes
         for index in testNodes.indices where testNodes[index].integrationID == id {
             testNodes[index].integrationID = nil
@@ -662,14 +671,12 @@ struct ReleaseServiceConfigurationsView: View {
         droneTokenInputs[id] = nil
         droneTokenSaved[id] = nil
         droneTokenMessages[id] = nil
-        Task.detached(priority: .utility) {
-            DroneCredentialStore.remove(configID: id)
-        }
+        droneTokenErrors[id] = nil
+        // 令牌按服务地址全局共享，删除项目内配置时保留共享令牌。
     }
 
     private func removeArgoCDConfiguration(id: UUID) {
         argoCDConfigurations.removeAll { $0.id == id }
-        ReleaseProjectProfileStore.clearIntegrationReferences(argoCDID: id)
         var testNodes = profile.testWorkflowNodes
         for index in testNodes.indices where testNodes[index].integrationID == id {
             testNodes[index].integrationID = nil
@@ -678,8 +685,7 @@ struct ReleaseServiceConfigurationsView: View {
         argoTokenInputs[id] = nil
         argoTokenSaved[id] = nil
         argoTokenMessages[id] = nil
-        Task.detached(priority: .utility) {
-            ArgoCDCredentialStore.remove(configID: id)
-        }
+        argoTokenErrors[id] = nil
+        // 令牌按服务地址全局共享，删除项目内配置时保留共享令牌。
     }
 }

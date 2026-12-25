@@ -1788,3 +1788,11 @@
 "在这里维护多个带名称的全局监控服务配置；配置与访问令牌全局生效，不同项目的发布流程节点都可以自由选择同一份配置。所有访问令牌共同保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次）。" = "Maintain multiple named global monitoring service configurations here. Configurations and access tokens apply globally, so workflow nodes in any project can freely select the same configuration. All access tokens are stored together in the unified encrypted credential vault (only a single master key is kept in the macOS Keychain, requiring at most one unlock after app updates).";
 "已保存 Drone 令牌到统一凭据库。" = "Drone token saved to the unified credential vault.";
 "已保存 Argo CD 令牌到统一凭据库。" = "Argo CD token saved to the unified credential vault.";
+
+"按 Git 地址区分项目；每个项目独立保存发布规则和 Drone / Argo CD 配置，访问令牌按服务地址全局共享。" = "Projects are identified by Git remote URL. Each project keeps its own release rules and Drone / Argo CD configurations, while access tokens are shared globally by server URL.";
+"按顺序执行发布流程节点，最多 %d 个。拖动节点卡片可调整执行顺序，点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。" = "Workflow nodes run in order, up to %d nodes. Drag a node card to reorder it, click a card to edit its configuration, or use the button below to add a node type.";
+"已保存 Drone 令牌到统一凭据库（按服务地址全局共享）。" = "Drone token saved to the unified credential vault (shared globally by server URL).";
+"已移除该 Drone 服务地址共享的令牌。" = "Removed the shared token for this Drone server URL.";
+"已保存 Argo CD 令牌到统一凭据库（按服务地址全局共享）。" = "Argo CD token saved to the unified credential vault (shared globally by server URL).";
+"已移除该 Argo CD 服务地址共享的令牌。" = "Removed the shared token for this Argo CD server URL.";
+"在当前项目中维护多个带名称的 Drone / Argo CD 配置；配置只保存在本项目。访问令牌按服务地址全局共享并保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次），不同项目引用同一服务地址时只需保存一次令牌。" = "Maintain multiple named Drone / Argo CD configurations in the current project; configurations are stored only in this project. Access tokens are shared globally by server URL and kept in the unified encrypted credential vault (only a single master key is kept in the macOS Keychain, requiring at most one unlock after app updates), so projects using the same server URL only need to save the token once.";

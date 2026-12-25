@@ -23,8 +23,8 @@ struct ReleaseSettingsPane: View {
     @State private var dropTargetRuleID: UUID?
     @State private var ruleError: String?
     @State private var publishMode: PublishMode = .production
-    @State private var droneConfigurations: [ReleaseDroneConfiguration] = []
-    @State private var argoCDConfigurations: [ReleaseArgoCDConfiguration] = []
+    @State private var draggingWorkflowNodeID: UUID?
+    @State private var workflowDropTarget: WorkflowDropTarget?
     @State private var isAnalyzingVersionRules = false
     @State private var versionRuleAnalysisMessage: String?
     @State private var versionRuleAnalysisError: String?
@@ -62,6 +62,11 @@ struct ReleaseSettingsPane: View {
         let token: String
         let detail: String
         var id: String { token }
+    }
+
+    private struct WorkflowDropTarget: Equatable {
+        let nodeID: UUID
+        let insertAfter: Bool
     }
 
     private var selectedProject: ReleaseProjectMetadata? {
@@ -144,7 +149,11 @@ struct ReleaseSettingsPane: View {
 
             switch publishMode {
             case .services:
-                serviceConfigurationsSection
+                if selectedProject != nil {
+                    serviceConfigurationsSection
+                } else {
+                    noProjectHint
+                }
             case .test:
                 if selectedProject != nil {
                     testEnvironmentSection
@@ -164,7 +173,7 @@ struct ReleaseSettingsPane: View {
             }
         }
         .task {
-            loadIntegrationConfigurations()
+            ReleaseProjectProfileStore.restoreProjectIntegrationConfigurationsIfNeeded()
             await refreshProjects()
         }
         .onDisappear {
@@ -182,12 +191,6 @@ struct ReleaseSettingsPane: View {
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
         }
-        .onChange(of: droneConfigurations) { _, newValue in
-            ReleaseIntegrationConfigurationStore.saveDroneConfigurations(newValue)
-        }
-        .onChange(of: argoCDConfigurations) { _, newValue in
-            ReleaseIntegrationConfigurationStore.saveArgoCDConfigurations(newValue)
-        }
         .sheet(item: $editingWorkflowNode) { request in
             workflowNodeEditorSheet(nodeID: request.nodeID)
                 .id(request.id)
@@ -201,12 +204,6 @@ struct ReleaseSettingsPane: View {
             .padding(.horizontal, 4)
     }
 
-    private func loadIntegrationConfigurations() {
-        ReleaseProjectProfileStore.migrateLegacyIntegrationConfigurationsIfNeeded()
-        droneConfigurations = ReleaseIntegrationConfigurationStore.loadDroneConfigurations()
-        argoCDConfigurations = ReleaseIntegrationConfigurationStore.loadArgoCDConfigurations()
-    }
-
     // MARK: - Project selection
 
     private var projectSection: some View {
@@ -216,7 +213,7 @@ struct ReleaseSettingsPane: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(L10n.t("选择项目"))
                             .font(KnotTheme.Fonts.calloutLargeSemibold)
-                        Text(L10n.t("按 Git 地址区分项目；每个项目独立保存发布规则，后续无需重复配置。"))
+                        Text(L10n.t("按 Git 地址区分项目；每个项目独立保存发布规则和 Drone / Argo CD 配置，访问令牌按服务地址全局共享。"))
                             .font(KnotTheme.Fonts.bodyLarge)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -488,8 +485,8 @@ struct ReleaseSettingsPane: View {
     private var serviceConfigurationsSection: some View {
         ReleaseServiceConfigurationsView(
             profile: $profile,
-            droneConfigurations: $droneConfigurations,
-            argoCDConfigurations: $argoCDConfigurations
+            droneConfigurations: $profile.droneConfigurations,
+            argoCDConfigurations: $profile.argoCDConfigurations
         )
     }
 
@@ -602,7 +599,7 @@ struct ReleaseSettingsPane: View {
             SettingsInfoCard(
                 title: isTest ? "测试环境发布流程" : "一键创建发布流程",
                 description: LocalizedStringKey(L10n.tFormat(
-                    "按顺序执行发布流程节点，最多 %d 个。点击节点卡片可编辑配置或调整顺序，点击下方按钮选择要添加的节点类型。",
+                    "按顺序执行发布流程节点，最多 %d 个。拖动节点卡片可调整执行顺序，点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。",
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
             )
@@ -625,6 +622,24 @@ struct ReleaseSettingsPane: View {
                             ruleError = nil
                             editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
                         }
+                        .overlay(alignment: workflowDropIndicatorAlignment(for: node.id)) {
+                            workflowDropIndicator(for: node.id)
+                        }
+                        .onDrag {
+                            workflowDropTarget = nil
+                            draggingWorkflowNodeID = node.id
+                            return NSItemProvider(object: node.id.uuidString as NSString)
+                        } preview: {
+                            WorkflowNodeDragPreview(
+                                kind: node.kind,
+                                title: workflowNodeTitle(node.kind),
+                                systemImage: workflowNodeIcon(node.kind)
+                            )
+                        }
+                        .onDrop(
+                            of: [UTType.plainText],
+                            delegate: workflowNodeDropDelegate(for: node)
+                        )
                     }
                 }
                 .padding(.horizontal, 14)
@@ -698,6 +713,75 @@ struct ReleaseSettingsPane: View {
         .help(L10n.t("添加发布流程节点"))
     }
 
+    private func workflowDropIndicatorAlignment(for nodeID: UUID) -> Alignment {
+        guard let target = workflowDropTarget, target.nodeID == nodeID else { return .center }
+        return target.insertAfter ? .bottom : .top
+    }
+
+    @ViewBuilder
+    private func workflowDropIndicator(for nodeID: UUID) -> some View {
+        if let target = workflowDropTarget, target.nodeID == nodeID {
+            WorkflowNodeInsertionIndicator()
+                .offset(y: target.insertAfter ? 4 : -4)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func workflowNodeDropDelegate(for node: ReleaseWorkflowNode) -> WorkflowNodeDropDelegate {
+        WorkflowNodeDropDelegate(
+            nodeID: node.id,
+            rowHeight: 46,
+            onHover: { targetID, insertAfter in
+                guard let activeDragID = draggingWorkflowNodeID,
+                      targetID != activeDragID else {
+                    if workflowDropTarget != nil { workflowDropTarget = nil }
+                    return
+                }
+                let target = WorkflowDropTarget(nodeID: targetID, insertAfter: insertAfter)
+                if workflowDropTarget != target { workflowDropTarget = target }
+            },
+            onLeave: { targetID in
+                if workflowDropTarget?.nodeID == targetID { workflowDropTarget = nil }
+            },
+            onDrop: { targetID, insertAfter, providers in
+                handleWorkflowNodeDrop(
+                    targetID: targetID,
+                    insertAfter: insertAfter,
+                    providers: providers
+                )
+            }
+        )
+    }
+
+    private func handleWorkflowNodeDrop(
+        targetID: UUID,
+        insertAfter: Bool,
+        providers: [NSItemProvider]
+    ) -> Bool {
+        workflowDropTarget = nil
+        draggingWorkflowNodeID = nil
+        guard let provider = providers.first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let draggedID = UUID(uuidString: raw) else { return }
+            Task { @MainActor in
+                guard draggedID != targetID,
+                      let draggedNode = activeWorkflowNodes.first(where: { $0.id == draggedID }),
+                      let targetIndex = activeWorkflowNodes.firstIndex(where: { $0.id == targetID }) else {
+                    return
+                }
+                var nodes = activeWorkflowNodes
+                nodes.removeAll { $0.id == draggedID }
+                let adjustedTarget = nodes.firstIndex(where: { $0.id == targetID }) ?? targetIndex
+                let insertion = adjustedTarget + (insertAfter ? 1 : 0)
+                nodes.insert(draggedNode, at: min(max(insertion, 0), nodes.count))
+                activeWorkflowNodes = nodes
+                ruleError = nil
+            }
+        }
+        return true
+    }
+
     private func workflowNodeTitle(_ kind: ReleaseWorkflowNode.Kind) -> String {
         switch kind {
         case .modifyVersion:
@@ -751,7 +835,7 @@ struct ReleaseSettingsPane: View {
 
     private func droneConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
         guard let id = node.integrationID,
-              let config = droneConfigurations.first(where: { $0.id == id }) else {
+              let config = profile.droneConfigurations.first(where: { $0.id == id }) else {
             return L10n.t("未选择 Drone 配置")
         }
         return config.displayName
@@ -759,7 +843,7 @@ struct ReleaseSettingsPane: View {
 
     private func argoCDConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
         guard let id = node.integrationID,
-              let config = argoCDConfigurations.first(where: { $0.id == id }) else {
+              let config = profile.argoCDConfigurations.first(where: { $0.id == id }) else {
             return L10n.t("未选择 Argo CD 配置")
         }
         return config.displayName
@@ -804,7 +888,7 @@ struct ReleaseSettingsPane: View {
             return "\(droneConfigurationLabel(node)) · \(targetText)"
         case .argocdDeploy:
             let config = node.integrationID.flatMap { id in
-                argoCDConfigurations.first(where: { $0.id == id })
+                profile.argoCDConfigurations.first(where: { $0.id == id })
             }
             let application = config?.application.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if application.isEmpty {
@@ -838,7 +922,7 @@ struct ReleaseSettingsPane: View {
             node = .createPullRequest()
             activeWorkflowNodes.append(node)
         case .waitVersionTagBuild:
-            node = .waitVersionTagBuild(droneConfigID: droneConfigurations.first?.id)
+            node = .waitVersionTagBuild(droneConfigID: profile.droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .pullTestBranch:
             node = .pullTestBranch()
@@ -850,13 +934,13 @@ struct ReleaseSettingsPane: View {
             node = .pushTestBranch()
             activeWorkflowNodes.append(node)
         case .droneBuild:
-            node = .droneBuild(droneConfigID: droneConfigurations.first?.id)
+            node = .droneBuild(droneConfigID: profile.droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .dronePromote:
-            node = .dronePromote(droneConfigID: droneConfigurations.first?.id)
+            node = .dronePromote(droneConfigID: profile.droneConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         case .argocdDeploy:
-            node = .argocdDeploy(argoCDConfigID: argoCDConfigurations.first?.id)
+            node = .argocdDeploy(argoCDConfigID: profile.argoCDConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         }
         editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
@@ -1261,7 +1345,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func droneConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
-        let configs = droneConfigurations
+        let configs = profile.droneConfigurations
         let selectedID = node.wrappedValue.integrationID
         return VStack(alignment: .leading, spacing: 4) {
             nodePickerRow(title: "Drone 配置") {
@@ -1277,7 +1361,7 @@ struct ReleaseSettingsPane: View {
                             node.wrappedValue.integrationID = newID
                             if node.wrappedValue.kind == .dronePromote {
                                 let targets = newID.flatMap { id in
-                                    droneConfigurations.first(where: { $0.id == id })
+                                    profile.droneConfigurations.first(where: { $0.id == id })
                                 }?.normalizedPromoteTargets ?? []
                                 let explicit = node.wrappedValue.promoteTarget
                                 if !explicit.isEmpty, !targets.contains(explicit) {
@@ -1297,7 +1381,7 @@ struct ReleaseSettingsPane: View {
                 }
             }
             if let selectedID,
-               let config = droneConfigurations.first(where: { $0.id == selectedID }) {
+               let config = profile.droneConfigurations.first(where: { $0.id == selectedID }) {
                 let repo = config.repository.trimmingCharacters(in: .whitespacesAndNewlines)
                 Text(verbatim: L10n.tFormat(
                     "地址：%@ · 仓库：%@ · Promote 目标：%@",
@@ -1316,7 +1400,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func argoCDConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
-        let configs = argoCDConfigurations
+        let configs = profile.argoCDConfigurations
         let selectedID = node.wrappedValue.integrationID
         return VStack(alignment: .leading, spacing: 4) {
             nodePickerRow(title: "Argo 配置") {
@@ -1341,7 +1425,7 @@ struct ReleaseSettingsPane: View {
                 }
             }
             if let selectedID,
-               let config = argoCDConfigurations.first(where: { $0.id == selectedID }) {
+               let config = profile.argoCDConfigurations.first(where: { $0.id == selectedID }) {
                 let target = config.target.trimmingCharacters(in: .whitespacesAndNewlines)
                 Text(verbatim: L10n.tFormat(
                     "地址：%@ · 应用：%@ · 容器：%@",
@@ -1390,7 +1474,7 @@ struct ReleaseSettingsPane: View {
     @ViewBuilder
     private func dronePromoteNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
         let config = node.wrappedValue.integrationID.flatMap { id in
-            droneConfigurations.first(where: { $0.id == id })
+            profile.droneConfigurations.first(where: { $0.id == id })
         }
         let targets = config?.normalizedPromoteTargets ?? []
         let explicit = node.wrappedValue.promoteTarget
@@ -2298,6 +2382,80 @@ private extension ReleaseWorkflowNode.Kind {
     }
 }
 
+private struct WorkflowNodeDragPreview: View {
+    let kind: ReleaseWorkflowNode.Kind
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(kind.accentColor)
+            Text(verbatim: title)
+                .font(KnotTheme.Fonts.bodyLargeMedium)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 30)
+        .background(
+            .regularMaterial,
+            in: Capsule(style: .continuous)
+        )
+    }
+}
+
+private struct WorkflowNodeInsertionIndicator: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(KnotTheme.Colors.nimbleModified)
+                .frame(width: 6, height: 6)
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleModified)
+                .frame(height: 2)
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct WorkflowNodeDropDelegate: DropDelegate {
+    let nodeID: UUID
+    let rowHeight: CGFloat
+    let onHover: (UUID, Bool) -> Void
+    let onLeave: (UUID) -> Void
+    let onDrop: (UUID, Bool, [NSItemProvider]) -> Bool
+
+    private func insertsAfter(_ info: DropInfo) -> Bool {
+        info.location.y > rowHeight / 2
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        !info.itemProviders(for: [.plainText]).isEmpty
+    }
+
+    func dropEntered(info: DropInfo) {
+        onHover(nodeID, insertsAfter(info))
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        onHover(nodeID, insertsAfter(info))
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        onLeave(nodeID)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let providers = info.itemProviders(for: [.plainText])
+        let handled = onDrop(nodeID, insertsAfter(info), providers)
+        onLeave(nodeID)
+        return handled
+    }
+}
+
 private struct WorkflowNodePillCard: View {
     let index: Int
     let kind: ReleaseWorkflowNode.Kind
@@ -2310,62 +2468,67 @@ private struct WorkflowNodePillCard: View {
     private var accent: Color { kind.accentColor }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Text(verbatim: "\(index + 1)")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        accent.opacity(hovered ? 0.20 : 0.11),
-                        in: Circle()
-                    )
-                Image(systemName: systemImage)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: title)
-                        .font(KnotTheme.Fonts.calloutLargeSemibold)
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                        .lineLimit(1)
-                    Text(verbatim: subtitle)
-                        .font(KnotTheme.Fonts.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
-                    .font(KnotTheme.Fonts.microSemibold)
-                    .foregroundStyle(
-                        hovered ? accent : KnotTheme.Colors.nimbleTextTertiary
-                    )
+        HStack(spacing: 10) {
+            Text(verbatim: "\(index + 1)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(accent)
+                .frame(width: 22, height: 22)
+                .background(
+                    accent.opacity(hovered ? 0.20 : 0.11),
+                    in: Circle()
+                )
+            Image(systemName: systemImage)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                Text(verbatim: subtitle)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 46)
-            // 扁平胶囊：参考首页网格/列表切换控件，使用柔和控件底色与细描边，
-            // 去掉阴影和厚重色彩填充，仅用类型强调色标识图标、序号与悬浮态。
-            .background(
-                Capsule(style: .continuous)
-                    .fill(
-                        hovered
-                            ? accent.opacity(0.08)
-                            : KnotTheme.Colors.nimbleControlFill
-                    )
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        accent.opacity(hovered ? 0.40 : 0.18),
-                        lineWidth: 0.6
-                    )
-            )
-            .contentShape(Capsule(style: .continuous))
+            Spacer(minLength: 6)
+            Image(systemName: "line.3.horizontal")
+                .font(KnotTheme.Fonts.microSemibold)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+            Image(systemName: "chevron.right")
+                .font(KnotTheme.Fonts.microSemibold)
+                .foregroundStyle(
+                    hovered ? accent : KnotTheme.Colors.nimbleTextTertiary
+                )
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        // 扁平胶囊：参考首页网格/列表切换控件，使用柔和控件底色与细描边，
+        // 去掉阴影和厚重色彩填充，仅用类型强调色标识图标、序号与悬浮态。
+        .background(
+            Capsule(style: .continuous)
+                .fill(
+                    hovered
+                        ? accent.opacity(0.08)
+                        : KnotTheme.Colors.nimbleControlFill
+                )
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    accent.opacity(hovered ? 0.40 : 0.18),
+                    lineWidth: 0.6
+                )
+        )
+        .contentShape(Capsule(style: .continuous))
+        .onTapGesture(perform: action)
         .onHover { hovered = $0 }
         .knotHoverAnimation(hovered)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityAction { action() }
     }
 }
 
