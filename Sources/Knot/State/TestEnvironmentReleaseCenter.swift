@@ -3,8 +3,7 @@ import Foundation
 import GitKit
 import PlatformKit
 
-/// 单个测试环境发布任务：可在草稿、排队、运行和结束态之间流转，
-/// 由 ReleaseCenter 统一调度并驱动 git/Drone 步骤。
+/// 单个测试环境发布任务：由项目配置的测试发布流程节点驱动，可在草稿、排队、运行和结束态之间流转。
 @MainActor
 final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     enum Phase: Equatable {
@@ -25,13 +24,11 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         var isTerminal: Bool { !isActive }
     }
 
-    enum Step: String, CaseIterable, Hashable {
-        case pullTest
-        case mergeTest
-        case pushTest
-        case droneBuild
-        case dronePromote
-        case argocdDeploy
+    /// 测试发布流程中的一个可执行节点步骤。
+    struct Step: Hashable, Identifiable, Sendable {
+        let nodeID: UUID
+        let kind: ReleaseWorkflowNode.Kind
+        var id: String { nodeID.uuidString }
     }
 
     enum StepState: Equatable, Codable {
@@ -59,8 +56,6 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         }
     }
 
-    static let gitSteps: [Step] = [.pullTest, .mergeTest, .pushTest]
-
     let id: UUID
     var model: RepoViewModel?
     let repositoryURL: URL
@@ -69,8 +64,10 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     let sourceBranch: String
     let testBranch: String
     let profile: ReleaseProjectProfile
+    let workflowNodes: [ReleaseWorkflowNode]
     let createdAt: Date
     let activeSteps: [Step]
+    let promoteTargetOptions: [String]
 
     @Published var phase: Phase = .draft
     @Published var stepStates: [Step: StepState] = [:]
@@ -82,8 +79,11 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     @Published var estimatedDuration: TimeInterval
     @Published var errorMessage: String?
     @Published var pushedCommitOID: String?
-    /// 项目配置了多个 Promote 目标时，本次测试发布选中的目标。
+    /// 流程包含 Promote 节点且配置了多个目标时，本次测试发布选中的目标。
     @Published var selectedPromoteTarget: String?
+
+    /// Drone 构建编号按节点与配置记录，供对应的 Promote 节点查找。
+    var nodeBuildNumbers: [UUID: Int] = [:]
 
     var workTask: Task<Void, Never>?
 
@@ -108,19 +108,19 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         self.sourceBranch = sourceBranch
         self.testBranch = testBranch
         self.profile = profile
+        self.workflowNodes = profile.testWorkflowNodes
         self.createdAt = createdAt
         self.estimatedDuration = estimatedDuration
-        var steps: [Step] = [.pullTest, .mergeTest, .pushTest]
-        if profile.droneEnabled {
-            steps.append(.droneBuild)
-            steps.append(.dronePromote)
-        }
-        if profile.argocdEnabled {
-            steps.append(.argocdDeploy)
-        }
+        let steps = profile.testWorkflowNodes
+            .filter { $0.kind.isTestWorkflowKind }
+            .map { Step(nodeID: $0.id, kind: $0.kind) }
         self.activeSteps = steps
         self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
-        let targets = profile.droneEnabled ? profile.dronePromoteTargets : []
+        let targets = Self.promoteTargetOptions(
+            workflowNodes: profile.testWorkflowNodes,
+            profile: profile
+        )
+        self.promoteTargetOptions = targets
         if let selectedPromoteTarget, targets.contains(selectedPromoteTarget) {
             self.selectedPromoteTarget = selectedPromoteTarget
         } else if targets.count == 1 {
@@ -130,9 +130,47 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         }
     }
 
-    /// 当前项目配置的 Promote 目标列表。
-    var promoteTargetOptions: [String] {
-        profile.droneEnabled ? profile.dronePromoteTargets : []
+    private static func promoteTargetOptions(
+        workflowNodes: [ReleaseWorkflowNode],
+        profile: ReleaseProjectProfile
+    ) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for node in workflowNodes where node.kind == .dronePromote {
+            let explicit = node.promoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !explicit.isEmpty { continue }
+            guard let config = profile.droneConfiguration(id: node.integrationID) else { continue }
+            for target in config.normalizedPromoteTargets where seen.insert(target).inserted {
+                result.append(target)
+            }
+        }
+        return result
+    }
+
+    func node(id: UUID) -> ReleaseWorkflowNode? {
+        workflowNodes.first { $0.id == id }
+    }
+
+    func droneConfiguration(for node: ReleaseWorkflowNode) -> ReleaseDroneConfiguration? {
+        profile.droneConfiguration(id: node.integrationID)
+    }
+
+    func argoCDConfiguration(for node: ReleaseWorkflowNode) -> ReleaseArgoCDConfiguration? {
+        profile.argoCDConfiguration(id: node.integrationID)
+    }
+
+    var activeDroneConfiguration: ReleaseDroneConfiguration? {
+        for node in workflowNodes where node.kind == .droneBuild || node.kind == .dronePromote {
+            if let config = droneConfiguration(for: node) { return config }
+        }
+        return nil
+    }
+
+    var activeArgoCDConfiguration: ReleaseArgoCDConfiguration? {
+        for node in workflowNodes where node.kind == .argocdDeploy {
+            if let config = argoCDConfiguration(for: node) { return config }
+        }
+        return nil
     }
 
     /// 配置多个目标时需用户在测试发布窗口选择本次目标。
@@ -140,15 +178,26 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         promoteTargetOptions.count > 1
     }
 
-    /// 本次发布实际使用的 Promote 目标：仅一个目标时自动使用；多个时取用户选择。
-    var effectivePromoteTarget: String? {
-        let targets = promoteTargetOptions
+    /// 本次发布对指定 Promote 节点实际使用的目标。
+    func effectivePromoteTarget(for node: ReleaseWorkflowNode) -> String? {
+        let explicit = node.promoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return explicit }
+        guard let config = droneConfiguration(for: node) else { return nil }
+        let targets = config.normalizedPromoteTargets
         guard !targets.isEmpty else { return nil }
         if let selected = selectedPromoteTarget?.trimmingCharacters(in: .whitespacesAndNewlines),
            targets.contains(selected) {
             return selected
         }
         return targets.count == 1 ? targets[0] : nil
+    }
+
+    /// 兼容旧调用：返回第一个 Promote 节点的有效目标。
+    var effectivePromoteTarget: String? {
+        guard let node = workflowNodes.first(where: { $0.kind == .dronePromote }) else {
+            return nil
+        }
+        return effectivePromoteTarget(for: node)
     }
 
     func selectPromoteTarget(_ target: String) {
@@ -167,46 +216,72 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         guard testBranch != sourceBranch else {
             return L10n.t("来源分支与测试分支不能相同。")
         }
+        guard !activeSteps.isEmpty else {
+            return L10n.t("当前项目尚未配置测试发布流程节点，请先在 设置 → 发布 中配置。")
+        }
         if model == nil && !hasCompletedGitSteps {
             return L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
         }
-        if profile.droneEnabled {
-            guard DroneAutomationService.normalizedServerURL(profile.droneServerURL) != nil else {
-                return DroneAutomationError.invalidServerURL.errorDescription
-            }
-            guard DroneAutomationService.parseRepository(profile.droneRepository) != nil else {
-                return DroneAutomationError.invalidRepository.errorDescription
-            }
-            let promoteTargets = profile.dronePromoteTargets
-            guard !promoteTargets.isEmpty else {
-                return DroneAutomationError.missingPromoteTarget.errorDescription
-            }
-            if promoteTargets.count > 1, effectivePromoteTarget == nil {
-                return DroneAutomationError.promoteTargetSelectionRequired.errorDescription
-            }
-        }
-        if profile.argocdEnabled {
-            guard ArgoCDAutomationService.normalizedServerURL(profile.argocdServerURL) != nil else {
-                return ArgoCDAutomationError.invalidServerURL.errorDescription
-            }
-            guard !ArgoCDAutomationService.normalizedApplication(profile.argocdApplication).isEmpty else {
-                return ArgoCDAutomationError.missingApplication.errorDescription
+        for step in activeSteps {
+            guard let node = node(id: step.nodeID) else { continue }
+            switch node.kind {
+            case .droneBuild, .dronePromote:
+                guard let config = droneConfiguration(for: node) else {
+                    return L10n.t("Drone 流程节点未选择或引用的 Drone 配置不存在，请在 设置 → 发布 中重新配置。")
+                }
+                guard DroneAutomationService.normalizedServerURL(config.serverURL) != nil else {
+                    return DroneAutomationError.invalidServerURL.errorDescription
+                }
+                guard DroneAutomationService.parseRepository(config.repository) != nil else {
+                    return DroneAutomationError.invalidRepository.errorDescription
+                }
+                if node.kind == .droneBuild {
+                    continue
+                }
+                guard let promoteTarget = effectivePromoteTarget(for: node), !promoteTarget.isEmpty else {
+                    if promoteTargetOptions.count > 1 {
+                        return DroneAutomationError.promoteTargetSelectionRequired.errorDescription
+                    }
+                    return DroneAutomationError.missingPromoteTarget.errorDescription
+                }
+                let hasBuildNode = activeSteps.contains { step in
+                    guard step.kind == .droneBuild, let source = self.node(id: step.nodeID) else { return false }
+                    return droneConfiguration(for: source)?.id == config.id
+                }
+                guard hasBuildNode else {
+                    return L10n.t("Drone Promote 节点前需要先配置引用相同 Drone 配置的构建监控节点。")
+                }
+            case .argocdDeploy:
+                guard let config = argoCDConfiguration(for: node) else {
+                    return L10n.t("Argo CD 流程节点未选择或引用的 Argo CD 配置不存在，请在 设置 → 发布 中重新配置。")
+                }
+                guard ArgoCDAutomationService.normalizedServerURL(config.serverURL) != nil else {
+                    return ArgoCDAutomationError.invalidServerURL.errorDescription
+                }
+                guard !ArgoCDAutomationService.normalizedApplication(config.application).isEmpty else {
+                    return ArgoCDAutomationError.missingApplication.errorDescription
+                }
+            default:
+                break
             }
         }
         return nil
     }
 
-    /// 当前项目配置的 Argo CD 应用页面入口。
+    /// 当前流程中第一个 Argo CD 节点的应用页面入口。
     var argocdApplicationURL: URL? {
-        guard profile.argocdEnabled else { return nil }
+        guard let node = workflowNodes.first(where: { $0.kind == .argocdDeploy }),
+              let config = argoCDConfiguration(for: node) else { return nil }
         return ArgoCDAutomationService.applicationPageURL(
-            serverURL: profile.argocdServerURL,
-            application: profile.argocdApplication
+            serverURL: config.serverURL,
+            application: config.application
         )
     }
 
     var hasCompletedGitSteps: Bool {
-        Self.gitSteps.allSatisfy { (stepStates[$0] ?? .pending).isTerminalSuccess }
+        let gitSteps = activeSteps.filter { $0.kind.isTestGitStep }
+        guard !gitSteps.isEmpty else { return false }
+        return gitSteps.allSatisfy { (stepStates[$0] ?? .pending).isTerminalSuccess }
     }
 
     func attachModel(_ model: RepoViewModel) {
@@ -248,6 +323,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
         }
         droneBuildURL = nil
         droneBuildNumber = nil
+        nodeBuildNumbers.removeAll()
         errorMessage = nil
         pushedCommitOID = nil
         startedAt = nil
@@ -480,7 +556,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     /// 启动恢复：关联项目模型、刷新历史耗时并继续未完成任务。
     func resumeAfterLaunch(openModels: [RepoViewModel]) {
         attachOpenModels(openModels)
-        for task in tasks where task.profile.droneEnabled && task.phase.isActive {
+        for task in tasks where task.activeDroneConfiguration != nil && task.phase.isActive {
             refreshHistoryEstimate(for: task)
         }
         schedule()
@@ -581,223 +657,19 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             schedule()
         }
 
-        let profile = task.profile
         do {
             try Task.checkCancellation()
-            if task.stepStates[.pullTest]?.isTerminalSuccess != true {
-                guard let model = task.model else {
+            for step in task.activeSteps {
+                if task.stepStates[step]?.isTerminalSuccess == true { continue }
+                guard let node = task.node(id: step.nodeID) else {
                     throw GitError.invalidOutput(
                         command: "test release",
-                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                        detail: L10n.t("测试发布流程节点不存在，请重新配置后重试。")
                     )
                 }
-                task.beginStep(
-                    .pullTest,
-                    message: L10n.tFormat("正在拉取最新测试分支 %@…", task.testBranch)
-                )
-                try await model.prepareTestBranchForRelease(name: task.testBranch)
                 try Task.checkCancellation()
-                task.completeStep(
-                    .pullTest,
-                    message: L10n.tFormat("测试分支 %@ 已更新到最新。", task.testBranch)
-                )
+                try await execute(step: step, node: node, task: task)
             }
-
-            if task.stepStates[.mergeTest]?.isTerminalSuccess != true {
-                guard let model = task.model else {
-                    throw GitError.invalidOutput(
-                        command: "test release",
-                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
-                    )
-                }
-                task.beginStep(
-                    .mergeTest,
-                    message: L10n.tFormat(
-                        "正在将 %@ 合并到 %@…",
-                        task.sourceBranch,
-                        task.testBranch
-                    )
-                )
-                _ = try await model.mergeMainBranchForSync(
-                    source: task.sourceBranch,
-                    target: task.testBranch
-                )
-                try Task.checkCancellation()
-                task.completeStep(
-                    .mergeTest,
-                    message: L10n.tFormat("已将 %@ 合并到 %@。", task.sourceBranch, task.testBranch)
-                )
-            }
-
-            if task.stepStates[.pushTest]?.isTerminalSuccess != true {
-                guard let model = task.model else {
-                    throw GitError.invalidOutput(
-                        command: "test release",
-                        detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
-                    )
-                }
-                let mergedOID = model.snapshot.refs.first {
-                    $0.kind == .branch && $0.shortName == task.testBranch
-                }?.oid
-                task.beginStep(
-                    .pushTest,
-                    message: L10n.tFormat("正在推送测试分支 %@…", task.testBranch)
-                )
-                _ = try await model.pushReleaseBranch(task.testBranch)
-                try Task.checkCancellation()
-                let pushedOID = model.snapshot.refs.first {
-                    $0.kind == .branch && $0.shortName == task.testBranch
-                }?.oid ?? mergedOID ?? ""
-                if !pushedOID.isEmpty {
-                    task.pushedCommitOID = pushedOID
-                }
-                task.completeStep(
-                    .pushTest,
-                    message: L10n.tFormat("已推送测试分支 %@ 到远端。", task.testBranch)
-                )
-            }
-
-            let pushedOID = task.pushedCommitOID ?? ""
-            if profile.droneEnabled {
-                let needsBuild = task.stepStates[.droneBuild]?.isTerminalSuccess != true
-                let needsPromote = task.stepStates[.dronePromote]?.isTerminalSuccess != true
-                if needsBuild || needsPromote {
-                    if needsBuild {
-                        task.beginStep(.droneBuild, message: L10n.t("正在读取 Drone 访问令牌…"))
-                    } else {
-                        task.beginStep(.dronePromote, message: L10n.t("正在读取 Drone 访问令牌…"))
-                    }
-                    let token = await Task.detached(priority: .utility) {
-                        DroneCredentialStore.token()
-                    }.value
-                    guard let token, !token.isEmpty else {
-                        throw DroneAutomationError.missingToken
-                    }
-                    try Task.checkCancellation()
-
-                    var buildNumber = task.droneBuildNumber
-                    if needsBuild {
-                        guard !pushedOID.isEmpty else {
-                            throw GitError.invalidOutput(
-                                command: "drone",
-                                detail: L10n.t("缺少已推送提交信息，无法继续监控 Drone 构建，请重新发布。")
-                            )
-                        }
-                        task.beginStep(
-                            .droneBuild,
-                            message: L10n.tFormat("正在等待 Drone 为分支 %@ 创建构建…", task.testBranch)
-                        )
-                        let taskID = task.id
-                        let build = try await DroneAutomationService.waitForSuccessfulBuild(
-                            serverURL: profile.droneServerURL,
-                            repository: profile.droneRepository,
-                            branch: task.testBranch,
-                            commitOID: pushedOID,
-                            token: token,
-                            onProgress: { [weak self] message in
-                                Task { @MainActor in
-                                    self?.task(id: taskID)?
-                                        .updateRunningStep(.droneBuild, message: message)
-                                }
-                            }
-                        )
-                        try Task.checkCancellation()
-                        buildNumber = build.number
-                        task.droneBuildNumber = build.number
-                        task.droneBuildURL = DroneAutomationService.buildPageURL(
-                            serverURL: profile.droneServerURL,
-                            repository: profile.droneRepository,
-                            buildNumber: build.number
-                        )
-                        task.completeStep(
-                            .droneBuild,
-                            message: L10n.tFormat("Drone 构建 #%d 打包成功。", build.number)
-                        )
-                    } else if let number = task.droneBuildNumber {
-                        task.droneBuildURL = DroneAutomationService.buildPageURL(
-                            serverURL: profile.droneServerURL,
-                            repository: profile.droneRepository,
-                            buildNumber: number
-                        )
-                    }
-
-                    if needsPromote {
-                        guard let number = buildNumber else {
-                            throw GitError.invalidOutput(
-                                command: "drone",
-                                detail: L10n.t("缺少 Drone 构建编号，无法触发 Promote，请重新发布。")
-                            )
-                        }
-                        guard let target = task.effectivePromoteTarget else {
-                            throw DroneAutomationError.promoteTargetSelectionRequired
-                        }
-                        task.beginStep(
-                            .dronePromote,
-                            message: L10n.tFormat(
-                                "正在触发构建 #%d 自动 Promote 到 %@…",
-                                number,
-                                target
-                            )
-                        )
-                        _ = try await DroneAutomationService.promoteBuild(
-                            serverURL: profile.droneServerURL,
-                            repository: profile.droneRepository,
-                            buildNumber: number,
-                            targetEnvironment: target,
-                            token: token
-                        )
-                        try Task.checkCancellation()
-                        task.completeStep(
-                            .dronePromote,
-                            message: L10n.tFormat(
-                                "已触发 Drone 构建 #%d 的自动 Promote（Deployment 类型：%@）。",
-                                number,
-                                target
-                            )
-                        )
-                    }
-                }
-            }
-
-            if profile.argocdEnabled,
-               task.stepStates[.argocdDeploy]?.isTerminalSuccess != true {
-                task.beginStep(.argocdDeploy, message: L10n.t("正在读取 Argo CD 访问令牌…"))
-                let token = await Task.detached(priority: .utility) {
-                    ArgoCDCredentialStore.token()
-                }.value
-                guard let token, !token.isEmpty else {
-                    throw ArgoCDAutomationError.missingToken
-                }
-                try Task.checkCancellation()
-                let application = ArgoCDAutomationService.normalizedApplication(profile.argocdApplication)
-                let target = profile.argocdTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-                task.beginStep(
-                    .argocdDeploy,
-                    message: target.isEmpty
-                        ? L10n.tFormat("正在等待 Argo CD 应用 %@ 部署完成…", application)
-                        : L10n.tFormat("正在等待 Argo CD 应用 %@ 的容器“%@”启动…", application, target)
-                )
-                let taskID = task.id
-                _ = try await ArgoCDAutomationService.waitForDeployment(
-                    serverURL: profile.argocdServerURL,
-                    application: application,
-                    targetName: target,
-                    minimumPodCreatedAt: task.startedAt,
-                    token: token,
-                    onProgress: { [weak self] message in
-                        Task { @MainActor in
-                            self?.task(id: taskID)?
-                                .updateRunningStep(.argocdDeploy, message: message)
-                        }
-                    }
-                )
-                try Task.checkCancellation()
-                let message = target.isEmpty
-                    ? L10n.tFormat("Argo CD 应用 %@ 已同步且运行正常。", application)
-                    : L10n.tFormat("Argo CD 应用 %@ 已同步，容器“%@”已启动。", application, target)
-                task.completeStep(.argocdDeploy, message: message)
-            }
-
             try Task.checkCancellation()
             task.finishedAt = Date()
             succeeded = true
@@ -816,6 +688,256 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 task.errorMessage = message
                 task.phase = .failed
             }
+        }
+    }
+
+    private func execute(
+        step: TestEnvironmentReleaseTask.Step,
+        node: ReleaseWorkflowNode,
+        task: TestEnvironmentReleaseTask
+    ) async throws {
+        switch node.kind {
+        case .pullTestBranch:
+            guard let model = task.model else {
+                throw GitError.invalidOutput(
+                    command: "test release",
+                    detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                )
+            }
+            task.beginStep(
+                step,
+                message: L10n.tFormat("正在拉取最新测试分支 %@…", task.testBranch)
+            )
+            try await model.prepareTestBranchForRelease(name: task.testBranch)
+            try Task.checkCancellation()
+            task.completeStep(
+                step,
+                message: L10n.tFormat("测试分支 %@ 已更新到最新。", task.testBranch)
+            )
+
+        case .mergeSourceToTest:
+            guard let model = task.model else {
+                throw GitError.invalidOutput(
+                    command: "test release",
+                    detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                )
+            }
+            task.beginStep(
+                step,
+                message: L10n.tFormat(
+                    "正在将 %@ 合并到 %@…",
+                    task.sourceBranch,
+                    task.testBranch
+                )
+            )
+            _ = try await model.mergeMainBranchForSync(
+                source: task.sourceBranch,
+                target: task.testBranch
+            )
+            try Task.checkCancellation()
+            task.completeStep(
+                step,
+                message: L10n.tFormat("已将 %@ 合并到 %@。", task.sourceBranch, task.testBranch)
+            )
+
+        case .pushTestBranch:
+            guard let model = task.model else {
+                throw GitError.invalidOutput(
+                    command: "test release",
+                    detail: L10n.t("所属项目尚未打开，请先打开对应项目后再继续。")
+                )
+            }
+            let mergedOID = model.snapshot.refs.first {
+                $0.kind == .branch && $0.shortName == task.testBranch
+            }?.oid
+            task.beginStep(
+                step,
+                message: L10n.tFormat("正在推送测试分支 %@…", task.testBranch)
+            )
+            _ = try await model.pushReleaseBranch(task.testBranch)
+            try Task.checkCancellation()
+            let pushedOID = model.snapshot.refs.first {
+                $0.kind == .branch && $0.shortName == task.testBranch
+            }?.oid ?? mergedOID ?? ""
+            if !pushedOID.isEmpty {
+                task.pushedCommitOID = pushedOID
+            }
+            task.completeStep(
+                step,
+                message: L10n.tFormat("已推送测试分支 %@ 到远端。", task.testBranch)
+            )
+
+        case .droneBuild:
+            guard let config = task.droneConfiguration(for: node) else {
+                throw GitError.invalidOutput(
+                    command: "drone",
+                    detail: L10n.t("Drone 流程节点引用的配置不存在，请在 设置 → 发布 中重新配置。")
+                )
+            }
+            task.beginStep(step, message: L10n.t("正在读取 Drone 访问令牌…"))
+            let configID = config.id
+            let token = await Task.detached(priority: .utility) {
+                DroneCredentialStore.token(for: configID)
+            }.value
+            guard let token, !token.isEmpty else {
+                throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
+            }
+            try Task.checkCancellation()
+            let pushedOID = task.pushedCommitOID
+                ?? task.model?.snapshot.refs.first {
+                    $0.kind == .branch && $0.shortName == task.testBranch
+                }?.oid
+                ?? ""
+            guard !pushedOID.isEmpty else {
+                throw GitError.invalidOutput(
+                    command: "drone",
+                    detail: L10n.t("缺少已推送提交信息，无法继续监控 Drone 构建，请重新发布。")
+                )
+            }
+            task.beginStep(
+                step,
+                message: L10n.tFormat(
+                    "正在等待 Drone 配置“%@”为分支 %@ 创建构建…",
+                    config.displayName,
+                    task.testBranch
+                )
+            )
+            let taskID = task.id
+            let build = try await DroneAutomationService.waitForSuccessfulBuild(
+                serverURL: config.serverURL,
+                repository: config.repository,
+                branch: task.testBranch,
+                commitOID: pushedOID,
+                token: token,
+                onProgress: { [weak self] message in
+                    Task { @MainActor in
+                        self?.task(id: taskID)?
+                            .updateRunningStep(step, message: message)
+                    }
+                }
+            )
+            try Task.checkCancellation()
+            task.nodeBuildNumbers[node.id] = build.number
+            task.droneBuildNumber = build.number
+            task.droneBuildURL = DroneAutomationService.buildPageURL(
+                serverURL: config.serverURL,
+                repository: config.repository,
+                buildNumber: build.number
+            )
+            task.completeStep(
+                step,
+                message: L10n.tFormat(
+                    "Drone 配置“%@”构建 #%d 打包成功。",
+                    config.displayName,
+                    build.number
+                )
+            )
+
+        case .dronePromote:
+            guard let config = task.droneConfiguration(for: node) else {
+                throw GitError.invalidOutput(
+                    command: "drone",
+                    detail: L10n.t("Drone 流程节点引用的配置不存在，请在 设置 → 发布 中重新配置。")
+                )
+            }
+            guard let target = task.effectivePromoteTarget(for: node), !target.isEmpty else {
+                throw DroneAutomationError.promoteTargetSelectionRequired
+            }
+            let buildStep = task.activeSteps.first { candidate in
+                guard candidate.kind == .droneBuild,
+                      let buildNode = task.node(id: candidate.nodeID) else { return false }
+                return task.droneConfiguration(for: buildNode)?.id == config.id
+            }
+            guard let buildStep,
+                  let buildNumber = task.nodeBuildNumbers[buildStep.nodeID]
+                    ?? (task.activeSteps.filter { $0.kind == .droneBuild }.count == 1 ? task.droneBuildNumber : nil) else {
+                throw GitError.invalidOutput(
+                    command: "drone",
+                    detail: L10n.t("未找到对应 Drone 构建节点或构建编号，请先执行 Drone 构建监控节点。")
+                )
+            }
+            task.beginStep(step, message: L10n.t("正在读取 Drone 访问令牌…"))
+            let configID = config.id
+            let token = await Task.detached(priority: .utility) {
+                DroneCredentialStore.token(for: configID)
+            }.value
+            guard let token, !token.isEmpty else {
+                throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
+            }
+            try Task.checkCancellation()
+            task.beginStep(
+                step,
+                message: L10n.tFormat(
+                    "正在触发 Drone 配置“%@”构建 #%d 自动 Promote 到 %@…",
+                    config.displayName,
+                    buildNumber,
+                    target
+                )
+            )
+            _ = try await DroneAutomationService.promoteBuild(
+                serverURL: config.serverURL,
+                repository: config.repository,
+                buildNumber: buildNumber,
+                targetEnvironment: target,
+                token: token
+            )
+            try Task.checkCancellation()
+            task.completeStep(
+                step,
+                message: L10n.tFormat(
+                    "已触发 Drone 配置“%@”构建 #%d 的自动 Promote（Deployment 类型：%@）。",
+                    config.displayName,
+                    buildNumber,
+                    target
+                )
+            )
+
+        case .argocdDeploy:
+            guard let config = task.argoCDConfiguration(for: node) else {
+                throw GitError.invalidOutput(
+                    command: "argocd",
+                    detail: L10n.t("Argo CD 流程节点引用的配置不存在，请在 设置 → 发布 中重新配置。")
+                )
+            }
+            task.beginStep(step, message: L10n.t("正在读取 Argo CD 访问令牌…"))
+            let configID = config.id
+            let token = await Task.detached(priority: .utility) {
+                ArgoCDCredentialStore.token(for: configID)
+            }.value
+            guard let token, !token.isEmpty else {
+                throw ArgoCDAutomationError.missingTokenForConfiguration(config.displayName)
+            }
+            try Task.checkCancellation()
+            let application = ArgoCDAutomationService.normalizedApplication(config.application)
+            let target = config.target.trimmingCharacters(in: .whitespacesAndNewlines)
+            task.beginStep(
+                step,
+                message: target.isEmpty
+                    ? L10n.tFormat("正在等待 Argo CD 应用 %@ 部署完成…", application)
+                    : L10n.tFormat("正在等待 Argo CD 应用 %@ 的容器“%@”启动…", application, target)
+            )
+            let taskID = task.id
+            _ = try await ArgoCDAutomationService.waitForDeployment(
+                serverURL: config.serverURL,
+                application: application,
+                targetName: target,
+                minimumPodCreatedAt: task.startedAt,
+                token: token,
+                onProgress: { [weak self] message in
+                    Task { @MainActor in
+                        self?.task(id: taskID)?
+                            .updateRunningStep(step, message: message)
+                    }
+                }
+            )
+            try Task.checkCancellation()
+            let message = target.isEmpty
+                ? L10n.tFormat("Argo CD 应用 %@ 已同步且运行正常。", application)
+                : L10n.tFormat("Argo CD 应用 %@ 已同步，容器“%@”已启动。", application, target)
+            task.completeStep(step, message: message)
+
+        default:
+            break
         }
     }
 
@@ -860,9 +982,9 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     }
 
     private func refreshHistoryEstimate(for task: TestEnvironmentReleaseTask) {
-        guard task.profile.droneEnabled else { return }
-        let serverURL = task.profile.droneServerURL
-        let repository = task.profile.droneRepository
+        guard let config = task.activeDroneConfiguration else { return }
+        let serverURL = config.serverURL
+        let repository = config.repository
         let branch = task.testBranch
         guard DroneAutomationService.normalizedServerURL(serverURL) != nil,
               DroneAutomationService.parseRepository(repository) != nil,
@@ -871,9 +993,10 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         }
         estimateRefreshTasks[task.id]?.cancel()
         let taskID = task.id
+        let configID = config.id
         let work = Task { @MainActor [weak self, weak task] in
             let token = await Task.detached(priority: .utility) {
-                DroneCredentialStore.token()
+                DroneCredentialStore.token(for: configID)
             }.value
             guard let token, !token.isEmpty, !Task.isCancelled else { return }
             let average = try? await DroneAutomationService.averageSuccessfulBuildDuration(
@@ -906,7 +1029,10 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         if let measured = durationEstimates[key], measured > 5 {
             return measured
         }
-        return (profile.droneEnabled || profile.argocdEnabled) ? 180 : 20
+        let usesMonitoring = profile.testWorkflowNodes.contains {
+            $0.kind == .droneBuild || $0.kind == .dronePromote || $0.kind == .argocdDeploy
+        }
+        return usesMonitoring ? 180 : 20
     }
 
     private func recordDuration(for task: TestEnvironmentReleaseTask) {
@@ -993,7 +1119,12 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                     phase: Self.phaseKey(task.phase),
                     stepStates: Dictionary(
                         uniqueKeysWithValues: task.activeSteps.map {
-                            ($0.rawValue, task.stepStates[$0] ?? .pending)
+                            ($0.id, task.stepStates[$0] ?? .pending)
+                        }
+                    ),
+                    nodeBuildNumbers: Dictionary(
+                        uniqueKeysWithValues: task.nodeBuildNumbers.map {
+                            ($0.key.uuidString, $0.value)
                         }
                     ),
                     droneBuildURL: task.droneBuildURL,
@@ -1040,11 +1171,26 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 createdAt: item.createdAt,
                 selectedPromoteTarget: item.selectedPromoteTarget
             )
-            var restoredSteps: [TestEnvironmentReleaseTask.Step: TestEnvironmentReleaseTask.StepState] = [:]
+            var restoredSteps: [TestEnvironmentReleaseTask.Step: TestEnvironmentReleaseTask.StepState] =
+                Dictionary(uniqueKeysWithValues: task.activeSteps.map { ($0, .pending) })
             for step in task.activeSteps {
-                restoredSteps[step] = item.stepStates[step.rawValue] ?? .pending
+                if let stored = item.stepStates[step.id] {
+                    restoredSteps[step] = stored
+                } else if let legacyKey = Self.legacyStepKey(for: step.kind),
+                          let stored = item.stepStates[legacyKey] {
+                    restoredSteps[step] = stored
+                }
             }
             task.stepStates = restoredSteps
+            if let storedBuilds = item.nodeBuildNumbers {
+                var restoredBuilds: [UUID: Int] = [:]
+                for (rawID, number) in storedBuilds {
+                    if let id = UUID(uuidString: rawID) {
+                        restoredBuilds[id] = number
+                    }
+                }
+                task.nodeBuildNumbers = restoredBuilds
+            }
             task.phase = item.phase == "draft" ? .draft : .queued
             task.droneBuildURL = item.droneBuildURL
             task.droneBuildNumber = item.droneBuildNumber
@@ -1059,6 +1205,18 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         if !tasks.isEmpty {
             isDockVisible = true
             isDockCollapsed = saved.isDockCollapsed
+        }
+    }
+
+    private static func legacyStepKey(for kind: ReleaseWorkflowNode.Kind) -> String? {
+        switch kind {
+        case .pullTestBranch: return "pullTest"
+        case .mergeSourceToTest: return "mergeTest"
+        case .pushTestBranch: return "pushTest"
+        case .droneBuild: return "droneBuild"
+        case .dronePromote: return "dronePromote"
+        case .argocdDeploy: return "argocdDeploy"
+        default: return nil
         }
     }
 
@@ -1090,6 +1248,7 @@ private struct PersistedTask: Codable {
     let selectedPromoteTarget: String?
     let phase: String
     let stepStates: [String: TestEnvironmentReleaseTask.StepState]
+    let nodeBuildNumbers: [String: Int]?
     let droneBuildURL: URL?
     let droneBuildNumber: Int?
     let queuedAt: Date?

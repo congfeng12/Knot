@@ -167,6 +167,8 @@ final class AppModel: ObservableObject {
     @Published var showCloneSheet = false
     @Published var showNewBranchSheet = false
     @Published var showMergeSheet = false
+    /// 设置页直接嵌入主应用窗口显示，不再打开独立设置窗口。
+    @Published var showSettings = false
     /// Worktree management sheet and its create sub-flow.
     @Published var showWorktreeSheet = false
     @Published var showWorktreeCreateSheet = false

@@ -5,6 +5,7 @@ enum ArgoCDAutomationError: LocalizedError, Sendable {
     case invalidServerURL
     case missingApplication
     case missingToken
+    case missingTokenForConfiguration(String)
     case apiFailure(Int, String)
     case invalidResponse
     case deploymentFailed(application: String, reason: String)
@@ -18,6 +19,11 @@ enum ArgoCDAutomationError: LocalizedError, Sendable {
             return L10n.t("请配置 Argo CD 应用名称。")
         case .missingToken:
             return L10n.t("尚未保存 Argo CD 访问令牌，请在 设置 → 发布 中填写 Argo CD 令牌。")
+        case .missingTokenForConfiguration(let name):
+            return L10n.tFormat(
+                "Argo CD 配置“%@”尚未保存访问令牌，请在 设置 → 发布 → 服务配置 中填写。",
+                name
+            )
         case .apiFailure(let status, let message):
             return L10n.tFormat("Argo CD API 请求失败（HTTP %d）：%@", status, message)
         case .invalidResponse:

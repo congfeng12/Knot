@@ -42,12 +42,6 @@ struct KnotApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Settings {
-            SettingsView()
-                .environmentObject(appModel)
-                .environmentObject(shortcutStore)
-                .environment(\.locale, appLocale)
-        }
     }
 }
 
@@ -67,6 +61,13 @@ struct KnotCommands: Commands {
 
     var body: some Commands {
         let _ = appLanguage
+        CommandGroup(replacing: .appSettings) {
+            Button(L10n.t("Settings…")) {
+                appModel.showSettings = true
+            }
+            .keyboardShortcut(",", modifiers: [.command])
+        }
+
         CommandGroup(replacing: .appInfo) {
             Button(L10n.t("About Knot")) {
                 NSApplication.shared.orderFrontStandardAboutPanel(nil)

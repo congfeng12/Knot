@@ -9,6 +9,12 @@ import SwiftUI
 /// panes in an 820×640 window. Every pane is present so the window never falls
 /// back to a "not wired up" placeholder.
 struct SettingsView: View {
+    let onClose: (() -> Void)?
+
+    init(onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
+    }
+
     private static var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
@@ -58,7 +64,7 @@ struct SettingsView: View {
             }
         }
         .background(KnotTheme.Colors.nimbleBackground)
-        .frame(width: 820, height: 640)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.locale, appLocale)
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.colorScheme, effectiveColorScheme)
@@ -106,6 +112,13 @@ struct SettingsView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
             Spacer(minLength: 0)
+            if let onClose {
+                Button(L10n.t("完成")) {
+                    onClose()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .help(L10n.t("返回主界面"))
+            }
         }
         .padding(.horizontal, 22)
         .frame(height: 54)
@@ -2331,7 +2344,8 @@ private struct SettingsWindowConfigurator: NSViewRepresentable {
     }
 
     private func configure(_ view: NSView) {
-        guard let window = view.window else { return }
+        guard let window = view.window,
+              window.identifier?.rawValue != "knot.main" else { return }
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden

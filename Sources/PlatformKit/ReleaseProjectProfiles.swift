@@ -156,12 +156,109 @@ public struct ReleaseProjectMetadata: Codable, Hashable, Identifiable, Sendable 
     }
 }
 
+/// 发布流程中可被节点引用的 Drone 监控配置。
+public struct ReleaseDroneConfiguration: Codable, Hashable, Identifiable, Sendable {
+    /// 旧版单配置迁移使用的固定 ID，对应旧钥匙串令牌账户。
+    public static let legacyID = UUID(uuidString: "D0000000-0000-4000-8000-000000000001")!
+
+    public let id: UUID
+    public var name: String
+    public var serverURL: String
+    public var repository: String
+    public var promoteTargets: [String]
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "",
+        serverURL: String = "",
+        repository: String = "",
+        promoteTargets: [String] = [ReleaseAutomationSettings.defaultDronePromoteTarget]
+    ) {
+        self.id = id
+        self.name = name
+        self.serverURL = serverURL
+        self.repository = repository
+        self.promoteTargets = Self.normalizedTargets(promoteTargets)
+    }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let repo = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        return repo.isEmpty ? "Drone" : repo
+    }
+
+    public var normalizedPromoteTargets: [String] {
+        Self.normalizedTargets(promoteTargets)
+    }
+
+    private static func normalizedTargets(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in raw {
+            for part in item.components(separatedBy: CharacterSet(charactersIn: ",，;；\n\r、")) {
+                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+}
+
+/// 发布流程中可被节点引用的 Argo CD 部署监控配置。
+public struct ReleaseArgoCDConfiguration: Codable, Hashable, Identifiable, Sendable {
+    /// 旧版单配置迁移使用的固定 ID，对应旧钥匙串令牌账户。
+    public static let legacyID = UUID(uuidString: "A0000000-0000-4000-8000-000000000001")!
+
+    public let id: UUID
+    public var name: String
+    public var serverURL: String
+    public var application: String
+    public var target: String
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "",
+        serverURL: String = "",
+        application: String = "",
+        target: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.serverURL = serverURL
+        self.application = application
+        self.target = target
+    }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let app = application.trimmingCharacters(in: .whitespacesAndNewlines)
+        return app.isEmpty ? "Argo CD" : app
+    }
+}
+
 /// 一键创建发布流程中的单个节点。
 public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case modifyVersion
         case createPullRequest
+        case waitVersionTagBuild
+        case pullTestBranch
+        case mergeSourceToTest
+        case pushTestBranch
+        case droneBuild
+        case dronePromote
+        case argocdDeploy
     }
+
+    public static let defaultPullTestNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000001")!
+    public static let defaultMergeTestNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000002")!
+    public static let defaultPushTestNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000003")!
+    private static let legacyDroneBuildNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000004")!
+    private static let legacyDronePromoteNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000005")!
+    private static let legacyArgoCDNodeID = UUID(uuidString: "20000000-0000-4000-8000-000000000006")!
 
     public let id: UUID
     public var kind: Kind
@@ -173,6 +270,24 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
     public var sourceBranch: String
     /// 合并请求目标分支，支持 `{branch}`、`{base}`、`{version}`、`{source}` 占位符。
     public var targetBranch: String
+    /// Drone / Argo CD 节点引用的服务配置 ID。
+    public var integrationID: UUID?
+    /// 等待标签构建节点使用的标签名模板，默认 `{version}`。
+    public var tagTemplate: String
+    /// Drone Promote 节点指定的 Promote 目标；留空时使用配置目标（多目标需运行时选择）。
+    public var promoteTarget: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case versionRules
+        case targetProjectKey
+        case sourceBranch
+        case targetBranch
+        case integrationID
+        case tagTemplate
+        case promoteTarget
+    }
 
     public init(
         id: UUID = UUID(),
@@ -180,7 +295,10 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
         versionRules: [ReleaseVersionFileRule] = [],
         targetProjectKey: String = "",
         sourceBranch: String = "{branch}",
-        targetBranch: String = "{base}"
+        targetBranch: String = "{base}",
+        integrationID: UUID? = nil,
+        tagTemplate: String = "{version}",
+        promoteTarget: String = ""
     ) {
         self.id = id
         self.kind = kind
@@ -188,6 +306,9 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
         self.targetProjectKey = targetProjectKey
         self.sourceBranch = sourceBranch
         self.targetBranch = targetBranch
+        self.integrationID = integrationID
+        self.tagTemplate = tagTemplate
+        self.promoteTarget = promoteTarget
     }
 
     public static func modifyVersion(
@@ -212,6 +333,82 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
         )
     }
 
+    public static func waitVersionTagBuild(
+        id: UUID = UUID(),
+        droneConfigID: UUID?,
+        tagTemplate: String = "{version}"
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(
+            id: id,
+            kind: .waitVersionTagBuild,
+            integrationID: droneConfigID,
+            tagTemplate: tagTemplate.isEmpty ? "{version}" : tagTemplate
+        )
+    }
+
+    public static func pullTestBranch(
+        id: UUID = ReleaseWorkflowNode.defaultPullTestNodeID
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .pullTestBranch)
+    }
+
+    public static func mergeSourceToTest(
+        id: UUID = ReleaseWorkflowNode.defaultMergeTestNodeID
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .mergeSourceToTest)
+    }
+
+    public static func pushTestBranch(
+        id: UUID = ReleaseWorkflowNode.defaultPushTestNodeID
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .pushTestBranch)
+    }
+
+    public static func droneBuild(
+        id: UUID = UUID(),
+        droneConfigID: UUID?
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .droneBuild, integrationID: droneConfigID)
+    }
+
+    public static func dronePromote(
+        id: UUID = UUID(),
+        droneConfigID: UUID?,
+        promoteTarget: String = ""
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(
+            id: id,
+            kind: .dronePromote,
+            integrationID: droneConfigID,
+            promoteTarget: promoteTarget
+        )
+    }
+
+    public static func argocdDeploy(
+        id: UUID = UUID(),
+        argoCDConfigID: UUID?
+    ) -> ReleaseWorkflowNode {
+        ReleaseWorkflowNode(id: id, kind: .argocdDeploy, integrationID: argoCDConfigID)
+    }
+
+    /// 旧版测试发布步骤键到新节点 ID 的迁移辅助。
+    static func legacyTestWorkflowNodes(
+        droneEnabled: Bool,
+        droneConfigID: UUID?,
+        argocdEnabled: Bool,
+        argoCDConfigID: UUID?
+    ) -> [ReleaseWorkflowNode] {
+        var nodes = ReleaseAutomationSettings.defaultTestWorkflowNodes
+        if droneEnabled, let droneConfigID {
+            nodes.append(.droneBuild(id: legacyDroneBuildNodeID, droneConfigID: droneConfigID))
+            nodes.append(.dronePromote(id: legacyDronePromoteNodeID, droneConfigID: droneConfigID))
+        }
+        if argocdEnabled, let argoCDConfigID {
+            nodes.append(.argocdDeploy(id: legacyArgoCDNodeID, argoCDConfigID: argoCDConfigID))
+        }
+        return nodes
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -232,6 +429,54 @@ public struct ReleaseWorkflowNode: Codable, Hashable, Identifiable, Sendable {
             String.self,
             forKey: .targetBranch
         ) ?? "{base}"
+        integrationID = try container.decodeIfPresent(UUID.self, forKey: .integrationID)
+        let decodedTagTemplate = try container.decodeIfPresent(String.self, forKey: .tagTemplate)
+            ?? "{version}"
+        tagTemplate = decodedTagTemplate.isEmpty ? "{version}" : decodedTagTemplate
+        promoteTarget = try container.decodeIfPresent(String.self, forKey: .promoteTarget) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(versionRules, forKey: .versionRules)
+        try container.encode(targetProjectKey, forKey: .targetProjectKey)
+        try container.encode(sourceBranch, forKey: .sourceBranch)
+        try container.encode(targetBranch, forKey: .targetBranch)
+        try container.encodeIfPresent(integrationID, forKey: .integrationID)
+        try container.encode(tagTemplate, forKey: .tagTemplate)
+        try container.encode(promoteTarget, forKey: .promoteTarget)
+    }
+}
+
+public extension ReleaseWorkflowNode.Kind {
+    var isProductionWorkflowKind: Bool {
+        switch self {
+        case .modifyVersion, .createPullRequest, .waitVersionTagBuild:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isTestWorkflowKind: Bool {
+        switch self {
+        case .pullTestBranch, .mergeSourceToTest, .pushTestBranch,
+             .droneBuild, .dronePromote, .argocdDeploy:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isTestGitStep: Bool {
+        switch self {
+        case .pullTestBranch, .mergeSourceToTest, .pushTestBranch:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -324,6 +569,26 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
     public var argocdServerURL: String
     public var argocdApplication: String
     public var argocdTarget: String
+    /// 可在发布流程节点中引用的命名 Drone 配置。
+    public var droneConfigurations: [ReleaseDroneConfiguration]
+    /// 可在发布流程节点中引用的命名 Argo CD 配置。
+    public var argoCDConfigurations: [ReleaseArgoCDConfiguration]
+    /// 测试环境发布流程节点；默认包含拉取、合并与推送测试分支。
+    public var testWorkflowNodes: [ReleaseWorkflowNode]
+
+    public func droneConfiguration(id: UUID?) -> ReleaseDroneConfiguration? {
+        if let id {
+            return droneConfigurations.first { $0.id == id }
+        }
+        return droneConfigurations.first
+    }
+
+    public func argoCDConfiguration(id: UUID?) -> ReleaseArgoCDConfiguration? {
+        if let id {
+            return argoCDConfigurations.first { $0.id == id }
+        }
+        return argoCDConfigurations.first
+    }
 
     /// 解析后的 Promote 目标列表（支持英文/中文逗号、分号与换行分隔）。
     public var dronePromoteTargets: [String] {
@@ -390,7 +655,10 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         argocdEnabled: Bool = false,
         argocdServerURL: String = ReleaseAutomationSettings.defaultArgoCDServerURL,
         argocdApplication: String = "",
-        argocdTarget: String = ""
+        argocdTarget: String = "",
+        droneConfigurations: [ReleaseDroneConfiguration]? = nil,
+        argoCDConfigurations: [ReleaseArgoCDConfiguration]? = nil,
+        testWorkflowNodes: [ReleaseWorkflowNode]? = nil
     ) {
         if let releaseConfigurations, !releaseConfigurations.isEmpty {
             self.releaseConfigurations = releaseConfigurations
@@ -414,6 +682,82 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         self.argocdServerURL = argocdServerURL
         self.argocdApplication = argocdApplication
         self.argocdTarget = argocdTarget
+        if let droneConfigurations {
+            self.droneConfigurations = droneConfigurations
+        } else if let legacy = Self.legacyDroneConfiguration(
+            enabled: droneEnabled,
+            serverURL: droneServerURL,
+            repository: droneRepository,
+            promoteTarget: dronePromoteTarget
+        ) {
+            self.droneConfigurations = [legacy]
+        } else {
+            self.droneConfigurations = []
+        }
+        if let argoCDConfigurations {
+            self.argoCDConfigurations = argoCDConfigurations
+        } else if let legacy = Self.legacyArgoCDConfiguration(
+            enabled: argocdEnabled,
+            serverURL: argocdServerURL,
+            application: argocdApplication,
+            target: argocdTarget
+        ) {
+            self.argoCDConfigurations = [legacy]
+        } else {
+            self.argoCDConfigurations = []
+        }
+        if let testWorkflowNodes {
+            self.testWorkflowNodes = Array(
+                testWorkflowNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+            )
+        } else {
+            self.testWorkflowNodes = ReleaseWorkflowNode.legacyTestWorkflowNodes(
+                droneEnabled: droneEnabled,
+                droneConfigID: self.droneConfigurations.first?.id,
+                argocdEnabled: argocdEnabled,
+                argoCDConfigID: self.argoCDConfigurations.first?.id
+            )
+        }
+    }
+
+    private static func legacyDroneConfiguration(
+        enabled: Bool,
+        serverURL: String,
+        repository: String,
+        promoteTarget: String
+    ) -> ReleaseDroneConfiguration? {
+        let server = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repo = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard enabled || !server.isEmpty || !repo.isEmpty else { return nil }
+        let targets = ReleaseAutomationSettings.normalizedPromoteTargets(promoteTarget)
+        return ReleaseDroneConfiguration(
+            id: ReleaseDroneConfiguration.legacyID,
+            name: "默认 Drone",
+            serverURL: serverURL,
+            repository: repository,
+            promoteTargets: targets.isEmpty
+                ? [ReleaseAutomationSettings.defaultDronePromoteTarget]
+                : targets
+        )
+    }
+
+    private static func legacyArgoCDConfiguration(
+        enabled: Bool,
+        serverURL: String,
+        application: String,
+        target: String
+    ) -> ReleaseArgoCDConfiguration? {
+        let server = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let app = application.trimmingCharacters(in: .whitespacesAndNewlines)
+        let container = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard enabled || !server.isEmpty || !app.isEmpty || !container.isEmpty else { return nil }
+        return ReleaseArgoCDConfiguration(
+            id: ReleaseArgoCDConfiguration.legacyID,
+            name: "默认 Argo CD",
+            serverURL: serverURL,
+            application: application,
+            target: target
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -432,6 +776,9 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         case argocdServerURL
         case argocdApplication
         case argocdTarget
+        case droneConfigurations
+        case argoCDConfigurations
+        case testWorkflowNodes
         case updateVersionEnabled
         case createPullRequestEnabled
         case versionRules
@@ -513,6 +860,51 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
             ?? ReleaseAutomationSettings.defaultArgoCDServerURL
         argocdApplication = try container.decodeIfPresent(String.self, forKey: .argocdApplication) ?? ""
         argocdTarget = try container.decodeIfPresent(String.self, forKey: .argocdTarget) ?? ""
+        if let storedDroneConfigs = try container.decodeIfPresent(
+            [ReleaseDroneConfiguration].self,
+            forKey: .droneConfigurations
+        ) {
+            droneConfigurations = storedDroneConfigs
+        } else if let legacy = Self.legacyDroneConfiguration(
+            enabled: droneEnabled,
+            serverURL: droneServerURL,
+            repository: droneRepository,
+            promoteTarget: dronePromoteTarget
+        ) {
+            droneConfigurations = [legacy]
+        } else {
+            droneConfigurations = []
+        }
+        if let storedArgoConfigs = try container.decodeIfPresent(
+            [ReleaseArgoCDConfiguration].self,
+            forKey: .argoCDConfigurations
+        ) {
+            argoCDConfigurations = storedArgoConfigs
+        } else if let legacy = Self.legacyArgoCDConfiguration(
+            enabled: argocdEnabled,
+            serverURL: argocdServerURL,
+            application: argocdApplication,
+            target: argocdTarget
+        ) {
+            argoCDConfigurations = [legacy]
+        } else {
+            argoCDConfigurations = []
+        }
+        if let storedTestNodes = try container.decodeIfPresent(
+            [ReleaseWorkflowNode].self,
+            forKey: .testWorkflowNodes
+        ) {
+            testWorkflowNodes = Array(
+                storedTestNodes.prefix(ReleaseAutomationSettings.maximumWorkflowNodes)
+            )
+        } else {
+            testWorkflowNodes = ReleaseWorkflowNode.legacyTestWorkflowNodes(
+                droneEnabled: droneEnabled,
+                droneConfigID: droneConfigurations.first?.id,
+                argocdEnabled: argocdEnabled,
+                argoCDConfigID: argoCDConfigurations.first?.id
+            )
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -537,6 +929,9 @@ public struct ReleaseProjectProfile: Codable, Hashable, Sendable {
         try container.encode(argocdServerURL, forKey: .argocdServerURL)
         try container.encode(argocdApplication, forKey: .argocdApplication)
         try container.encode(argocdTarget, forKey: .argocdTarget)
+        try container.encode(droneConfigurations, forKey: .droneConfigurations)
+        try container.encode(argoCDConfigurations, forKey: .argoCDConfigurations)
+        try container.encode(testWorkflowNodes, forKey: .testWorkflowNodes)
     }
 }
 
@@ -638,6 +1033,10 @@ public enum ReleaseAutomationSettings {
 
     public static var defaultWorkflowNodes: [ReleaseWorkflowNode] {
         [.modifyVersion(), .createPullRequest()]
+    }
+
+    public static var defaultTestWorkflowNodes: [ReleaseWorkflowNode] {
+        [.pullTestBranch(), .mergeSourceToTest(), .pushTestBranch()]
     }
 
     /// 解析项目配置的 Drone Promote 目标列表，按逗号/分号/换行拆分并去重。

@@ -28,20 +28,11 @@ struct ReleaseSettingsPane: View {
     @State private var branchOptionsByProject: [String: [String]] = [:]
     @State private var branchLoadingProjects: Set<String> = []
     @State private var branchOptionTasks: [String: Task<Void, Never>] = [:]
-    @State private var droneToken = ""
-    @State private var hasStoredDroneToken = false
-    @State private var droneTokenMessage = ""
-    @State private var droneTokenIsError = false
-    @State private var dronePromoteTargetFields: [String] = [""]
-    @FocusState private var focusedPromoteTargetIndex: Int?
-    @State private var argoCDToken = ""
-    @State private var hasStoredArgoCDToken = false
-    @State private var argoCDTokenMessage = ""
-    @State private var argoCDTokenIsError = false
 
     private enum PublishMode: String, CaseIterable, Hashable, Identifiable {
         case test
         case production
+        case services
 
         var id: String { rawValue }
     }
@@ -110,6 +101,30 @@ struct ReleaseSettingsPane: View {
         )
     }
 
+    /// 当前发布/测试模式编辑的流程节点列表。
+    private var activeWorkflowNodes: [ReleaseWorkflowNode] {
+        get {
+            publishMode == .production
+                ? activeConfiguration.workflowNodes
+                : profile.testWorkflowNodes
+        }
+        nonmutating set {
+            let limited = Array(newValue.prefix(ReleaseAutomationSettings.maximumWorkflowNodes))
+            if publishMode == .production {
+                activeConfiguration.workflowNodes = limited
+            } else {
+                profile.testWorkflowNodes = limited
+            }
+        }
+    }
+
+    private var activeWorkflowNodesBinding: Binding<[ReleaseWorkflowNode]> {
+        Binding(
+            get: { self.activeWorkflowNodes },
+            set: { self.activeWorkflowNodes = $0 }
+        )
+    }
+
     private func selectReleaseConfiguration(_ id: UUID) {
         selectedConfigurationID = id
         activeBranchPicker = nil
@@ -126,11 +141,14 @@ struct ReleaseSettingsPane: View {
                 switch publishMode {
                 case .test:
                     testEnvironmentSection
+                    workflowNodesSection
                 case .production:
                     releaseConfigurationSection
                     branchRulesSection
                     workflowNodesSection
                     templateSection
+                case .services:
+                    serviceConfigurationsSection
                 }
             } else {
                 Text(L10n.t(isLoadingProjects ? "正在读取项目列表…" : "没有可配置的仓库项目，请先打开一个 Git 仓库。"))
@@ -141,8 +159,6 @@ struct ReleaseSettingsPane: View {
         }
         .task {
             await refreshProjects()
-            await loadStoredDroneTokenState()
-            await loadStoredArgoCDTokenState()
         }
         .onDisappear {
             for task in branchOptionTasks.values {
@@ -158,9 +174,6 @@ struct ReleaseSettingsPane: View {
             guard !selectedProjectKey.isEmpty, newValue != loadedProfile else { return }
             saveProfile(newValue, for: selectedProjectKey)
             loadedProfile = newValue
-        }
-        .onChange(of: dronePromoteTargetFields) { _, _ in
-            syncPromoteTargetsToProfile()
         }
         .sheet(item: $editingWorkflowNode) { request in
             workflowNodeEditorSheet(nodeID: request.nodeID)
@@ -228,6 +241,12 @@ struct ReleaseSettingsPane: View {
                         title: L10n.t("生产"),
                         systemImage: "shippingbox",
                         help: L10n.t("生产发布配置")
+                    ),
+                    KnotSegmentedOption(
+                        value: PublishMode.services,
+                        title: L10n.t("服务配置"),
+                        systemImage: "server.rack",
+                        help: L10n.t("Drone 与 Argo CD 服务配置")
                     ),
                 ],
                 selection: $publishMode,
@@ -440,11 +459,15 @@ struct ReleaseSettingsPane: View {
         )
     }
 
+    private var serviceConfigurationsSection: some View {
+        ReleaseServiceConfigurationsView(profile: $profile)
+    }
+
     private var testEnvironmentSection: some View {
         section("测试环境发布") {
             SettingsInfoCard(
                 title: "发布到测试环境",
-                description: "分支右键「发布 → 发布到测试环境…」会先拉取最新测试分支，再将来源分支合并到测试分支并推送。"
+                description: "分支右键「发布 → 发布到测试环境…」会按下方测试发布流程节点执行；可配置拉取、合并、推送测试分支，以及 Drone 构建、Promote 与 Argo CD 部署监控节点。"
             )
             branchPickerField(
                 title: "测试分支",
@@ -462,7 +485,7 @@ struct ReleaseSettingsPane: View {
 
             SettingsInfoCard(
                 title: "测试环境发布线程池",
-                description: "不同项目可同时执行测试环境发布与 Drone 打包监控；超出并发数的任务进入全局队列。同一仓库的任务按顺序执行。"
+                description: "不同项目可同时执行测试环境发布与监控节点；超出并发数的任务进入全局队列。同一仓库的任务按顺序执行。"
             )
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -514,272 +537,54 @@ struct ReleaseSettingsPane: View {
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 14)
                 .fixedSize(horizontal: false, vertical: true)
-
-            SettingsCard(
-                "Drone 自动监控并 Promote",
-                description: "测试分支推送后只监控本次推送提交对应的 Drone 构建；打包成功后以 Promote 目标作为 Deployment 类型自动触发 Promote。需要保存 Drone 访问令牌。",
-                isOn: $profile.droneEnabled
-            )
-            if profile.droneEnabled {
-                SettingsFieldRow(
-                    title: "Drone 地址",
-                    placeholder: "https://drone.example.com",
-                    text: $profile.droneServerURL
-                )
-                SettingsFieldRow(
-                    title: "Drone 仓库",
-                    placeholder: "owner/repo",
-                    text: $profile.droneRepository
-                )
-                dronePromoteTargetsEditor
-                Text(verbatim: L10n.t("Promote 目标即 Drone Promote 创建的 Deployment 类型（例如 test）。可添加多个目标：仅配置一个目标时自动触发；配置多个目标时需在测试环境发布窗口选择本次目标。仅触发本次推送对应的测试分支构建。"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .fixedSize(horizontal: false, vertical: true)
-                SettingsFieldRow(
-                    title: "Drone 令牌",
-                    placeholder: hasStoredDroneToken
-                        ? L10n.t("已保存，输入新令牌可替换")
-                        : "Drone Personal Access Token",
-                    text: $droneToken,
-                    secure: true
-                )
-                HStack(spacing: 8) {
-                    Button(L10n.t("保存 Drone 令牌")) {
-                        Task { await saveDroneToken() }
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
-                    .disabled(droneToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if hasStoredDroneToken {
-                        Button(L10n.t("移除 Drone 令牌")) {
-                            Task { await removeDroneToken() }
-                        }
-                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                if !droneTokenMessage.isEmpty {
-                    Text(verbatim: droneTokenMessage)
-                        .font(KnotTheme.Fonts.footnote)
-                        .foregroundStyle(
-                            droneTokenIsError
-                                ? KnotTheme.Colors.nimbleNegative
-                                : .secondary
-                        )
-                        .padding(.horizontal, 14)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            SettingsCard(
-                "Argo CD 部署监控",
-                description: "测试分支推送（以及启用 Drone 时完成 Promote）后轮询 Argo CD 应用，确认同步成功、健康状态正常且对应容器/工作负载已启动后再标记发布完成。需要保存 Argo CD 访问令牌。",
-                isOn: $profile.argocdEnabled
-            )
-            if profile.argocdEnabled {
-                SettingsFieldRow(
-                    title: "Argo 地址",
-                    placeholder: "https://argo.example.com",
-                    text: $profile.argocdServerURL
-                )
-                SettingsFieldRow(
-                    title: "应用名称",
-                    placeholder: "my-app",
-                    text: $profile.argocdApplication
-                )
-                SettingsFieldRow(
-                    title: "容器名称",
-                    placeholder: "可选，例如 my-api",
-                    text: $profile.argocdTarget
-                )
-                Text(verbatim: L10n.t("容器名称可填写容器、Pod 或工作负载名称关键字，匹配资源名称或镜像；留空时等待 Argo CD 应用整体同步且健康。"))
-                    .font(KnotTheme.Fonts.footnote)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .fixedSize(horizontal: false, vertical: true)
-                SettingsFieldRow(
-                    title: "访问令牌",
-                    placeholder: hasStoredArgoCDToken
-                        ? L10n.t("已保存，输入新令牌可替换")
-                        : "Argo CD Account Token",
-                    text: $argoCDToken,
-                    secure: true
-                )
-                HStack(spacing: 8) {
-                    Button(L10n.t("保存 Argo 令牌")) {
-                        Task { await saveArgoCDToken() }
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
-                    .disabled(argoCDToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if hasStoredArgoCDToken {
-                        Button(L10n.t("移除 Argo 令牌")) {
-                            Task { await removeArgoCDToken() }
-                        }
-                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                if !argoCDTokenMessage.isEmpty {
-                    Text(verbatim: argoCDTokenMessage)
-                        .font(KnotTheme.Fonts.footnote)
-                        .foregroundStyle(
-                            argoCDTokenIsError
-                                ? KnotTheme.Colors.nimbleNegative
-                                : .secondary
-                        )
-                        .padding(.horizontal, 14)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
         }
-    }
-
-    private var dronePromoteTargetsEditor: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(L10n.t("Promote 目标"))
-                .font(KnotTheme.Fonts.calloutSemibold)
-                .frame(width: 70, alignment: .leading)
-                .padding(.top, 5)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(Array(dronePromoteTargetFields.enumerated()), id: \.offset) { index, _ in
-                    HStack(spacing: 6) {
-                        TextField(
-                            "",
-                            text: Binding(
-                                get: {
-                                    dronePromoteTargetFields.indices.contains(index)
-                                        ? dronePromoteTargetFields[index]
-                                        : ""
-                                },
-                                set: { newValue in
-                                    guard dronePromoteTargetFields.indices.contains(index) else { return }
-                                    dronePromoteTargetFields[index] = newValue
-                                }
-                            ),
-                            prompt: Text(verbatim: index == 0 ? "test" : "staging")
-                        )
-                        .focused($focusedPromoteTargetIndex, equals: index)
-                        .knotFieldSurface()
-                        .frame(maxWidth: 320)
-                        .accessibilityLabel(Text(verbatim: "\(L10n.t("Promote 目标")) \(index + 1)"))
-
-                        if dronePromoteTargetFields.count > 1 {
-                            Button {
-                                removePromoteTarget(at: index)
-                            } label: {
-                                Image(systemName: "minus.circle")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 24, height: 26)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(L10n.t("移除"))
-                            .accessibilityLabel(Text(verbatim: L10n.t("移除")))
-                        }
-                    }
-                }
-
-                Button {
-                    addPromoteTarget()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(L10n.t("添加目标"))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(
-                        KnotTheme.Colors.nimbleModified.opacity(0.10),
-                        in: Capsule(style: .continuous)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                KnotTheme.Colors.nimbleModified.opacity(0.32),
-                                lineWidth: 0.6
-                            )
-                    )
-                    .contentShape(Capsule(style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(L10n.t("添加目标"))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-    }
-
-    private func addPromoteTarget() {
-        dronePromoteTargetFields.append("")
-        focusedPromoteTargetIndex = dronePromoteTargetFields.count - 1
-    }
-
-    private func removePromoteTarget(at index: Int) {
-        guard dronePromoteTargetFields.count > 1,
-              dronePromoteTargetFields.indices.contains(index) else { return }
-        dronePromoteTargetFields.remove(at: index)
-        if let focusedPromoteTargetIndex {
-            if focusedPromoteTargetIndex == index {
-                self.focusedPromoteTargetIndex = nil
-            } else if focusedPromoteTargetIndex > index {
-                self.focusedPromoteTargetIndex = focusedPromoteTargetIndex - 1
-            }
-        }
-    }
-
-    private func syncPromoteTargetsToProfile() {
-        let raw = dronePromoteTargetFields
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
-        guard profile.dronePromoteTarget != raw else { return }
-        profile.dronePromoteTarget = raw
-    }
-
-    private static func promoteTargetFields(from profile: ReleaseProjectProfile) -> [String] {
-        let targets = profile.dronePromoteTargets
-        return targets.isEmpty ? [""] : targets
     }
 
     private var hasVersionNode: Bool {
-        activeConfiguration.workflowNodes.contains { $0.kind == .modifyVersion }
+        activeWorkflowNodes.contains { $0.kind == .modifyVersion }
     }
 
     private var canAppendWorkflowNode: Bool {
-        activeConfiguration.workflowNodes.count < ReleaseAutomationSettings.maximumWorkflowNodes
+        activeWorkflowNodes.count < ReleaseAutomationSettings.maximumWorkflowNodes
+    }
+
+    private var availableWorkflowKinds: [ReleaseWorkflowNode.Kind] {
+        switch publishMode {
+        case .production:
+            return [.modifyVersion, .waitVersionTagBuild, .createPullRequest]
+        case .test:
+            return [
+                .pullTestBranch,
+                .mergeSourceToTest,
+                .pushTestBranch,
+                .droneBuild,
+                .dronePromote,
+                .argocdDeploy,
+            ]
+        case .services:
+            return []
+        }
     }
 
     private var workflowNodesSection: some View {
-        section("发布流程节点") {
+        let isTest = publishMode == .test
+        return section(isTest ? "测试发布流程节点" : "发布流程节点") {
             SettingsInfoCard(
-                title: "一键创建发布流程",
+                title: isTest ? "测试环境发布流程" : "一键创建发布流程",
                 description: LocalizedStringKey(L10n.tFormat(
-                    "按顺序执行发布流程节点，最多 %d 个。点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。",
+                    "按顺序执行发布流程节点，最多 %d 个。点击节点卡片可编辑配置或调整顺序，点击下方按钮选择要添加的节点类型。",
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
             )
-            if activeConfiguration.workflowNodes.isEmpty {
-                Text(L10n.t("当前项目尚未配置发布流程节点。"))
+            if activeWorkflowNodes.isEmpty {
+                Text(L10n.t(isTest ? "当前项目尚未配置测试发布流程节点。" : "当前项目尚未配置发布流程节点。"))
                     .font(KnotTheme.Fonts.body)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
             } else {
                 VStack(spacing: 8) {
-                    ForEach(Array(activeConfiguration.workflowNodes.enumerated()), id: \.element.id) { index, node in
+                    ForEach(Array(activeWorkflowNodes.enumerated()), id: \.element.id) { index, node in
                         WorkflowNodePillCard(
                             index: index,
                             kind: node.kind,
@@ -800,7 +605,7 @@ struct ReleaseSettingsPane: View {
                 Spacer(minLength: 0)
                 Text(verbatim: L10n.tFormat(
                     "节点 %d / %d",
-                    activeConfiguration.workflowNodes.count,
+                    activeWorkflowNodes.count,
                     ReleaseAutomationSettings.maximumWorkflowNodes
                 ))
                 .font(KnotTheme.Fonts.footnote)
@@ -812,7 +617,7 @@ struct ReleaseSettingsPane: View {
 
     private var addWorkflowNodeMenu: some View {
         Menu {
-            ForEach(ReleaseWorkflowNode.Kind.allCases, id: \.self) { kind in
+            ForEach(availableWorkflowKinds, id: \.self) { kind in
                 Button {
                     addWorkflowNode(kind)
                 } label: {
@@ -834,18 +639,24 @@ struct ReleaseSettingsPane: View {
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(
-                canAppendWorkflowNode ? KnotTheme.Colors.nimbleModified : .secondary
+                canAppendWorkflowNode && !availableWorkflowKinds.isEmpty
+                    ? KnotTheme.Colors.nimbleModified
+                    : .secondary
             )
             .padding(.horizontal, 12)
             .frame(height: 28)
             .background(
-                KnotTheme.Colors.nimbleModified.opacity(canAppendWorkflowNode ? 0.10 : 0.05),
+                KnotTheme.Colors.nimbleModified.opacity(
+                    canAppendWorkflowNode && !availableWorkflowKinds.isEmpty ? 0.10 : 0.05
+                ),
                 in: Capsule(style: .continuous)
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        KnotTheme.Colors.nimbleModified.opacity(canAppendWorkflowNode ? 0.35 : 0.15),
+                        KnotTheme.Colors.nimbleModified.opacity(
+                            canAppendWorkflowNode && !availableWorkflowKinds.isEmpty ? 0.35 : 0.15
+                        ),
                         lineWidth: 0.6
                     )
             )
@@ -863,6 +674,20 @@ struct ReleaseSettingsPane: View {
             return L10n.t("修改并保存版本号")
         case .createPullRequest:
             return L10n.t("为指定项目创建合并请求")
+        case .waitVersionTagBuild:
+            return L10n.t("等待版本标签构建完成")
+        case .pullTestBranch:
+            return L10n.t("拉取最新测试分支")
+        case .mergeSourceToTest:
+            return L10n.t("合并来源分支到测试分支")
+        case .pushTestBranch:
+            return L10n.t("推送测试分支")
+        case .droneBuild:
+            return L10n.t("监控 Drone 构建")
+        case .dronePromote:
+            return L10n.t("触发 Drone Promote")
+        case .argocdDeploy:
+            return L10n.t("监控 Argo CD 部署")
         }
     }
 
@@ -872,7 +697,40 @@ struct ReleaseSettingsPane: View {
             return "number"
         case .createPullRequest:
             return "arrow.triangle.pull"
+        case .waitVersionTagBuild:
+            return "tag"
+        case .pullTestBranch:
+            return "arrow.down.circle"
+        case .mergeSourceToTest:
+            return "arrow.triangle.merge"
+        case .pushTestBranch:
+            return "arrow.up.to.line"
+        case .droneBuild:
+            return "paperplane"
+        case .dronePromote:
+            return "arrow.up.forward.circle"
+        case .argocdDeploy:
+            return "shippingbox"
         }
+    }
+
+    private var testBranchDisplay: String {
+        let branch = profile.testBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return branch.isEmpty ? ReleaseAutomationSettings.defaultTestBranch : branch
+    }
+
+    private func droneConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
+        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+            return L10n.t("未选择 Drone 配置")
+        }
+        return config.displayName
+    }
+
+    private func argoCDConfigurationLabel(_ node: ReleaseWorkflowNode) -> String {
+        guard let config = profile.argoCDConfiguration(id: node.integrationID) else {
+            return L10n.t("未选择 Argo CD 配置")
+        }
+        return config.displayName
     }
 
     private func workflowNodeSummary(_ node: ReleaseWorkflowNode) -> String {
@@ -881,7 +739,11 @@ struct ReleaseSettingsPane: View {
             if node.versionRules.isEmpty {
                 return L10n.t("未配置版本文件规则")
             }
-            return L10n.tFormat("%d 个版本文件规则", node.versionRules.count)
+            let titles = node.versionRules.map(\.displayTitle).filter { !$0.isEmpty }
+            if titles.isEmpty {
+                return L10n.tFormat("%d 个版本文件规则", node.versionRules.count)
+            }
+            return titles.joined(separator: "、")
         case .createPullRequest:
             let projectName: String
             if node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -893,15 +755,39 @@ struct ReleaseSettingsPane: View {
             let source = node.sourceBranch.trimmingCharacters(in: .whitespacesAndNewlines)
             let target = node.targetBranch.trimmingCharacters(in: .whitespacesAndNewlines)
             return "\(projectName) · \(source.isEmpty ? "—" : source) → \(target.isEmpty ? "—" : target)"
+        case .waitVersionTagBuild:
+            let template = node.tagTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(droneConfigurationLabel(node)) · \(template.isEmpty ? "{version}" : template)"
+        case .pullTestBranch:
+            return L10n.tFormat("拉取测试分支 %@", testBranchDisplay)
+        case .mergeSourceToTest:
+            return L10n.tFormat("来源分支 → %@", testBranchDisplay)
+        case .pushTestBranch:
+            return L10n.tFormat("推送测试分支 %@", testBranchDisplay)
+        case .droneBuild:
+            return "\(droneConfigurationLabel(node)) · \(testBranchDisplay)"
+        case .dronePromote:
+            let target = node.promoteTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetText = target.isEmpty ? L10n.t("按配置目标") : target
+            return "\(droneConfigurationLabel(node)) · \(targetText)"
+        case .argocdDeploy:
+            let config = profile.argoCDConfiguration(id: node.integrationID)
+            let application = config?.application.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if application.isEmpty {
+                return L10n.tFormat("Argo CD %@", argoCDConfigurationLabel(node))
+            }
+            return "\(argoCDConfigurationLabel(node)) · \(application)"
         }
     }
 
     private func canAddWorkflowNode(kind: ReleaseWorkflowNode.Kind) -> Bool {
-        guard canAppendWorkflowNode else { return false }
+        guard canAppendWorkflowNode, availableWorkflowKinds.contains(kind) else { return false }
         switch kind {
         case .modifyVersion:
             return !hasVersionNode
-        case .createPullRequest:
+        case .pullTestBranch, .mergeSourceToTest, .pushTestBranch:
+            return !activeWorkflowNodes.contains { $0.kind == kind }
+        default:
             return true
         }
     }
@@ -913,18 +799,49 @@ struct ReleaseSettingsPane: View {
         switch kind {
         case .modifyVersion:
             node = .modifyVersion()
-            activeConfiguration.workflowNodes.insert(node, at: 0)
+            activeWorkflowNodes.insert(node, at: 0)
         case .createPullRequest:
             node = .createPullRequest()
-            activeConfiguration.workflowNodes.append(node)
+            activeWorkflowNodes.append(node)
+        case .waitVersionTagBuild:
+            node = .waitVersionTagBuild(droneConfigID: profile.droneConfigurations.first?.id)
+            activeWorkflowNodes.append(node)
+        case .pullTestBranch:
+            node = .pullTestBranch()
+            activeWorkflowNodes.append(node)
+        case .mergeSourceToTest:
+            node = .mergeSourceToTest()
+            activeWorkflowNodes.append(node)
+        case .pushTestBranch:
+            node = .pushTestBranch()
+            activeWorkflowNodes.append(node)
+        case .droneBuild:
+            node = .droneBuild(droneConfigID: profile.droneConfigurations.first?.id)
+            activeWorkflowNodes.append(node)
+        case .dronePromote:
+            node = .dronePromote(droneConfigID: profile.droneConfigurations.first?.id)
+            activeWorkflowNodes.append(node)
+        case .argocdDeploy:
+            node = .argocdDeploy(argoCDConfigID: profile.argoCDConfigurations.first?.id)
+            activeWorkflowNodes.append(node)
         }
         editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
     }
 
     private func deleteWorkflowNode(_ nodeID: UUID) {
         ruleError = nil
-        activeConfiguration.workflowNodes.removeAll { $0.id == nodeID }
+        activeWorkflowNodes.removeAll { $0.id == nodeID }
         dismissWorkflowNodeEditor()
+    }
+
+    private func moveWorkflowNode(_ nodeID: UUID, by offset: Int) {
+        guard let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) else { return }
+        let destination = index + offset
+        guard activeWorkflowNodes.indices.contains(destination) else { return }
+        var nodes = activeWorkflowNodes
+        nodes.swapAt(index, destination)
+        activeWorkflowNodes = nodes
+        ruleError = nil
     }
 
     private func dismissWorkflowNodeEditor() {
@@ -937,8 +854,8 @@ struct ReleaseSettingsPane: View {
     private func workflowNodeEditorSheet(nodeID: UUID) -> some View {
         let binding = workflowNodeBinding(nodeID: nodeID)
         let current = binding.wrappedValue
-        let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
-        let total = max(activeConfiguration.workflowNodes.count, 1)
+        let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
+        let total = activeWorkflowNodes.count
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ZStack {
@@ -952,7 +869,7 @@ struct ReleaseSettingsPane: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: workflowNodeTitle(current.kind))
                         .font(KnotTheme.Fonts.largeTitle)
-                    Text(verbatim: L10n.tFormat("节点 %d / %d", index + 1, total))
+                    Text(verbatim: L10n.tFormat("节点 %d / %d", index + 1, max(total, 1)))
                         .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -972,6 +889,16 @@ struct ReleaseSettingsPane: View {
                         modifyVersionNodeBody(node: binding)
                     case .createPullRequest:
                         pullRequestNodeBody(node: binding)
+                    case .waitVersionTagBuild:
+                        waitVersionTagBuildNodeBody(node: binding)
+                    case .droneBuild:
+                        droneBuildNodeBody(node: binding)
+                    case .dronePromote:
+                        dronePromoteNodeBody(node: binding)
+                    case .argocdDeploy:
+                        argocdDeployNodeBody(node: binding)
+                    case .pullTestBranch, .mergeSourceToTest, .pushTestBranch:
+                        staticTestStepBody(node: binding)
                     }
                     if let ruleError {
                         Text(verbatim: ruleError)
@@ -991,6 +918,26 @@ struct ReleaseSettingsPane: View {
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
 
+                Button {
+                    moveWorkflowNode(nodeID, by: -1)
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .disabled(index == 0)
+                .help(L10n.t("上移节点"))
+
+                Button {
+                    moveWorkflowNode(nodeID, by: 1)
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .disabled(index >= total - 1)
+                .help(L10n.t("下移节点"))
+
                 Spacer(minLength: 0)
 
                 Button(L10n.t("完成")) {
@@ -1001,7 +948,7 @@ struct ReleaseSettingsPane: View {
             }
         }
         .padding(18)
-        .frame(width: 640, height: current.kind == .modifyVersion ? 500 : 440)
+        .frame(width: 640, height: editorHeight(for: current.kind))
         .knotSheetSurface()
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -1030,6 +977,19 @@ struct ReleaseSettingsPane: View {
         }
     }
 
+    private func editorHeight(for kind: ReleaseWorkflowNode.Kind) -> CGFloat {
+        switch kind {
+        case .modifyVersion:
+            return 540
+        case .waitVersionTagBuild, .droneBuild, .dronePromote, .argocdDeploy:
+            return 460
+        case .createPullRequest:
+            return 460
+        case .pullTestBranch, .mergeSourceToTest, .pushTestBranch:
+            return 380
+        }
+    }
+
     private var templateSection: some View {
         section("提交与合并请求模板") {
             SettingsFieldRow(
@@ -1053,14 +1013,14 @@ struct ReleaseSettingsPane: View {
     private func workflowNodeBinding(nodeID: UUID) -> Binding<ReleaseWorkflowNode> {
         Binding(
             get: {
-                activeConfiguration.workflowNodes.first(where: { $0.id == nodeID })
+                activeWorkflowNodes.first(where: { $0.id == nodeID })
                     ?? .modifyVersion(id: nodeID)
             },
             set: { updated in
-                guard let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+                guard let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) else {
                     return
                 }
-                activeConfiguration.workflowNodes[index] = updated
+                activeWorkflowNodes[index] = updated
             }
         )
     }
@@ -1150,6 +1110,212 @@ struct ReleaseSettingsPane: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func nodePickerRow<Content: View>(
+        title: LocalizedStringKey,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(KnotTheme.Fonts.calloutSemibold)
+                .frame(width: 70, alignment: .leading)
+            content()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+    }
+
+    private func droneConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let configs = profile.droneConfigurations
+        let selectedID = node.wrappedValue.integrationID
+        return VStack(alignment: .leading, spacing: 4) {
+            nodePickerRow(title: "Drone 配置") {
+                if configs.isEmpty {
+                    Text(L10n.t("请先在「服务配置」中添加 Drone 配置"))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Picker("", selection: Binding(
+                        get: { selectedID },
+                        set: { newID in
+                            node.wrappedValue.integrationID = newID
+                            if node.wrappedValue.kind == .dronePromote {
+                                let targets = profile.droneConfiguration(id: newID)?
+                                    .normalizedPromoteTargets ?? []
+                                let explicit = node.wrappedValue.promoteTarget
+                                if !explicit.isEmpty, !targets.contains(explicit) {
+                                    node.wrappedValue.promoteTarget = ""
+                                }
+                            }
+                        }
+                    )) {
+                        if !configs.contains(where: { $0.id == selectedID }) {
+                            Text(L10n.t("请选择 Drone 配置")).tag(UUID?.none)
+                        }
+                        ForEach(configs) { config in
+                            Text(verbatim: config.displayName).tag(Optional(config.id))
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+            if let config = profile.droneConfiguration(id: selectedID) {
+                let repo = config.repository.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(verbatim: L10n.tFormat(
+                    "地址：%@ · 仓库：%@ · Promote 目标：%@",
+                    config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "—" : config.serverURL,
+                    repo.isEmpty ? "—" : repo,
+                    config.normalizedPromoteTargets.isEmpty
+                        ? "—" : config.normalizedPromoteTargets.joined(separator: " / ")
+                ))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func argoCDConfigurationPicker(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let configs = profile.argoCDConfigurations
+        let selectedID = node.wrappedValue.integrationID
+        return VStack(alignment: .leading, spacing: 4) {
+            nodePickerRow(title: "Argo 配置") {
+                if configs.isEmpty {
+                    Text(L10n.t("请先在「服务配置」中添加 Argo CD 配置"))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Picker("", selection: Binding(
+                        get: { selectedID },
+                        set: { node.wrappedValue.integrationID = $0 }
+                    )) {
+                        if !configs.contains(where: { $0.id == selectedID }) {
+                            Text(L10n.t("请选择 Argo CD 配置")).tag(UUID?.none)
+                        }
+                        ForEach(configs) { config in
+                            Text(verbatim: config.displayName).tag(Optional(config.id))
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+            if let config = profile.argoCDConfiguration(id: selectedID) {
+                let target = config.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(verbatim: L10n.tFormat(
+                    "地址：%@ · 应用：%@ · 容器：%@",
+                    config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "—" : config.serverURL,
+                    config.application.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "—" : config.application,
+                    target.isEmpty ? L10n.t("等待应用整体健康") : target
+                ))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func waitVersionTagBuildNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        Text(L10n.t("等待当前发布版本对应标签的 Drone 构建完成。标签名由模板生成，支持 {version}、{branch}、{base}、{source} 占位符。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        droneConfigurationPicker(node: node)
+        SettingsFieldRow(
+            title: "标签模板",
+            placeholder: "{version} 或 v{version}",
+            text: node.tagTemplate
+        )
+        Text(verbatim: L10n.t("例如版本号为 1.2.3 时，{version} 对应 1.2.3，v{version} 对应 v1.2.3；节点将等待对应标签的 Drone 构建成功后再继续。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 14)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func droneBuildNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        Text(L10n.t("监控本次推送的测试分支提交在 Drone 中创建的构建；打包成功后才继续后续节点。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        droneConfigurationPicker(node: node)
+    }
+
+    @ViewBuilder
+    private func dronePromoteNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let config = profile.droneConfiguration(id: node.wrappedValue.integrationID)
+        let targets = config?.normalizedPromoteTargets ?? []
+        let explicit = node.wrappedValue.promoteTarget
+        Text(L10n.t("使用前面 Drone 构建节点的构建编号触发 Promote。可在配置中维护多个目标，或在此处固定本次目标。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        droneConfigurationPicker(node: node)
+        nodePickerRow(title: "Promote 目标") {
+            Picker("", selection: node.promoteTarget) {
+                Text(L10n.t("运行时选择（多目标时提示选择）")).tag("")
+                if !explicit.isEmpty, !targets.contains(explicit) {
+                    Text(verbatim: explicit).tag(explicit)
+                }
+                ForEach(targets, id: \.self) { target in
+                    Text(verbatim: target).tag(target)
+                }
+            }
+            .labelsHidden()
+        }
+        if config == nil {
+            Text(L10n.t("请选择可用的 Drone 配置后设置 Promote 目标。"))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func argocdDeployNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        Text(L10n.t("轮询所选 Argo CD 应用，确认同步成功、健康状态正常且目标容器/工作负载已启动后再继续。"))
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        argoCDConfigurationPicker(node: node)
+    }
+
+    @ViewBuilder
+    private func staticTestStepBody(node: Binding<ReleaseWorkflowNode>) -> some View {
+        let branch = testBranchDisplay
+        switch node.wrappedValue.kind {
+        case .pullTestBranch:
+            Text(verbatim: L10n.tFormat("先拉取远端测试分支 %@ 到本地。", branch))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+        case .mergeSourceToTest:
+            Text(verbatim: L10n.tFormat("将发起发布的分支合并到测试分支 %@。", branch))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+        case .pushTestBranch:
+            Text(verbatim: L10n.tFormat("将合并后的测试分支 %@ 推送到远端。", branch))
+                .font(KnotTheme.Fonts.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+        default:
+            EmptyView()
+        }
+    }
+
     private var branchPlaceholderOptions: [BranchPlaceholderOption] {
         [
             BranchPlaceholderOption(token: "{branch}", detail: L10n.t("当前发布分支")),
@@ -1225,7 +1391,7 @@ struct ReleaseSettingsPane: View {
     private func branchValue(for target: BranchPickerTarget) -> String {
         switch target.destination {
         case .workflowNode(let nodeID, let field):
-            guard let node = activeConfiguration.workflowNodes.first(where: { $0.id == nodeID }) else {
+            guard let node = activeWorkflowNodes.first(where: { $0.id == nodeID }) else {
                 return ""
             }
             switch field {
@@ -1240,14 +1406,14 @@ struct ReleaseSettingsPane: View {
     private func setBranchValue(_ value: String, for target: BranchPickerTarget) {
         switch target.destination {
         case .workflowNode(let nodeID, let field):
-            guard let index = activeConfiguration.workflowNodes.firstIndex(where: { $0.id == nodeID }) else {
+            guard let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) else {
                 return
             }
             switch field {
             case .source:
-                activeConfiguration.workflowNodes[index].sourceBranch = value
+                activeWorkflowNodes[index].sourceBranch = value
             case .target:
-                activeConfiguration.workflowNodes[index].targetBranch = value
+                activeWorkflowNodes[index].targetBranch = value
             }
         case .testBranch:
             profile.testBranch = value
@@ -1581,8 +1747,6 @@ struct ReleaseSettingsPane: View {
         let stored = ReleaseProjectProfileStore.profile(for: identity)
         profile = stored
         loadedProfile = stored
-        dronePromoteTargetFields = Self.promoteTargetFields(from: stored)
-        focusedPromoteTargetIndex = nil
         if let id = selectedConfigurationID,
            stored.releaseConfigurations.contains(where: { $0.id == id }) {
             selectedConfigurationID = id
@@ -1600,74 +1764,6 @@ struct ReleaseSettingsPane: View {
             repositoryPath: project.repositoryPath
         )
         ReleaseProjectProfileStore.save(value, for: identity)
-    }
-
-    private func loadStoredDroneTokenState() async {
-        let hasToken = await Task.detached(priority: .utility) {
-            DroneCredentialStore.token() != nil
-        }.value
-        hasStoredDroneToken = hasToken
-    }
-
-    private func saveDroneToken() async {
-        let value = droneToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        do {
-            try await Task.detached(priority: .utility) {
-                try DroneCredentialStore.save(token: value)
-            }.value
-            droneToken = ""
-            hasStoredDroneToken = true
-            droneTokenMessage = L10n.t("已保存 Drone 令牌到钥匙串。")
-            droneTokenIsError = false
-        } catch {
-            droneTokenMessage = SecretRedactor.redact(error.localizedDescription)
-            droneTokenIsError = true
-        }
-    }
-
-    private func removeDroneToken() async {
-        await Task.detached(priority: .utility) {
-            DroneCredentialStore.remove()
-        }.value
-        hasStoredDroneToken = false
-        droneToken = ""
-        droneTokenMessage = L10n.t("已移除 Drone 令牌。")
-        droneTokenIsError = false
-    }
-
-    private func loadStoredArgoCDTokenState() async {
-        let hasToken = await Task.detached(priority: .utility) {
-            ArgoCDCredentialStore.token() != nil
-        }.value
-        hasStoredArgoCDToken = hasToken
-    }
-
-    private func saveArgoCDToken() async {
-        let value = argoCDToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        do {
-            try await Task.detached(priority: .utility) {
-                try ArgoCDCredentialStore.save(token: value)
-            }.value
-            argoCDToken = ""
-            hasStoredArgoCDToken = true
-            argoCDTokenMessage = L10n.t("已保存 Argo CD 令牌到钥匙串。")
-            argoCDTokenIsError = false
-        } catch {
-            argoCDTokenMessage = SecretRedactor.redact(error.localizedDescription)
-            argoCDTokenIsError = true
-        }
-    }
-
-    private func removeArgoCDToken() async {
-        await Task.detached(priority: .utility) {
-            ArgoCDCredentialStore.remove()
-        }.value
-        hasStoredArgoCDToken = false
-        argoCDToken = ""
-        argoCDTokenMessage = L10n.t("已移除 Argo CD 令牌。")
-        argoCDTokenIsError = false
     }
 
     // MARK: - Helpers
@@ -1747,7 +1843,7 @@ struct ReleaseSettingsPane: View {
     }
 
     private func ruleLocation(ruleID: UUID) -> (nodeIndex: Int, ruleIndex: Int)? {
-        for (nodeIndex, node) in activeConfiguration.workflowNodes.enumerated() {
+        for (nodeIndex, node) in activeWorkflowNodes.enumerated() {
             if let ruleIndex = node.versionRules.firstIndex(where: { $0.id == ruleID }) {
                 return (nodeIndex, ruleIndex)
             }
@@ -1757,23 +1853,23 @@ struct ReleaseSettingsPane: View {
 
     private func updateRulePath(_ rawPath: String, for ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        let previous = activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        let previous = activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
         guard rawPath != previous.filePath else { return }
-        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath = rawPath
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let detected = ReleaseVersionFileRule.inferredKind(forPath: trimmed)
-        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = detected
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = detected
         let existingField = previous.fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let defaultField = ReleaseVersionFileRule.defaultField(for: detected)
         if detected == .regex {
             if previous.kind != .regex && (existingField.isEmpty || existingField == "version" || existingField == "CFBundleShortVersionString") {
-                activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = ""
+                activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = ""
             }
         } else if existingField.isEmpty
                     || existingField == "version"
                     || existingField == "CFBundleShortVersionString" {
-            activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = defaultField
+            activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = defaultField
         }
     }
 
@@ -1788,7 +1884,21 @@ struct ReleaseSettingsPane: View {
             ruleError = L10n.t("请选择有效的本地文件。")
             return
         }
-        updateRulePath(storedPath(for: url), for: ruleID)
+        let path = storedPath(for: url)
+        updateRulePath(path, for: ruleID)
+        if let location = ruleLocation(ruleID: ruleID),
+           let data = try? Data(contentsOf: url),
+           data.count <= 2 * 1024 * 1024,
+           let content = String(data: data, encoding: .utf8),
+           let detected = ReleaseVersionFileRule.detectedConfiguration(
+               filePath: path,
+               content: content
+           ) {
+            activeWorkflowNodes[location.nodeIndex]
+                .versionRules[location.ruleIndex].kind = detected.kind
+            activeWorkflowNodes[location.nodeIndex]
+                .versionRules[location.ruleIndex].fieldOrPattern = detected.fieldOrPattern
+        }
         ruleError = nil
         activeSheet = nil
         if openPatternAfterPick {
@@ -1810,7 +1920,7 @@ struct ReleaseSettingsPane: View {
 
     private func beginSelection(for rule: ReleaseVersionFileRule) {
         guard let location = ruleLocation(ruleID: rule.id) else { return }
-        if activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath
+        if activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].filePath
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             activeSheet = .filePicker(
                 VersionFilePickerRequest(
@@ -1826,7 +1936,7 @@ struct ReleaseSettingsPane: View {
 
     private func presentPatternSelection(for ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        let updated = activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
+        let updated = activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex]
         let path = updated.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         guard let fileURL = resolvedVersionFileURL(for: path),
@@ -1866,8 +1976,8 @@ struct ReleaseSettingsPane: View {
 
     private func applyGeneratedPattern(_ pattern: String, to ruleID: UUID) {
         guard let location = ruleLocation(ruleID: ruleID) else { return }
-        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
-        activeConfiguration.workflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].kind = .regex
+        activeWorkflowNodes[location.nodeIndex].versionRules[location.ruleIndex].fieldOrPattern = pattern
         ruleError = nil
     }
 
@@ -1876,34 +1986,38 @@ struct ReleaseSettingsPane: View {
     ) -> some View {
         let ruleID = rule.wrappedValue.id
         let isDropTarget = dropTargetRuleID == ruleID
+        let compactPath = rule.wrappedValue.compactFilePath
         return VStack(alignment: .leading, spacing: 7) {
             TextField(
                 "",
-                text: Binding(
-                    get: { rule.wrappedValue.filePath },
-                    set: { updateRulePath($0, for: ruleID) }
-                ),
-                prompt: Text(L10n.t("相对项目路径或绝对路径，例如 package.json / /Users/.../pom.xml"))
+                text: rule.displayName,
+                prompt: Text(L10n.t("配置名称（可选），例如 主版本 / 前端版本"))
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 11.5, weight: .semibold))
             .knotFieldSurface()
 
-            HStack(spacing: 8) {
-                Picker("", selection: rule.kind) {
-                    ForEach(ReleaseVersionFileRule.Kind.allCases, id: \.self) { kind in
-                        Text(verbatim: kindTitle(kind)).tag(kind)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 92)
-
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text(verbatim: compactPath.isEmpty ? L10n.t("未选择版本文件") : compactPath)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(
+                        compactPath.isEmpty
+                            ? KnotTheme.Colors.nimbleTextTertiary
+                            : KnotTheme.Colors.nimbleTextSecondary
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(rule.wrappedValue.filePath.isEmpty ? L10n.t("未选择版本文件") : rule.wrappedValue.filePath)
+                Spacer(minLength: 4)
                 Button {
                     beginFilePick(for: rule.wrappedValue)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "folder")
-                        Text(L10n.t("选择项目文件…"))
+                        Text(L10n.t("选择文件…"))
                     }
                     .font(KnotTheme.Fonts.captionMedium)
                     .foregroundStyle(KnotTheme.Colors.nimbleModified)
@@ -1938,11 +2052,9 @@ struct ReleaseSettingsPane: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("打开文件并框选版本号生成正则"))
 
-                Spacer(minLength: 0)
-
                 Button {
                     if let location = ruleLocation(ruleID: ruleID) {
-                        activeConfiguration.workflowNodes[location.nodeIndex].versionRules.remove(at: location.ruleIndex)
+                        activeWorkflowNodes[location.nodeIndex].versionRules.remove(at: location.ruleIndex)
                     }
                     ruleError = nil
                 } label: {
@@ -1955,14 +2067,24 @@ struct ReleaseSettingsPane: View {
                 .help(L10n.t("删除版本文件规则"))
             }
 
-            TextField(
-                "",
-                text: rule.fieldOrPattern,
-                prompt: Text(kindPlaceholder(rule.wrappedValue.kind))
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-            .knotFieldSurface()
+            HStack(spacing: 8) {
+                Picker("", selection: rule.kind) {
+                    ForEach(ReleaseVersionFileRule.Kind.allCases, id: \.self) { kind in
+                        Text(verbatim: kindTitle(kind)).tag(kind)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 92)
+
+                TextField(
+                    "",
+                    text: rule.fieldOrPattern,
+                    prompt: Text(kindPlaceholder(rule.wrappedValue.kind))
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .knotFieldSurface()
+            }
         }
         .padding(11)
         .background(
@@ -2014,13 +2136,19 @@ private struct WorkflowNodeEditRequest: Identifiable {
 }
 
 private extension ReleaseWorkflowNode.Kind {
-    /// 不同节点类型使用不同语义色：版本修改为蓝色，合并请求为紫色。
+    /// 不同节点类型使用不同语义色。
     var accentColor: Color {
         switch self {
-        case .modifyVersion:
+        case .modifyVersion, .droneBuild, .dronePromote:
             return KnotTheme.Colors.nimbleModified
         case .createPullRequest:
             return KnotTheme.Colors.nimbleRenamed
+        case .waitVersionTagBuild:
+            return KnotTheme.Colors.nimbleGroupOrange
+        case .pullTestBranch, .mergeSourceToTest, .pushTestBranch:
+            return KnotTheme.Colors.nimbleGroupTeal
+        case .argocdDeploy:
+            return KnotTheme.Colors.nimblePositive
         }
     }
 }

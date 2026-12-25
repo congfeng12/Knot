@@ -33,6 +33,7 @@ struct ReleaseBranchSheet: View {
         case merge
         case version(UUID)
         case push
+        case waitTagBuild(UUID)
         case pullRequest(UUID)
 
         var id: String {
@@ -40,6 +41,7 @@ struct ReleaseBranchSheet: View {
             case .merge: return "merge"
             case .version(let id): return "version-\(id.uuidString)"
             case .push: return "push"
+            case .waitTagBuild(let id): return "waitTagBuild-\(id.uuidString)"
             case .pullRequest(let id): return "pullRequest-\(id.uuidString)"
             }
         }
@@ -76,6 +78,9 @@ struct ReleaseBranchSheet: View {
     @State private var started = false
     @State private var validationMessage: String?
     @State private var pullRequestURLs: [UUID: URL] = [:]
+    @State private var droneBuildURLs: [UUID: URL] = [:]
+    @State private var waitTagBuildMessages: [UUID: String] = [:]
+    @State private var isReadingVersion = false
     @State private var releaseProjects: [ReleaseProjectMetadata] = []
     @State private var workTask: Task<Void, Never>?
 
@@ -117,10 +122,23 @@ struct ReleaseBranchSheet: View {
             steps.append(.version(versionNode.id))
         }
         steps.append(.push)
-        for node in selectedConfiguration.workflowNodes where node.kind == .createPullRequest {
-            steps.append(.pullRequest(node.id))
+        for node in postPushWorkflowNodes {
+            switch node.kind {
+            case .createPullRequest:
+                steps.append(.pullRequest(node.id))
+            case .waitVersionTagBuild:
+                steps.append(.waitTagBuild(node.id))
+            default:
+                break
+            }
         }
         return steps
+    }
+
+    private var postPushWorkflowNodes: [ReleaseWorkflowNode] {
+        selectedConfiguration.workflowNodes.filter {
+            $0.kind == .createPullRequest || $0.kind == .waitVersionTagBuild
+        }
     }
 
     private var localBranches: [RefInfo] {
@@ -557,6 +575,32 @@ struct ReleaseBranchSheet: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .knotFieldSurface()
+                    if !versionRules.isEmpty {
+                        Button {
+                            Task { await readVersionFromConfiguredFile() }
+                        } label: {
+                            if isReadingVersion {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "doc.text.magnifyingglass")
+                                    Text(L10n.t("读取版本"))
+                                }
+                                .font(KnotTheme.Fonts.captionMedium)
+                                .foregroundStyle(KnotTheme.Colors.nimbleModified)
+                            }
+                        }
+                        .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                        .disabled(isReadingVersion)
+                        .help(L10n.t("从已配置的版本文件读取当前版本号"))
+                    }
+                }
+                if !versionRules.isEmpty {
+                    Text(L10n.t("可从基线分支的版本文件读取当前版本号后修改为新发布版本；读取不会自动提交或更新文件。"))
+                        .font(KnotTheme.Fonts.footnote)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 82)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
                     Text(L10n.t("基线分支"))
@@ -654,6 +698,14 @@ struct ReleaseBranchSheet: View {
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 .padding(.top, 1)
+            } else if case .waitTagBuild(let nodeID) = step,
+                      let url = droneBuildURLs[nodeID],
+                      !running {
+                Button(L10n.t("打开 Drone 构建")) {
+                    NSWorkspace.shared.open(url)
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .padding(.top, 1)
             }
         }
         .padding(.horizontal, 10)
@@ -702,6 +754,7 @@ struct ReleaseBranchSheet: View {
         case .merge: return L10n.t("合并到发布分支")
         case .version: return L10n.t("修改版本号并保存")
         case .push: return L10n.t("推送发布分支")
+        case .waitTagBuild: return L10n.t("等待版本标签构建完成")
         case .pullRequest: return L10n.t("创建合并请求")
         }
     }
@@ -711,6 +764,7 @@ struct ReleaseBranchSheet: View {
         case .merge: return "arrow.triangle.merge"
         case .version: return "number"
         case .push: return "arrow.up.to.line"
+        case .waitTagBuild: return "tag"
         case .pullRequest: return "arrow.triangle.pull"
         }
     }
@@ -749,6 +803,13 @@ struct ReleaseBranchSheet: View {
             case .merge: return L10n.t("正在合并来源分支并准备发布分支…")
             case .version: return L10n.t("正在更新版本号文件…")
             case .push: return L10n.t("正在推送发布分支…")
+            case .waitTagBuild(let nodeID):
+                if let message = waitTagBuildMessages[nodeID], !message.isEmpty {
+                    return message
+                }
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                let tag = resolvedTagName(for: node)
+                return L10n.tFormat("正在等待 Drone 标签 %@ 的构建完成…", tag)
             case .pullRequest(let nodeID):
                 let node = workflowNode(id: nodeID)
                 let project = node.map { projectDisplayName(for: $0) } ?? L10n.t("当前项目")
@@ -779,6 +840,16 @@ struct ReleaseBranchSheet: View {
                 return L10n.tFormat(
                     "将推送 %@ 到远端。",
                     resolvedReleaseBranch.isEmpty ? L10n.t("发布分支") : resolvedReleaseBranch
+                )
+            case .waitTagBuild(let nodeID):
+                guard let node = workflowNode(id: nodeID) else { return "" }
+                let tag = resolvedTagName(for: node)
+                let configName = profile.droneConfiguration(id: node.integrationID)?.displayName
+                    ?? L10n.t("未选择 Drone 配置")
+                return L10n.tFormat(
+                    "将使用 Drone 配置“%@”等待标签 %@ 的构建成功。",
+                    configName,
+                    tag
                 )
             case .pullRequest(let nodeID):
                 guard let node = workflowNode(id: nodeID) else { return "" }
@@ -917,6 +988,100 @@ struct ReleaseBranchSheet: View {
         return (project.optionTitle, remoteURL)
     }
 
+    private func baseCommitOIDForVersionRead() -> String? {
+        let base = effectiveBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return nil }
+        for name in [base, "origin/\(base)"] {
+            if let ref = model.snapshot.refs.first(where: {
+                ($0.kind == .branch || $0.kind == .remoteBranch) && $0.shortName == name
+            }) {
+                return ref.oid
+            }
+        }
+        return nil
+    }
+
+    private func readVersionFromConfiguredFile() async {
+        guard let rule = versionRules.first(where: {
+            !$0.filePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else {
+            validationMessage = L10n.t("请先在版本号节点中配置至少一个版本文件规则。")
+            return
+        }
+        isReadingVersion = true
+        defer { isReadingVersion = false }
+        let rawPath = rule.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let content: String
+            let expanded = (rawPath as NSString).expandingTildeInPath
+            if expanded.hasPrefix("/") {
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: expanded)),
+                      let text = String(data: data, encoding: .utf8) else {
+                    throw NSError(
+                        domain: "Knot",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: L10n.tFormat("无法读取版本文件：%@", rawPath)]
+                    )
+                }
+                content = text
+            } else {
+                guard let oid = baseCommitOIDForVersionRead() else {
+                    validationMessage = L10n.tFormat(
+                        "找不到基线分支 %@，无法读取版本文件。",
+                        effectiveBaseBranch
+                    )
+                    return
+                }
+                guard let text = try await model.session.repository.textFile(
+                    path: rawPath,
+                    source: .commit(oid)
+                ) else {
+                    validationMessage = L10n.tFormat(
+                        "在 %@ 中找不到版本文件：%@",
+                        effectiveBaseBranch,
+                        rawPath
+                    )
+                    return
+                }
+                content = text
+            }
+            let current = try rule.readingVersion(from: content)
+            version = current
+            validationMessage = nil
+        } catch {
+            validationMessage = model.describe(error)
+        }
+    }
+
+    private func resolvedTagName(for node: ReleaseWorkflowNode) -> String {
+        let template = node.tagTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTemplate = template.isEmpty ? "{version}" : template
+        return ReleaseAutomationSettings.applyTemplate(
+            effectiveTemplate,
+            version: version.trimmingCharacters(in: .whitespacesAndNewlines),
+            branch: resolvedReleaseBranch,
+            base: effectiveBaseBranch,
+            source: sourceBranch
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func waitTagBuildValidationError(for node: ReleaseWorkflowNode) -> String? {
+        let tag = resolvedTagName(for: node)
+        guard !tag.isEmpty else {
+            return L10n.t("等待标签构建节点生成的标签名为空，请检查标签模板。")
+        }
+        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+            return L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
+        }
+        guard DroneAutomationService.normalizedServerURL(config.serverURL) != nil else {
+            return DroneAutomationError.invalidServerURL.errorDescription
+        }
+        guard DroneAutomationService.parseRepository(config.repository) != nil else {
+            return DroneAutomationError.invalidRepository.errorDescription
+        }
+        return nil
+    }
+
     private func startReleaseFlow() {
         guard !running else { return }
         validationMessage = nil
@@ -936,6 +1101,14 @@ struct ReleaseBranchSheet: View {
             validationMessage = L10n.t("请输入发布版本号。")
             return
         }
+        if isCreateRelease {
+            for node in selectedConfiguration.workflowNodes where node.kind == .waitVersionTagBuild {
+                if let error = waitTagBuildValidationError(for: node) {
+                    validationMessage = error
+                    return
+                }
+            }
+        }
         let rules = versionNode?.versionRules ?? []
         let steps = activeSteps
         stepStates.removeAll()
@@ -943,15 +1116,15 @@ struct ReleaseBranchSheet: View {
             stepStates[step] = .pending
         }
         pullRequestURLs.removeAll()
+        droneBuildURLs.removeAll()
+        waitTagBuildMessages.removeAll()
         running = true
         let base = effectiveBaseBranch
         let startPoint = remoteStartPoint
         let commitTemplate = selectedConfiguration.commitMessageTemplate
         let titleTemplate = selectedConfiguration.pullRequestTitleTemplate
         let shouldUpdateVersion = isCreateRelease && versionNode != nil
-        let pullRequestNodes = isCreateRelease
-            ? selectedConfiguration.workflowNodes.filter { $0.kind == .createPullRequest }
-            : []
+        let postPushNodes = isCreateRelease ? postPushWorkflowNodes : []
         let projectsSnapshot = ReleaseProjectProfileStore.allProjects()
         let currentIdentity = projectIdentity
         workTask = Task { @MainActor in
@@ -1008,7 +1181,9 @@ struct ReleaseBranchSheet: View {
                         L10n.tFormat(
                             "已更新 %d 个版本号文件：%@",
                             prepared.updatedFiles.count,
-                            prepared.updatedFiles.joined(separator: "、")
+                            prepared.updatedFiles
+                                .map { ReleaseVersionFileRule.compactPath($0) }
+                                .joined(separator: "、")
                         )
                     )
                 }
@@ -1026,79 +1201,143 @@ struct ReleaseBranchSheet: View {
             guard !Task.isCancelled else { return }
             stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", branch))
 
-            // 按顺序执行合并请求节点（支持指定项目与分支方向）。
-            for node in pullRequestNodes {
-                let step = StepID.pullRequest(node.id)
-                stepStates[step] = .running
-                do {
-                    let target = try targetProjectResolution(
-                        for: node,
-                        projects: projectsSnapshot,
-                        currentIdentity: currentIdentity
-                    )
-                    let head = resolvedBranchTemplate(
-                        node.sourceBranch,
-                        releaseBranch: branch,
-                        baseBranch: base,
-                        releaseVersion: trimmedVersion
-                    )
-                    let targetBranch = resolvedBranchTemplate(
-                        node.targetBranch,
-                        releaseBranch: branch,
-                        baseBranch: base,
-                        releaseVersion: trimmedVersion
-                    )
-                    guard !head.isEmpty else {
-                        throw GitError.invalidOutput(
-                            command: "pull request",
-                            detail: L10n.t("合并请求的来源分支不能为空。")
+            // 按节点顺序执行合并请求与等待标签构建节点。
+            for node in postPushNodes {
+                switch node.kind {
+                case .createPullRequest:
+                    let step = StepID.pullRequest(node.id)
+                    stepStates[step] = .running
+                    do {
+                        let target = try targetProjectResolution(
+                            for: node,
+                            projects: projectsSnapshot,
+                            currentIdentity: currentIdentity
                         )
+                        let head = resolvedBranchTemplate(
+                            node.sourceBranch,
+                            releaseBranch: branch,
+                            baseBranch: base,
+                            releaseVersion: trimmedVersion
+                        )
+                        let targetBranch = resolvedBranchTemplate(
+                            node.targetBranch,
+                            releaseBranch: branch,
+                            baseBranch: base,
+                            releaseVersion: trimmedVersion
+                        )
+                        guard !head.isEmpty else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的来源分支不能为空。")
+                            )
+                        }
+                        guard !targetBranch.isEmpty else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的目标分支不能为空。")
+                            )
+                        }
+                        guard head != targetBranch else {
+                            throw GitError.invalidOutput(
+                                command: "pull request",
+                                detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
+                            )
+                        }
+                        try BranchName.validate(head)
+                        try BranchName.validate(targetBranch)
+                        let title = ReleaseAutomationSettings.applyTemplate(
+                            titleTemplate,
+                            version: trimmedVersion,
+                            branch: head,
+                            base: targetBranch,
+                            source: sourceBranch
+                        )
+                        let resolvedTitle = title.isEmpty ? "Release \(head)" : title
+                        let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
+                        let summary = try await GitHubPullRequestService.createOrReusePullRequest(
+                            remoteURL: target.remoteURL,
+                            headBranch: head,
+                            baseBranch: targetBranch,
+                            title: resolvedTitle,
+                            body: body
+                        )
+                        guard !Task.isCancelled else { return }
+                        pullRequestURLs[node.id] = summary.url
+                        stepStates[step] = .succeeded(
+                            L10n.tFormat(
+                                "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
+                                target.name,
+                                summary.number,
+                                head,
+                                targetBranch
+                            )
+                        )
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        stepStates[step] = .failed(model.describe(error))
+                        return
                     }
-                    guard !targetBranch.isEmpty else {
-                        throw GitError.invalidOutput(
-                            command: "pull request",
-                            detail: L10n.t("合并请求的目标分支不能为空。")
+
+                case .waitVersionTagBuild:
+                    let step = StepID.waitTagBuild(node.id)
+                    stepStates[step] = .running
+                    do {
+                        guard let config = profile.droneConfiguration(id: node.integrationID) else {
+                            throw GitError.invalidOutput(
+                                command: "drone",
+                                detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
+                            )
+                        }
+                        let tag = resolvedTagName(for: node)
+                        let configID = config.id
+                        let token = await Task.detached(priority: .utility) {
+                            DroneCredentialStore.token(for: configID)
+                        }.value
+                        guard let token, !token.isEmpty else {
+                            throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
+                        }
+                        waitTagBuildMessages[node.id] = L10n.tFormat(
+                            "正在等待 Drone 配置“%@”为标签 %@ 创建构建…",
+                            config.displayName,
+                            tag
                         )
+                        stepStates[step] = .running
+                        let build = try await DroneAutomationService.waitForSuccessfulTagBuild(
+                            serverURL: config.serverURL,
+                            repository: config.repository,
+                            tag: tag,
+                            token: token,
+                            onProgress: { message in
+                                Task { @MainActor in
+                                    if case .running = stepStates[step] ?? .pending {
+                                        waitTagBuildMessages[node.id] = message
+                                    }
+                                }
+                            }
+                        )
+                        guard !Task.isCancelled else { return }
+                        if let url = DroneAutomationService.buildPageURL(
+                            serverURL: config.serverURL,
+                            repository: config.repository,
+                            buildNumber: build.number
+                        ) {
+                            droneBuildURLs[node.id] = url
+                        }
+                        stepStates[step] = .succeeded(
+                            L10n.tFormat(
+                                "Drone 标签 %@ 构建 #%d 已完成。",
+                                tag,
+                                build.number
+                            )
+                        )
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        stepStates[step] = .failed(model.describe(error))
+                        return
                     }
-                    guard head != targetBranch else {
-                        throw GitError.invalidOutput(
-                            command: "pull request",
-                            detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
-                        )
-                    }
-                    try BranchName.validate(head)
-                    try BranchName.validate(targetBranch)
-                    let title = ReleaseAutomationSettings.applyTemplate(
-                        titleTemplate,
-                        version: trimmedVersion,
-                        branch: head,
-                        base: targetBranch,
-                        source: sourceBranch
-                    )
-                    let resolvedTitle = title.isEmpty ? "Release \(head)" : title
-                    let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
-                    let summary = try await GitHubPullRequestService.createOrReusePullRequest(
-                        remoteURL: target.remoteURL,
-                        headBranch: head,
-                        baseBranch: targetBranch,
-                        title: resolvedTitle,
-                        body: body
-                    )
-                    guard !Task.isCancelled else { return }
-                    pullRequestURLs[node.id] = summary.url
-                    stepStates[step] = .succeeded(
-                        L10n.tFormat(
-                            "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
-                            target.name,
-                            summary.number,
-                            head,
-                            targetBranch
-                        )
-                    )
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    stepStates[step] = .failed(model.describe(error))
-                    return
+
+                default:
+                    break
                 }
             }
         }

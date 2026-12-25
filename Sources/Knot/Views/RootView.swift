@@ -34,24 +34,31 @@ struct RootView: View {
     var body: some View {
         let _ = languageRevision
         HStack(spacing: 0) {
-            if showsProjectColumn {
-                WorkspaceTabBar()
-                    .frame(width: KnotTheme.Metrics.sidebarWidth, alignment: .topLeading)
-                    .layoutPriority(1)
-            }
-
-            Group {
-                if let model = appModel.viewModel {
-                    RepoView(model: model)
-                } else {
-                    WelcomeView()
+            if appModel.showSettings {
+                SettingsView(onClose: { appModel.showSettings = false })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                if showsProjectColumn {
+                    WorkspaceTabBar()
+                        .frame(width: KnotTheme.Metrics.sidebarWidth, alignment: .topLeading)
+                        .layoutPriority(1)
                 }
+
+                Group {
+                    if let model = appModel.viewModel {
+                        RepoView(model: model)
+                    } else {
+                        WelcomeView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 1080, minHeight: 680)
+        .animation(KnotMotion.panel, value: appModel.showSettings)
         .overlay {
-            if let model = appModel.viewModel {
+            if !appModel.showSettings, let model = appModel.viewModel {
                 ZStack {
                     BranchDetailOverlay(model: model)
                     TagDetailOverlay(model: model)
@@ -77,12 +84,14 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            TestEnvironmentReleaseDock(
-                center: appModel.testEnvironmentReleaseCenter,
-                containerSize: rootContentSize
-            )
-            .padding(16)
-            .zIndex(25)
+            if !appModel.showSettings {
+                TestEnvironmentReleaseDock(
+                    center: appModel.testEnvironmentReleaseCenter,
+                    containerSize: rootContentSize
+                )
+                .padding(16)
+                .zIndex(25)
+            }
         }
         .knotAnimation(KnotMotion.modalSpring, value: appModel.batchOpenProgress != nil)
         .environment(\.locale, appLocale)
@@ -140,7 +149,7 @@ struct RootView: View {
             )
             #if DEBUG
             if DebugFlags.string("KNOT_PREVIEW_SETTINGS") == "1" {
-                SettingsPreviewWindow.show(appModel: appModel, shortcutStore: shortcutStore)
+                appModel.showSettings = true
             }
             if DebugFlags.string("KNOT_PREVIEW_UPDATE_PROMPT") == "1" {
                 appModel.previewUpdatePromptForDebug()
@@ -262,28 +271,3 @@ private struct MainWindowConfigurator: NSViewRepresentable {
         window.titleVisibility = .hidden
     }
 }
-
-#if DEBUG
-/// Renders the Settings pane in a plain window so UI review tooling can
-/// snapshot it without driving the Settings scene.
-private enum SettingsPreviewWindow {
-    private static var window: NSWindow?
-
-    static func show(appModel: AppModel, shortcutStore: ShortcutStore) {
-        let hosting = NSHostingController(
-            rootView: SettingsView()
-                .environmentObject(appModel)
-                .environmentObject(shortcutStore)
-        )
-        let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        window.title = "Settings preview"
-        window.setContentSize(NSSize(width: 820, height: 640))
-        window.makeKeyAndOrderFront(nil)
-        Self.window = window
-    }
-}
-#endif

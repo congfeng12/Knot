@@ -98,6 +98,149 @@ public enum ReleaseAutomationChecks {
                 "pom.xml"
             )
             c.equal(
+                "默认测试流程节点包含拉取、合并、推送测试分支",
+                ReleaseProjectProfile().testWorkflowNodes.map(\.kind),
+                [.pullTestBranch, .mergeSourceToTest, .pushTestBranch]
+            )
+            c.check("默认发布配置无命名 Drone 配置", ReleaseProjectProfile().droneConfigurations.isEmpty)
+            c.check("默认发布配置无命名 Argo CD 配置", ReleaseProjectProfile().argoCDConfigurations.isEmpty)
+
+            let legacyMonitorJSON = """
+            {
+              "branchPrefixes": "release/",
+              "testBranch": "test",
+              "droneEnabled": true,
+              "droneServerURL": "https://drone.example.com",
+              "droneRepository": "team/perf",
+              "dronePromoteTarget": "test, staging",
+              "argocdEnabled": true,
+              "argocdServerURL": "https://argo.example.com",
+              "argocdApplication": "perf-api",
+              "argocdTarget": "perf-api"
+            }
+            """
+            if let migrated = try? JSONDecoder().decode(
+                ReleaseProjectProfile.self,
+                from: Data(legacyMonitorJSON.utf8)
+            ) {
+                c.equal("旧版 Drone 配置迁移为单个命名配置", migrated.droneConfigurations.count, 1)
+                c.equal(
+                    "旧版 Drone 配置使用兼容 ID",
+                    migrated.droneConfigurations.first?.id,
+                    ReleaseDroneConfiguration.legacyID
+                )
+                c.equal(
+                    "旧版 Drone 配置保留名称与地址",
+                    migrated.droneConfigurations.first?.serverURL,
+                    "https://drone.example.com"
+                )
+                c.equal(
+                    "旧版 Drone 多 Promote 目标迁移到配置",
+                    migrated.droneConfigurations.first?.normalizedPromoteTargets,
+                    ["test", "staging"]
+                )
+                c.equal("旧版 Argo CD 配置迁移为单个命名配置", migrated.argoCDConfigurations.count, 1)
+                c.equal(
+                    "旧版 Argo CD 配置保留应用",
+                    migrated.argoCDConfigurations.first?.application,
+                    "perf-api"
+                )
+                c.equal(
+                    "旧版启用的 Drone/Argo 步骤迁移为流程节点",
+                    migrated.testWorkflowNodes.map(\.kind),
+                    [
+                        .pullTestBranch,
+                        .mergeSourceToTest,
+                        .pushTestBranch,
+                        .droneBuild,
+                        .dronePromote,
+                        .argocdDeploy,
+                    ]
+                )
+                c.equal(
+                    "迁移的 Drone 节点引用迁移后的配置",
+                    migrated.testWorkflowNodes.first { $0.kind == .droneBuild }?.integrationID,
+                    migrated.droneConfigurations.first?.id
+                )
+                c.equal(
+                    "迁移的 Argo CD 节点引用迁移后的配置",
+                    migrated.testWorkflowNodes.first { $0.kind == .argocdDeploy }?.integrationID,
+                    migrated.argoCDConfigurations.first?.id
+                )
+            } else {
+                c.check("解码旧版监控配置", false)
+            }
+
+            let droneTest = ReleaseDroneConfiguration(
+                name: "测试 Drone",
+                serverURL: "https://drone-test.example.com",
+                repository: "team/test",
+                promoteTargets: ["test", "test", "staging"]
+            )
+            let droneProd = ReleaseDroneConfiguration(
+                name: "生产 Drone",
+                serverURL: "https://drone-prod.example.com",
+                repository: "team/prod",
+                promoteTargets: ["prod"]
+            )
+            let argoTest = ReleaseArgoCDConfiguration(
+                name: "测试 Argo CD",
+                serverURL: "https://argo-test.example.com",
+                application: "perf-test",
+                target: "api"
+            )
+            let argoProd = ReleaseArgoCDConfiguration(
+                name: "生产 Argo CD",
+                serverURL: "https://argo-prod.example.com",
+                application: "perf-prod",
+                target: "api"
+            )
+            c.equal(
+                "Drone 配置 Promote 目标自动去重并忽略空项",
+                droneTest.normalizedPromoteTargets,
+                ["test", "staging"]
+            )
+            let namedProfile = ReleaseProjectProfile(
+                workflowNodes: [
+                    .modifyVersion(),
+                    .waitVersionTagBuild(droneConfigID: droneProd.id, tagTemplate: "v{version}"),
+                    .createPullRequest(),
+                ],
+                droneConfigurations: [droneTest, droneProd],
+                argoCDConfigurations: [argoTest, argoProd],
+                testWorkflowNodes: [
+                    .pullTestBranch(),
+                    .mergeSourceToTest(),
+                    .pushTestBranch(),
+                    .droneBuild(droneConfigID: droneTest.id),
+                    .dronePromote(droneConfigID: droneTest.id, promoteTarget: "staging"),
+                    .argocdDeploy(argoCDConfigID: argoTest.id),
+                    .argocdDeploy(argoCDConfigID: argoProd.id),
+                ]
+            )
+            if let data = try? JSONEncoder().encode(namedProfile),
+               let decoded = try? JSONDecoder().decode(ReleaseProjectProfile.self, from: data) {
+                c.equal("命名监控配置与测试流程节点编码往返", decoded, namedProfile)
+                c.equal(
+                    "等待版本标签构建节点保留 Drone 配置与标签模板",
+                    decoded.workflowNodes.first { $0.kind == .waitVersionTagBuild }?.tagTemplate,
+                    "v{version}"
+                )
+                c.equal(
+                    "Drone Promote 节点保留指定目标",
+                    decoded.testWorkflowNodes.first { $0.kind == .dronePromote }?.promoteTarget,
+                    "staging"
+                )
+                c.equal(
+                    "同一测试流程可引用多个 Argo CD 配置",
+                    decoded.testWorkflowNodes.filter { $0.kind == .argocdDeploy }.compactMap(\.integrationID),
+                    [argoTest.id, argoProd.id]
+                )
+            } else {
+                c.check("命名监控配置与测试流程节点编码往返", false)
+            }
+
+            c.equal(
                 "发布流程节点上限为 10",
                 ReleaseAutomationSettings.maximumWorkflowNodes,
                 10
@@ -269,6 +412,160 @@ public enum ReleaseAutomationChecks {
                 ReleaseVersionFileRule.defaultField(for: .plist),
                 "CFBundleShortVersionString"
             )
+        }
+
+        await c.run("ReleaseVersionFileRule metadata") {
+            let legacyJSON = """
+            {"id":"\(UUID().uuidString)","filePath":"package.json","kind":"json","fieldOrPattern":"version"}
+            """
+            let legacyRule = try? JSONDecoder().decode(
+                ReleaseVersionFileRule.self,
+                from: Data(legacyJSON.utf8)
+            )
+            c.equal("旧版版本规则缺少名称时默认为空", legacyRule?.displayName, "")
+
+            let namedRule = ReleaseVersionFileRule(
+                filePath: "/Users/demo/work/dingteam-apps-perf/pom.xml",
+                kind: .regex,
+                fieldOrPattern: "<version>([^<]+)</version>",
+                displayName: "主版本"
+            )
+            let encoded = try? JSONEncoder().encode(namedRule)
+            let decoded = encoded.flatMap {
+                try? JSONDecoder().decode(ReleaseVersionFileRule.self, from: $0)
+            }
+            c.equal("版本文件规则名称编码往返", decoded?.displayName, "主版本")
+            c.equal(
+                "绝对路径仅展示末尾三段",
+                ReleaseVersionFileRule.compactPath(
+                    "/Users/demo/work/dingteam-apps-perf/dingteam-apps-perf-start/pom.xml"
+                ),
+                "…/dingteam-apps-perf/dingteam-apps-perf-start/pom.xml"
+            )
+            c.equal(
+                "浅层相对路径保持紧凑显示",
+                ReleaseVersionFileRule.compactPath("Resources/Info.plist"),
+                "Resources/Info.plist"
+            )
+            c.equal(
+                "自定义名称优先作为配置标题",
+                namedRule.displayTitle,
+                "主版本"
+            )
+            c.equal(
+                "未命名规则标题显示路径尾部",
+                ReleaseVersionFileRule(
+                    filePath: "/a/b/c/d/package.json",
+                    kind: .json,
+                    fieldOrPattern: "version"
+                ).displayTitle,
+                "…/c/d/package.json"
+            )
+
+            let jsonRule = ReleaseVersionFileRule(
+                filePath: "package.json",
+                kind: .json,
+                fieldOrPattern: "version"
+            )
+            let jsonText = "{\"name\":\"demo\",\"version\":\"1.2.3\"}"
+            c.equal(
+                "读取 JSON 当前版本号",
+                try jsonRule.readingVersion(from: jsonText),
+                "1.2.3"
+            )
+            let mavenText = """
+            <project>
+              <parent>
+                <artifactId>dingteam-apps-parent</artifactId>
+                <version>0.0.8.6</version>
+              </parent>
+              <artifactId>dingteam-apps-perf</artifactId>
+              <version>7.96.7</version>
+            </project>
+            """
+            if let detected = ReleaseVersionFileRule.detectedConfiguration(
+                filePath: "pom.xml",
+                content: mavenText
+            ) {
+                c.equal("Maven 自动识别为正则规则", detected.kind, .regex)
+                let mavenRule = ReleaseVersionFileRule(
+                    filePath: "pom.xml",
+                    kind: detected.kind,
+                    fieldOrPattern: detected.fieldOrPattern
+                )
+                c.equal(
+                    "Maven 自动规则读取项目版本而非 parent 版本",
+                    try mavenRule.readingVersion(from: mavenText),
+                    "7.96.7"
+                )
+                let updated = try mavenRule.applying(to: mavenText, version: "7.97.0")
+                c.check("Maven 自动规则替换项目版本", updated.contains("<version>7.97.0</version>"))
+                c.check("Maven 自动规则不替换 parent 版本", updated.contains("<version>0.0.8.6</version>"))
+            } else {
+                c.check("Maven 自动识别版本规则", false)
+            }
+            if let detected = ReleaseVersionFileRule.detectedConfiguration(
+                filePath: "package.json",
+                content: "{\"name\":\"demo\",\"version\":\"1.2.3\"}"
+            ) {
+                c.equal("JSON 自动识别版本字段", detected.kind, .json)
+                c.equal("JSON 自动识别字段名", detected.fieldOrPattern, "version")
+            } else {
+                c.check("JSON 自动识别版本规则", false)
+            }
+            if let detected = ReleaseVersionFileRule.detectedConfiguration(
+                filePath: "Info.plist",
+                content: "<key>CFBundleShortVersionString</key><string>1.0.0</string>"
+            ) {
+                c.equal("Plist 自动识别版本字段", detected.kind, .plist)
+                c.equal("Plist 自动识别字段名", detected.fieldOrPattern, "CFBundleShortVersionString")
+            } else {
+                c.check("Plist 自动识别版本规则", false)
+            }
+            let kustomizationText = """
+            apiVersion: kustomize.config.k8s.io/v1beta1
+            kind: Kustomization
+            images:
+              - name: registry-vpc.cn-hangzhou.aliyuncs.com/dingteam/dingteam-apps-perf-start
+                newTag: 7.97.0
+            #    newTag: 7.48.5
+            """
+            if let detected = ReleaseVersionFileRule.detectedConfiguration(
+                filePath: "kustomization.yaml",
+                content: kustomizationText
+            ) {
+                c.equal("Kustomize 自动识别为 YAML 字段规则", detected.kind, .yaml)
+                c.equal("Kustomize 自动识别 newTag 字段", detected.fieldOrPattern, "newTag")
+                let rule = ReleaseVersionFileRule(
+                    filePath: "kustomization.yaml",
+                    kind: detected.kind,
+                    fieldOrPattern: detected.fieldOrPattern
+                )
+                c.equal(
+                    "Kustomize 自动规则读取当前镜像版本",
+                    try rule.readingVersion(from: kustomizationText),
+                    "7.97.0"
+                )
+                let updated = try rule.applying(to: kustomizationText, version: "7.98.0")
+                c.check("Kustomize 自动规则替换 newTag", updated.contains("newTag: 7.98.0"))
+                c.check("Kustomize 自动规则不替换注释版本", updated.contains("#    newTag: 7.48.5"))
+            } else {
+                c.check("Kustomize 自动识别版本规则", false)
+            }
+            if let detected = ReleaseVersionFileRule.detectedConfiguration(
+                filePath: "gradle.properties",
+                content: "version=2.4.6\nname=demo"
+            ) {
+                c.equal("Properties 自动识别为正则规则", detected.kind, .regex)
+                let rule = ReleaseVersionFileRule(
+                    filePath: "gradle.properties",
+                    kind: detected.kind,
+                    fieldOrPattern: detected.fieldOrPattern
+                )
+                c.equal("Properties 自动正则可读取版本", try rule.readingVersion(from: "version=2.4.6\nname=demo"), "2.4.6")
+            } else {
+                c.check("Properties 自动识别版本规则", false)
+            }
         }
 
         await c.run("ReleaseVersionFileRule") {

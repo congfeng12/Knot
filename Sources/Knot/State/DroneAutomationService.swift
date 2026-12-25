@@ -8,6 +8,8 @@ struct DroneBuildInfo: Sendable, Equatable {
     let commit: String
     let event: String
     let link: URL?
+    /// 标签构建对应的 tag 名称（非标签构建为 nil）。
+    let tag: String?
     /// Promote 创建的 Deployment 类型（Drone `deploy_to`）。
     let deployTo: String?
     /// Drone 构建开始/结束时间（用于估算测试分支历史打包耗时）。
@@ -21,12 +23,15 @@ enum DroneAutomationError: LocalizedError, Sendable {
     case missingPromoteTarget
     case promoteTargetSelectionRequired
     case missingToken
+    case missingTokenForConfiguration(String)
     case apiFailure(Int, String)
     case invalidResponse
     case buildNotFound(branch: String, commit: String)
+    case buildNotFoundTag(tag: String)
     case buildFailed(number: Int, status: String, link: URL?)
     case promoteTargetMismatch(buildNumber: Int, expected: String, actual: String)
     case timeout(branch: String)
+    case timeoutTag(tag: String)
 
     var errorDescription: String? {
         switch self {
@@ -40,12 +45,19 @@ enum DroneAutomationError: LocalizedError, Sendable {
             return L10n.t("配置了多个 Drone Promote 目标，请在测试环境发布窗口选择本次目标后再开始。")
         case .missingToken:
             return L10n.t("尚未保存 Drone 访问令牌，请在 设置 → 发布 中填写 Drone 令牌。")
+        case .missingTokenForConfiguration(let name):
+            return L10n.tFormat(
+                "Drone 配置“%@”尚未保存访问令牌，请在 设置 → 发布 → 服务配置 中填写。",
+                name
+            )
         case .apiFailure(let status, let message):
             return L10n.tFormat("Drone API 请求失败（HTTP %d）：%@", status, message)
         case .invalidResponse:
             return L10n.t("无法解析 Drone API 响应。")
         case .buildNotFound(let branch, let commit):
             return L10n.tFormat("等待超时：未发现分支 %@ 对应提交 %@ 的 Drone 构建。", branch, String(commit.prefix(8)))
+        case .buildNotFoundTag(let tag):
+            return L10n.tFormat("等待超时：未发现标签 %@ 对应的 Drone 构建。", tag)
         case .buildFailed(let number, let status, let link):
             if let link {
                 return L10n.tFormat("Drone 构建 #%d 未成功（状态：%@）：%@", number, status, link.absoluteString)
@@ -60,6 +72,8 @@ enum DroneAutomationError: LocalizedError, Sendable {
             )
         case .timeout(let branch):
             return L10n.tFormat("等待 Drone 分支 %@ 构建超时。", branch)
+        case .timeoutTag(let tag):
+            return L10n.tFormat("等待 Drone 标签 %@ 构建超时。", tag)
         }
     }
 }
@@ -257,6 +271,140 @@ enum DroneAutomationService {
         }
     }
 
+    /// 等待指定 Git 标签（`refs/tags/<tag>`）对应的 Drone 构建成功完成。
+    static func waitForSuccessfulTagBuild(
+        serverURL: String,
+        repository: String,
+        tag: String,
+        token: String,
+        pollInterval: TimeInterval = 5,
+        creationTimeout: TimeInterval = 300,
+        buildTimeout: TimeInterval = 30 * 60,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> DroneBuildInfo {
+        guard let server = normalizedServerURL(serverURL) else {
+            throw DroneAutomationError.invalidServerURL
+        }
+        guard let target = parseRepository(repository) else {
+            throw DroneAutomationError.invalidRepository
+        }
+        let normalizedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedTag.isEmpty else {
+            throw DroneAutomationError.invalidResponse
+        }
+        guard !token.isEmpty else { throw DroneAutomationError.missingToken }
+
+        let startedAt = Date()
+        var foundBuildNumber: Int?
+        var lastMessage = ""
+
+        while true {
+            try Task.checkCancellation()
+            let now = Date()
+            if let number = foundBuildNumber {
+                if let build = try await fetchBuild(
+                    server: server,
+                    owner: target.owner,
+                    repo: target.repo,
+                    number: number,
+                    token: token
+                ) {
+                    if build.status == "success" {
+                        let message = L10n.tFormat(
+                            "Drone 标签 %@ 构建 #%d 打包成功。",
+                            normalizedTag,
+                            build.number
+                        )
+                        if message != lastMessage { onProgress?(message) }
+                        return build
+                    }
+                    if Self.failureStatuses.contains(build.status) {
+                        throw DroneAutomationError.buildFailed(
+                            number: build.number,
+                            status: build.status,
+                            link: buildPageURL(
+                                server: server,
+                                owner: target.owner,
+                                repo: target.repo,
+                                buildNumber: build.number
+                            )
+                        )
+                    }
+                    let message = L10n.tFormat(
+                        "Drone 标签 %@ 构建 #%d 正在运行（状态：%@）…",
+                        normalizedTag,
+                        build.number,
+                        build.status
+                    )
+                    if message != lastMessage {
+                        lastMessage = message
+                        onProgress?(message)
+                    }
+                }
+                if now.timeIntervalSince(startedAt) > buildTimeout {
+                    throw DroneAutomationError.timeoutTag(tag: normalizedTag)
+                }
+            } else {
+                let builds = try await fetchBuilds(
+                    server: server,
+                    owner: target.owner,
+                    repo: target.repo,
+                    branch: nil,
+                    token: token
+                )
+                if let match = builds
+                    .filter({ build in
+                        build.event == "tag" && build.tag == normalizedTag
+                    })
+                    .max(by: { $0.number < $1.number }) {
+                    foundBuildNumber = match.number
+                    if match.status == "success" {
+                        let message = L10n.tFormat(
+                            "Drone 标签 %@ 构建 #%d 打包成功。",
+                            normalizedTag,
+                            match.number
+                        )
+                        onProgress?(message)
+                        return match
+                    }
+                    if Self.failureStatuses.contains(match.status) {
+                        throw DroneAutomationError.buildFailed(
+                            number: match.number,
+                            status: match.status,
+                            link: buildPageURL(
+                                server: server,
+                                owner: target.owner,
+                                repo: target.repo,
+                                buildNumber: match.number
+                            )
+                        )
+                    }
+                    let message = L10n.tFormat(
+                        "已发现 Drone 标签 %@ 构建 #%d（状态：%@），等待构建完成…",
+                        normalizedTag,
+                        match.number,
+                        match.status
+                    )
+                    lastMessage = message
+                    onProgress?(message)
+                } else {
+                    let message = L10n.tFormat(
+                        "正在等待 Drone 为标签 %@ 创建构建…",
+                        normalizedTag
+                    )
+                    if message != lastMessage {
+                        lastMessage = message
+                        onProgress?(message)
+                    }
+                    if now.timeIntervalSince(startedAt) > creationTimeout {
+                        throw DroneAutomationError.buildNotFoundTag(tag: normalizedTag)
+                    }
+                }
+            }
+            try await Task.sleep(nanoseconds: UInt64(max(pollInterval, 0.5) * 1_000_000_000))
+        }
+    }
+
     @discardableResult
     static func promoteBuild(
         serverURL: String,
@@ -327,16 +475,17 @@ enum DroneAutomationService {
         server: URL,
         owner: String,
         repo: String,
-        branch: String,
+        branch: String?,
         token: String
     ) async throws -> [DroneBuildInfo] {
+        var queryItems = [URLQueryItem(name: "per_page", value: "100")]
+        if let branch {
+            queryItems.insert(URLQueryItem(name: "branch", value: branch), at: 0)
+        }
         guard let url = apiURL(
             server: server,
             path: "/api/repos/\(owner)/\(repo)/builds",
-            queryItems: [
-                URLQueryItem(name: "branch", value: branch),
-                URLQueryItem(name: "per_page", value: "100"),
-            ]
+            queryItems: queryItems
         ) else {
             throw DroneAutomationError.invalidResponse
         }
@@ -428,6 +577,7 @@ enum DroneAutomationService {
             commit: commit,
             event: event,
             link: link,
+            tag: parseTag(object),
             deployTo: deployTo,
             startedAt: parseTimestamp(object["started"]),
             finishedAt: parseTimestamp(object["finished"])
@@ -497,6 +647,18 @@ enum DroneAutomationService {
                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
             }
+        }
+        return nil
+    }
+
+    private static func parseTag(_ object: [String: Any]) -> String? {
+        if let ref = object["ref"] as? String, ref.hasPrefix("refs/tags/") {
+            let tag = String(ref.dropFirst("refs/tags/".count))
+            if !tag.isEmpty { return tag }
+        }
+        if let tag = object["tag"] as? String {
+            let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
         }
         return nil
     }

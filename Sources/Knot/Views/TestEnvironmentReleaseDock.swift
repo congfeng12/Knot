@@ -36,13 +36,16 @@ private enum DockAggregateStatus {
 
 private extension TestEnvironmentReleaseTask.Step {
     var displayTitle: String {
-        switch self {
-        case .pullTest: return L10n.t("拉取最新测试分支")
-        case .mergeTest: return L10n.t("合并来源分支到测试分支")
-        case .pushTest: return L10n.t("推送测试分支")
+        switch kind {
+        case .pullTestBranch: return L10n.t("拉取最新测试分支")
+        case .mergeSourceToTest: return L10n.t("合并来源分支到测试分支")
+        case .pushTestBranch: return L10n.t("推送测试分支")
         case .droneBuild: return L10n.t("监控 Drone 测试分支打包")
         case .dronePromote: return L10n.t("自动触发 Promote")
         case .argocdDeploy: return L10n.t("监控 Argo CD 容器启动")
+        case .modifyVersion: return L10n.t("修改并保存版本号")
+        case .createPullRequest: return L10n.t("创建合并请求")
+        case .waitVersionTagBuild: return L10n.t("等待版本标签构建完成")
         }
     }
 }
@@ -684,21 +687,25 @@ private struct TestEnvironmentTaskCard: View {
     }
 
     private var dronePromoteSummary: String? {
-        guard task.profile.droneEnabled else { return nil }
+        var seen = Set<UUID>()
+        var names: [String] = []
+        for node in task.workflowNodes where node.kind == .droneBuild || node.kind == .dronePromote {
+            guard let config = task.droneConfiguration(for: node),
+                  seen.insert(config.id).inserted else { continue }
+            names.append(config.displayName)
+        }
+        guard !names.isEmpty else { return nil }
         let targets = task.promoteTargetOptions
         let targetText = targets.isEmpty
             ? L10n.t("未配置目标")
             : targets.joined(separator: " / ")
-        let repository = task.profile.droneRepository.isEmpty
-            ? L10n.t("未配置仓库")
-            : task.profile.droneRepository
-        return L10n.tFormat("Drone %@ · Promote %@", repository, targetText)
+        return L10n.tFormat("Drone %@ · Promote %@", names.joined(separator: " / "), targetText)
     }
 
     private var argoCDSummary: String? {
-        guard task.profile.argocdEnabled else { return nil }
-        let application = ArgoCDAutomationService.normalizedApplication(task.profile.argocdApplication)
-        let target = task.profile.argocdTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let config = task.activeArgoCDConfiguration else { return nil }
+        let application = ArgoCDAutomationService.normalizedApplication(config.application)
+        let target = config.target.trimmingCharacters(in: .whitespacesAndNewlines)
         let appText = application.isEmpty ? L10n.t("未配置应用") : application
         if target.isEmpty {
             return L10n.tFormat("Argo CD %@", appText)
@@ -946,14 +953,7 @@ private struct TestEnvironmentTaskCard: View {
     }
 
     private func stepTitle(_ step: TestEnvironmentReleaseTask.Step) -> String {
-        switch step {
-        case .pullTest: return L10n.t("拉取最新测试分支")
-        case .mergeTest: return L10n.t("合并来源分支到测试分支")
-        case .pushTest: return L10n.t("推送测试分支")
-        case .droneBuild: return L10n.t("监控 Drone 测试分支打包")
-        case .dronePromote: return L10n.t("自动触发 Promote")
-        case .argocdDeploy: return L10n.t("监控 Argo CD 容器启动")
-        }
+        step.displayTitle
     }
 }
 

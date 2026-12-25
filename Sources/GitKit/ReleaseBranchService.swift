@@ -13,17 +13,75 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
     public var filePath: String
     public var kind: Kind
     public var fieldOrPattern: String
+    /// 设置页展示与节点摘要使用的自定义名称；留空时回退为文件路径尾部。
+    public var displayName: String
 
     public init(
         id: UUID = UUID(),
         filePath: String,
         kind: Kind,
-        fieldOrPattern: String
+        fieldOrPattern: String,
+        displayName: String = ""
     ) {
         self.id = id
         self.filePath = filePath
         self.kind = kind
         self.fieldOrPattern = fieldOrPattern
+        self.displayName = displayName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case filePath
+        case kind
+        case fieldOrPattern
+        case displayName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let decodedPath = try container.decodeIfPresent(String.self, forKey: .filePath) ?? ""
+        filePath = decodedPath
+        kind = try container.decodeIfPresent(Kind.self, forKey: .kind)
+            ?? Self.inferredKind(forPath: decodedPath)
+        fieldOrPattern = try container.decodeIfPresent(String.self, forKey: .fieldOrPattern) ?? ""
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(filePath, forKey: .filePath)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(fieldOrPattern, forKey: .fieldOrPattern)
+        try container.encode(displayName, forKey: .displayName)
+    }
+
+    /// 设置页和节点摘要展示的短路径：只保留末尾最多三个路径组件。
+    public static func compactPath(_ raw: String, maxComponents: Int = 3) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let isAbsolute = trimmed.hasPrefix("/")
+        let components = trimmed.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        guard !components.isEmpty else { return trimmed }
+        let limit = max(1, maxComponents)
+        if components.count <= limit {
+            return isAbsolute ? "/" + components.joined(separator: "/") : components.joined(separator: "/")
+        }
+        return "…/" + components.suffix(limit).joined(separator: "/")
+    }
+
+    public var compactFilePath: String {
+        Self.compactPath(filePath)
+    }
+
+    /// 自定义名称优先；未命名时显示路径尾部。
+    public var displayTitle: String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let compact = compactFilePath
+        return compact.isEmpty ? "—" : compact
     }
 
     /// 根据文件后缀推断默认的文件格式。
@@ -49,88 +107,207 @@ public struct ReleaseVersionFileRule: Codable, Hashable, Sendable, Identifiable 
         }
     }
 
-    /// 在文件内容中定位并替换版本号。返回更新后的完整文件内容。
-    public func applying(to content: String, version: String) throws -> String {
-        // 正则规则中的行首缩进和行尾空格可能参与匹配，不能裁剪；
-        // JSON/YAML/Plist 的字段名则忽略首尾空白。
-        let field: String
-        switch kind {
-        case .regex:
-            field = fieldOrPattern
-        case .json, .yaml, .plist:
-            field = fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ReleaseBranchError.invalidVersionRule(filePath)
-        }
-        let pattern: String
-        let options: NSRegularExpression.Options
-        let replacementEscape: (String) -> String
+    /// 从已选文件内容中自动识别版本号字段或正则模式，用于选择文件后自动生成规则。
+    public static func detectedConfiguration(
+        filePath: String,
+        content: String
+    ) -> (kind: Kind, fieldOrPattern: String)? {
+        let kind = inferredKind(forPath: filePath)
         switch kind {
         case .json:
-            let escapedKey = NSRegularExpression.escapedPattern(for: field)
-            pattern = "\"(\(escapedKey))\"\\s*:\\s*\"([^\"]*)\""
-            options = []
-            replacementEscape = { value in
-                value
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "\"", with: "\\\"")
+            if let key = firstMatch(pattern: "\"([A-Za-z0-9_.-]*version[A-Za-z0-9_.-]*)\"\\s*:\\s*\"([^\"]+)\"", in: content, capture: 1) {
+                return (.json, key)
             }
+            return nil
         case .yaml:
-            let escapedKey = NSRegularExpression.escapedPattern(for: field)
-            pattern = "^([ \\t]*\(escapedKey)[ \\t]*:[ \\t]*[\"']?)([^\\s\"'#]+)([\"']?[ \\t]*(?:#.*)?$)"
-            options = [.anchorsMatchLines]
-            replacementEscape = { $0 }
-        case .plist:
-            let escapedKey = NSRegularExpression.escapedPattern(for: field)
-            pattern = "(<key>\\s*\(escapedKey)\\s*</key>\\s*<string>)([^<]*)(</string>)"
-            options = []
-            replacementEscape = { value in
-                value
-                    .replacingOccurrences(of: "&", with: "&amp;")
-                    .replacingOccurrences(of: "<", with: "&lt;")
-                    .replacingOccurrences(of: ">", with: "&gt;")
+            // Kustomize 使用 images[].newTag 记录镜像版本，优先于普通 version 字段识别。
+            if let key = firstMatch(pattern: "^[ \\t]*(newTag)[ \\t]*:[ \\t]*[\"']?([^\\s\"'#]+)", in: content, capture: 1) {
+                return (.yaml, key)
             }
+            if let key = firstMatch(pattern: "^[ \\t]*([A-Za-z0-9_.-]*version[A-Za-z0-9_.-]*)[ \\t]*:[ \\t]*[\"']?([^\\s\"'#]+)", in: content, capture: 1) {
+                return (.yaml, key)
+            }
+            return nil
+        case .plist:
+            if let key = firstMatch(pattern: "<key>\\s*([^<]*version[^<]*)\\s*</key>\\s*<string>([^<]+)</string>", in: content, capture: 1) {
+                return (.plist, key.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            return nil
         case .regex:
-            pattern = field
-            options = []
-            replacementEscape = { $0 }
+            // Maven/Gradle 风格：先移除 parent 块，再匹配项目 artifactId 紧随其后的版本号，
+            // 避免误把 parent.version 当成项目版本。
+            let withoutParent = content.replacingOccurrences(
+                of: "<parent>[\\s\\S]*?</parent>",
+                with: "",
+                options: .regularExpression
+            )
+            if let match = firstMatchAndRange(
+                pattern: "<artifactId>([^<]+)</artifactId>\\s*<version>([^<]+)</version>",
+                in: withoutParent,
+                capture: 2
+            ), !match.value.isEmpty,
+               let artifact = match.key?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !artifact.isEmpty {
+                let escapedArtifact = NSRegularExpression.escapedPattern(for: artifact)
+                return (
+                    .regex,
+                    "<artifactId>\(escapedArtifact)</artifactId>\\s*<version>([^<]+)</version>"
+                )
+            }
+            if let match = firstMatchAndRange(
+                pattern: "^[ \\t]*([A-Za-z0-9_.-]*version[A-Za-z0-9_.-]*)[ \\t]*[=:][ \\t]*[\"']?([^\\s\"'#,]+)",
+                in: content,
+                capture: 2
+            ), !match.value.isEmpty {
+                let key = match.key ?? "version"
+                return (.regex, "^[ \\t]*\(NSRegularExpression.escapedPattern(for: key))[ \\t]*[=:][ \\t]*[\"']?([^\\s\"'#,]+)")
+            }
+            return nil
         }
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+    }
+
+    /// 读取文件中当前命中的版本号文本，不修改内容。
+    public func readingVersion(from content: String) throws -> String {
+        let (regex, valueCaptureIndex) = try compiledMatcher()
+        let ns = content as NSString
+        guard let match = regex.firstMatch(
+            in: content,
+            range: NSRange(location: 0, length: ns.length)
+        ) else {
+            throw ReleaseBranchError.versionFieldNotFound(
+                filePath: filePath,
+                field: normalizedField
+            )
+        }
+        guard match.numberOfRanges > valueCaptureIndex else {
             throw ReleaseBranchError.invalidVersionRule(filePath)
         }
+        let range = match.range(at: valueCaptureIndex)
+        guard range.location != NSNotFound else {
+            throw ReleaseBranchError.versionFieldNotFound(
+                filePath: filePath,
+                field: normalizedField
+            )
+        }
+        return ns.substring(with: range)
+    }
+
+    /// 在文件内容中定位并替换版本号。返回更新后的完整文件内容。
+    public func applying(to content: String, version: String) throws -> String {
+        let (regex, valueCaptureIndex) = try compiledMatcher()
         let ns = content as NSString
         let range = NSRange(location: 0, length: ns.length)
         guard let match = regex.firstMatch(in: content, range: range) else {
             throw ReleaseBranchError.versionFieldNotFound(
                 filePath: filePath,
-                field: field
+                field: normalizedField
             )
         }
-        let valueRange: NSRange
-        switch kind {
-        case .json, .yaml, .plist:
-            // JSON uses capture 1 = key and capture 2 = value; YAML/plist
-            // use capture 1 = prefix, capture 2 = value, capture 3 = suffix.
-            valueRange = match.range(at: 2)
-        case .regex:
-            guard match.numberOfRanges >= 2 else {
-                throw ReleaseBranchError.invalidVersionRule(filePath)
-            }
-            valueRange = match.range(at: 1)
+        guard match.numberOfRanges > valueCaptureIndex else {
+            throw ReleaseBranchError.invalidVersionRule(filePath)
         }
+        let valueRange = match.range(at: valueCaptureIndex)
         guard valueRange.location != NSNotFound else {
             throw ReleaseBranchError.versionFieldNotFound(
                 filePath: filePath,
-                field: field
+                field: normalizedField
             )
         }
         let mutable = NSMutableString(string: content)
         mutable.replaceCharacters(
             in: valueRange,
-            with: replacementEscape(version)
+            with: Self.replacementValue(version, kind: kind)
         )
         return mutable as String
+    }
+
+    private var normalizedField: String {
+        switch kind {
+        case .regex:
+            return fieldOrPattern
+        case .json, .yaml, .plist:
+            return fieldOrPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private func compiledMatcher() throws -> (NSRegularExpression, Int) {
+        let field = normalizedField
+        guard !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ReleaseBranchError.invalidVersionRule(filePath)
+        }
+        let pattern: String
+        let options: NSRegularExpression.Options
+        let valueCaptureIndex: Int
+        switch kind {
+        case .json:
+            let escapedKey = NSRegularExpression.escapedPattern(for: field)
+            pattern = "\"(\(escapedKey))\"\\s*:\\s*\"([^\"]*)\""
+            options = []
+            valueCaptureIndex = 2
+        case .yaml:
+            let escapedKey = NSRegularExpression.escapedPattern(for: field)
+            pattern = "^([ \\t]*\(escapedKey)[ \\t]*:[ \\t]*[\"']?)([^\\s\"'#]+)([\"']?[ \\t]*(?:#.*)?$)"
+            options = [.anchorsMatchLines]
+            valueCaptureIndex = 2
+        case .plist:
+            let escapedKey = NSRegularExpression.escapedPattern(for: field)
+            pattern = "(<key>\\s*\(escapedKey)\\s*</key>\\s*<string>)([^<]*)(</string>)"
+            options = []
+            valueCaptureIndex = 2
+        case .regex:
+            pattern = field
+            options = []
+            valueCaptureIndex = 1
+        }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            throw ReleaseBranchError.invalidVersionRule(filePath)
+        }
+        if kind == .regex, regex.numberOfCaptureGroups < 1 {
+            throw ReleaseBranchError.invalidVersionRule(filePath)
+        }
+        return (regex, valueCaptureIndex)
+    }
+
+    private static func replacementValue(_ version: String, kind: Kind) -> String {
+        switch kind {
+        case .json:
+            return version
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+        case .plist:
+            return version
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        case .yaml, .regex:
+            return version
+        }
+    }
+
+    private static func firstMatch(pattern: String, in content: String, capture: Int) -> String? {
+        firstMatchAndRange(pattern: pattern, in: content, capture: capture)?.value
+    }
+
+    private static func firstMatchAndRange(
+        pattern: String,
+        in content: String,
+        capture: Int
+    ) -> (value: String, key: String?)? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines, .caseInsensitive]) else {
+            return nil
+        }
+        let ns = content as NSString
+        guard let match = regex.firstMatch(
+            in: content,
+            range: NSRange(location: 0, length: ns.length)
+        ), match.numberOfRanges > capture else {
+            return nil
+        }
+        let range = match.range(at: capture)
+        guard range.location != NSNotFound else { return nil }
+        let keyRange = match.numberOfRanges > 1 ? match.range(at: 1) : NSRange(location: 0, length: 0)
+        let key = keyRange.location != NSNotFound ? ns.substring(with: keyRange) : nil
+        return (ns.substring(with: range), key)
     }
 }
 

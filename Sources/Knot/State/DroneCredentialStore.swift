@@ -4,10 +4,20 @@ import PlatformKit
 /// Drone 访问令牌存储：只保存到 macOS 钥匙串，不进入项目配置或 UserDefaults。
 enum DroneCredentialStore {
     private static let keychain = KeychainStore(service: "com.knot.gitclient.drone")
-    private static let account = "accessToken"
+    private static let legacyAccount = "accessToken"
+
+    private static func account(for configID: UUID) -> String {
+        configID == ReleaseDroneConfiguration.legacyID
+            ? legacyAccount
+            : "config.\(configID.uuidString.lowercased())"
+    }
 
     static func token() -> String? {
-        guard let value = keychain.value(for: account)?
+        token(for: ReleaseDroneConfiguration.legacyID)
+    }
+
+    static func token(for configID: UUID) -> String? {
+        guard let value = keychain.value(for: account(for: configID))?
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !value.isEmpty else {
             return nil
@@ -16,12 +26,20 @@ enum DroneCredentialStore {
     }
 
     static func save(token: String) throws {
+        try save(token: token, for: ReleaseDroneConfiguration.legacyID)
+    }
+
+    static func save(token: String, for configID: UUID) throws {
         let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        try keychain.set(value, for: account)
+        try keychain.set(value, for: account(for: configID))
     }
 
     static func remove() {
-        keychain.remove(account: account)
+        remove(configID: ReleaseDroneConfiguration.legacyID)
+    }
+
+    static func remove(configID: UUID) {
+        keychain.remove(account: account(for: configID))
     }
 }
