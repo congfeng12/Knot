@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.8.10--beta-purple" alt="0.8.10-beta">
+  <img src="https://img.shields.io/badge/version-0.8.11--beta-purple" alt="0.8.11-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.8.10 Beta 已发布**。本次 Beta 将全部 AI Key、GitHub / Gitea、Drone 与 Argo CD 访问令牌统一收敛到本机 AES-256-GCM 加密凭据库：所有令牌保存在单个加密文件，主密钥保存在本地应用支持目录的独立密钥文件中（目录 0700、文件 0600），读取全程不经过系统钥匙串、不会弹出密码框；旧版钥匙串中的主密钥与分散条目只做无交互静默迁移。发布流程节点支持拖拽调整顺序；Drone / Argo CD 配置保留在各项目内，访问令牌按服务地址跨项目共享，并自动恢复 0.8.9 全局模式中已编辑或引用的项目配置。包含 0.8.9 的 Drone 等待无限超时、YAML 框选与 GitOps 版本规则自动分析、测试 / 生产发布 AI 合并冲突协助、设置关闭按钮返回主界面，以及 0.8.8 的合并代码协助、统一测试 / 生产发布面板、设置全窗口与发布节点 / 版本识别等能力。Developer ID 签名、Hardened Runtime、Apple 公证 / stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.8.11 Beta 已发布**。本次 Beta 聚焦发布流程、设置入口与凭据读取体验：生产发布执行到「修改版本号」节点时暂停并弹出选择窗口，可选择「发布全部文件」或「按勾选的文件修改」；设置页左上角改为带返回图标的「返回」按钮，主界面项目栏与首页侧栏左下角新增「设置」入口；统一加密凭据库主密钥改存本地应用支持目录的独立密钥文件（目录 0700、文件 0600），读取全程不经过系统钥匙串、不会弹出密码框，旧版钥匙串主密钥与分散条目仅做无交互静默迁移。包含 0.8.10 的统一 AES-256-GCM 加密凭据库、发布流程节点拖拽排序、Drone / Argo CD 项目级配置与共享令牌，以及 0.8.9 的 Drone 等待无限超时、YAML 框选与 GitOps 版本规则自动分析、测试 / 生产发布 AI 合并冲突协助和 0.8.8 的合并代码协助、统一测试 / 生产发布面板、设置全窗口与发布节点 / 版本识别等能力。Developer ID 签名、Hardened Runtime、Apple 公证 / stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -182,6 +182,7 @@
 - 分支选择默认展示匹配前缀（默认 `release/`）的本地分支，也可切换远端分支搜索；搜索版本号（如 `1.0.50`）本地无匹配时自动切换到远端分支，远端也不存在时按配置前缀自动生成 `release/1.0.50` 等目标分支名并从基线分支创建。
 - 准备发布分支前先拉取并整合远端同名发布分支的最新提交（本地落后时以远端为起点，本地已包含远端时直接沿用，分叉时先合并远端），避免远端领先导致推送被 non-fast-forward 拒绝；合并与版本修改在临时 detached worktree 中完成，不污染当前工作区；完成后推送发布分支，并按「发布流程节点」顺序执行。
 - 「修改并保存版本号」节点支持 JSON / YAML / Plist 字段与正则捕获组规则，并在选择文件后自动识别 JSON / YAML / Kustomize `newTag` / Plist / Maven / Properties 规则；在 YAML 文件中框选变量名或对应值即可直接生成字段更新规则并恢复选区，无需手写正则；新增「自动分析并生成规则」，选择 GitOps 项目任一环境文件后按相同应用目录与文件名扫描所有环境（pre / staging / production 等），自动生成各环境 YAML 字段规则或唯一正则规则并跳过重复项；可自定义规则名称，配置列表仅展示路径尾部并在悬停时显示完整路径；支持「读取版本」从基线分支或外部文件读取当前版本号。修改前先拉取发布分支、基线分支、来源分支及外部版本仓库最新提交，仓库内绝对路径映射到发布临时 worktree，其他本地 Git 项目的绝对路径文件生成发布提交并同步推送；推送或更新失败时回滚外部提交、文件与发布分支。
+- **执行时选择修改范围**：合并发布分支与版本号修改拆分为独立步骤；任务执行到「修改版本号」节点时暂停并弹出选择窗口，可选择「发布全部文件」或「按勾选的文件修改」（支持逐文件勾选与全选 / 全不选）。确认后仅按所选范围修改版本号并提交到发布分支；未勾选任何文件时跳过该节点；取消选择则终止本次发布任务。
 - 「为指定项目创建合并请求」节点支持当前项目或其他已配置项目，可搜索本地 / 远端分支，也可选择 `{branch}`、`{base}`、`{version}`、`{source}` 占位符或手动输入；支持 GitHub 与自建 Gitea API，GitHub 令牌与 Gitea Access Token 在 设置 → Git 平台 中通过 GitHub / Gitea 标签页独立配置并保存到统一加密凭据库，匹配 Gitea 地址的 HTTPS Git 操作会自动复用 Gitea Access Token，Drone 构建按钮打开 Drone 构建页面而非代码页面。
 
 ### 项目详情
@@ -239,11 +240,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.8.10-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.8.10-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.8.11-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.8.11-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.8.10 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从旧版 Beta 升级时，macOS 可能因签名身份变化重新询问文件 / 文件夹 / 通知等 TCC 权限；令牌已统一迁入本机加密凭据库，升级后首次读取主密钥时按系统提示授权一次（旧版分散的令牌条目会在首次使用时自动迁入），不会静默清除本地数据。
+> 当前 0.8.11 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从旧版 Beta 升级时，macOS 可能因签名身份变化重新询问文件 / 文件夹 / 通知等 TCC 权限；统一凭据库主密钥已改存本地密钥文件，读取不再经过系统钥匙串、不会弹出密码授权窗口；若旧版 `credentials.vault` 无法通过静默迁移的旧密钥解密，会自动改名备份为 `credentials.vault.legacy-backup-<时间戳>-<随机串>` 后以空凭据库启动，此时需在设置中重新录入一次旧令牌，原备份文件不会被静默删除。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -255,7 +256,7 @@
 # 构建调试产物
 make build
 
-# 运行 1581 项自检（无 XCTest 依赖）
+# 运行 1605 项自检（无 XCTest 依赖）
 make test
 
 # 组装本地开发用 ad-hoc 签名 build/Knot.app
@@ -332,9 +333,9 @@ Knot/
 ## 测试与质量
 
 ```bash
-make test                              # 1581 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / 发布分支 / AI 协议与溢出安全
+make test                              # 1605 项自测：Git / 会话 / Worktree / Quick Commit / 更新签名校验 / 解析器 / 合并评审 / 发布分支 / AI 协议与溢出安全
 python3 scripts/check-style.py         # 空白字符、冲突标记与高风险 Swift 构造检查
-python3 scripts/check-localization.py  # 1433 个用户文案键的中英文覆盖检查
+python3 scripts/check-localization.py  # 1449 个用户文案键的中英文覆盖检查
 ```
 
 - 设置 `OPENCODE_GO_API_KEY` 后，`make test` 会额外执行真实 OpenCode GO 额度、模型目录与聊天接口检查。
@@ -378,6 +379,7 @@ python3 scripts/check-localization.py  # 1433 个用户文案键的中英文覆�
 - [x] **0.8.8 Beta**：设置完整替换主窗口与设置页内更新、合并冲突 AI 协助、测试/生产统一发布面板与独立配色胶囊、可点击完整流程、发布流程节点与多 Drone/Argo CD 服务配置、版本号读取与自动识别、分支 Shift 连选与工作树备注优化
 - [x] **0.8.9 Beta**：Drone / Argo CD 服务配置全局共享并自动迁移、Drone 等待默认无限超时/可设最大时间、YAML 变量名/值框选规则、GitOps 多环境版本规则自动分析、测试/生产发布合并冲突 AI 自动协助、设置页关闭按钮返回主界面
 - [x] **0.8.10 Beta**：统一 AES-GCM 加密凭据库与单主密钥授权、发布流程节点拖拽排序、Drone / Argo CD 配置回归项目级并按服务地址共享令牌、0.8.9 全局配置自动恢复、旧分散令牌迁移
+- [x] **0.8.11 Beta**：生产发布「修改版本号」节点执行时选择发布全部文件或按勾选文件修改、设置页左上角「返回」按钮与主界面左下角设置入口、统一凭据库主密钥改存本地密钥文件且读取不再触发系统钥匙串密码框
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
