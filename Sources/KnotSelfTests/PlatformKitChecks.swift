@@ -405,14 +405,67 @@ public enum PlatformKitChecks {
             )
             let missingKeys = MemoryMasterKeyStore()
             let missingVault = CredentialVault(fileURL: fileURL, masterKeyStore: missingKeys)
-            await c.expectThrows("缺少主密钥时报错") {
-                try missingVault.read(service: "github", account: "token")
+            c.check(
+                "缺少旧主密钥时不报错且按空库返回 nil",
+                try missingVault.read(service: "github", account: "token") == nil
+            )
+            let backups = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+                .filter { $0.hasPrefix("credentials.vault.legacy-backup-") }
+            c.equal("无法解密的旧凭据文件改名备份保留", backups.count, 1)
+            c.check("旧凭据文件已从原路径移走", !FileManager.default.fileExists(atPath: fileURL.path))
+            c.equal("缺少旧主密钥时会尝试读取一次主密钥", missingKeys.readCount, 1)
+            try missingVault.set("new-secret", service: "github", account: "token")
+            c.equal("缺少旧主密钥后可用新主密钥继续保存", missingKeys.writeCount, 1)
+            c.equal(
+                "重置后的凭据库可读回新令牌",
+                try missingVault.read(service: "github", account: "token"),
+                "new-secret"
+            )
+        }
+
+        await c.run("PlatformKit.CredentialVault.LocalFileMasterKeyStore") {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("knot-keyfile-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let keyURL = directory.appendingPathComponent("credential-vault.key")
+            let store = LocalFileCredentialVaultMasterKeyStore(
+                keyFileURL: keyURL,
+                migrateLegacyKeychain: false
+            )
+            c.check("本地密钥文件不存在时返回 nil", try store.readMasterKey() == nil)
+            let key = Data((0..<32).map { UInt8($0) })
+            try store.writeMasterKey(key)
+            let attributes = try FileManager.default.attributesOfItem(atPath: keyURL.path)
+            c.equal(
+                "主密钥文件权限为 0600",
+                (attributes[.posixPermissions] as? NSNumber)?.intValue,
+                0o600
+            )
+            c.equal("本地密钥文件可读回主密钥", try store.readMasterKey(), key)
+            let reopenedStore = LocalFileCredentialVaultMasterKeyStore(
+                keyFileURL: keyURL,
+                migrateLegacyKeychain: false
+            )
+            c.equal("重新打开后直接读取本地密钥文件", try reopenedStore.readMasterKey(), key)
+
+            let vaultURL = directory.appendingPathComponent("credentials.vault")
+            let vault = CredentialVault(fileURL: vaultURL, masterKeyStore: store)
+            try vault.set("local-secret", service: "github", account: "token")
+            let reopenedVault = CredentialVault(fileURL: vaultURL, masterKeyStore: reopenedStore)
+            c.equal(
+                "本地密钥文件可解密凭据库",
+                try reopenedVault.read(service: "github", account: "token"),
+                "local-secret"
+            )
+
+            try Data("broken".utf8).write(to: keyURL)
+            let brokenStore = LocalFileCredentialVaultMasterKeyStore(
+                keyFileURL: keyURL,
+                migrateLegacyKeychain: false
+            )
+            await c.expectThrows("损坏的本地密钥文件报错") {
+                _ = try brokenStore.readMasterKey()
             }
-            let readsAfterFailure = missingKeys.readCount
-            await c.expectThrows("读取失败后缓存错误") {
-                try missingVault.read(service: "github", account: "token")
-            }
-            c.equal("失败缓存避免重复请求主密钥", missingKeys.readCount, readsAfterFailure)
         }
 
         await c.run("PlatformKit.CredentialVault.KeychainStore") {

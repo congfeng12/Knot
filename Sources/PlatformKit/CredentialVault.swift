@@ -14,7 +14,7 @@ public enum CredentialVaultError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .missingMasterKey:
-            return "无法读取统一凭据库的主密钥，请检查 macOS 钥匙串访问权限。"
+            return "无法读取统一凭据库的主密钥文件。"
         case .invalidMasterKey:
             return "统一凭据库的主密钥无效。"
         case .corrupted(let detail):
@@ -29,46 +29,93 @@ public enum CredentialVaultError: Error, LocalizedError, Sendable {
     }
 }
 
-/// 统一凭据库主密钥的存储后端。生产环境只保存一个主密钥条目，测试可注入内存实现。
+/// 统一凭据库主密钥的存储后端。生产环境只保存一个主密钥文件，测试可注入内存实现。
 public protocol CredentialVaultMasterKeyStore: Sendable {
     func readMasterKey() throws -> Data?
     func writeMasterKey(_ key: Data) throws
 }
 
-/// 将统一凭据库的唯一主密钥保存到 macOS 钥匙串。
+/// 将统一凭据库的唯一主密钥保存在本地应用支持目录的密钥文件中。
 ///
-/// 所有项目、所有服务的令牌都在同一个 AES-GCM 加密文件中，解密只需要读取
-/// 这一条主密钥。应用签名变化后系统最多为这一个条目请求一次钥匙串授权，
-/// 不再按项目或令牌数量逐项弹窗。
-public struct SystemCredentialVaultMasterKeyStore: CredentialVaultMasterKeyStore {
-    public static let keychainService = "com.knot.gitclient.credential-vault"
-    public static let keychainAccount = "masterKey"
+/// 密钥文件只允许当前用户读写（目录 0700、文件 0600），读取时不再经过
+/// macOS 钥匙串，因此应用更新或签名变化后不会弹出系统密码授权框。
+/// 旧版本曾把主密钥保存在钥匙串中，这里仅在其尚未迁移时做一次静默读取：
+/// 读取过程禁止任何用户交互，无法无感读取时直接按“没有旧密钥”处理。
+public struct LocalFileCredentialVaultMasterKeyStore: CredentialVaultMasterKeyStore {
+    public static let legacyKeychainService = "com.knot.gitclient.credential-vault"
+    public static let legacyKeychainAccount = "masterKey"
+    public static let keyFileName = "credential-vault.key"
 
-    private let keychain: SystemKeychainStore
-    private let account: String
+    public let keyFileURL: URL
+    private let legacyKeychain: SystemKeychainStore?
 
     public init(
-        service: String = Self.keychainService,
-        account: String = Self.keychainAccount
+        keyFileURL: URL = CredentialVault.defaultFileURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(Self.keyFileName, isDirectory: false),
+        migrateLegacyKeychain: Bool = true
     ) {
-        self.keychain = SystemKeychainStore(service: service)
-        self.account = account
+        self.keyFileURL = keyFileURL
+        self.legacyKeychain = migrateLegacyKeychain
+            ? SystemKeychainStore(service: Self.legacyKeychainService)
+            : nil
     }
 
     public func readMasterKey() throws -> Data? {
-        guard let encoded = try keychain.read(for: account)?
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: keyFileURL.path) {
+            let raw: String
+            do {
+                raw = try String(contentsOf: keyFileURL, encoding: .utf8)
+            } catch {
+                throw CredentialVaultError.readFailed(error.localizedDescription)
+            }
+            let encoded = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = Data(base64Encoded: encoded), data.count == 32 else {
+                throw CredentialVaultError.invalidMasterKey
+            }
+            return data
+        }
+        guard let legacy = legacyKeychain?
+            .readSilently(for: Self.legacyKeychainAccount)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-            !encoded.isEmpty else {
+            !legacy.isEmpty,
+            let data = Data(base64Encoded: legacy),
+            data.count == 32 else {
             return nil
         }
-        guard let data = Data(base64Encoded: encoded), data.count == 32 else {
-            throw CredentialVaultError.invalidMasterKey
-        }
+        try writeMasterKey(data)
+        _ = legacyKeychain?.removeSilently(account: Self.legacyKeychainAccount)
         return data
     }
 
     public func writeMasterKey(_ key: Data) throws {
-        try keychain.set(key.base64EncodedString(), for: account)
+        guard key.count == 32 else {
+            throw CredentialVaultError.invalidMasterKey
+        }
+        guard let encodedData = key.base64EncodedString().data(using: .utf8) else {
+            throw CredentialVaultError.writeFailed("无法编码主密钥")
+        }
+        let directory = keyFileURL.deletingLastPathComponent()
+        let fileManager = FileManager.default
+        do {
+            try fileManager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try? fileManager.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: directory.path
+            )
+            try encodedData.write(to: keyFileURL, options: .atomic)
+            try? fileManager.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: keyFileURL.path
+            )
+        } catch {
+            throw CredentialVaultError.writeFailed(error.localizedDescription)
+        }
     }
 }
 
@@ -76,9 +123,9 @@ public struct SystemCredentialVaultMasterKeyStore: CredentialVaultMasterKeyStore
 ///
 /// 令牌以服务名和账户名为索引，整体加密后原子写入
 /// `~/Library/Application Support/Knot/credentials.vault`。文件使用 AES-GCM
-/// 认证加密（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` 主密钥位于钥匙串），
-/// 目录权限 0700、文件权限 0600。首个令牌创建时就初始化主密钥；进程内缓存
-/// 解密结果，因此无论有多少项目或令牌，一次授权即可在整个进程生命周期复用。
+/// 认证加密，主密钥保存在同目录的本地密钥文件中（目录权限 0700、凭据文件与
+/// 主密钥文件权限 0600），读取全程不经过系统钥匙串，不会弹出密码授权框。
+/// 进程内缓存解密结果，因此无论有多少项目或令牌，只需读取一次主密钥文件。
 public final class CredentialVault: @unchecked Sendable {
     public static let defaultFileURL: URL = {
         let base = FileManager.default.urls(
@@ -93,7 +140,7 @@ public final class CredentialVault: @unchecked Sendable {
 
     public static let shared = CredentialVault(
         fileURL: defaultFileURL,
-        masterKeyStore: SystemCredentialVaultMasterKeyStore()
+        masterKeyStore: LocalFileCredentialVaultMasterKeyStore()
     )
 
     private struct Payload: Codable {
@@ -120,7 +167,7 @@ public final class CredentialVault: @unchecked Sendable {
 
     public init(
         fileURL: URL = CredentialVault.defaultFileURL,
-        masterKeyStore: any CredentialVaultMasterKeyStore = SystemCredentialVaultMasterKeyStore()
+        masterKeyStore: any CredentialVaultMasterKeyStore = LocalFileCredentialVaultMasterKeyStore()
     ) {
         self.fileURL = fileURL
         self.masterKeyStore = masterKeyStore
@@ -183,9 +230,28 @@ public final class CredentialVault: @unchecked Sendable {
         do {
             try self.loadLocked()
         } catch {
-            // 取消一次授权后，后续读取复用该错误，避免在循环/多任务中反复弹窗。
+            // 读取失败后复用该错误，避免在循环/多任务中反复尝试。
             self.cachedReadFailure = error
             throw error
+        }
+    }
+
+    /// 无法获取旧主密钥时，把旧密文文件改名保留（绝不删除），避免后续写入覆盖。
+    private func quarantineUnreadableVaultLocked() throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: self.fileURL.path) else { return }
+        let backupName = "credentials.vault.legacy-backup-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
+        let backupURL = self.fileURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(backupName, isDirectory: false)
+        do {
+            try fileManager.moveItem(at: self.fileURL, to: backupURL)
+            try? fileManager.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: backupURL.path
+            )
+        } catch {
+            throw CredentialVaultError.readFailed("无法备份旧凭据库文件：\(error.localizedDescription)")
         }
     }
 
@@ -207,7 +273,12 @@ public final class CredentialVault: @unchecked Sendable {
             return
         }
         guard let keyData = try self.masterKeyStore.readMasterKey() else {
-            throw CredentialVaultError.missingMasterKey
+            // 旧版凭据文件可能由已无法无感读取的旧主密钥加密。这里不弹任何密码框，
+            // 只把无法解密的旧文件改名备份，然后以空凭据库继续运行。
+            try quarantineUnreadableVaultLocked()
+            self.payload = Payload()
+            self.loaded = true
+            return
         }
         guard keyData.count == 32 else {
             throw CredentialVaultError.invalidMasterKey

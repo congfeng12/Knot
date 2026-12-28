@@ -24,7 +24,7 @@ struct ReleaseServiceConfigurationsView: View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsInfoCard(
                 title: "Drone 与 Argo CD 配置",
-                description: "在当前项目中维护多个带名称的 Drone / Argo CD 配置；配置只保存在本项目。访问令牌按服务地址全局共享并保存在统一加密凭据库中（仅主密钥存入 macOS 钥匙串，更新应用后最多授权一次），不同项目引用同一服务地址时只需保存一次令牌。"
+                description: "在当前项目中维护多个带名称的 Drone / Argo CD 配置；配置只保存在本项目。访问令牌按服务地址全局共享并保存在统一加密凭据库中（主密钥保存在本地应用支持目录的密钥文件中，读取时不经过系统钥匙串，也不会弹出密码框），不同项目引用同一服务地址时只需保存一次令牌。"
             )
             .knotSettingsCardSurface()
 

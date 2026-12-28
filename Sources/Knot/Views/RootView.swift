@@ -102,6 +102,10 @@ struct RootView: View {
                     alignment: .topLeading
                 )
                 .zIndex(25)
+                ProductionVersionSelectionPresenter(
+                    center: appModel.testEnvironmentReleaseCenter
+                )
+                .zIndex(26)
             }
         }
         .knotAnimation(KnotMotion.modalSpring, value: appModel.batchOpenProgress != nil)

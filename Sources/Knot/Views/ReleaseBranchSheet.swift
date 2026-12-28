@@ -828,7 +828,7 @@ struct ReleaseBranchSheet: View {
                     return L10n.t("当前版本号节点未配置文件规则，将跳过版本修改。")
                 }
                 return L10n.tFormat(
-                    "将按 %d 条规则替换版本号为 %@。",
+                    "将按节点配置的 %d 条版本文件规则替换版本号为 %@；执行到此节点时可选择发布全部文件或按勾选的文件修改。",
                     node.versionRules.count,
                     version.trimmingCharacters(in: .whitespacesAndNewlines)
                 )

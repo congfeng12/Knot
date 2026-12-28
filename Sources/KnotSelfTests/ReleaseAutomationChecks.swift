@@ -1138,6 +1138,140 @@ public enum ReleaseAutomationChecks {
             c.notEqual("外部推送失败回滚发布分支", rolledBackRelease.exitCode, 0)
         }
 
+        await c.run("GitWrite applyVersionRulesToReleaseBranch") {
+            let fixture = try await GitFixture.make()
+            defer { fixture.destroy() }
+            let repo = try await fixture.repository()
+
+            try fixture.write(
+                "package.json",
+                "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n"
+            )
+            try fixture.write(
+                "Resources/Info.plist",
+                """
+                <plist version="1.0">
+                <dict>
+                  <key>CFBundleShortVersionString</key>
+                  <string>1.0.0</string>
+                </dict>
+                </plist>
+                """
+            )
+            try fixture.write("feature.txt", "base\n")
+            try await fixture.commitAll("base")
+            _ = try await fixture.gitChecked(["switch", "-c", "feature"])
+            try fixture.write("feature.txt", "feature one\n")
+            try await fixture.commitAll("feature one")
+            _ = try await fixture.gitChecked(["switch", "main"])
+            let mainBefore = try await output(fixture, ["rev-parse", "main"])
+
+            // 第一步只合并，不改版本号：模拟生产发布执行到「修改版本号」节点前的状态。
+            let mergeResult = try await repo.mergeIntoReleaseBranch(
+                source: "feature",
+                releaseBranch: "release/1.2.0",
+                baseBranch: "main"
+            )
+            c.check("合并步骤创建发布分支", mergeResult.createdBranch)
+            let packageAfterMerge = try await output(
+                fixture,
+                ["show", "release/1.2.0:package.json"]
+            )
+            c.check("合并步骤不修改版本号", packageAfterMerge.contains("\"version\": \"1.0.0\""))
+
+            // 第二步按勾选的一条规则修改版本号：只改 package.json，不改 Info.plist。
+            let versionResult = try await repo.applyVersionRulesToReleaseBranch(
+                releaseBranch: "release/1.2.0",
+                version: "1.2.0",
+                versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: "package.json",
+                        kind: .json,
+                        fieldOrPattern: "version"
+                    )
+                ]
+            )
+            c.check("版本号步骤复用已有发布分支", !versionResult.createdBranch)
+            c.equal("只返回勾选修改的文件", versionResult.updatedFiles, ["package.json"])
+            let packageAfterVersion = try await output(
+                fixture,
+                ["show", "release/1.2.0:package.json"]
+            )
+            c.check("勾选文件版本号已更新", packageAfterVersion.contains("\"version\": \"1.2.0\""))
+            let plistAfterVersion = try await output(
+                fixture,
+                ["show", "release/1.2.0:Resources/Info.plist"]
+            )
+            c.check("未勾选文件版本号保持不变", plistAfterVersion.contains("<string>1.0.0</string>"))
+            let subject = try await output(
+                fixture,
+                ["log", "-1", "--format=%s", "release/1.2.0"]
+            )
+            c.equal("版本号步骤提交说明", subject, "chore(release): 1.2.0")
+            let containsFeature = try await fixture.git([
+                "merge-base", "--is-ancestor", "feature", "release/1.2.0"
+            ])
+            c.equal("版本号步骤保留已合并的来源分支", containsFeature.exitCode, 0)
+            let mainAfter = try await output(fixture, ["rev-parse", "main"])
+            c.equal("版本号步骤不修改主分支", mainAfter, mainBefore)
+            let currentBranch = try await output(fixture, ["symbolic-ref", "--short", "HEAD"])
+            c.equal("版本号步骤不切换当前分支", currentBranch, "main")
+
+            // 再次按同一版本执行应无变化、不产生新提交。
+            let releaseHead = try await output(fixture, ["rev-parse", "release/1.2.0"])
+            let noChange = try await repo.applyVersionRulesToReleaseBranch(
+                releaseBranch: "release/1.2.0",
+                version: "1.2.0",
+                versionRules: [
+                    ReleaseVersionFileRule(
+                        filePath: "package.json",
+                        kind: .json,
+                        fieldOrPattern: "version"
+                    )
+                ]
+            )
+            c.check("版本号未变化时无更新文件", noChange.updatedFiles.isEmpty)
+            let releaseHeadAfterNoChange = try await output(
+                fixture,
+                ["rev-parse", "release/1.2.0"]
+            )
+            c.equal("版本号未变化时不移动发布分支", releaseHeadAfterNoChange, releaseHead)
+
+            // 规则失败时发布分支必须保持不变。
+            await c.expectThrows("版本号字段缺失失败") {
+                _ = try await repo.applyVersionRulesToReleaseBranch(
+                    releaseBranch: "release/1.2.0",
+                    version: "9.9.9",
+                    versionRules: [
+                        ReleaseVersionFileRule(
+                            filePath: "package.json",
+                            kind: .json,
+                            fieldOrPattern: "missingVersionField"
+                        )
+                    ]
+                )
+            }
+            let releaseHeadAfterFailure = try await output(
+                fixture,
+                ["rev-parse", "release/1.2.0"]
+            )
+            c.equal("版本号步骤失败不移动发布分支", releaseHeadAfterFailure, releaseHead)
+
+            await c.expectThrows("发布分支不存在时报错") {
+                _ = try await repo.applyVersionRulesToReleaseBranch(
+                    releaseBranch: "release/not-found",
+                    version: "1.0.0",
+                    versionRules: [
+                        ReleaseVersionFileRule(
+                            filePath: "package.json",
+                            kind: .json,
+                            fieldOrPattern: "version"
+                        )
+                    ]
+                )
+            }
+        }
+
         await c.run("GitWrite mergeIntoReleaseBranch remote latest") {
             let fixture = try await GitFixture.make()
             defer { fixture.destroy() }

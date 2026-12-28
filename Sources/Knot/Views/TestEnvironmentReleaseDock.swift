@@ -136,7 +136,7 @@ struct TestEnvironmentReleaseDock: View {
     private static let panelWidth: CGFloat = 430
     private static let capsuleSize = CGSize(width: 228, height: 56)
     private static let capsuleSpacing: CGFloat = 8
-    private static let projectFooterClearance: CGFloat = 108
+    private static let projectFooterClearance: CGFloat = 140
 
     var body: some View {
         ZStack(alignment: .topLeading) {

@@ -338,6 +338,7 @@ public enum ReleaseBranchError: Error, LocalizedError, Sendable {
     case versionFieldNotFound(filePath: String, field: String)
     case releaseBranchCheckedOut(String)
     case baseBranchMissing(String)
+    case releaseBranchMissing(String)
     case startPointMissing(String)
     case mergeFailed(String)
 
@@ -363,6 +364,8 @@ public enum ReleaseBranchError: Error, LocalizedError, Sendable {
             return "发布分支 \(branch) 已在工作区中检出，请切换到其他分支或使用独立工作树重试。"
         case .baseBranchMissing(let branch):
             return "找不到发布基线分支：\(branch)"
+        case .releaseBranchMissing(let branch):
+            return "找不到本地发布分支：\(branch)"
         case .startPointMissing(let ref):
             return "找不到远端发布分支：\(ref)"
         case .mergeFailed(let message):
@@ -555,213 +558,15 @@ public extension GitRepository {
                         detail: "缺少发布版本号"
                     )
                 }
-                let originalRootPath = rootURL
-                    .standardizedFileURL
-                    .resolvingSymlinksInPath()
-                    .path
-                let tempRootPath = tempDirectory
-                    .standardizedFileURL
-                    .resolvingSymlinksInPath()
-                    .path
-
-                func resolveTarget(_ rawPath: String) throws -> ReleaseVersionTarget {
-                    let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else {
-                        throw ReleaseBranchError.invalidVersionRule(rawPath)
-                    }
-                    let expanded = (trimmed as NSString).expandingTildeInPath
-                    if expanded.hasPrefix("/") {
-                        let absolute = URL(fileURLWithPath: expanded).standardizedFileURL
-                        let resolvedAbsolute = absolute
-                            .resolvingSymlinksInPath()
-                            .standardizedFileURL
-                        if resolvedAbsolute.path.hasPrefix(originalRootPath + "/") {
-                            let relative = String(
-                                resolvedAbsolute.path.dropFirst(originalRootPath.count + 1)
-                            )
-                            let targetURL = URL(fileURLWithPath: tempRootPath)
-                                .appendingPathComponent(relative)
-                                .standardizedFileURL
-                            guard targetURL.path.hasPrefix(tempRootPath + "/") else {
-                                throw ReleaseBranchError.invalidVersionFilePath(trimmed)
-                            }
-                            return ReleaseVersionTarget(
-                                url: targetURL,
-                                worktreeRelativePath: relative,
-                                displayPath: trimmed
-                            )
-                        }
-                        return ReleaseVersionTarget(
-                            url: absolute,
-                            worktreeRelativePath: nil,
-                            displayPath: trimmed
-                        )
-                    }
-                    let targetURL = URL(fileURLWithPath: tempRootPath)
-                        .appendingPathComponent(expanded)
-                        .standardizedFileURL
-                    guard targetURL.path.hasPrefix(tempRootPath + "/") else {
-                        throw ReleaseBranchError.invalidVersionFilePath(trimmed)
-                    }
-                    let resolvedTarget = targetURL
-                        .resolvingSymlinksInPath()
-                        .standardizedFileURL
-                    guard resolvedTarget.path.hasPrefix(tempRootPath + "/") else {
-                        throw ReleaseBranchError.invalidVersionFilePath(trimmed)
-                    }
-                    return ReleaseVersionTarget(
-                        url: targetURL,
-                        worktreeRelativePath: expanded,
-                        displayPath: trimmed
-                    )
-                }
-
-                var pending: [String: PendingVersionWrite] = [:]
-                var pendingOrder: [String] = []
-                var preparedExternalRoots: Set<String> = []
-                for rule in versionRules {
-                    let target = try resolveTarget(rule.filePath)
-                    if target.worktreeRelativePath == nil {
-                        try await prepareExternalRepositoryForVersionEdit(
-                            fileURL: target.url,
-                            displayPath: target.displayPath,
-                            preparedRoots: &preparedExternalRoots,
-                            credentialProvider: credentialProvider
-                        )
-                    }
-                    let pathKey = target.url.path
-                    let baseContent: String
-                    let originalContent: String
-                    let originalData: Data
-                    if let existing = pending[pathKey] {
-                        baseContent = existing.newContent
-                        originalContent = existing.originalContent
-                        originalData = existing.originalData
-                    } else {
-                        guard FileManager.default.fileExists(atPath: target.url.path) else {
-                            throw ReleaseBranchError.versionFileMissing(
-                                rule.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
-                            )
-                        }
-                        guard let data = try? Data(contentsOf: target.url),
-                              let content = String(data: data, encoding: .utf8) else {
-                            throw ReleaseBranchError.versionFileUnreadable(
-                                rule.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
-                            )
-                        }
-                        baseContent = content
-                        originalContent = content
-                        originalData = data
-                    }
-                    let updated = try rule.applying(to: baseContent, version: version)
-                    if let existing = pending[pathKey] {
-                        if updated != existing.newContent {
-                            var changed = existing
-                            changed.newContent = updated
-                            pending[pathKey] = changed
-                        }
-                    } else if updated != originalContent {
-                        pendingOrder.append(pathKey)
-                        pending[pathKey] = PendingVersionWrite(
-                            target: target,
-                            originalContent: originalContent,
-                            originalData: originalData,
-                            newContent: updated
-                        )
-                    }
-                }
-
-                let changedUpdates = pendingOrder
-                    .compactMap { pending[$0] }
-                    .filter { $0.newContent != $0.originalContent }
-
-                for update in changedUpdates {
-                    guard let data = update.newContent.data(using: .utf8) else {
-                        throw ReleaseBranchError.versionFileWriteFailed(update.target.displayPath)
-                    }
-                    if update.target.worktreeRelativePath == nil {
-                        externalBackups[update.target.url] = update.originalData
-                        if let externalRepo = try? await GitRepository.open(
-                            at: update.target.url.deletingLastPathComponent(),
-                            executor: executor
-                        ) {
-                            let repoRootPath = externalRepo.rootURL
-                                .standardizedFileURL
-                                .resolvingSymlinksInPath()
-                                .path
-                            let filePath = update.target.url
-                                .standardizedFileURL
-                                .resolvingSymlinksInPath()
-                                .path
-                            if filePath.hasPrefix(repoRootPath + "/") {
-                                let relativePath = String(
-                                    filePath.dropFirst(repoRootPath.count + 1)
-                                )
-                                if let index = externalRepositoryGroups.firstIndex(where: {
-                                    $0.rootPath == repoRootPath
-                                }) {
-                                    if !externalRepositoryGroups[index].relativePaths.contains(relativePath) {
-                                        externalRepositoryGroups[index].relativePaths.append(relativePath)
-                                    }
-                                } else {
-                                    let branch: String
-                                    do {
-                                        branch = try await externalRepo.output(
-                                            ["symbolic-ref", "--short", "HEAD"]
-                                        )
-                                    } catch {
-                                        throw ReleaseBranchError.externalRepositoryDetached(
-                                            update.target.displayPath
-                                        )
-                                    }
-                                    guard !branch.isEmpty else {
-                                        throw ReleaseBranchError.externalRepositoryDetached(
-                                            update.target.displayPath
-                                        )
-                                    }
-                                    let previousHead = try await externalRepo.output(
-                                        ["rev-parse", "HEAD"]
-                                    )
-                                    externalRepositoryGroups.append(
-                                        ExternalVersionRepositoryGroup(
-                                            repository: externalRepo,
-                                            rootPath: repoRootPath,
-                                            repositoryRootURL: externalRepo.rootURL,
-                                            branch: branch,
-                                            previousHead: previousHead,
-                                            relativePaths: [relativePath],
-                                            displayPath: update.target.displayPath
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    do {
-                        try data.write(to: update.target.url, options: .atomic)
-                    } catch {
-                        throw ReleaseBranchError.versionFileWriteFailed(update.target.displayPath)
-                    }
-                }
-                updatedFiles = changedUpdates.map(\.target.displayPath)
-
-                let worktreePaths = changedUpdates.compactMap(\.target.worktreeRelativePath)
-                if !worktreePaths.isEmpty {
-                    var addArguments = ["add", "--"]
-                    addArguments.append(contentsOf: worktreePaths)
-                    let add = try await executor.run(
-                        addArguments,
-                        in: tempDirectory,
-                        options: GitRunOptions(timeout: 60)
-                    )
-                    guard add.exitCode == 0 else {
-                        throw GitError.commandFailed(
-                            arguments: addArguments,
-                            exitCode: add.exitCode,
-                            message: add.diagnosticText
-                        )
-                    }
-                }
+                updatedFiles = try await applyVersionRulesInWorktree(
+                    tempDirectory: tempDirectory,
+                    originalRootURL: rootURL,
+                    version: version,
+                    versionRules: versionRules,
+                    credentialProvider: credentialProvider,
+                    externalBackups: &externalBackups,
+                    externalRepositoryGroups: &externalRepositoryGroups
+                )
             }
 
             let diff = try await executor.run(
@@ -858,6 +663,357 @@ public extension GitRepository {
             try? FileManager.default.removeItem(at: tempDirectory)
             throw error
         }
+    }
+
+    /// 在已有发布分支的最新提交上按传入规则修改版本号并提交，只改给定规则对应的文件。
+    /// 与合并步骤分离，供生产发布执行到「修改版本号」节点时按用户选择的文件执行；
+    /// 操作在临时 detached worktree 中完成，不会触碰当前工作区。
+    func applyVersionRulesToReleaseBranch(
+        releaseBranch: String,
+        version: String,
+        versionRules: [ReleaseVersionFileRule],
+        commitMessage: String? = nil,
+        credentialProvider: GitCredentialProvider? = nil
+    ) async throws -> ReleaseBranchOperationResult {
+        try BranchName.validate(releaseBranch)
+        let trimmedVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedVersion.isEmpty else {
+            throw GitError.invalidOutput(command: "release", detail: "缺少发布版本号")
+        }
+        guard !versionRules.isEmpty else {
+            throw ReleaseBranchError.invalidVersionRule("")
+        }
+        let localRef = "refs/heads/\(releaseBranch)"
+        guard try await refExists(localRef) else {
+            throw ReleaseBranchError.releaseBranchMissing(releaseBranch)
+        }
+        _ = try await listWorktreesPruningStale()
+        let baseOID = try await executor.output(
+            ["rev-parse", "--verify", localRef],
+            in: rootURL,
+            options: GitRunOptions(timeout: 15)
+        )
+        let releaseCommitMessage = (commitMessage?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 }
+            ?? "chore(release): \(trimmedVersion)"
+        let tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("knot-release-version-\(UUID().uuidString)", isDirectory: true)
+        var addedWorktree = false
+        var externalBackups: [URL: Data] = [:]
+        var externalRepositoryGroups: [ExternalVersionRepositoryGroup] = []
+        var didUpdateReleaseRef = false
+        var releaseNewOID: String?
+        do {
+            try await executor.runChecked(
+                ["worktree", "add", "--detach", "--quiet", tempDirectory.path, baseOID],
+                in: rootURL,
+                options: GitRunOptions(timeout: 120)
+            )
+            addedWorktree = true
+            let updatedFiles = try await applyVersionRulesInWorktree(
+                tempDirectory: tempDirectory,
+                originalRootURL: rootURL,
+                version: trimmedVersion,
+                versionRules: versionRules,
+                credentialProvider: credentialProvider,
+                externalBackups: &externalBackups,
+                externalRepositoryGroups: &externalRepositoryGroups
+            )
+            let diff = try await executor.run(
+                ["diff", "--cached", "--quiet"],
+                in: tempDirectory,
+                options: GitRunOptions(timeout: 60)
+            )
+            let hasStagedChanges: Bool
+            if diff.exitCode == 0 {
+                hasStagedChanges = false
+            } else if diff.exitCode == 1 {
+                hasStagedChanges = true
+            } else {
+                throw GitError.commandFailed(
+                    arguments: ["diff", "--cached", "--quiet"],
+                    exitCode: diff.exitCode,
+                    message: diff.diagnosticText
+                )
+            }
+            if hasStagedChanges {
+                let commit = try await executor.run(
+                    ["commit", "-m", releaseCommitMessage],
+                    in: tempDirectory,
+                    options: GitRunOptions(timeout: 120)
+                )
+                guard commit.exitCode == 0 else {
+                    throw GitError.commandFailed(
+                        arguments: ["commit", "-m", releaseCommitMessage],
+                        exitCode: commit.exitCode,
+                        message: commit.diagnosticText
+                    )
+                }
+            }
+            let newOID = try await executor.output(["rev-parse", "HEAD"], in: tempDirectory)
+            releaseNewOID = newOID
+            if newOID != baseOID {
+                let message = "knot: release \(releaseBranch)"
+                _ = try await executor.runChecked(
+                    ["update-ref", "-m", message, localRef, newOID, baseOID],
+                    in: rootURL,
+                    options: GitRunOptions(timeout: 60)
+                )
+                didUpdateReleaseRef = true
+            }
+            if !externalRepositoryGroups.isEmpty {
+                try await commitAndPushExternalRepositories(
+                    externalRepositoryGroups,
+                    commitMessage: releaseCommitMessage,
+                    credentialProvider: credentialProvider
+                )
+            }
+            await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: false)
+            addedWorktree = false
+            return ReleaseBranchOperationResult(
+                releaseBranch: releaseBranch,
+                createdBranch: false,
+                updatedFiles: updatedFiles,
+                commitOID: newOID
+            )
+        } catch {
+            if didUpdateReleaseRef, let newOID = releaseNewOID {
+                _ = try? await executor.run(
+                    ["update-ref", localRef, baseOID, newOID],
+                    in: rootURL,
+                    options: GitRunOptions(timeout: 60)
+                )
+            }
+            for (url, originalData) in externalBackups {
+                try? originalData.write(to: url, options: .atomic)
+            }
+            if addedWorktree {
+                await cleanupReleaseWorktree(directory: tempDirectory, abortMerge: true)
+            }
+            try? FileManager.default.removeItem(at: tempDirectory)
+            throw error
+        }
+    }
+}
+
+private extension GitRepository {
+    /// 在临时 worktree 中按规则替换版本号、写回文件并暂存，返回实际修改的显示路径。
+    /// 调用方负责 worktree 的创建/清理、提交与引用更新，以及外部项目备份恢复。
+    func applyVersionRulesInWorktree(
+        tempDirectory: URL,
+        originalRootURL: URL,
+        version: String,
+        versionRules: [ReleaseVersionFileRule],
+        credentialProvider: GitCredentialProvider?,
+        externalBackups: inout [URL: Data],
+        externalRepositoryGroups: inout [ExternalVersionRepositoryGroup]
+    ) async throws -> [String] {
+        let originalRootPath = originalRootURL
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+        let tempRootPath = tempDirectory
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+
+        func resolveTarget(_ rawPath: String) throws -> ReleaseVersionTarget {
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw ReleaseBranchError.invalidVersionRule(rawPath)
+            }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            if expanded.hasPrefix("/") {
+                let absolute = URL(fileURLWithPath: expanded).standardizedFileURL
+                let resolvedAbsolute = absolute
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                if resolvedAbsolute.path.hasPrefix(originalRootPath + "/") {
+                    let relative = String(
+                        resolvedAbsolute.path.dropFirst(originalRootPath.count + 1)
+                    )
+                    let targetURL = URL(fileURLWithPath: tempRootPath)
+                        .appendingPathComponent(relative)
+                        .standardizedFileURL
+                    guard targetURL.path.hasPrefix(tempRootPath + "/") else {
+                        throw ReleaseBranchError.invalidVersionFilePath(trimmed)
+                    }
+                    return ReleaseVersionTarget(
+                        url: targetURL,
+                        worktreeRelativePath: relative,
+                        displayPath: trimmed
+                    )
+                }
+                return ReleaseVersionTarget(
+                    url: absolute,
+                    worktreeRelativePath: nil,
+                    displayPath: trimmed
+                )
+            }
+            let targetURL = URL(fileURLWithPath: tempRootPath)
+                .appendingPathComponent(expanded)
+                .standardizedFileURL
+            guard targetURL.path.hasPrefix(tempRootPath + "/") else {
+                throw ReleaseBranchError.invalidVersionFilePath(trimmed)
+            }
+            let resolvedTarget = targetURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            guard resolvedTarget.path.hasPrefix(tempRootPath + "/") else {
+                throw ReleaseBranchError.invalidVersionFilePath(trimmed)
+            }
+            return ReleaseVersionTarget(
+                url: targetURL,
+                worktreeRelativePath: expanded,
+                displayPath: trimmed
+            )
+        }
+
+        var pending: [String: PendingVersionWrite] = [:]
+        var pendingOrder: [String] = []
+        var preparedExternalRoots: Set<String> = []
+        for rule in versionRules {
+            let target = try resolveTarget(rule.filePath)
+            if target.worktreeRelativePath == nil {
+                try await prepareExternalRepositoryForVersionEdit(
+                    fileURL: target.url,
+                    displayPath: target.displayPath,
+                    preparedRoots: &preparedExternalRoots,
+                    credentialProvider: credentialProvider
+                )
+            }
+            let pathKey = target.url.path
+            let baseContent: String
+            let originalContent: String
+            let originalData: Data
+            if let existing = pending[pathKey] {
+                baseContent = existing.newContent
+                originalContent = existing.originalContent
+                originalData = existing.originalData
+            } else {
+                guard FileManager.default.fileExists(atPath: target.url.path) else {
+                    throw ReleaseBranchError.versionFileMissing(
+                        rule.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                }
+                guard let data = try? Data(contentsOf: target.url),
+                      let content = String(data: data, encoding: .utf8) else {
+                    throw ReleaseBranchError.versionFileUnreadable(
+                        rule.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                }
+                baseContent = content
+                originalContent = content
+                originalData = data
+            }
+            let updated = try rule.applying(to: baseContent, version: version)
+            if let existing = pending[pathKey] {
+                if updated != existing.newContent {
+                    var changed = existing
+                    changed.newContent = updated
+                    pending[pathKey] = changed
+                }
+            } else if updated != originalContent {
+                pendingOrder.append(pathKey)
+                pending[pathKey] = PendingVersionWrite(
+                    target: target,
+                    originalContent: originalContent,
+                    originalData: originalData,
+                    newContent: updated
+                )
+            }
+        }
+
+        let changedUpdates = pendingOrder
+            .compactMap { pending[$0] }
+            .filter { $0.newContent != $0.originalContent }
+
+        for update in changedUpdates {
+            guard let data = update.newContent.data(using: .utf8) else {
+                throw ReleaseBranchError.versionFileWriteFailed(update.target.displayPath)
+            }
+            if update.target.worktreeRelativePath == nil {
+                externalBackups[update.target.url] = update.originalData
+                if let externalRepo = try? await GitRepository.open(
+                    at: update.target.url.deletingLastPathComponent(),
+                    executor: executor
+                ) {
+                    let repoRootPath = externalRepo.rootURL
+                        .standardizedFileURL
+                        .resolvingSymlinksInPath()
+                        .path
+                    let filePath = update.target.url
+                        .standardizedFileURL
+                        .resolvingSymlinksInPath()
+                        .path
+                    if filePath.hasPrefix(repoRootPath + "/") {
+                        let relativePath = String(
+                            filePath.dropFirst(repoRootPath.count + 1)
+                        )
+                        if let index = externalRepositoryGroups.firstIndex(where: {
+                            $0.rootPath == repoRootPath
+                        }) {
+                            if !externalRepositoryGroups[index].relativePaths.contains(relativePath) {
+                                externalRepositoryGroups[index].relativePaths.append(relativePath)
+                            }
+                        } else {
+                            let branch: String
+                            do {
+                                branch = try await externalRepo.output(
+                                    ["symbolic-ref", "--short", "HEAD"]
+                                )
+                            } catch {
+                                throw ReleaseBranchError.externalRepositoryDetached(
+                                    update.target.displayPath
+                                )
+                            }
+                            guard !branch.isEmpty else {
+                                throw ReleaseBranchError.externalRepositoryDetached(
+                                    update.target.displayPath
+                                )
+                            }
+                            let previousHead = try await externalRepo.output(
+                                ["rev-parse", "HEAD"]
+                            )
+                            externalRepositoryGroups.append(
+                                ExternalVersionRepositoryGroup(
+                                    repository: externalRepo,
+                                    rootPath: repoRootPath,
+                                    repositoryRootURL: externalRepo.rootURL,
+                                    branch: branch,
+                                    previousHead: previousHead,
+                                    relativePaths: [relativePath],
+                                    displayPath: update.target.displayPath
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            do {
+                try data.write(to: update.target.url, options: .atomic)
+            } catch {
+                throw ReleaseBranchError.versionFileWriteFailed(update.target.displayPath)
+            }
+        }
+        let worktreePaths = changedUpdates.compactMap(\.target.worktreeRelativePath)
+        if !worktreePaths.isEmpty {
+            var addArguments = ["add", "--"]
+            addArguments.append(contentsOf: worktreePaths)
+            let add = try await executor.run(
+                addArguments,
+                in: tempDirectory,
+                options: GitRunOptions(timeout: 60)
+            )
+            guard add.exitCode == 0 else {
+                throw GitError.commandFailed(
+                    arguments: addArguments,
+                    exitCode: add.exitCode,
+                    message: add.diagnosticText
+                )
+            }
+        }
+        return changedUpdates.map(\.target.displayPath)
     }
 }
 

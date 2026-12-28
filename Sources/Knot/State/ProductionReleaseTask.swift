@@ -62,6 +62,13 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         var isRunning: Bool { self == .running }
     }
 
+    /// 执行到「修改版本号」节点时等待用户选择要修改的文件范围。
+    struct VersionSelectionRequest: Equatable, Identifiable {
+        let id = UUID()
+        let nodeID: UUID
+        let rules: [ReleaseVersionFileRule]
+    }
+
     let id: UUID
     let model: RepoViewModel
     let repositoryURL: URL
@@ -88,8 +95,10 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     @Published var droneBuildURLs: [UUID: URL] = [:]
     @Published var waitTagBuildMessages: [UUID: String] = [:]
     @Published var errorMessage: String?
+    @Published var pendingVersionSelection: VersionSelectionRequest?
 
     private var workTask: Task<Void, Never>?
+    private var versionSelectionContinuation: CheckedContinuation<Set<UUID>?, Never>?
 
     var isCreateRelease: Bool { mode == .createRelease }
     var isTerminal: Bool { !phase.isActive }
@@ -170,8 +179,50 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
 
     func cancel() {
         guard phase == .running else { return }
+        resolveVersionSelection(nil)
         workTask?.cancel()
         markCancelled()
+    }
+
+    /// 用户在「修改版本号」节点确认修改范围后继续执行。
+    func confirmVersionSelection(ruleIDs: Set<UUID>) {
+        guard pendingVersionSelection != nil else { return }
+        resolveVersionSelection(ruleIDs)
+    }
+
+    /// 用户在「修改版本号」节点取消本次发布。
+    func cancelVersionSelection() {
+        guard pendingVersionSelection != nil else { return }
+        cancel()
+    }
+
+    private func requestVersionSelection(
+        nodeID: UUID,
+        rules: [ReleaseVersionFileRule]
+    ) async -> Set<UUID>? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.versionSelectionContinuation = continuation
+                self.pendingVersionSelection = VersionSelectionRequest(
+                    nodeID: nodeID,
+                    rules: rules
+                )
+                if Task.isCancelled {
+                    self.resolveVersionSelection(nil)
+                }
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.resolveVersionSelection(nil)
+            }
+        }
+    }
+
+    private func resolveVersionSelection(_ ruleIDs: Set<UUID>?) {
+        pendingVersionSelection = nil
+        let continuation = versionSelectionContinuation
+        versionSelectionContinuation = nil
+        continuation?.resume(returning: ruleIDs)
     }
 
     private func markCancelled() {
@@ -292,7 +343,11 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         case .running:
             switch step {
             case .merge: return L10n.t("正在拉取最新分支并合并来源分支…")
-            case .version: return L10n.t("正在更新版本号文件…")
+            case .version:
+                if pendingVersionSelection != nil {
+                    return L10n.t("等待选择要修改的版本号文件：发布全部文件，或按勾选的文件修改。")
+                }
+                return L10n.t("正在更新版本号文件…")
             case .push: return L10n.t("正在推送发布分支…")
             case .waitTagBuild(let nodeID):
                 if let message = waitTagBuildMessages[nodeID], !message.isEmpty {
@@ -317,7 +372,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     return L10n.t("当前版本号节点未配置文件规则，将跳过版本修改。")
                 }
                 return L10n.tFormat(
-                    "将先拉取最新分支，再按 %d 条规则替换版本号为 %@。",
+                    "将先拉取最新分支，再按节点配置的 %d 条版本文件规则替换版本号为 %@；执行到此节点时可选择发布全部文件或按勾选的文件修改。",
                     rules.count,
                     version
                 )
@@ -364,8 +419,6 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                 base: baseBranch,
                 source: sourceBranch
             )
-            let rules = versionNode?.versionRules ?? []
-            let shouldUpdateVersion = isCreateRelease && versionNode != nil
             let prepared: ReleaseBranchOperationResult
             do {
                 prepared = try await model.prepareReleaseBranch(
@@ -373,9 +426,6 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     releaseBranch: releaseBranch,
                     baseBranch: baseBranch,
                     startPoint: startPoint,
-                    version: shouldUpdateVersion ? version : nil,
-                    versionRules: shouldUpdateVersion ? rules : [],
-                    commitMessage: commitMessage.isEmpty ? nil : commitMessage,
                     conflictResolver: ReleaseAIConflictResolver.resolver(
                         operation: L10n.t("生产发布合并")
                     )
@@ -398,24 +448,20 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
 
             if isCreateRelease, let versionNode {
                 let versionStep = Step.version(versionNode.id)
-                if versionNode.versionRules.isEmpty {
-                    stepStates[versionStep] = .skipped(
-                        L10n.t("未配置版本号文件规则，已跳过版本修改。")
+                do {
+                    let shouldContinue = try await performVersionStep(
+                        node: versionNode,
+                        step: versionStep,
+                        commitMessage: commitMessage
                     )
-                } else if prepared.updatedFiles.isEmpty {
-                    stepStates[versionStep] = .succeeded(
-                        L10n.t("版本号无需变化，未产生新提交。")
-                    )
-                } else {
-                    stepStates[versionStep] = .succeeded(
-                        L10n.tFormat(
-                            "已更新 %d 个版本号文件：%@",
-                            prepared.updatedFiles.count,
-                            prepared.updatedFiles
-                                .map { ReleaseVersionFileRule.compactPath($0) }
-                                .joined(separator: "、")
-                        )
-                    )
+                    guard shouldContinue else { return }
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        markCancelled()
+                    } else {
+                        fail(versionStep, message: model.describe(error))
+                    }
+                    return
                 }
             }
 
@@ -577,6 +623,57 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                 finishedAt = Date()
             }
         }
+    }
+
+    private func performVersionStep(
+        node: ReleaseWorkflowNode,
+        step: Step,
+        commitMessage: String
+    ) async throws -> Bool {
+        let rules = node.versionRules
+        if rules.isEmpty {
+            stepStates[step] = .skipped(
+                L10n.t("未配置版本号文件规则，已跳过版本修改。")
+            )
+            return true
+        }
+        stepStates[step] = .running
+        let choice = await requestVersionSelection(nodeID: node.id, rules: rules)
+        try Task.checkCancellation()
+        guard let selectedRuleIDs = choice else {
+            markCancelled()
+            return false
+        }
+        let selectedRules = rules.filter { selectedRuleIDs.contains($0.id) }
+        guard !selectedRules.isEmpty else {
+            stepStates[step] = .skipped(
+                L10n.t("未选择要修改的版本号文件，已跳过版本修改。")
+            )
+            return true
+        }
+        let result = try await model.applyReleaseVersionUpdate(
+            releaseBranch: releaseBranch,
+            version: version,
+            versionRules: selectedRules,
+            commitMessage: commitMessage.isEmpty ? nil : commitMessage
+        )
+        try Task.checkCancellation()
+        if result.updatedFiles.isEmpty {
+            stepStates[step] = .succeeded(
+                L10n.t("版本号无需变化，未产生新提交。")
+            )
+        } else {
+            stepStates[step] = .succeeded(
+                L10n.tFormat(
+                    "已更新 %d 个版本号文件：%@",
+                    result.updatedFiles.count,
+                    result.updatedFiles
+                        .map { ReleaseVersionFileRule.compactPath($0) }
+                        .joined(separator: "、")
+                )
+            )
+        }
+        return true
     }
 
     private func targetProjectResolution(

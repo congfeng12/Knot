@@ -1150,7 +1150,7 @@ struct ReleaseSettingsPane: View {
     @ViewBuilder
     private func modifyVersionNodeBody(node: Binding<ReleaseWorkflowNode>) -> some View {
         let rules = node.wrappedValue.versionRules
-        Text(L10n.t("按顺序替换指定文件中的版本号并提交到发布分支。JSON / YAML / Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。"))
+        Text(L10n.t("按顺序替换指定文件中的版本号并提交到发布分支。JSON / YAML / Plist 支持字段名；正则模式需包含一个捕获组匹配当前版本号。生产发布执行到该节点时可选择发布全部文件或按勾选的文件修改。"))
             .font(KnotTheme.Fonts.footnote)
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)

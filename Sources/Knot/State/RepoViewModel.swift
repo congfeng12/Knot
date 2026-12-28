@@ -2297,6 +2297,46 @@ final class RepoViewModel: ObservableObject {
         }
     }
 
+    /// 生产发布执行到「修改版本号」节点时，按用户选择后的规则修改发布分支并提交。
+    @discardableResult
+    func applyReleaseVersionUpdate(
+        releaseBranch: String,
+        version: String,
+        versionRules: [ReleaseVersionFileRule],
+        commitMessage: String? = nil
+    ) async throws -> ReleaseBranchOperationResult {
+        guard !isBusy else {
+            throw GitError.invalidOutput(
+                command: "release",
+                detail: L10n.t("当前有操作正在进行，请稍后再试。")
+            )
+        }
+        self.beginBusy()
+        defer { self.endBusy() }
+        do {
+            let result = try await session.repository.applyVersionRulesToReleaseBranch(
+                releaseBranch: releaseBranch,
+                version: version,
+                versionRules: versionRules,
+                commitMessage: commitMessage,
+                credentialProvider: GiteaGitCredential.provider
+            )
+            let refreshed = try await session.refresh()
+            snapshot = refreshed
+            clearSelectedDiffSelection()
+            await reconcileSelectionAfterMutation()
+            errorMessage = nil
+            return result
+        } catch {
+            let latest = await session.currentSnapshot()
+            if latest.snapshotRevision >= snapshot.snapshotRevision {
+                snapshot = latest
+                await reconcileSelectionAfterMutation()
+            }
+            throw error
+        }
+    }
+
     /// 解析推送远端并复用已配置的 Gitea Access Token（仅匹配 Gitea 地址时读取令牌）。
     private func pushCredential(for branch: String?) async -> GitHTTPCredential? {
         guard let branch, !branch.isEmpty else { return nil }

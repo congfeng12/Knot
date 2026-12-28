@@ -218,6 +218,13 @@ struct WorkspaceTabBar: View {
                 ) {
                     appModel.beginCreatingProjectGroup()
                 }
+                ProjectColumnFooterButton(
+                    title: L10n.t("设置"),
+                    systemImage: "gearshape",
+                    help: L10n.t("打开设置")
+                ) {
+                    appModel.showSettings = true
+                }
             }
             .padding(.horizontal, 7)
             .padding(.bottom, 8)

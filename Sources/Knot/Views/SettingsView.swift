@@ -108,17 +108,23 @@ struct SettingsView: View {
     /// content scrolling underneath, no stock settings toolbar.
     private var paneHeader: some View {
         HStack(spacing: 10) {
-            Text(pane.title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-            Spacer(minLength: 0)
             if let onClose {
-                Button(L10n.t("完成")) {
+                Button {
                     onClose()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(L10n.t("返回"))
+                    }
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 .help(L10n.t("返回主界面"))
             }
+            Text(pane.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
         .frame(height: 54)
@@ -618,7 +624,7 @@ struct SettingsView: View {
             settingsSection("GitHub account") {
                 SettingsInfoCard(
                     title: "Personal access token",
-                    description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the unified encrypted credential vault (one Keychain master key; at most one unlock after app updates)."
+                    description: "Create a fine-grained token with read-only repository access, then paste it here. This token is used for GitHub only; configure Gitea tokens in the Gitea tab on this page. Knot stores it in the unified encrypted credential vault (master key kept in a local app-support key file; reads never prompt for a password)."
                 )
                 .overlay(alignment: .topLeading) {
                     if hasStoredGitHubToken {

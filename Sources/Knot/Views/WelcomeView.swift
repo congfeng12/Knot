@@ -166,6 +166,24 @@ struct WelcomeView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            Button {
+                appModel.showSettings = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "gearshape")
+                        .font(KnotTheme.Fonts.body)
+                    Text(L10n.t("设置"))
+                        .font(KnotTheme.Fonts.bodyLarge)
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .frame(height: 34)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("打开设置"))
             .padding(.bottom, 8)
         }
         .background(KnotTheme.Colors.nimbleBranchColumn)
