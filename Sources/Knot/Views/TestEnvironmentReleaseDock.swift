@@ -72,6 +72,16 @@ private enum DockSnapSide: String {
     case right
 }
 
+/// 发布任务卡片上的创建时间统一格式化为精确到秒的本地时间。
+private func formattedReleaseTaskCreatedAt(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return formatter.string(from: date)
+}
+
 private struct DockScrollContentHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -944,6 +954,11 @@ private struct TestEnvironmentTaskCard: View {
                 .truncationMode(.middle)
                 .help(branchSummary)
 
+            Text(verbatim: L10n.tFormat("创建时间：%@", formattedReleaseTaskCreatedAt(task.createdAt)))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+
             switch task.phase {
             case .draft:
                 draftContent
@@ -1315,6 +1330,11 @@ private struct ProductionReleaseTaskCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(branchSummary)
+
+            Text(verbatim: L10n.tFormat("创建时间：%@", formattedReleaseTaskCreatedAt(task.createdAt)))
+                .font(KnotTheme.Fonts.footnote)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
 
             if let meta = metaLine {
                 Text(verbatim: meta)

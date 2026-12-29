@@ -1816,3 +1816,4 @@
 "请至少勾选一个文件，或选择「发布全部文件」。" = "Check at least one file, or choose “All Files”.";
 "选择要修改的版本号文件" = "Choose Version Files to Modify";
 "返回工作区" = "Back to Workspace";
+"创建时间：%@" = "Created: %@";
