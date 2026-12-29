@@ -159,6 +159,12 @@ final class AppModel: ObservableObject {
     }
     /// 全局测试环境发布中心：跨项目排队、线程池并发调度与 Drone 打包监控。
     let testEnvironmentReleaseCenter = TestEnvironmentReleaseCenter()
+
+    /// 分支右键「发布到测试环境…」的唯一入口：校验后立即创建测试发布草稿。
+    func startTestEnvironmentRelease(from model: RepoViewModel, sourceBranch name: String) {
+        guard model.validateTestEnvironmentRelease(sourceBranch: name) else { return }
+        _ = testEnvironmentReleaseCenter.addDraft(model: model, sourceBranch: name)
+    }
     private var viewModelObservation: AnyCancellable?
     private var menuRefreshScheduled = false
     @Published private(set) var menuSnapshot = MenuSnapshot()

@@ -713,7 +713,10 @@ struct SidebarBranchRow: View {
                             systemImage: "hammer",
                             isEnabled: canRunRelease
                         ) {
-                            model.requestTestEnvironmentRelease(sourceBranch: branch.shortName)
+                            appModel.startTestEnvironmentRelease(
+                                from: model,
+                                sourceBranch: branch.shortName
+                            )
                         },
                         KnotContextMenuItem(
                             L10n.t("合并到发布分支…"),
