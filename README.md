@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-orange" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.8.11--beta-purple" alt="0.8.11-beta">
+  <img src="https://img.shields.io/badge/version-0.8.12--beta-purple" alt="0.8.12-beta">
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/congfeng12/Knot/issues">问题反馈</a>
 </p>
 
-> **状态：0.8.11 Beta 已发布**。本次 Beta 聚焦发布流程、设置入口与凭据读取体验：生产发布执行到「修改版本号」节点时暂停并弹出选择窗口，可选择「发布全部文件」或「按勾选的文件修改」；设置页左上角改为带返回图标的「返回」按钮，主界面项目栏左下角新增「设置」入口；统一加密凭据库主密钥改存本地应用支持目录的独立密钥文件（目录 0700、文件 0600），读取全程不经过系统钥匙串、不会弹出密码框，旧版钥匙串主密钥与分散条目仅做无交互静默迁移。包含 0.8.10 的统一 AES-256-GCM 加密凭据库、发布流程节点拖拽排序、Drone / Argo CD 项目级配置与共享令牌，以及 0.8.9 的 Drone 等待无限超时、YAML 框选与 GitOps 版本规则自动分析、测试 / 生产发布 AI 合并冲突协助和 0.8.8 的合并代码协助、统一测试 / 生产发布面板、设置全窗口与发布节点 / 版本识别等能力。Developer ID 签名、Hardened Runtime、Apple 公证 / stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
+> **状态：0.8.12 Beta 已发布**。本次 Beta 聚焦设置导航、发布任务列表与项目列状态提示：设置页的返回按钮移至设置侧栏最顶部，改为带左箭头的全宽「返回工作区」按钮；发布面板中每张测试 / 生产发布任务卡片展示精确到秒的创建时间；项目列项目行按当前分支同步状态显示「未推送」/「未拉取」标签（支持同时显示与悬停数量提示）；移除首页仓库列底部重复的「新建仓库」与「设置」按钮，统一使用项目列入口。包含 0.8.11 的生产发布修改版本号节点执行时选择范围、统一凭据库本地主密钥无密码读取与旧数据静默迁移，以及 0.8.10 的统一 AES-256-GCM 加密凭据库、发布流程节点拖拽排序、Drone / Argo CD 项目级配置与共享令牌等能力。Developer ID 签名、Hardened Runtime、Apple 公证 / stapling 与更新包签名校验链路已准备就绪，将在后续正式版完成签名分发。
 
 ---
 
@@ -240,11 +240,11 @@
 
 前往 [GitHub Releases](https://github.com/congfeng12/Knot/releases) 下载最新 Beta 版本：
 
-- `Knot-0.8.11-beta-macOS.zip`：解压后直接运行 `Knot.app`；
-- `Knot-0.8.11-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
+- `Knot-0.8.12-beta-macOS.zip`：解压后直接运行 `Knot.app`；
+- `Knot-0.8.12-beta.dmg`：打开磁盘映像，将 Knot 拖入窗口内的 Applications 文件夹即可安装；
 - `SHA256SUMS.txt`：发布包校验和。
 
-> 当前 0.8.11 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从旧版 Beta 升级时，macOS 可能因签名身份变化重新询问文件 / 文件夹 / 通知等 TCC 权限；统一凭据库主密钥已改存本地密钥文件，读取不再经过系统钥匙串、不会弹出密码授权窗口；若旧版 `credentials.vault` 无法通过静默迁移的旧密钥解密，会自动改名备份为 `credentials.vault.legacy-backup-<时间戳>-<随机串>` 后以空凭据库启动，此时需在设置中重新录入一次旧令牌，原备份文件不会被静默删除。
+> 当前 0.8.12 Beta 为 ad-hoc 签名版本（未配置 Apple Developer 签名凭据时的 Beta 通道构建）：首次打开若被 Gatekeeper 阻止，请在「系统设置 → 隐私与安全性」中允许，或右键选择「打开」。后续 1.0 正式版将切换为 Developer ID Application 证书签名、Hardened Runtime、Apple 公证与 stapling；从旧版 Beta 升级时，macOS 可能因签名身份变化重新询问文件 / 文件夹 / 通知等 TCC 权限；统一凭据库主密钥已改存本地密钥文件，读取不再经过系统钥匙串、不会弹出密码授权窗口；若旧版 `credentials.vault` 无法通过静默迁移的旧密钥解密，会自动改名备份为 `credentials.vault.legacy-backup-<时间戳>-<随机串>` 后以空凭据库启动，此时需在设置中重新录入一次旧令牌，原备份文件不会被静默删除。
 
 **系统要求**：macOS 14 Sonoma 及以上，系统已安装 `git` 命令行工具（可通过 Xcode Command Line Tools 安装）。
 
@@ -380,6 +380,7 @@ python3 scripts/check-localization.py  # 1452 个用户文案键的中英文覆�
 - [x] **0.8.9 Beta**：Drone / Argo CD 服务配置全局共享并自动迁移、Drone 等待默认无限超时/可设最大时间、YAML 变量名/值框选规则、GitOps 多环境版本规则自动分析、测试/生产发布合并冲突 AI 自动协助、设置页关闭按钮返回主界面
 - [x] **0.8.10 Beta**：统一 AES-GCM 加密凭据库与单主密钥授权、发布流程节点拖拽排序、Drone / Argo CD 配置回归项目级并按服务地址共享令牌、0.8.9 全局配置自动恢复、旧分散令牌迁移
 - [x] **0.8.11 Beta**：生产发布「修改版本号」节点执行时选择发布全部文件或按勾选文件修改、设置页左上角「返回」按钮与主界面左下角设置入口、统一凭据库主密钥改存本地密钥文件且读取不再触发系统钥匙串密码框
+- [x] **0.8.12 Beta**：设置侧栏顶部「返回工作区」按钮、发布任务卡片创建时间精确到秒、项目列当前分支「未推送 / 未拉取」标签、移除首页仓库列底部重复按钮
 - [x] **M3** 稳定性：冲突处理、撤销栈、大仓库性能基准、同步边界情况
 - [ ] **1.0**：配置 Apple Developer 分发凭据后通过 `v1.0.0` 标签完成 Developer ID 签名、公证与干净机升级验收（0.7.x Beta 功能已包含）
 
