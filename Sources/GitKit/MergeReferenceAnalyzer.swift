@@ -987,10 +987,7 @@ actor MergeReferenceAnalyzer {
             }
         }
         guard !unique.isEmpty else { return }
-        // Parsing is local CPU work; allow more workers than the Git process
-        // concurrency setting so a typical diff does not wait on a serial
-        // parser while the machine has idle cores available.
-        let width = max(maxConcurrency, min(8, ProcessInfo.processInfo.activeProcessorCount))
+        let width = maxConcurrency
         if let index = sourceIndex, revision == index.revision {
             let items = unique.map { path in
                 BatchTextItem(path: path, bytes: index.bytes(forPath: path), truncated: false)

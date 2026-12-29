@@ -23,7 +23,7 @@ struct ReviewSettingsPane: View {
                 VStack(spacing: 8) {
                     SettingsInfoCard(
                         title: "并发线程数",
-                        description: "引用拓扑图与修改方法引用树会并行执行 git grep、文件读取与语法解析；提高线程数可加快大型仓库的分析速度，同时占用更多 CPU 与 Git 子进程。"
+                        description: "引用拓扑图与修改方法引用树通过内存源码倒排索引与 git cat-file 批量读取构建；提高解析并发线程数可加快大型仓库中候选文件的语法解析速度，同时占用更多 CPU。"
                     )
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {

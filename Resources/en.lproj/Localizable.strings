@@ -1207,7 +1207,7 @@
 "合并请求标题" = "Pull request title";
 "合并评审引用分析" = "Merge review reference analysis";
 "并发线程数" = "Concurrent workers";
-"引用拓扑图与修改方法引用树会并行执行 git grep、文件读取与语法解析；提高线程数可加快大型仓库的分析速度，同时占用更多 CPU 与 Git 子进程。" = "Reference topology and method reference tree run git grep, file reads and parsing concurrently; more workers speed up large repositories at the cost of more CPU and Git processes.";
+"引用拓扑图与修改方法引用树通过内存源码倒排索引与 git cat-file 批量读取构建；提高解析并发线程数可加快大型仓库中候选文件的语法解析速度，同时占用更多 CPU。" = "Reference topology and method reference tree are built from an in-memory source inverted index and batched git cat-file reads; raising the parsing worker count speeds up candidate parsing in large repositories at the cost of more CPU.";
 "工作线程数" = "Worker count";
 "当前设置：%d 个并发任务（范围 %d–%d）" = "Current: %d concurrent task(s) (range %d–%d)";
 "减少线程数" = "Decrease workers";
