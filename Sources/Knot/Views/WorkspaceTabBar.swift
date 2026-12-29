@@ -571,7 +571,8 @@ struct WorkspaceTabBar: View {
                     .foregroundStyle(KnotTheme.Colors.nimbleNegative)
                     .help(L10n.t("工作区目录已被移除，请手动刷新或关闭标签"))
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            ProjectBranchSyncBadges(model: tab.model)
         }
     }
 
@@ -866,6 +867,92 @@ private struct ProjectColumnFooterButton: View {
         .onHover { isHovered = $0 }
         .knotHoverAnimation(isHovered)
         .help(help)
+    }
+}
+
+/// Branch tracking badges for a project row: shows whether the current
+/// branch still has local commits to push or remote commits to pull.
+private struct ProjectBranchSyncBadges: View {
+    @ObservedObject var model: RepoViewModel
+
+    private struct State {
+        let unpushed: Bool
+        let unpulled: Bool
+        let ahead: Int
+        let behind: Int
+        let hasUpstream: Bool
+
+        var isEmpty: Bool { !unpushed && !unpulled }
+    }
+
+    private var state: State {
+        let snapshot = model.snapshot
+        let branch = snapshot.status.branch
+        guard !branch.isDetached, branch.oid != nil else {
+            return State(unpushed: false, unpulled: false, ahead: 0, behind: 0, hasUpstream: false)
+        }
+        let upstream = (branch.upstream ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasUpstream = !upstream.isEmpty
+        // 没有远端仓库的纯本地项目不显示未推送提醒；配置了远端但当前分支
+        // 尚未建立 upstream 时，明确标记为未推送。
+        let unpushed = hasUpstream ? branch.ahead > 0 : !snapshot.remotes.isEmpty
+        let unpulled = hasUpstream && branch.behind > 0
+        return State(
+            unpushed: unpushed,
+            unpulled: unpulled,
+            ahead: max(branch.ahead, 0),
+            behind: max(branch.behind, 0),
+            hasUpstream: hasUpstream
+        )
+    }
+
+    var body: some View {
+        let state = state
+        if !state.isEmpty {
+            HStack(spacing: 3) {
+                if state.unpushed {
+                    badge(
+                        title: L10n.t("未推送"),
+                        systemImage: "arrow.up",
+                        tint: KnotTheme.Colors.nimbleGroupOrange,
+                        help: state.hasUpstream
+                            ? L10n.tFormat("当前分支有 %d 个提交尚未推送到远端", state.ahead)
+                            : L10n.t("当前分支尚未推送到远端")
+                    )
+                }
+                if state.unpulled {
+                    badge(
+                        title: L10n.t("未拉取"),
+                        systemImage: "arrow.down",
+                        tint: KnotTheme.Colors.nimbleModified,
+                        help: L10n.tFormat("远端分支有 %d 个提交尚未拉取到本地", state.behind)
+                    )
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func badge(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        help: String
+    ) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: systemImage)
+                .font(.system(size: 7, weight: .bold))
+            Text(verbatim: title)
+                .font(.system(size: 9, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 4)
+        .frame(height: 16)
+        .background(Capsule().fill(tint.opacity(0.14)))
+        .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
+        .help(help)
+        .accessibilityLabel(Text(verbatim: title))
     }
 }
 

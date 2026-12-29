@@ -1817,3 +1817,6 @@
 "选择要修改的版本号文件" = "Choose Version Files to Modify";
 "返回工作区" = "Back to Workspace";
 "创建时间：%@" = "Created: %@";
+"当前分支尚未推送到远端" = "The current branch has not been pushed to the remote yet";
+"当前分支有 %d 个提交尚未推送到远端" = "The current branch has %d commit(s) not pushed to the remote";
+"远端分支有 %d 个提交尚未拉取到本地" = "The remote branch has %d commit(s) not pulled locally";
