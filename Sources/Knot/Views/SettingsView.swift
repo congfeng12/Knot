@@ -108,19 +108,6 @@ struct SettingsView: View {
     /// content scrolling underneath, no stock settings toolbar.
     private var paneHeader: some View {
         HStack(spacing: 10) {
-            if let onClose {
-                Button {
-                    onClose()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(L10n.t("返回"))
-                    }
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                .help(L10n.t("返回主界面"))
-            }
             Text(pane.title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
@@ -135,13 +122,22 @@ struct SettingsView: View {
 
     private var settingsSidebar: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsPane.visibleCases) { item in
-                    SettingsSidebarRow(
-                        item: item,
-                        isSelected: pane == item
-                    ) {
-                        KnotMotion.withMotion(KnotMotion.quick) { pane = item }
+            VStack(alignment: .leading, spacing: 10) {
+                if let onClose {
+                    SettingsSidebarBackButton(
+                        title: L10n.t("返回工作区"),
+                        help: L10n.t("关闭设置并返回主界面"),
+                        action: onClose
+                    )
+                }
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsPane.visibleCases) { item in
+                        SettingsSidebarRow(
+                            item: item,
+                            isSelected: pane == item
+                        ) {
+                            KnotMotion.withMotion(KnotMotion.quick) { pane = item }
+                        }
                     }
                 }
             }
@@ -2293,6 +2289,47 @@ struct SettingsStatusRow: View {
         }
         .padding(14)
         .knotSettingsCardSurface()
+    }
+}
+
+/// Top-of-sidebar back control in the settings navigation column: a full-width
+/// rounded row with a leading arrow, separated from the pane list below.
+private struct SettingsSidebarBackButton: View {
+    let title: String
+    let help: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    .fill(KnotTheme.Colors.nimbleSelection.opacity(isHovered ? 1 : 0.82))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KnotTheme.Radii.row, style: .continuous)
+                    .strokeBorder(KnotTheme.Colors.nimbleDivider, lineWidth: 0.5)
+            )
+            .foregroundStyle(isHovered
+                ? KnotTheme.Colors.nimbleTextPrimary
+                : KnotTheme.Colors.nimbleTextSecondary)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .knotHoverAnimation(isHovered)
+        .help(help)
     }
 }
 
