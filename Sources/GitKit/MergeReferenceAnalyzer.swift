@@ -41,16 +41,30 @@ actor MergeReferenceAnalyzer {
     static let maxFileTopologyEdges = 320
     static let maxDeclaringFilesPerName = 64
     static let maxTopologyScanOperations = 1_000_000
-    static let maxGrepNamesPerCall = 48
-    static let maxGrepOutputBytes = 4_000_000
     static let maxFileBytes = 1_500_000
-    static let maxGrepMatchesPerScan = 18_000
+    static let maxMatchesPerScan = 18_000
+    /// Upper bound for the one-shot source snapshot read used by the in-memory
+    /// identifier index. Snapshots beyond this cap are partially indexed and
+    /// reported as truncated instead of blocking analysis.
+    static let maxSnapshotOutputBytes = 256 * 1024 * 1024
     static let maxParsedCacheBytes = 64 * 1024 * 1024
+    /// A symbol name that appears in more files than this is treated as a
+    /// generic name (`Props`, `constructor`, `push`, ...). Expanding it adds
+    /// mostly false caller edges and can force thousands of files to be
+    /// parsed, so it is skipped and the analysis is marked truncated.
+    static let maxCandidateFilesPerName = 32
+    static let maxCandidateFilesPerScan = 512
+    /// `git cat-file --batch` reads many blobs in a single process. Loading
+    /// candidates in one process avoids spawning hundreds of `git show`
+    /// processes and keeps the cache budget meaningful.
+    static let maxBatchCatFilePaths = 64
+    static let maxBatchCatFileOutputBytes = 128 * 1024 * 1024
 
     private let repository: GitRepository
     private let maxConcurrency: Int
     private var parsedCache: [String: SourceReferenceParser.ParsedFile] = [:]
     private var parsedCacheBytes = 0
+    private var sourceIndex: MergeSourceIndex?
     private var missingParsed: Set<String> = []
     private var isTruncated = false
     /// Stops the reference BFS when a global budget is exhausted. Per-file
@@ -70,13 +84,9 @@ actor MergeReferenceAnalyzer {
         let to: Int
     }
 
-    struct GrepMatch: Hashable, Sendable {
+    private struct BatchTextItem: Sendable {
         let path: String
-        let line: Int
-    }
-
-    private struct GrepBatchResult: Sendable {
-        let matches: [GrepMatch]
+        let bytes: [UInt8]?
         let truncated: Bool
     }
 
@@ -94,6 +104,7 @@ actor MergeReferenceAnalyzer {
         parsedCache.removeAll()
         parsedCacheBytes = 0
         missingParsed.removeAll()
+        sourceIndex = nil
         isTruncated = false
         stopTraversal = false
 
@@ -310,146 +321,168 @@ actor MergeReferenceAnalyzer {
             }
             guard !namesToSymbols.isEmpty else { break }
             let uniqueNames = namesToSymbols.keys.sorted()
+            if sourceIndex == nil {
+                let index = try await MergeSourceIndex.load(
+                    repository: repository,
+                    revision: sourceRevision,
+                    maxFileBytes: Self.maxFileBytes,
+                    maxOutputBytes: Self.maxSnapshotOutputBytes
+                )
+                sourceIndex = index
+                if index.isTruncated {
+                    isTruncated = true
+                }
+            }
+            guard let index = sourceIndex else { break }
             var discoveredThisLevel: [String] = []
             var discoveredSet = Set<String>()
-            var matchBudget = Self.maxGrepMatchesPerScan
+            var matchBudget = Self.maxMatchesPerScan
 
-            let batches: [[String]] = stride(
-                from: 0,
-                to: uniqueNames.count,
-                by: Self.maxGrepNamesPerCall
-            ).map { batchStart in
-                let batchEnd = min(batchStart + Self.maxGrepNamesPerCall, uniqueNames.count)
-                return Array(uniqueNames[batchStart..<batchEnd])
+            // The inverted index answers fan-out and candidate files without a
+            // full-tree grep per BFS depth. Names that occur in too many files
+            // (`Props`, `constructor`, `push`, ...) are generic and skipped so
+            // they neither flood the graph nor force parsing hundreds of
+            // unrelated files.
+            var activeNames = Set<String>()
+            var candidateIndices = Set<Int>()
+            for name in uniqueNames {
+                let indices = index.fileIndices(for: name)
+                guard !indices.isEmpty else { continue }
+                if indices.count > Self.maxCandidateFilesPerName {
+                    isTruncated = true
+                    continue
+                }
+                activeNames.insert(name)
+                candidateIndices.formUnion(indices)
             }
-            let batchResults = try await runGrepBatches(batches, revision: sourceRevision)
-            let candidatePaths = Set(
-                batchResults
-                    .flatMap(\.matches)
-                    .prefix(matchBudget)
-                    .compactMap { match -> String? in
-                        guard SourceReferenceParser.isAnalyzableFile(path: match.path) else { return nil }
-                        return match.path
-                    }
-            )
-            try await preloadParsedFiles(Array(candidatePaths), revision: sourceRevision)
-            for batchResult in batchResults {
-                if batchResult.truncated {
+            guard !activeNames.isEmpty else { break }
+
+            var candidateList = candidateIndices.map { index.path(at: $0) }.sorted()
+            if candidateList.count > Self.maxCandidateFilesPerScan {
+                candidateList = Array(candidateList.prefix(Self.maxCandidateFilesPerScan))
+                isTruncated = true
+            }
+            let allowedPaths = Set(candidateList)
+            try await preloadParsedFiles(candidateList, revision: sourceRevision)
+            let allowedIndices = candidateIndices
+                .filter { allowedPaths.contains(index.path(at: $0)) }
+                .sorted()
+            let levelMatches = index.matches(for: activeNames, fileIndices: allowedIndices)
+            for match in levelMatches {
+                if stopTraversal { break }
+                guard allowedPaths.contains(match.path) else { continue }
+                let cacheKey = "\(sourceRevision)|\(match.path)"
+                guard parsedCache[cacheKey] != nil || missingParsed.contains(cacheKey) else {
+                    continue
+                }
+                if matchBudget <= 0 {
                     isTruncated = true
                     stopTraversal = true
+                    break
                 }
-                for match in batchResult.matches {
-                    if matchBudget <= 0 {
-                        isTruncated = true
-                        stopTraversal = true
-                        break
-                    }
-                    matchBudget -= 1
-                    guard SourceReferenceParser.isAnalyzableFile(path: match.path) else { continue }
-                    guard let parsed = try await loadParsedFile(path: match.path, revision: sourceRevision) else {
-                        continue
-                    }
-                    guard match.line >= 1, match.line <= parsed.sanitizedLines.count else { continue }
-                    let sanitizedLine = parsed.sanitizedLines[match.line - 1]
-                    if SourceReferenceParser.isImportOrPackageLine(sanitizedLine) {
-                        continue
-                    }
-                    let tokens = SourceReferenceParser.identifiers(in: sanitizedLine)
-                    guard !tokens.isEmpty else { continue }
-                    let matchedNames = tokens.filter { namesToSymbols[$0] != nil }
-                    guard !matchedNames.isEmpty else { continue }
-                    let enclosing = parsed.enclosingDeclaration(line: match.line)
-                    for token in matchedNames.sorted() {
-                        guard let allCalleeIDs = namesToSymbols[token] else { continue }
-                        let calleeIDs = Self.resolvedCalleeIDs(
-                            allCalleeIDs,
-                            token: token,
-                            callerPath: match.path,
-                            callerDeclaresName: parsed.declarationNames.contains(token),
-                            enclosing: enclosing,
-                            symbolsByID: symbolsByID
-                        )
-                        for calleeID in calleeIDs {
-                            if let enclosing {
-                                if enclosing.startLine == match.line, enclosing.name == token {
-                                    // Declaration header/definition of the same
-                                    // name is not a reference site.
-                                    continue
-                                }
-                            }
-                            let callerSymbol: MergeReferenceSymbol
-                            if let enclosing {
-                                let callerID = Self.symbolID(
-                                    filePath: match.path,
-                                    kind: enclosing.kind,
-                                    name: enclosing.name,
-                                    startLine: enclosing.startLine
-                                )
-                                if callerID == calleeID { continue }
-                                if let existing = symbolsByID[callerID] {
-                                    callerSymbol = existing
-                                } else {
-                                    if symbolsByID.count >= Self.maxTreeSymbols {
-                                        isTruncated = true
-                                        stopTraversal = true
-                                        continue
-                                    }
-                                    let symbol = MergeReferenceSymbol(
-                                        id: callerID,
-                                        filePath: match.path,
-                                        name: enclosing.name,
-                                        kind: enclosing.kind,
-                                        startLine: enclosing.startLine,
-                                        endLine: enclosing.endLine,
-                                        isModified: modifiedRootIDs.contains(callerID),
-                                        isInModifiedFile: modifiedPaths.contains(match.path)
-                                    )
-                                    symbolsByID[callerID] = symbol
-                                    callerSymbol = symbol
-                                }
-                            } else {
-                                let callerID = "top#\(match.path)"
-                                if let existing = symbolsByID[callerID] {
-                                    callerSymbol = existing
-                                } else {
-                                    if symbolsByID.count >= Self.maxTreeSymbols {
-                                        isTruncated = true
-                                        stopTraversal = true
-                                        continue
-                                    }
-                                    let symbol = MergeReferenceSymbol(
-                                        id: callerID,
-                                        filePath: match.path,
-                                        name: "top-level",
-                                        kind: .topLevel,
-                                        startLine: nil,
-                                        endLine: nil,
-                                        isModified: false,
-                                        isInModifiedFile: modifiedPaths.contains(match.path)
-                                    )
-                                    symbolsByID[callerID] = symbol
-                                    callerSymbol = symbol
-                                }
-                            }
-                            let edgeKey = "\(calleeID)->\(callerSymbol.id)"
-                            if edgeSeen.insert(edgeKey).inserted {
-                                if edgeSeen.count > Self.maxTreeEdges {
-                                    isTruncated = true
-                                    stopTraversal = true
-                                    break
-                                }
-                                callersByCallee[calleeID, default: []].append(callerSymbol.id)
-                            }
-                            if discoveredDepth[callerSymbol.id] == nil,
-                               Self.isSearchable(callerSymbol.kind),
-                               nextDepth <= depthLimit {
-                                discoveredDepth[callerSymbol.id] = nextDepth
-                                if discoveredSet.insert(callerSymbol.id).inserted {
-                                    discoveredThisLevel.append(callerSymbol.id)
-                                }
+                matchBudget -= 1
+                guard let parsed = try await loadParsedFile(path: match.path, revision: sourceRevision) else {
+                    continue
+                }
+                guard match.line >= 1, match.line <= parsed.sanitizedLines.count else { continue }
+                let sanitizedLine = parsed.sanitizedLines[match.line - 1]
+                if SourceReferenceParser.isImportOrPackageLine(sanitizedLine) {
+                    continue
+                }
+                let tokens = SourceReferenceParser.identifiers(in: sanitizedLine)
+                guard !tokens.isEmpty else { continue }
+                let matchedNames = tokens.filter { activeNames.contains($0) }
+                guard !matchedNames.isEmpty else { continue }
+                let enclosing = parsed.enclosingDeclaration(line: match.line)
+                for token in matchedNames.sorted() {
+                    guard let allCalleeIDs = namesToSymbols[token] else { continue }
+                    let calleeIDs = Self.resolvedCalleeIDs(
+                        allCalleeIDs,
+                        token: token,
+                        callerPath: match.path,
+                        callerDeclaresName: parsed.declarationNames.contains(token),
+                        enclosing: enclosing,
+                        symbolsByID: symbolsByID
+                    )
+                    for calleeID in calleeIDs {
+                        if let enclosing {
+                            if enclosing.startLine == match.line, enclosing.name == token {
+                                // Declaration header/definition of the same
+                                // name is not a reference site.
+                                continue
                             }
                         }
-                        if stopTraversal { break }
+                        let callerSymbol: MergeReferenceSymbol
+                        if let enclosing {
+                            let callerID = Self.symbolID(
+                                filePath: match.path,
+                                kind: enclosing.kind,
+                                name: enclosing.name,
+                                startLine: enclosing.startLine
+                            )
+                            if callerID == calleeID { continue }
+                            if let existing = symbolsByID[callerID] {
+                                callerSymbol = existing
+                            } else {
+                                if symbolsByID.count >= Self.maxTreeSymbols {
+                                    isTruncated = true
+                                    stopTraversal = true
+                                    continue
+                                }
+                                let symbol = MergeReferenceSymbol(
+                                    id: callerID,
+                                    filePath: match.path,
+                                    name: enclosing.name,
+                                    kind: enclosing.kind,
+                                    startLine: enclosing.startLine,
+                                    endLine: enclosing.endLine,
+                                    isModified: modifiedRootIDs.contains(callerID),
+                                    isInModifiedFile: modifiedPaths.contains(match.path)
+                                )
+                                symbolsByID[callerID] = symbol
+                                callerSymbol = symbol
+                            }
+                        } else {
+                            let callerID = "top#\(match.path)"
+                            if let existing = symbolsByID[callerID] {
+                                callerSymbol = existing
+                            } else {
+                                if symbolsByID.count >= Self.maxTreeSymbols {
+                                    isTruncated = true
+                                    stopTraversal = true
+                                    continue
+                                }
+                                let symbol = MergeReferenceSymbol(
+                                    id: callerID,
+                                    filePath: match.path,
+                                    name: "top-level",
+                                    kind: .topLevel,
+                                    startLine: nil,
+                                    endLine: nil,
+                                    isModified: false,
+                                    isInModifiedFile: modifiedPaths.contains(match.path)
+                                )
+                                symbolsByID[callerID] = symbol
+                                callerSymbol = symbol
+                            }
+                        }
+                        let edgeKey = "\(calleeID)->\(callerSymbol.id)"
+                        if edgeSeen.insert(edgeKey).inserted {
+                            if edgeSeen.count > Self.maxTreeEdges {
+                                isTruncated = true
+                                stopTraversal = true
+                                break
+                            }
+                            callersByCallee[calleeID, default: []].append(callerSymbol.id)
+                        }
+                        if discoveredDepth[callerSymbol.id] == nil,
+                           Self.isSearchable(callerSymbol.kind),
+                           nextDepth <= depthLimit {
+                            discoveredDepth[callerSymbol.id] = nextDepth
+                            if discoveredSet.insert(callerSymbol.id).inserted {
+                                discoveredThisLevel.append(callerSymbol.id)
+                            }
+                        }
                     }
                     if stopTraversal { break }
                 }
@@ -940,114 +973,9 @@ actor MergeReferenceAnalyzer {
 
     // MARK: - Git reads and grep
 
-    /// 并发执行 grep 批次；每批结果保持原有顺序，并发度受 `maxConcurrency` 限制。
-    private func runGrepBatches(
-        _ batches: [[String]],
-        revision: String
-    ) async throws -> [GrepBatchResult] {
-        guard !batches.isEmpty else { return [] }
-        let width = maxConcurrency
-        let repository = self.repository
-        var results: [GrepBatchResult] = []
-        results.reserveCapacity(batches.count)
-        for chunkStart in stride(from: 0, to: batches.count, by: width) {
-            try Task.checkCancellation()
-            let chunkEnd = min(chunkStart + width, batches.count)
-            let chunk = Array(batches[chunkStart..<chunkEnd])
-            let chunkResults = try await withThrowingTaskGroup(
-                of: (Int, GrepBatchResult).self
-            ) { group in
-                for (offset, batch) in chunk.enumerated() {
-                    group.addTask {
-                        let result = try await Self.grepMatches(
-                            repository: repository,
-                            names: batch,
-                            revision: revision
-                        )
-                        return (offset, result)
-                    }
-                }
-                var items: [(Int, GrepBatchResult)] = []
-                items.reserveCapacity(chunk.count)
-                for try await item in group {
-                    items.append(item)
-                }
-                return items.sorted { $0.0 < $1.0 }.map(\.1)
-            }
-            results.append(contentsOf: chunkResults)
-        }
-        return results
-    }
-
-    private nonisolated static func grepMatches(
-        repository: GitRepository,
-        names: [String],
-        revision: String
-    ) async throws -> GrepBatchResult {
-        guard !names.isEmpty else { return GrepBatchResult(matches: [], truncated: false) }
-        try Task.checkCancellation()
-        var arguments = ["-c", "core.quotePath=false", "grep", "-n", "-F", "-w", "--no-color", "-I"]
-        for name in names {
-            guard !name.isEmpty, !name.contains("\n"), !name.contains("\u{0}") else { continue }
-            arguments.append("-e")
-            arguments.append(name)
-        }
-        arguments.append(revision)
-        let result = try await repository.run(
-            arguments,
-            options: GitRunOptions(
-                timeout: 45,
-                maxOutputBytes: maxGrepOutputBytes,
-                outputLimitPolicy: .truncate
-            )
-        )
-        if result.truncated {
-            return GrepBatchResult(matches: [], truncated: true)
-        }
-        if result.exitCode == 1 { return GrepBatchResult(matches: [], truncated: false) }
-        guard result.exitCode == 0 else {
-            throw GitError.commandFailed(
-                arguments: arguments,
-                exitCode: result.exitCode,
-                message: result.stderrString
-            )
-        }
-        let output = result.stdoutString
-        let prefix = revision + ":"
-        var matches: [GrepMatch] = []
-        matches.reserveCapacity(min(output.count / 48, 2_000))
-        for rawLine in output.split(separator: "\n", omittingEmptySubsequences: true) {
-            try Task.checkCancellation()
-            let line = String(rawLine)
-            guard line.hasPrefix(prefix) else { continue }
-            let rest = String(line.dropFirst(prefix.count))
-            guard let match = parseGrepPathAndLine(rest) else { continue }
-            matches.append(match)
-        }
-        return GrepBatchResult(matches: matches, truncated: false)
-    }
-
-    private static let grepLocationRegex = try? NSRegularExpression(
-        pattern: "^(.*?):([0-9]+):",
-        options: []
-    )
-
-    private static func parseGrepPathAndLine(_ text: String) -> GrepMatch? {
-        guard let regex = grepLocationRegex else { return nil }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, range: nsRange),
-              match.numberOfRanges >= 3,
-              let pathRange = Range(match.range(at: 1), in: text),
-              let lineRange = Range(match.range(at: 2), in: text),
-              let lineNumber = Int(text[lineRange]), lineNumber > 0 else {
-            return nil
-        }
-        let path = String(text[pathRange])
-        guard !path.isEmpty else { return nil }
-        return GrepMatch(path: path, line: lineNumber)
-    }
-
     /// 并发预热并解析一组文件，解析在校验取消后一次性合并进 actor 缓存。
+    /// 源版本直接从快照索引取文本；旧版本按批走 `git cat-file --batch`，
+    /// 避免为每个文件单独启动 `git show` 进程。
     private func preloadParsedFiles(_ paths: [String], revision: String) async throws {
         var unique: [String] = []
         var seen = Set<String>()
@@ -1059,19 +987,108 @@ actor MergeReferenceAnalyzer {
             }
         }
         guard !unique.isEmpty else { return }
-        let width = maxConcurrency
+        // Parsing is local CPU work; allow more workers than the Git process
+        // concurrency setting so a typical diff does not wait on a serial
+        // parser while the machine has idle cores available.
+        let width = max(maxConcurrency, min(8, ProcessInfo.processInfo.activeProcessorCount))
+        if let index = sourceIndex, revision == index.revision {
+            let items = unique.map { path in
+                BatchTextItem(path: path, bytes: index.bytes(forPath: path), truncated: false)
+            }
+            let loaded = try await Self.parseTextsDetached(items, concurrency: width)
+            mergeParsedFiles(loaded, revision: revision)
+            return
+        }
         let repository = self.repository
-        for chunkStart in stride(from: 0, to: unique.count, by: width) {
+        for chunkStart in stride(from: 0, to: unique.count, by: Self.maxBatchCatFilePaths) {
             try Task.checkCancellation()
-            let chunkEnd = min(chunkStart + width, unique.count)
+            let chunkEnd = min(chunkStart + Self.maxBatchCatFilePaths, unique.count)
             let chunk = Array(unique[chunkStart..<chunkEnd])
+            let entries = try await GitBlobBatchLoader.load(
+                repository: repository,
+                paths: chunk,
+                revision: revision,
+                maxFileBytes: Self.maxFileBytes,
+                maxOutputBytes: Self.maxBatchCatFileOutputBytes
+            )
+            let items = entries.map {
+                BatchTextItem(path: $0.path, bytes: $0.bytes, truncated: $0.truncated)
+            }
+            let loaded = try await Self.parseTextsDetached(items, concurrency: width)
+            mergeParsedFiles(loaded, revision: revision)
+            if stopTraversal { break }
+        }
+    }
+
+    /// Merges parsed files into the cache in deterministic path order while
+    /// enforcing the byte budget.
+    private func mergeParsedFiles(_ loaded: [LoadedParsedFile], revision: String) {
+        for item in loaded.sorted(by: { $0.path < $1.path }) {
+            let key = "\(revision)|\(item.path)"
+            if item.truncated { isTruncated = true }
+            guard let parsed = item.parsed else {
+                missingParsed.insert(key)
+                continue
+            }
+            let cost = item.textBytes
+                + Self.estimatedBufferBytes(
+                    lines: parsed.sanitizedLines,
+                    declarationCount: parsed.declarations.count
+                )
+                + parsed.declarations.count * 64
+            if parsedCache[key] == nil {
+                if parsedCacheBytes + cost <= Self.maxParsedCacheBytes {
+                    parsedCache[key] = parsed
+                    parsedCacheBytes += cost
+                } else {
+                    isTruncated = true
+                    stopTraversal = true
+                }
+            }
+        }
+    }
+
+    /// Parses a batch of source bytes concurrently while preserving their
+    /// original order. Must remain nonisolated so parsing does not block the
+    /// actor's cache state.
+    private nonisolated static func parseTextsDetached(
+        _ texts: [BatchTextItem],
+        concurrency: Int
+    ) async throws -> [LoadedParsedFile] {
+        guard !texts.isEmpty else { return [] }
+        let width = min(max(concurrency, 1), 8)
+        var results: [LoadedParsedFile] = []
+        results.reserveCapacity(texts.count)
+        for chunkStart in stride(from: 0, to: texts.count, by: width) {
+            try Task.checkCancellation()
+            let chunkEnd = min(chunkStart + width, texts.count)
+            let chunk = Array(texts[chunkStart..<chunkEnd])
             let loaded = try await withThrowingTaskGroup(of: LoadedParsedFile.self) { group in
-                for path in chunk {
+                for item in chunk {
                     group.addTask {
-                        try await Self.loadParsedFileDetached(
-                            repository: repository,
-                            path: path,
-                            revision: revision
+                        try Task.checkCancellation()
+                        guard let bytes = item.bytes else {
+                            return LoadedParsedFile(
+                                path: item.path,
+                                parsed: nil,
+                                textBytes: 0,
+                                truncated: item.truncated
+                            )
+                        }
+                        guard let text = String(bytes: bytes, encoding: .utf8) else {
+                            return LoadedParsedFile(
+                                path: item.path,
+                                parsed: nil,
+                                textBytes: 0,
+                                truncated: false
+                            )
+                        }
+                        let parsed = SourceReferenceParser.parseFile(text: text, path: item.path)
+                        return LoadedParsedFile(
+                            path: item.path,
+                            parsed: parsed,
+                            textBytes: bytes.count,
+                            truncated: false
                         )
                     }
                 }
@@ -1080,60 +1097,11 @@ actor MergeReferenceAnalyzer {
                 for try await item in group {
                     items.append(item)
                 }
-                return items.sorted { $0.path < $1.path }
+                return items
             }
-            for item in loaded {
-                let key = "\(revision)|\(item.path)"
-                if item.truncated { isTruncated = true }
-                guard let parsed = item.parsed else {
-                    missingParsed.insert(key)
-                    continue
-                }
-                let cost = item.textBytes
-                    + Self.estimatedBufferBytes(
-                        lines: parsed.sanitizedLines,
-                        declarationCount: parsed.declarations.count
-                    )
-                    + parsed.declarations.count * 64
-                if parsedCache[key] == nil {
-                    if parsedCacheBytes + cost <= Self.maxParsedCacheBytes {
-                        parsedCache[key] = parsed
-                        parsedCacheBytes += cost
-                    } else {
-                        isTruncated = true
-                        stopTraversal = true
-                    }
-                }
-            }
-            if stopTraversal { break }
+            results.append(contentsOf: loaded)
         }
-    }
-
-    private nonisolated static func loadParsedFileDetached(
-        repository: GitRepository,
-        path: String,
-        revision: String
-    ) async throws -> LoadedParsedFile {
-        let outcome = try await loadTextDetached(
-            repository: repository,
-            path: path,
-            revision: revision
-        )
-        guard let text = outcome.text else {
-            return LoadedParsedFile(
-                path: path,
-                parsed: nil,
-                textBytes: 0,
-                truncated: outcome.truncated
-            )
-        }
-        let parsed = SourceReferenceParser.parseFile(text: text, path: path)
-        return LoadedParsedFile(
-            path: path,
-            parsed: parsed,
-            textBytes: text.utf8.count,
-            truncated: false
-        )
+        return results
     }
 
     private nonisolated static func loadTextDetached(
@@ -1172,6 +1140,12 @@ actor MergeReferenceAnalyzer {
     }
 
     private func loadText(path: String, revision: String) async throws -> String? {
+        if let index = sourceIndex, revision == index.revision {
+            if let text = index.text(forPath: path) {
+                return text
+            }
+            return nil
+        }
         let outcome = try await Self.loadTextDetached(
             repository: repository,
             path: path,
