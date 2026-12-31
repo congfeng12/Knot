@@ -104,12 +104,40 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     var isTerminal: Bool { !phase.isActive }
 
     var versionNode: ReleaseWorkflowNode? {
-        configuration.workflowNodes.first { $0.kind == .modifyVersion }
+        ReleaseAutomationSettings.normalizedProductionWorkflowNodes(configuration.workflowNodes)
+            .first { $0.kind == .modifyVersion }
     }
 
     private var postPushWorkflowNodes: [ReleaseWorkflowNode] {
-        configuration.workflowNodes.filter {
-            $0.kind == .createPullRequest || $0.kind == .waitVersionTagBuild
+        ReleaseAutomationSettings.normalizedProductionWorkflowNodes(configuration.workflowNodes)
+            .filter { $0.kind != .modifyVersion }
+    }
+
+    private static func plannedSteps(
+        mode: Mode,
+        configuration: ReleaseConfiguration
+    ) -> [Step] {
+        guard mode == .createRelease else { return [.merge, .push] }
+        return ReleaseAutomationSettings.productionWorkflowSteps(
+            for: configuration.workflowNodes
+        ).map { item in
+            switch item {
+            case .mergeSourceBranch:
+                return .merge
+            case .pushReleaseBranch:
+                return .push
+            case .node(let node):
+                switch node.kind {
+                case .modifyVersion:
+                    return .version(node.id)
+                case .createPullRequest:
+                    return .pullRequest(node.id)
+                case .waitVersionTagBuild:
+                    return .waitTagBuild(node.id)
+                default:
+                    return .merge
+                }
+            }
         }
     }
 
@@ -139,31 +167,15 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         self.startPoint = startPoint
         self.version = version
         self.configuration = configuration
-        self.workflowNodes = configuration.workflowNodes
+        self.workflowNodes = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(
+            configuration.workflowNodes
+        )
         self.profile = profile
         self.projectIdentity = projectIdentity
         self.releaseProjects = releaseProjects
         self.createdAt = createdAt
 
-        var steps: [Step] = [.merge]
-        if mode == .createRelease {
-            if let versionNode = configuration.workflowNodes.first(where: { $0.kind == .modifyVersion }) {
-                steps.append(.version(versionNode.id))
-            }
-            steps.append(.push)
-            for node in configuration.workflowNodes {
-                switch node.kind {
-                case .createPullRequest:
-                    steps.append(.pullRequest(node.id))
-                case .waitVersionTagBuild:
-                    steps.append(.waitTagBuild(node.id))
-                default:
-                    break
-                }
-            }
-        } else {
-            steps.append(.push)
-        }
+        let steps = Self.plannedSteps(mode: mode, configuration: configuration)
         self.steps = steps
         self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
     }

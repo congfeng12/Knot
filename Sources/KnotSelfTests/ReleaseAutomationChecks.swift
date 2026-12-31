@@ -386,6 +386,66 @@ public enum ReleaseAutomationChecks {
             )
         }
 
+        await c.run("ReleaseProductionWorkflowPlan") {
+            let version = ReleaseWorkflowNode.modifyVersion()
+            let wait = ReleaseWorkflowNode.waitVersionTagBuild(droneConfigID: UUID())
+            let pullRequest = ReleaseWorkflowNode.createPullRequest()
+            let gitops = ReleaseWorkflowNode.createPullRequest(
+                targetProjectKey: "remote:git-inc.dingteam.com/ops/dingteam-gitops",
+                sourceBranch: "dev",
+                targetBranch: "release/perf"
+            )
+            let rawNodes = [pullRequest, wait, version, gitops]
+
+            let normalized = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(rawNodes)
+            c.equal(
+                "生产发布节点顺序固定为版本号在前、合并请求与标签构建保留原顺序",
+                normalized.map(\.id),
+                [version.id, pullRequest.id, wait.id, gitops.id]
+            )
+
+            let plan = ReleaseAutomationSettings.productionWorkflowSteps(for: rawNodes)
+            let descriptors: [String] = plan.map { item in
+                switch item {
+                case .mergeSourceBranch: return "merge"
+                case .pushReleaseBranch: return "push"
+                case .node(let node):
+                    switch node.kind {
+                    case .modifyVersion: return "version"
+                    case .createPullRequest: return "pullRequest"
+                    case .waitVersionTagBuild: return "waitTagBuild"
+                    default: return "other"
+                    }
+                }
+            }
+            c.equal(
+                "生产发布完整计划包含固定合并与推送步骤且与实际执行一致",
+                descriptors,
+                ["merge", "version", "push", "pullRequest", "waitTagBuild", "pullRequest"]
+            )
+
+            let suite = "com.knot.selftest.release.plan.\(UUID().uuidString)"
+            if let defaults = UserDefaults(suiteName: suite) {
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let identity = ReleaseProjectIdentity.resolve(
+                    remoteURL: "git@github.com:dingteam/dingteam-apps-perf.git",
+                    repositoryURL: URL(fileURLWithPath: "/tmp/dingteam-apps-perf"),
+                    preferredName: "perf"
+                )
+                var profile = ReleaseProjectProfile()
+                profile.releaseConfigurations[0].workflowNodes = rawNodes
+                ReleaseProjectProfileStore.save(profile, for: identity, defaults: defaults)
+                let loaded = ReleaseProjectProfileStore.profile(for: identity, defaults: defaults)
+                c.equal(
+                    "读取旧配置时自动规范化生产发布节点顺序",
+                    loaded.workflowNodes.map(\.id),
+                    [version.id, pullRequest.id, wait.id, gitops.id]
+                )
+            } else {
+                c.check("创建生产流程迁移测试 UserDefaults", false)
+            }
+        }
+
         await c.run("ReleaseVersionFileRule format inference") {
             c.equal(
                 "JSON 扩展名自动识别",

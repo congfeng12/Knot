@@ -1823,3 +1823,10 @@
 "缩小引用树" = "Zoom Out Reference Tree";
 "放大引用树" = "Zoom In Reference Tree";
 "恢复默认大小" = "Reset to Default Size";
+"发布流程共 %d 步；可在 设置 → 发布 中配置发布流程节点。" = "The release flow has %d step(s); configure release workflow nodes in Settings → Release.";
+"可配置节点 %d / %d · 固定步骤 2" = "Configurable nodes %d / %d · 2 fixed steps";
+"固定" = "Fixed";
+"固定步骤：将发布分支推送到远端" = "Fixed step: push the release branch to the remote";
+"固定步骤：将来源分支合并到发布分支" = "Fixed step: merge the source branch into the release branch";
+"当前项目尚未配置测试发布流程节点。" = "This project has no test release workflow nodes configured yet.";
+"按顺序执行发布流程，最多配置 %d 个节点。合并来源分支、修改并保存版本号、推送发布分支为固定步骤；合并请求与等待版本标签构建节点可拖动调整顺序，点击节点卡片可编辑配置。" = "Run the release workflow in order with up to %d configurable nodes. Merging the source branch, updating and saving the version, and pushing the release branch are fixed steps; pull request and version tag build wait nodes can be dragged to reorder, and clicking a node card edits its configuration.";

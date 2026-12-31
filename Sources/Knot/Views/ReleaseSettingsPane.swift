@@ -593,66 +593,152 @@ struct ReleaseSettingsPane: View {
         }
     }
 
+    private var normalizedProductionWorkflowNodes: [ReleaseWorkflowNode] {
+        ReleaseAutomationSettings.normalizedProductionWorkflowNodes(activeWorkflowNodes)
+    }
+
+    private var workflowNodesDescription: String {
+        if publishMode == .test {
+            return L10n.tFormat(
+                "按顺序执行发布流程节点，最多 %d 个。拖动节点卡片可调整执行顺序，点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。",
+                ReleaseAutomationSettings.maximumWorkflowNodes
+            )
+        }
+        return L10n.tFormat(
+            "按顺序执行发布流程，最多配置 %d 个节点。合并来源分支、修改并保存版本号、推送发布分支为固定步骤；合并请求与等待版本标签构建节点可拖动调整顺序，点击节点卡片可编辑配置。",
+            ReleaseAutomationSettings.maximumWorkflowNodes
+        )
+    }
+
+    @ViewBuilder
+    private func editableWorkflowNodeRow(
+        _ node: ReleaseWorkflowNode,
+        displayIndex: Int,
+        isDraggable: Bool,
+        acceptsDrop: Bool
+    ) -> some View {
+        let card = WorkflowNodePillCard(
+            index: displayIndex,
+            kind: node.kind,
+            title: workflowNodeTitle(node.kind),
+            subtitle: workflowNodeSummary(node),
+            systemImage: workflowNodeIcon(node.kind),
+            isDraggable: isDraggable
+        ) {
+            ruleError = nil
+            editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
+        }
+        if isDraggable {
+            card
+                .overlay(alignment: workflowDropIndicatorAlignment(for: node.id)) {
+                    if acceptsDrop {
+                        workflowDropIndicator(for: node.id)
+                    }
+                }
+                .onDrag {
+                    workflowDropTarget = nil
+                    draggingWorkflowNodeID = node.id
+                    return NSItemProvider(object: node.id.uuidString as NSString)
+                } preview: {
+                    WorkflowNodeDragPreview(
+                        kind: node.kind,
+                        title: workflowNodeTitle(node.kind),
+                        systemImage: workflowNodeIcon(node.kind)
+                    )
+                }
+                .onDrop(
+                    of: [UTType.plainText],
+                    delegate: workflowNodeDropDelegate(for: node)
+                )
+        } else {
+            card
+        }
+    }
+
+    @ViewBuilder
+    private var productionWorkflowNodesList: some View {
+        let nodes = normalizedProductionWorkflowNodes
+        let versionNode = nodes.first { $0.kind == .modifyVersion }
+        let postPushNodes = nodes.filter { $0.kind != .modifyVersion }
+        VStack(spacing: 8) {
+            WorkflowFixedStepCard(
+                index: 0,
+                title: L10n.t("合并来源分支"),
+                subtitle: L10n.t("固定步骤：将来源分支合并到发布分支"),
+                systemImage: "arrow.triangle.merge"
+            )
+            if let versionNode {
+                editableWorkflowNodeRow(
+                    versionNode,
+                    displayIndex: 1,
+                    isDraggable: false,
+                    acceptsDrop: false
+                )
+            }
+            WorkflowFixedStepCard(
+                index: versionNode == nil ? 1 : 2,
+                title: L10n.t("推送发布分支"),
+                subtitle: L10n.t("固定步骤：将发布分支推送到远端"),
+                systemImage: "arrow.up.to.line"
+            )
+            ForEach(Array(postPushNodes.enumerated()), id: \.element.id) { offset, node in
+                editableWorkflowNodeRow(
+                    node,
+                    displayIndex: (versionNode == nil ? 2 : 3) + offset,
+                    isDraggable: true,
+                    acceptsDrop: true
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 2)
+    }
+
     private var workflowNodesSection: some View {
         let isTest = publishMode == .test
         return section(isTest ? "测试发布流程节点" : "发布流程节点") {
             SettingsInfoCard(
                 title: isTest ? "测试环境发布流程" : "一键创建发布流程",
-                description: LocalizedStringKey(L10n.tFormat(
-                    "按顺序执行发布流程节点，最多 %d 个。拖动节点卡片可调整执行顺序，点击节点卡片可编辑配置，点击下方按钮选择要添加的节点类型。",
-                    ReleaseAutomationSettings.maximumWorkflowNodes
-                ))
+                description: LocalizedStringKey(workflowNodesDescription)
             )
-            if activeWorkflowNodes.isEmpty {
-                Text(L10n.t(isTest ? "当前项目尚未配置测试发布流程节点。" : "当前项目尚未配置发布流程节点。"))
-                    .font(KnotTheme.Fonts.body)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(Array(activeWorkflowNodes.enumerated()), id: \.element.id) { index, node in
-                        WorkflowNodePillCard(
-                            index: index,
-                            kind: node.kind,
-                            title: workflowNodeTitle(node.kind),
-                            subtitle: workflowNodeSummary(node),
-                            systemImage: workflowNodeIcon(node.kind)
-                        ) {
-                            ruleError = nil
-                            editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
-                        }
-                        .overlay(alignment: workflowDropIndicatorAlignment(for: node.id)) {
-                            workflowDropIndicator(for: node.id)
-                        }
-                        .onDrag {
-                            workflowDropTarget = nil
-                            draggingWorkflowNodeID = node.id
-                            return NSItemProvider(object: node.id.uuidString as NSString)
-                        } preview: {
-                            WorkflowNodeDragPreview(
-                                kind: node.kind,
-                                title: workflowNodeTitle(node.kind),
-                                systemImage: workflowNodeIcon(node.kind)
+            if isTest {
+                if activeWorkflowNodes.isEmpty {
+                    Text(L10n.t("当前项目尚未配置测试发布流程节点。"))
+                        .font(KnotTheme.Fonts.body)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(Array(activeWorkflowNodes.enumerated()), id: \.element.id) { index, node in
+                            editableWorkflowNodeRow(
+                                node,
+                                displayIndex: index,
+                                isDraggable: true,
+                                acceptsDrop: true
                             )
                         }
-                        .onDrop(
-                            of: [UTType.plainText],
-                            delegate: workflowNodeDropDelegate(for: node)
-                        )
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 2)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 2)
+            } else {
+                productionWorkflowNodesList
             }
             HStack(spacing: 8) {
                 addWorkflowNodeMenu
                 Spacer(minLength: 0)
-                Text(verbatim: L10n.tFormat(
-                    "节点 %d / %d",
-                    activeWorkflowNodes.count,
-                    ReleaseAutomationSettings.maximumWorkflowNodes
-                ))
+                Text(verbatim: isTest
+                    ? L10n.tFormat(
+                        "节点 %d / %d",
+                        activeWorkflowNodes.count,
+                        ReleaseAutomationSettings.maximumWorkflowNodes
+                    )
+                    : L10n.tFormat(
+                        "可配置节点 %d / %d · 固定步骤 2",
+                        normalizedProductionWorkflowNodes.count,
+                        ReleaseAutomationSettings.maximumWorkflowNodes
+                    ))
                 .font(KnotTheme.Fonts.footnote)
                 .foregroundStyle(.tertiary)
             }
@@ -765,17 +851,27 @@ struct ReleaseSettingsPane: View {
             guard let raw = object as? String,
                   let draggedID = UUID(uuidString: raw) else { return }
             Task { @MainActor in
+                let baseNodes = publishMode == .production
+                    ? normalizedProductionWorkflowNodes
+                    : activeWorkflowNodes
                 guard draggedID != targetID,
-                      let draggedNode = activeWorkflowNodes.first(where: { $0.id == draggedID }),
-                      let targetIndex = activeWorkflowNodes.firstIndex(where: { $0.id == targetID }) else {
+                      let draggedNode = baseNodes.first(where: { $0.id == draggedID }),
+                      let targetNode = baseNodes.first(where: { $0.id == targetID }) else {
                     return
                 }
-                var nodes = activeWorkflowNodes
+                if publishMode == .production {
+                    guard draggedNode.kind != .modifyVersion,
+                          targetNode.kind != .modifyVersion else { return }
+                }
+                var nodes = baseNodes
+                guard let targetIndex = nodes.firstIndex(where: { $0.id == targetID }) else { return }
                 nodes.removeAll { $0.id == draggedID }
                 let adjustedTarget = nodes.firstIndex(where: { $0.id == targetID }) ?? targetIndex
                 let insertion = adjustedTarget + (insertAfter ? 1 : 0)
                 nodes.insert(draggedNode, at: min(max(insertion, 0), nodes.count))
-                activeWorkflowNodes = nodes
+                activeWorkflowNodes = publishMode == .production
+                    ? ReleaseAutomationSettings.normalizedProductionWorkflowNodes(nodes)
+                    : nodes
                 ruleError = nil
             }
         }
@@ -943,22 +1039,45 @@ struct ReleaseSettingsPane: View {
             node = .argocdDeploy(argoCDConfigID: profile.argoCDConfigurations.first?.id)
             activeWorkflowNodes.append(node)
         }
+        if publishMode == .production {
+            activeWorkflowNodes = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(
+                activeWorkflowNodes
+            )
+        }
         editingWorkflowNode = WorkflowNodeEditRequest(nodeID: node.id)
     }
 
     private func deleteWorkflowNode(_ nodeID: UUID) {
         ruleError = nil
-        activeWorkflowNodes.removeAll { $0.id == nodeID }
+        if publishMode == .production {
+            let remaining = normalizedProductionWorkflowNodes.filter { $0.id != nodeID }
+            activeWorkflowNodes = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(remaining)
+        } else {
+            activeWorkflowNodes.removeAll { $0.id == nodeID }
+        }
         dismissWorkflowNodeEditor()
     }
 
     private func moveWorkflowNode(_ nodeID: UUID, by offset: Int) {
-        guard let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) else { return }
+        let currentNodes = publishMode == .production
+            ? normalizedProductionWorkflowNodes
+            : activeWorkflowNodes
+        guard let index = currentNodes.firstIndex(where: { $0.id == nodeID }) else { return }
+        if publishMode == .production,
+           currentNodes[index].kind == .modifyVersion {
+            return
+        }
         let destination = index + offset
-        guard activeWorkflowNodes.indices.contains(destination) else { return }
-        var nodes = activeWorkflowNodes
+        guard currentNodes.indices.contains(destination) else { return }
+        if publishMode == .production,
+           currentNodes[destination].kind == .modifyVersion {
+            return
+        }
+        var nodes = currentNodes
         nodes.swapAt(index, destination)
-        activeWorkflowNodes = nodes
+        activeWorkflowNodes = publishMode == .production
+            ? ReleaseAutomationSettings.normalizedProductionWorkflowNodes(nodes)
+            : nodes
         ruleError = nil
     }
 
@@ -975,8 +1094,25 @@ struct ReleaseSettingsPane: View {
     private func workflowNodeEditorSheet(nodeID: UUID) -> some View {
         let binding = workflowNodeBinding(nodeID: nodeID)
         let current = binding.wrappedValue
-        let index = activeWorkflowNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
-        let total = activeWorkflowNodes.count
+        let currentNodes = publishMode == .production
+            ? normalizedProductionWorkflowNodes
+            : activeWorkflowNodes
+        let index = currentNodes.firstIndex(where: { $0.id == nodeID }) ?? 0
+        let total = currentNodes.count
+        let workflowPlan = publishMode == .production
+            ? ReleaseAutomationSettings.productionWorkflowSteps(for: activeWorkflowNodes)
+            : []
+        let planIndex = workflowPlan.firstIndex { item in
+            if case .node(let node) = item { return node.id == nodeID }
+            return false
+        }
+        let headerIndex = (planIndex ?? index) + 1
+        let headerTotal = workflowPlan.isEmpty ? max(total, 1) : workflowPlan.count
+        let isVersionFixed = publishMode == .production && current.kind == .modifyVersion
+        let hasVersionNodeInList = currentNodes.contains { $0.kind == .modifyVersion }
+        let minimumMoveIndex = publishMode == .production && hasVersionNodeInList ? 1 : 0
+        let canMoveUp = !isVersionFixed && index > minimumMoveIndex
+        let canMoveDown = !isVersionFixed && index < total - 1
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ZStack {
@@ -990,7 +1126,7 @@ struct ReleaseSettingsPane: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: workflowNodeTitle(current.kind))
                         .font(KnotTheme.Fonts.largeTitle)
-                    Text(verbatim: L10n.tFormat("节点 %d / %d", index + 1, max(total, 1)))
+                    Text(verbatim: L10n.tFormat("节点 %d / %d", headerIndex, headerTotal))
                         .font(KnotTheme.Fonts.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -1046,7 +1182,7 @@ struct ReleaseSettingsPane: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                .disabled(index == 0)
+                .disabled(!canMoveUp)
                 .help(L10n.t("上移节点"))
 
                 Button {
@@ -1056,7 +1192,7 @@ struct ReleaseSettingsPane: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                .disabled(index >= total - 1)
+                .disabled(!canMoveDown)
                 .help(L10n.t("下移节点"))
 
                 Spacer(minLength: 0)
@@ -2462,6 +2598,7 @@ private struct WorkflowNodePillCard: View {
     let title: String
     let subtitle: String
     let systemImage: String
+    let isDraggable: Bool
     let action: () -> Void
     @State private var hovered = false
 
@@ -2493,7 +2630,7 @@ private struct WorkflowNodePillCard: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            Image(systemName: "line.3.horizontal")
+            Image(systemName: isDraggable ? "line.3.horizontal" : "lock.fill")
                 .font(KnotTheme.Fonts.microSemibold)
                 .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
             Image(systemName: "chevron.right")
@@ -2529,6 +2666,64 @@ private struct WorkflowNodePillCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityAction { action() }
+    }
+}
+
+
+private struct WorkflowFixedStepCard: View {
+    let index: Int
+    let title: String
+    let subtitle: String
+    let systemImage: String
+
+    private var accent: Color { KnotTheme.Colors.nimbleGroupTeal }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: "\(index + 1)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(accent)
+                .frame(width: 22, height: 22)
+                .background(accent.opacity(0.11), in: Circle())
+            Image(systemName: systemImage)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .font(KnotTheme.Fonts.calloutLargeSemibold)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                    .lineLimit(1)
+                Text(verbatim: subtitle)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 6)
+            Text(L10n.t("固定"))
+                .font(KnotTheme.Fonts.microSemibold)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .frame(height: 20)
+                .background(
+                    KnotTheme.Colors.nimbleControlFill,
+                    in: Capsule(style: .continuous)
+                )
+            Image(systemName: "lock.fill")
+                .font(KnotTheme.Fonts.microSemibold)
+                .foregroundStyle(KnotTheme.Colors.nimbleTextTertiary)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        .background(
+            Capsule(style: .continuous)
+                .fill(KnotTheme.Colors.nimbleControlFill)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(accent.opacity(0.14), lineWidth: 0.6)
+        )
     }
 }
 

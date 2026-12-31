@@ -117,27 +117,26 @@ struct ReleaseBranchSheet: View {
         if !isCreateRelease {
             return [.merge, .push]
         }
-        var steps: [StepID] = [.merge]
-        if let versionNode {
-            steps.append(.version(versionNode.id))
-        }
-        steps.append(.push)
-        for node in postPushWorkflowNodes {
-            switch node.kind {
-            case .createPullRequest:
-                steps.append(.pullRequest(node.id))
-            case .waitVersionTagBuild:
-                steps.append(.waitTagBuild(node.id))
-            default:
-                break
+        return ReleaseAutomationSettings.productionWorkflowSteps(
+            for: selectedConfiguration.workflowNodes
+        ).compactMap { item in
+            switch item {
+            case .mergeSourceBranch:
+                return .merge
+            case .pushReleaseBranch:
+                return .push
+            case .node(let node):
+                switch node.kind {
+                case .modifyVersion:
+                    return .version(node.id)
+                case .createPullRequest:
+                    return .pullRequest(node.id)
+                case .waitVersionTagBuild:
+                    return .waitTagBuild(node.id)
+                default:
+                    return nil
+                }
             }
-        }
-        return steps
-    }
-
-    private var postPushWorkflowNodes: [ReleaseWorkflowNode] {
-        selectedConfiguration.workflowNodes.filter {
-            $0.kind == .createPullRequest || $0.kind == .waitVersionTagBuild
         }
     }
 
@@ -613,8 +612,8 @@ struct ReleaseBranchSheet: View {
                     .knotFieldSurface()
                 }
                 Text(L10n.tFormat(
-                    "发布流程节点 %d 个；可在 设置 → 发布 中配置版本号与合并请求节点。",
-                    selectedConfiguration.workflowNodes.count
+                    "发布流程共 %d 步；可在 设置 → 发布 中配置发布流程节点。",
+                    activeSteps.count
                 ))
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
