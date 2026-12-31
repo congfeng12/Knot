@@ -79,6 +79,7 @@ final class TestEnvironmentReleaseTask: ObservableObject, Identifiable {
     @Published var estimatedDuration: TimeInterval
     @Published var errorMessage: String?
     @Published var pushedCommitOID: String?
+    @Published var isArchived = false
     /// 流程包含 Promote 节点且配置了多个目标时，本次测试发布选中的目标。
     @Published var selectedPromoteTarget: String?
 
@@ -381,11 +382,13 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     private var estimateRefreshTasks: [UUID: Task<Void, Never>] = [:]
     private var persistTask: Task<Void, Never>?
     private var isRestoringPersistedState = false
+    private let defaults: UserDefaults
 
     private static let gitStepsOverhead: TimeInterval = 15
 
-    init() {
-        durationEstimates = Self.loadDurationEstimates()
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        durationEstimates = Self.loadDurationEstimates(from: defaults)
         restorePersistedState()
     }
 
@@ -403,8 +406,17 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     }
 
     var hasFinishedTasks: Bool {
-        tasks.contains { $0.phase.isTerminal }
-            || productionTasks.contains { $0.isTerminal }
+        tasks.contains { $0.phase.isTerminal && !$0.isArchived }
+            || productionTasks.contains { $0.isTerminal && !$0.isArchived }
+    }
+
+    var archivedTaskCount: Int {
+        tasks.filter(\.isArchived).count + productionTasks.filter(\.isArchived).count
+    }
+
+    var hasVisibleTasks: Bool {
+        tasks.contains { !$0.isArchived }
+            || productionTasks.contains { !$0.isArchived }
     }
 
     var hasAnyTasks: Bool {
@@ -446,6 +458,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         productionTasks.append(task)
         productionTaskObservations[task.id] = task.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
+            self?.schedulePersist()
         }
         isDockVisible = true
         isDockCollapsed = false
@@ -460,12 +473,12 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     func removeProductionTask(id: UUID) {
         guard let task = productionTasks.first(where: { $0.id == id }),
               task.isTerminal else { return }
-        productionTasks.removeAll { $0.id == id }
-        productionTaskObservations.removeValue(forKey: id)
-        if !hasAnyTasks {
-            isDockVisible = false
+        guard !task.isArchived else { return }
+        task.isArchived = true
+        if !hasVisibleTasks {
             isDockCollapsed = false
         }
+        schedulePersist()
     }
 
     @discardableResult
@@ -560,6 +573,15 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     func remove(taskID: UUID) {
         guard let task = task(id: taskID) else { return }
         guard task.phase != .running else { return }
+        if task.phase.isTerminal {
+            guard !task.isArchived else { return }
+            task.isArchived = true
+            if !hasVisibleTasks {
+                isDockCollapsed = false
+            }
+            schedulePersist()
+            return
+        }
         tasks.removeAll { $0.id == taskID }
         forget(taskID)
         if !hasAnyTasks {
@@ -569,17 +591,28 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         schedulePersist()
     }
 
+    /// 清除已完成任务时保留历史记录，将其移入「已归档」。
     func clearFinished() {
-        let finishedIDs = tasks.filter { $0.phase.isTerminal }.map(\.id)
-        for id in finishedIDs {
+        archiveFinishedTasks()
+    }
+
+    /// 删除选中的已归档任务（测试与生产）。
+    func deleteArchivedTasks(testIDs: Set<UUID>, productionIDs: Set<UUID>) {
+        let testIDsToDelete = tasks
+            .filter { $0.isArchived && testIDs.contains($0.id) }
+            .map(\.id)
+        let productionIDsToDelete = productionTasks
+            .filter { $0.isArchived && productionIDs.contains($0.id) }
+            .map(\.id)
+        guard !testIDsToDelete.isEmpty || !productionIDsToDelete.isEmpty else { return }
+        for id in testIDsToDelete {
             forget(id)
         }
-        tasks.removeAll { $0.phase.isTerminal }
-        let finishedProductionIDs = productionTasks.filter(\.isTerminal).map(\.id)
-        for id in finishedProductionIDs {
+        tasks.removeAll { testIDsToDelete.contains($0.id) }
+        for id in productionIDsToDelete {
             productionTaskObservations.removeValue(forKey: id)
         }
-        productionTasks.removeAll(where: \.isTerminal)
+        productionTasks.removeAll { productionIDsToDelete.contains($0.id) }
         if !hasAnyTasks {
             isDockVisible = false
             isDockCollapsed = false
@@ -587,23 +620,39 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         schedulePersist()
     }
 
+    /// 一键清空全部已归档任务。
+    func clearArchivedTasks() {
+        deleteArchivedTasks(
+            testIDs: Set(tasks.filter(\.isArchived).map(\.id)),
+            productionIDs: Set(productionTasks.filter(\.isArchived).map(\.id))
+        )
+    }
+
     func dismissDock() {
         if hasActiveTasks {
             isDockCollapsed = true
             return
         }
-        let finishedIDs = tasks.filter { $0.phase.isTerminal }.map(\.id)
-        for id in finishedIDs {
-            forget(id)
-        }
-        tasks.removeAll { $0.phase.isTerminal }
-        let finishedProductionIDs = productionTasks.filter(\.isTerminal).map(\.id)
-        for id in finishedProductionIDs {
-            productionTaskObservations.removeValue(forKey: id)
-        }
-        productionTasks.removeAll(where: \.isTerminal)
+        archiveFinishedTasks()
         isDockVisible = false
         isDockCollapsed = false
+        schedulePersist()
+    }
+
+    private func archiveFinishedTasks() {
+        var changed = false
+        for task in tasks where task.phase.isTerminal && !task.isArchived {
+            task.isArchived = true
+            changed = true
+        }
+        for task in productionTasks where task.isTerminal && !task.isArchived {
+            task.isArchived = true
+            changed = true
+        }
+        guard changed else { return }
+        if !hasVisibleTasks {
+            isDockCollapsed = false
+        }
         schedulePersist()
     }
 
@@ -614,7 +663,9 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     /// 将已打开的项目模型关联到恢复出的任务，并调度可继续执行的任务。
     func attachOpenModels(_ models: [RepoViewModel]) {
         var changed = false
-        for task in tasks where task.model == nil && !task.hasCompletedGitSteps {
+        for task in tasks where task.phase.isActive
+            && task.model == nil
+            && !task.hasCompletedGitSteps {
             if let model = models.first(where: {
                 Self.repositoryKey(for: $0.repositoryURL) == task.repositoryKey
             }) {
@@ -1144,8 +1195,8 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             .lowercased()
     }
 
-    private static func loadDurationEstimates() -> [String: TimeInterval] {
-        guard let data = UserDefaults.standard.data(forKey: TestEnvironmentReleaseSettings.durationEstimatesKey),
+    private static func loadDurationEstimates(from defaults: UserDefaults) -> [String: TimeInterval] {
+        guard let data = defaults.data(forKey: TestEnvironmentReleaseSettings.durationEstimatesKey),
               let values = try? JSONDecoder().decode([String: Double].self, from: data) else {
             return [:]
         }
@@ -1154,7 +1205,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
 
     private func saveDurationEstimates() {
         guard let data = try? JSONEncoder().encode(durationEstimates) else { return }
-        UserDefaults.standard.set(data, forKey: TestEnvironmentReleaseSettings.durationEstimatesKey)
+        defaults.set(data, forKey: TestEnvironmentReleaseSettings.durationEstimatesKey)
     }
 
     // MARK: - Persistence
@@ -1183,13 +1234,12 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
     }
 
     private func persistTasksNow() {
-        let activeTasks = tasks.filter { $0.phase.isActive }
-        guard !activeTasks.isEmpty else {
-            UserDefaults.standard.removeObject(forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
+        guard !tasks.isEmpty || !productionTasks.isEmpty else {
+            defaults.removeObject(forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
             return
         }
         let snapshot = PersistedState(
-            tasks: activeTasks.map { task in
+            tasks: tasks.map { task in
                 PersistedTask(
                     id: task.id,
                     repositoryPath: task.repositoryURL.path,
@@ -1218,28 +1268,67 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                     estimatedDuration: task.estimatedDuration,
                     errorMessage: task.errorMessage,
                     pushedCommitOID: task.pushedCommitOID,
-                    createdAt: task.createdAt
+                    createdAt: task.createdAt,
+                    isArchived: task.isArchived
+                )
+            },
+            productionTasks: productionTasks.map { task in
+                PersistedProductionTask(
+                    id: task.id,
+                    repositoryPath: task.repositoryURL.path,
+                    projectName: task.projectName,
+                    mode: task.mode == .createRelease ? "createRelease" : "mergeToReleaseBranch",
+                    sourceBranch: task.sourceBranch,
+                    releaseBranch: task.releaseBranch,
+                    baseBranch: task.baseBranch,
+                    startPoint: task.startPoint,
+                    version: task.version,
+                    configuration: task.configuration,
+                    profile: task.profile,
+                    projectIdentity: task.projectIdentity,
+                    releaseProjects: task.releaseProjects,
+                    phase: Self.productionPhaseKey(task.phase),
+                    stepStates: Dictionary(
+                        uniqueKeysWithValues: task.steps.map {
+                            ($0.id, task.stepStates[$0] ?? .pending)
+                        }
+                    ),
+                    startedAt: task.startedAt,
+                    finishedAt: task.finishedAt,
+                    pullRequestLinks: task.pullRequestURLs
+                        .sorted { $0.key.uuidString < $1.key.uuidString }
+                        .map { PersistedProductionLink(nodeID: $0.key, url: $0.value) },
+                    droneBuildLinks: task.droneBuildURLs
+                        .sorted { $0.key.uuidString < $1.key.uuidString }
+                        .map { PersistedProductionLink(nodeID: $0.key, url: $0.value) },
+                    waitTagMessages: task.waitTagBuildMessages
+                        .sorted { $0.key.uuidString < $1.key.uuidString }
+                        .map { PersistedProductionMessage(nodeID: $0.key, message: $0.value) },
+                    errorMessage: task.errorMessage,
+                    createdAt: task.createdAt,
+                    isArchived: task.isArchived
                 )
             },
             isDockCollapsed: isDockCollapsed
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        UserDefaults.standard.set(data, forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
+        defaults.set(data, forKey: TestEnvironmentReleaseSettings.persistedTasksKey)
     }
 
     private func restorePersistedState() {
-        guard let data = UserDefaults.standard.data(
+        guard let data = defaults.data(
             forKey: TestEnvironmentReleaseSettings.persistedTasksKey
         ),
-        let saved = try? JSONDecoder().decode(PersistedState.self, from: data),
-        !saved.tasks.isEmpty else {
+        let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+            return
+        }
+        let savedProductionTasks = saved.productionTasks ?? []
+        guard !saved.tasks.isEmpty || !savedProductionTasks.isEmpty else {
             return
         }
         isRestoringPersistedState = true
         defer { isRestoringPersistedState = false }
-        for item in saved.tasks where item.phase != "succeeded"
-            && item.phase != "failed"
-            && item.phase != "cancelled" {
+        for item in saved.tasks {
             let url = URL(fileURLWithPath: item.repositoryPath)
             let task = TestEnvironmentReleaseTask(
                 id: item.id,
@@ -1274,7 +1363,7 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
                 }
                 task.nodeBuildNumbers = restoredBuilds
             }
-            task.phase = item.phase == "draft" ? .draft : .queued
+            task.phase = Self.restoredTestPhase(item.phase)
             task.droneBuildURL = item.droneBuildURL
             task.droneBuildNumber = item.droneBuildNumber
             task.queuedAt = item.queuedAt
@@ -1282,12 +1371,62 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
             task.finishedAt = item.finishedAt
             task.errorMessage = item.errorMessage
             task.pushedCommitOID = item.pushedCommitOID
+            task.isArchived = item.isArchived ?? false
             tasks.append(task)
             observe(task)
         }
-        if !tasks.isEmpty {
+        for item in savedProductionTasks {
+            let mode: ProductionReleaseTask.Mode = item.mode == "mergeToReleaseBranch"
+                ? .mergeToReleaseBranch
+                : .createRelease
+            let task = ProductionReleaseTask(
+                id: item.id,
+                model: nil,
+                repositoryURL: URL(fileURLWithPath: item.repositoryPath),
+                projectName: item.projectName,
+                mode: mode,
+                sourceBranch: item.sourceBranch,
+                releaseBranch: item.releaseBranch,
+                baseBranch: item.baseBranch,
+                startPoint: item.startPoint,
+                version: item.version,
+                configuration: item.configuration,
+                profile: item.profile,
+                projectIdentity: item.projectIdentity,
+                releaseProjects: item.releaseProjects,
+                createdAt: item.createdAt
+            )
+            task.stepStates = Dictionary(uniqueKeysWithValues: task.steps.map { step in
+                (step, item.stepStates[step.id] ?? .pending)
+            })
+            task.startedAt = item.startedAt
+            task.finishedAt = item.finishedAt
+            task.errorMessage = item.errorMessage
+            task.pullRequestURLs = Dictionary(
+                uniqueKeysWithValues: item.pullRequestLinks.map { ($0.nodeID, $0.url) }
+            )
+            task.droneBuildURLs = Dictionary(
+                uniqueKeysWithValues: item.droneBuildLinks.map { ($0.nodeID, $0.url) }
+            )
+            task.waitTagBuildMessages = Dictionary(
+                uniqueKeysWithValues: item.waitTagMessages.map { ($0.nodeID, $0.message) }
+            )
+            if let phase = Self.restoredProductionPhase(item.phase) {
+                task.phase = phase
+            } else {
+                task.phase = .running
+                task.markInterruptedOnRestore()
+            }
+            task.isArchived = item.isArchived ?? false
+            productionTasks.append(task)
+            productionTaskObservations[task.id] = task.objectWillChange.sink { [weak self] _ in
+                self?.objectWillChange.send()
+                self?.schedulePersist()
+            }
+        }
+        if hasAnyTasks {
             isDockVisible = true
-            isDockCollapsed = saved.isDockCollapsed
+            isDockCollapsed = hasVisibleTasks ? saved.isDockCollapsed : false
         }
     }
 
@@ -1313,10 +1452,39 @@ final class TestEnvironmentReleaseCenter: ObservableObject {
         case .cancelled: return "cancelled"
         }
     }
+
+    private static func restoredTestPhase(_ raw: String) -> TestEnvironmentReleaseTask.Phase {
+        switch raw {
+        case "draft": return .draft
+        case "succeeded": return .succeeded
+        case "failed": return .failed
+        case "cancelled": return .cancelled
+        default: return .queued
+        }
+    }
+
+    private static func productionPhaseKey(_ phase: ProductionReleaseTask.Phase) -> String {
+        switch phase {
+        case .running: return "running"
+        case .succeeded: return "succeeded"
+        case .failed: return "failed"
+        case .cancelled: return "cancelled"
+        }
+    }
+
+    private static func restoredProductionPhase(_ raw: String) -> ProductionReleaseTask.Phase? {
+        switch raw {
+        case "succeeded": return .succeeded
+        case "failed": return .failed
+        case "cancelled": return .cancelled
+        default: return nil
+        }
+    }
 }
 
 private struct PersistedState: Codable {
     let tasks: [PersistedTask]
+    let productionTasks: [PersistedProductionTask]?
     let isDockCollapsed: Bool
 }
 
@@ -1341,4 +1509,41 @@ private struct PersistedTask: Codable {
     let errorMessage: String?
     let pushedCommitOID: String?
     let createdAt: Date
+    let isArchived: Bool?
+}
+
+private struct PersistedProductionLink: Codable {
+    let nodeID: UUID
+    let url: URL
+}
+
+private struct PersistedProductionMessage: Codable {
+    let nodeID: UUID
+    let message: String
+}
+
+private struct PersistedProductionTask: Codable {
+    let id: UUID
+    let repositoryPath: String
+    let projectName: String
+    let mode: String
+    let sourceBranch: String
+    let releaseBranch: String
+    let baseBranch: String
+    let startPoint: String?
+    let version: String
+    let configuration: ReleaseConfiguration
+    let profile: ReleaseProjectProfile
+    let projectIdentity: ReleaseProjectIdentity?
+    let releaseProjects: [ReleaseProjectMetadata]
+    let phase: String
+    let stepStates: [String: ProductionReleaseTask.StepState]
+    let startedAt: Date?
+    let finishedAt: Date?
+    let pullRequestLinks: [PersistedProductionLink]
+    let droneBuildLinks: [PersistedProductionLink]
+    let waitTagMessages: [PersistedProductionMessage]
+    let errorMessage: String?
+    let createdAt: Date
+    let isArchived: Bool?
 }

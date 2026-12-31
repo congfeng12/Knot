@@ -72,6 +72,27 @@ private enum DockSnapSide: String {
     case right
 }
 
+private enum DockArchiveFilter: String, CaseIterable, Identifiable {
+    case all
+    case test
+    case production
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return L10n.t("全部")
+        case .test: return L10n.t("测试")
+        case .production: return L10n.t("生产")
+        }
+    }
+}
+
+private enum ArchivedTaskKey: Hashable {
+    case test(UUID)
+    case production(UUID)
+}
+
 /// 发布任务卡片上的创建时间统一格式化为精确到秒的本地时间。
 private func formattedReleaseTaskCreatedAt(_ date: Date) -> String {
     let formatter = DateFormatter()
@@ -132,6 +153,11 @@ struct TestEnvironmentReleaseDock: View {
     @State private var testDragOrigin: CGPoint?
     @State private var productionDragOrigin: CGPoint?
     @State private var draggingKind: ReleaseDockKind?
+    @State private var showsArchive = false
+    @State private var archiveFilter: DockArchiveFilter = .all
+    @State private var archivedSelection: Set<ArchivedTaskKey> = []
+    @State private var showBatchDeleteConfirmation = false
+    @State private var showClearArchiveConfirmation = false
 
     @AppStorage("settings.release.capsuleSide")
     private var testSideRaw = DockSnapSide.right.rawValue
@@ -194,12 +220,13 @@ struct TestEnvironmentReleaseDock: View {
 
     // MARK: - Task collections
 
-    private var hasTestTasks: Bool { !center.tasks.isEmpty }
-    private var hasProductionTasks: Bool { !center.productionTasks.isEmpty }
+    private var hasTestTasks: Bool { center.tasks.contains { !$0.isArchived } }
+    private var hasProductionTasks: Bool { center.productionTasks.contains { !$0.isArchived } }
 
     private var orderedTestTasks: [TestEnvironmentReleaseTask] {
-        let active = center.tasks.filter { $0.phase.isActive }
-        let finished = center.tasks
+        let visible = center.tasks.filter { !$0.isArchived }
+        let active = visible.filter { $0.phase.isActive }
+        let finished = visible
             .filter { !$0.phase.isActive }
             .sorted { lhs, rhs in
                 (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
@@ -208,13 +235,32 @@ struct TestEnvironmentReleaseDock: View {
     }
 
     private var orderedProductionTasks: [ProductionReleaseTask] {
-        let active = center.productionTasks.filter { $0.phase.isActive }
-        let finished = center.productionTasks
+        let visible = center.productionTasks.filter { !$0.isArchived }
+        let active = visible.filter { $0.phase.isActive }
+        let finished = visible
             .filter { $0.isTerminal }
             .sorted { lhs, rhs in
                 (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
             }
         return active + finished
+    }
+
+    private var archivedTestTasks: [TestEnvironmentReleaseTask] {
+        guard archiveFilter != .production else { return [] }
+        return center.tasks
+            .filter(\.isArchived)
+            .sorted { lhs, rhs in
+                (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
+            }
+    }
+
+    private var archivedProductionTasks: [ProductionReleaseTask] {
+        guard archiveFilter != .test else { return [] }
+        return center.productionTasks
+            .filter(\.isArchived)
+            .sorted { lhs, rhs in
+                (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
+            }
     }
 
     // MARK: - Positions
@@ -407,7 +453,7 @@ struct TestEnvironmentReleaseDock: View {
     // MARK: - Capsules
 
     private var testCapsuleInfo: DockCapsuleInfo {
-        let tasks = center.tasks
+        let tasks = center.tasks.filter { !$0.isArchived }
         let primary = primaryTestTask
         let status = testAggregateStatus
         let activeCount = tasks.filter { $0.phase.isActive }.count
@@ -428,7 +474,7 @@ struct TestEnvironmentReleaseDock: View {
     }
 
     private var productionCapsuleInfo: DockCapsuleInfo {
-        let tasks = center.productionTasks
+        let tasks = center.productionTasks.filter { !$0.isArchived }
         let primary = primaryProductionTask
         let status = productionAggregateStatus
         let activeCount = tasks.filter { $0.phase.isActive }.count
@@ -614,16 +660,17 @@ struct TestEnvironmentReleaseDock: View {
     // MARK: - Test aggregate
 
     private var primaryTestTask: TestEnvironmentReleaseTask? {
-        if let running = center.tasks.first(where: { $0.phase == .running }) {
+        let tasks = center.tasks.filter { !$0.isArchived }
+        if let running = tasks.first(where: { $0.phase == .running }) {
             return running
         }
-        if let queued = center.tasks.first(where: { $0.phase == .queued }) {
+        if let queued = tasks.first(where: { $0.phase == .queued }) {
             return queued
         }
-        if let draft = center.tasks.first(where: { $0.phase == .draft }) {
+        if let draft = tasks.first(where: { $0.phase == .draft }) {
             return draft
         }
-        return center.tasks.max { lhs, rhs in
+        return tasks.max { lhs, rhs in
             let left = lhs.finishedAt ?? lhs.createdAt
             let right = rhs.finishedAt ?? rhs.createdAt
             return left < right
@@ -631,16 +678,17 @@ struct TestEnvironmentReleaseDock: View {
     }
 
     private var testAggregateStatus: DockAggregateStatus {
-        if center.tasks.contains(where: { $0.phase == .running }) {
+        let tasks = center.tasks.filter { !$0.isArchived }
+        if tasks.contains(where: { $0.phase == .running }) {
             return .running
         }
-        if center.tasks.contains(where: { $0.phase == .queued || $0.phase == .draft }) {
+        if tasks.contains(where: { $0.phase == .queued || $0.phase == .draft }) {
             return .queued
         }
-        if center.tasks.contains(where: { $0.phase == .failed }) {
+        if tasks.contains(where: { $0.phase == .failed }) {
             return .failure
         }
-        if center.tasks.contains(where: { $0.phase == .succeeded }) {
+        if tasks.contains(where: { $0.phase == .succeeded }) {
             return .success
         }
         return .cancelled
@@ -683,10 +731,11 @@ struct TestEnvironmentReleaseDock: View {
     // MARK: - Production aggregate
 
     private var primaryProductionTask: ProductionReleaseTask? {
-        if let running = center.productionTasks.first(where: { $0.phase == .running }) {
+        let tasks = center.productionTasks.filter { !$0.isArchived }
+        if let running = tasks.first(where: { $0.phase == .running }) {
             return running
         }
-        return center.productionTasks.max { lhs, rhs in
+        return tasks.max { lhs, rhs in
             let left = lhs.finishedAt ?? lhs.createdAt
             let right = rhs.finishedAt ?? rhs.createdAt
             return left < right
@@ -694,13 +743,14 @@ struct TestEnvironmentReleaseDock: View {
     }
 
     private var productionAggregateStatus: DockAggregateStatus {
-        if center.productionTasks.contains(where: { $0.phase == .running }) {
+        let tasks = center.productionTasks.filter { !$0.isArchived }
+        if tasks.contains(where: { $0.phase == .running }) {
             return .running
         }
-        if center.productionTasks.contains(where: { $0.phase == .failed }) {
+        if tasks.contains(where: { $0.phase == .failed }) {
             return .failure
         }
-        if center.productionTasks.contains(where: { $0.phase == .succeeded }) {
+        if tasks.contains(where: { $0.phase == .succeeded }) {
             return .success
         }
         return .cancelled
@@ -724,87 +774,22 @@ struct TestEnvironmentReleaseDock: View {
 
     private var expandedPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "tray.and.arrow.down.fill")
-                    .font(KnotTheme.Fonts.captionMedium)
-                    .foregroundStyle(KnotTheme.Colors.nimbleModified)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.t("发布任务"))
-                        .font(KnotTheme.Fonts.bodyLargeSemibold)
-                        .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
-                    Text(verbatim: summaryText)
-                        .font(KnotTheme.Fonts.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if center.runningCount > 0 || center.productionRunningCount > 0 {
-                    ProgressView().controlSize(.mini)
-                }
-                Button {
-                    center.isDockCollapsed = true
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("收起"))
-                if !center.hasActiveTasks {
-                    Button {
-                        center.dismissDock()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("关闭"))
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            panelHeader
 
             Rectangle()
                 .fill(KnotTheme.Colors.nimbleDivider)
                 .frame(height: 0.6)
 
+            if showsArchive {
+                archiveFilterBar
+                Rectangle()
+                    .fill(KnotTheme.Colors.nimbleDivider)
+                    .frame(height: 0.6)
+            }
+
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if !orderedTestTasks.isEmpty {
-                        sectionHeader(
-                            kind: .test,
-                            count: orderedTestTasks.count,
-                            activeCount: center.tasks.filter {
-                                $0.phase == .running || $0.phase == .queued
-                            }.count
-                        )
-                        ForEach(orderedTestTasks) { task in
-                            TestEnvironmentTaskCard(
-                                task: task,
-                                center: center,
-                                now: now,
-                                onOpenDetail: { detailSelection = .test(task) }
-                            )
-                        }
-                    }
-                    if !orderedProductionTasks.isEmpty {
-                        sectionHeader(
-                            kind: .production,
-                            count: orderedProductionTasks.count,
-                            activeCount: center.productionTasks.filter { $0.phase.isActive }.count
-                        )
-                        ForEach(orderedProductionTasks) { task in
-                            ProductionReleaseTaskCard(
-                                task: task,
-                                center: center,
-                                now: now,
-                                onOpenDetail: { detailSelection = .production(task) }
-                            )
-                        }
-                    }
+                    taskListContent
                 }
                 .padding(10)
                 .background(
@@ -821,22 +806,10 @@ struct TestEnvironmentReleaseDock: View {
                 scrollContentHeight = height
             }
 
-            if center.hasFinishedTasks {
-                Rectangle()
-                    .fill(KnotTheme.Colors.nimbleDivider)
-                    .frame(height: 0.6)
-                HStack(spacing: 8) {
-                    Text(L10n.t("点击任务卡片可查看完整流程"))
-                        .font(KnotTheme.Fonts.footnote)
-                        .foregroundStyle(.tertiary)
-                    Spacer(minLength: 0)
-                    Button(L10n.t("清除已完成")) {
-                        center.clearFinished()
-                    }
-                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+            if showsArchive {
+                archiveFooter
+            } else if center.hasFinishedTasks {
+                normalFooter
             }
         }
         .background {
@@ -848,6 +821,302 @@ struct TestEnvironmentReleaseDock: View {
                 .strokeBorder(KnotTheme.Colors.nimbleCardBorder, lineWidth: 0.6)
         )
         .shadow(color: Color.black.opacity(0.18), radius: 18, x: 0, y: 8)
+        .confirmationDialog(
+            L10n.t("确认删除选中的归档任务？"),
+            isPresented: $showBatchDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("批量删除"), role: .destructive) {
+                deleteSelectedArchivedTasks()
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        } message: {
+            Text(verbatim: L10n.tFormat(
+                "将永久删除选中的 %d 条归档任务，删除后无法恢复。",
+                archivedSelection.count
+            ))
+        }
+        .confirmationDialog(
+            L10n.t("确认清空全部归档任务？"),
+            isPresented: $showClearArchiveConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("一键清空"), role: .destructive) {
+                center.clearArchivedTasks()
+                archivedSelection.removeAll()
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        } message: {
+            Text(L10n.t("将永久删除全部已归档任务，删除后无法恢复。"))
+        }
+    }
+
+    private var panelHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: showsArchive ? "archivebox.fill" : "tray.and.arrow.down.fill")
+                .font(KnotTheme.Fonts.captionMedium)
+                .foregroundStyle(showsArchive ? .secondary : KnotTheme.Colors.nimbleModified)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(showsArchive ? L10n.t("已归档发布") : L10n.t("发布任务"))
+                    .font(KnotTheme.Fonts.bodyLargeSemibold)
+                    .foregroundStyle(KnotTheme.Colors.nimbleTextPrimary)
+                Text(verbatim: showsArchive
+                    ? L10n.tFormat("共 %d 条归档记录", center.archivedTaskCount)
+                    : summaryText)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if !showsArchive, center.runningCount > 0 || center.productionRunningCount > 0 {
+                ProgressView().controlSize(.mini)
+            }
+            if center.archivedTaskCount > 0 || showsArchive {
+                Button {
+                    toggleArchiveView()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showsArchive ? "arrow.uturn.backward" : "archivebox")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(verbatim: showsArchive
+                            ? L10n.t("返回任务")
+                            : L10n.tFormat("已归档 %d", center.archivedTaskCount))
+                    }
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .help(showsArchive ? L10n.t("返回发布任务列表") : L10n.t("查看已归档的发布任务"))
+            }
+            if center.hasVisibleTasks {
+                Button {
+                    center.isDockCollapsed = true
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("收起"))
+            }
+            if !center.hasActiveTasks {
+                Button {
+                    center.dismissDock()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("关闭"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private var archiveFilterBar: some View {
+        HStack(spacing: 6) {
+            ForEach(DockArchiveFilter.allCases) { filter in
+                Button(filter.title) {
+                    archiveFilter = filter
+                    archivedSelection.removeAll()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(
+                    archiveFilter == filter ? .primary : .secondary,
+                    size: .compact
+                ))
+            }
+            Spacer(minLength: 4)
+            if !archivedSelection.isEmpty {
+                Button(L10n.t("取消选择")) {
+                    archivedSelection.removeAll()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+    }
+
+    @ViewBuilder
+    private var taskListContent: some View {
+        if showsArchive {
+            archivedTaskListContent
+        } else {
+            normalTaskListContent
+        }
+    }
+
+    @ViewBuilder
+    private var normalTaskListContent: some View {
+        if orderedTestTasks.isEmpty && orderedProductionTasks.isEmpty {
+            emptyTaskListMessage(L10n.t("暂无发布任务"))
+        } else {
+            if !orderedTestTasks.isEmpty {
+                sectionHeader(
+                    kind: .test,
+                    count: orderedTestTasks.count,
+                    activeCount: center.tasks.filter {
+                        !$0.isArchived && ($0.phase == .running || $0.phase == .queued)
+                    }.count
+                )
+                ForEach(orderedTestTasks) { task in
+                    TestEnvironmentTaskCard(
+                        task: task,
+                        center: center,
+                        now: now,
+                        onOpenDetail: { detailSelection = .test(task) }
+                    )
+                }
+            }
+            if !orderedProductionTasks.isEmpty {
+                sectionHeader(
+                    kind: .production,
+                    count: orderedProductionTasks.count,
+                    activeCount: center.productionTasks.filter {
+                        !$0.isArchived && $0.phase.isActive
+                    }.count
+                )
+                ForEach(orderedProductionTasks) { task in
+                    ProductionReleaseTaskCard(
+                        task: task,
+                        center: center,
+                        now: now,
+                        onOpenDetail: { detailSelection = .production(task) }
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var archivedTaskListContent: some View {
+        let testTasks = archivedTestTasks
+        let productionTasks = archivedProductionTasks
+        if testTasks.isEmpty && productionTasks.isEmpty {
+            emptyTaskListMessage(L10n.t("暂无归档任务"))
+        } else {
+            if !testTasks.isEmpty {
+                sectionHeader(kind: .test, count: testTasks.count, activeCount: 0)
+                ForEach(testTasks) { task in
+                    TestEnvironmentTaskCard(
+                        task: task,
+                        center: center,
+                        now: now,
+                        isArchivedContext: true,
+                        isSelected: archivedSelection.contains(.test(task.id)),
+                        onToggleSelection: { toggleArchivedSelection(.test(task.id)) },
+                        onOpenDetail: { detailSelection = .test(task) }
+                    )
+                }
+            }
+            if !productionTasks.isEmpty {
+                sectionHeader(kind: .production, count: productionTasks.count, activeCount: 0)
+                ForEach(productionTasks) { task in
+                    ProductionReleaseTaskCard(
+                        task: task,
+                        center: center,
+                        now: now,
+                        isArchivedContext: true,
+                        isSelected: archivedSelection.contains(.production(task.id)),
+                        onToggleSelection: { toggleArchivedSelection(.production(task.id)) },
+                        onOpenDetail: { detailSelection = .production(task) }
+                    )
+                }
+            }
+        }
+    }
+
+    private func emptyTaskListMessage(_ message: String) -> some View {
+        Text(verbatim: message)
+            .font(KnotTheme.Fonts.footnote)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 22)
+    }
+
+    private var normalFooter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleDivider)
+                .frame(height: 0.6)
+            HStack(spacing: 8) {
+                Text(L10n.t("点击任务卡片可查看完整流程"))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button(L10n.t("清除已完成")) {
+                    center.clearFinished()
+                    archivedSelection.removeAll()
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
+                .help(L10n.t("将已完成任务移入已归档"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+        }
+    }
+
+    private var archiveFooter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(KnotTheme.Colors.nimbleDivider)
+                .frame(height: 0.6)
+            HStack(spacing: 6) {
+                Text(verbatim: archivedSelection.isEmpty
+                    ? L10n.t("勾选归档任务后可批量删除")
+                    : L10n.tFormat("已选 %d 项", archivedSelection.count))
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button(L10n.t("批量删除")) {
+                    showBatchDeleteConfirmation = true
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
+                .disabled(archivedSelection.isEmpty)
+                .help(archivedSelection.isEmpty
+                    ? L10n.t("请先勾选要删除的归档任务")
+                    : L10n.t("删除选中的归档任务"))
+                Button(L10n.t("一键清空")) {
+                    showClearArchiveConfirmation = true
+                }
+                .buttonStyle(KnotCapsuleButtonStyle(.destructive, size: .compact))
+                .disabled(center.archivedTaskCount == 0)
+                .help(L10n.t("清空全部已归档任务"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+        }
+    }
+
+    private func toggleArchiveView() {
+        showsArchive.toggle()
+        archiveFilter = .all
+        archivedSelection.removeAll()
+    }
+
+    private func toggleArchivedSelection(_ key: ArchivedTaskKey) {
+        if archivedSelection.contains(key) {
+            archivedSelection.remove(key)
+        } else {
+            archivedSelection.insert(key)
+        }
+    }
+
+    private func deleteSelectedArchivedTasks() {
+        var testIDs: Set<UUID> = []
+        var productionIDs: Set<UUID> = []
+        for key in archivedSelection {
+            switch key {
+            case .test(let id): testIDs.insert(id)
+            case .production(let id): productionIDs.insert(id)
+            }
+        }
+        center.deleteArchivedTasks(testIDs: testIDs, productionIDs: productionIDs)
+        archivedSelection.removeAll()
     }
 
     private func sectionHeader(
@@ -884,7 +1153,7 @@ struct TestEnvironmentReleaseDock: View {
         if center.queuedCount > 0 {
             parts.append(L10n.tFormat("测试 %d 排队中", center.queuedCount))
         }
-        let drafts = center.tasks.filter { $0.phase == .draft }.count
+        let drafts = center.tasks.filter { !$0.isArchived && $0.phase == .draft }.count
         if drafts > 0 {
             parts.append(L10n.tFormat("测试 %d 待开始", drafts))
         }
@@ -923,6 +1192,9 @@ private struct TestEnvironmentTaskCard: View {
     @ObservedObject var center: TestEnvironmentReleaseCenter
     @EnvironmentObject private var appModel: AppModel
     let now: Date
+    var isArchivedContext = false
+    var isSelected: Bool? = nil
+    var onToggleSelection: (() -> Void)? = nil
     let onOpenDetail: () -> Void
 
     private var accent: Color { ReleaseDockPalette.testAccent }
@@ -930,6 +1202,18 @@ private struct TestEnvironmentTaskCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                if let isSelected {
+                    Button {
+                        onToggleSelection?()
+                    } label: {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isSelected ? accent : Color.secondary)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("选择归档任务"))
+                }
                 ReleaseTypeBadge(
                     title: ReleaseDockKind.test.title,
                     systemImage: ReleaseDockKind.test.icon,
@@ -1222,14 +1506,16 @@ private struct TestEnvironmentTaskCard: View {
                     ]
                 )
                 Spacer(minLength: 0)
-                Button(L10n.t("重试")) {
-                    center.retry(taskID: task.id)
+                if !isArchivedContext {
+                    Button(L10n.t("重试")) {
+                        center.retry(taskID: task.id)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
+                    Button(L10n.t("归档")) {
+                        center.remove(taskID: task.id)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.primary, size: .compact))
-                Button(L10n.t("移除")) {
-                    center.remove(taskID: task.id)
-                }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             }
         }
     }
@@ -1253,10 +1539,12 @@ private struct TestEnvironmentTaskCard: View {
                     .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
                 Spacer(minLength: 0)
-                Button(L10n.t("移除")) {
-                    center.remove(taskID: task.id)
+                if !isArchivedContext {
+                    Button(L10n.t("归档")) {
+                        center.remove(taskID: task.id)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             }
         }
     }
@@ -1300,6 +1588,9 @@ private struct ProductionReleaseTaskCard: View {
     @ObservedObject var task: ProductionReleaseTask
     @ObservedObject var center: TestEnvironmentReleaseCenter
     let now: Date
+    var isArchivedContext = false
+    var isSelected: Bool? = nil
+    var onToggleSelection: (() -> Void)? = nil
     let onOpenDetail: () -> Void
 
     private var accent: Color { ReleaseDockPalette.productionAccent }
@@ -1307,6 +1598,18 @@ private struct ProductionReleaseTaskCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                if let isSelected {
+                    Button {
+                        onToggleSelection?()
+                    } label: {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isSelected ? accent : Color.secondary)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("选择归档任务"))
+                }
                 ReleaseTypeBadge(
                     title: ReleaseDockKind.production.title,
                     systemImage: ReleaseDockKind.production.icon,
@@ -1456,10 +1759,12 @@ private struct ProductionReleaseTaskCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button(L10n.t("移除")) {
-                    center.removeProductionTask(id: task.id)
+                if !isArchivedContext {
+                    Button(L10n.t("归档")) {
+                        center.removeProductionTask(id: task.id)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             }
         }
     }
@@ -1471,10 +1776,12 @@ private struct ProductionReleaseTaskCard: View {
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button(L10n.t("移除")) {
-                    center.removeProductionTask(id: task.id)
+                if !isArchivedContext {
+                    Button(L10n.t("归档")) {
+                        center.removeProductionTask(id: task.id)
+                    }
+                    .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
                 }
-                .buttonStyle(KnotCapsuleButtonStyle(.secondary, size: .compact))
             }
         }
     }

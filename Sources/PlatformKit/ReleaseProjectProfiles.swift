@@ -2,7 +2,7 @@ import Foundation
 import GitKit
 
 /// 发布工作流按 Git 地址区分项目后使用的项目标识。
-public struct ReleaseProjectIdentity: Hashable, Sendable {
+public struct ReleaseProjectIdentity: Hashable, Sendable, Codable {
     public let key: String
     public let displayName: String
     public let remoteLabel: String

@@ -39,7 +39,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         }
     }
 
-    enum StepState: Equatable {
+    enum StepState: Equatable, Codable {
         case pending
         case running
         case succeeded(String)
@@ -70,7 +70,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     }
 
     let id: UUID
-    let model: RepoViewModel
+    let model: RepoViewModel?
     let repositoryURL: URL
     let projectName: String
     let mode: Mode
@@ -96,6 +96,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     @Published var waitTagBuildMessages: [UUID: String] = [:]
     @Published var errorMessage: String?
     @Published var pendingVersionSelection: VersionSelectionRequest?
+    @Published var isArchived = false
 
     private var workTask: Task<Void, Never>?
     private var versionSelectionContinuation: CheckedContinuation<Set<UUID>?, Never>?
@@ -143,7 +144,9 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
 
     init(
         id: UUID = UUID(),
-        model: RepoViewModel,
+        model: RepoViewModel?,
+        repositoryURL: URL,
+        projectName: String,
         mode: Mode,
         sourceBranch: String,
         releaseBranch: String,
@@ -158,8 +161,8 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     ) {
         self.id = id
         self.model = model
-        self.repositoryURL = model.repositoryURL
-        self.projectName = projectIdentity?.displayName ?? model.repositoryName
+        self.repositoryURL = repositoryURL
+        self.projectName = projectName
         self.mode = mode
         self.sourceBranch = sourceBranch
         self.releaseBranch = releaseBranch
@@ -178,6 +181,57 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         let steps = Self.plannedSteps(mode: mode, configuration: configuration)
         self.steps = steps
         self.stepStates = Dictionary(uniqueKeysWithValues: steps.map { ($0, .pending) })
+    }
+
+    convenience init(
+        id: UUID = UUID(),
+        model: RepoViewModel,
+        mode: Mode,
+        sourceBranch: String,
+        releaseBranch: String,
+        baseBranch: String,
+        startPoint: String?,
+        version: String,
+        configuration: ReleaseConfiguration,
+        profile: ReleaseProjectProfile,
+        projectIdentity: ReleaseProjectIdentity?,
+        releaseProjects: [ReleaseProjectMetadata],
+        createdAt: Date = Date()
+    ) {
+        self.init(
+            id: id,
+            model: model,
+            repositoryURL: model.repositoryURL,
+            projectName: projectIdentity?.displayName ?? model.repositoryName,
+            mode: mode,
+            sourceBranch: sourceBranch,
+            releaseBranch: releaseBranch,
+            baseBranch: baseBranch,
+            startPoint: startPoint,
+            version: version,
+            configuration: configuration,
+            profile: profile,
+            projectIdentity: projectIdentity,
+            releaseProjects: releaseProjects,
+            createdAt: createdAt
+        )
+    }
+
+    /// 应用重启时无法继续未完成的生产发布，恢复为失败态并保留已执行节点详情。
+    func markInterruptedOnRestore() {
+        guard phase == .running else { return }
+        for step in steps {
+            if case .running = stepStates[step] ?? .pending {
+                stepStates[step] = .cancelled(L10n.t("应用已退出"))
+            }
+        }
+        phase = .failed
+        if finishedAt == nil {
+            finishedAt = Date()
+        }
+        if errorMessage == nil {
+            errorMessage = L10n.t("应用已退出，生产发布任务未完成。")
+        }
     }
 
     func start() {
@@ -421,6 +475,11 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
             workTask = nil
             if finishedAt == nil { finishedAt = Date() }
         }
+        guard let model else {
+            phase = .failed
+            errorMessage = L10n.t("所属项目尚未打开，无法执行生产发布任务。")
+            return
+        }
         do {
             try Task.checkCancellation()
             stepStates[.merge] = .running
@@ -464,7 +523,8 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     let shouldContinue = try await performVersionStep(
                         node: versionNode,
                         step: versionStep,
-                        commitMessage: commitMessage
+                        commitMessage: commitMessage,
+                        model: model
                     )
                     guard shouldContinue else { return }
                 } catch {
@@ -497,7 +557,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     let step = Step.pullRequest(node.id)
                     stepStates[step] = .running
                     do {
-                        let target = try targetProjectResolution(for: node)
+                        let target = try targetProjectResolution(for: node, model: model)
                         let head = resolvedBranchTemplate(node.sourceBranch)
                         let targetBranch = resolvedBranchTemplate(node.targetBranch)
                         guard !head.isEmpty else {
@@ -640,7 +700,8 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     private func performVersionStep(
         node: ReleaseWorkflowNode,
         step: Step,
-        commitMessage: String
+        commitMessage: String,
+        model: RepoViewModel
     ) async throws -> Bool {
         let rules = node.versionRules
         if rules.isEmpty {
@@ -689,7 +750,8 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     }
 
     private func targetProjectResolution(
-        for node: ReleaseWorkflowNode
+        for node: ReleaseWorkflowNode,
+        model: RepoViewModel
     ) throws -> (name: String, remoteURL: String) {
         let key = node.targetProjectKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if key.isEmpty || key == projectIdentity?.key {
