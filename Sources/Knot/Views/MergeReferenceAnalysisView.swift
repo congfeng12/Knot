@@ -18,6 +18,7 @@ struct MergeReferenceAnalysisView: View {
     @State private var isTopologyExpanded = true
     @State private var selectedTreeID: String?
     @State private var selectedTopologyFile: String?
+    @State private var treeZoomScale: CGFloat = 1
     @StateObject private var layoutCache = ReferenceLayoutCache()
 
     init(
@@ -403,6 +404,7 @@ struct MergeReferenceAnalysisView: View {
             } else {
                 MergeReferenceTreeCanvas(
                     layout: layout,
+                    zoomScale: treeZoomScale,
                     activeID: activeTreeID,
                     selectedTreeFilePath: selectedTreeFilePath,
                     selectedTreeID: $selectedTreeID,
@@ -458,10 +460,64 @@ struct MergeReferenceAnalysisView: View {
                     .truncationMode(.middle)
                     .help(description)
             }
+            treeZoomControls
         }
         .padding(.horizontal, 12)
         .frame(height: 30)
         .background(KnotTheme.Colors.nimbleCardBackground.opacity(0.55))
+    }
+
+    private var treeZoomControls: some View {
+        let canZoomOut = treeZoomScale > ReferenceTreeZoom.minimum + 0.0001
+        let canZoomIn = treeZoomScale < ReferenceTreeZoom.maximum - 0.0001
+        let isDefaultScale = abs(treeZoomScale - 1) <= 0.001
+        return HStack(spacing: 0) {
+            Button {
+                treeZoomScale = ReferenceTreeZoom.clamped(treeZoomScale - ReferenceTreeZoom.step)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(canZoomOut ? Color.secondary : Color.secondary.opacity(0.35))
+                    .frame(width: 24, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canZoomOut)
+            .help(L10n.t("缩小引用树"))
+            .accessibilityLabel(Text(L10n.t("缩小引用树")))
+
+            Button {
+                treeZoomScale = 1
+            } label: {
+                Text(verbatim: "\(Int((treeZoomScale * 100).rounded()))%")
+                    .font(KnotTheme.Fonts.captionMediumMono)
+                    .foregroundStyle(isDefaultScale ? Color.secondary : KnotTheme.Colors.nimbleTextPrimary)
+                    .frame(minWidth: 38, minHeight: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isDefaultScale)
+            .help(L10n.t("恢复默认大小"))
+            .accessibilityLabel(Text(L10n.t("恢复默认大小")))
+
+            Button {
+                treeZoomScale = ReferenceTreeZoom.clamped(treeZoomScale + ReferenceTreeZoom.step)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(canZoomIn ? Color.secondary : Color.secondary.opacity(0.35))
+                    .frame(width: 24, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canZoomIn)
+            .help(L10n.t("放大引用树"))
+            .accessibilityLabel(Text(L10n.t("放大引用树")))
+        }
+        .padding(.horizontal, 3)
+        .frame(height: 22)
+        .background(KnotTheme.Colors.nimbleControlFill, in: Capsule())
+        .fixedSize()
     }
 
     private func selectedDescription(_ node: MergeReferenceTreeNode) -> String {
@@ -491,30 +547,46 @@ struct MergeReferenceAnalysisView: View {
 
 }
 
+private enum ReferenceTreeZoom {
+    static let minimum: CGFloat = 0.3
+    static let maximum: CGFloat = 2.0
+    static let step: CGFloat = 0.15
+
+    static func clamped(_ value: CGFloat) -> CGFloat {
+        min(max(value, minimum), maximum)
+    }
+}
+
 private struct MergeReferenceTreeCanvas: View {
     let layout: ReferenceTreeLayout
+    let zoomScale: CGFloat
     let activeID: String?
     let selectedTreeFilePath: String?
     @Binding var selectedTreeID: String?
     let reviewedFilePaths: Set<String>
     let onSelectNode: ((MergeReferenceTreeNode) -> Void)?
     @State private var viewport = ReferenceCanvasViewport()
+    @StateObject private var scrollBridge = ReferenceScrollViewBridge()
 
     var body: some View {
         GeometryReader { outer in
+            let scale = max(zoomScale, 0.01)
             let viewWidth = max(outer.size.width, 1)
             let viewHeight = max(outer.size.height, 1)
+            let logicalViewWidth = viewWidth / scale
+            let logicalViewHeight = viewHeight / scale
             let originX = -viewport.contentMinX
             let originY = -viewport.contentMinY
             let visibleRect = CGRect(
                 x: originX,
                 y: originY,
-                width: viewWidth,
-                height: viewHeight
+                width: logicalViewWidth,
+                height: logicalViewHeight
             )
             let visiblePlacements = visibleTreePlacements(
                 layout.placements,
-                viewportSize: outer.size
+                viewportSize: outer.size,
+                zoomScale: scale
             )
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 ZStack(alignment: .topLeading) {
@@ -523,12 +595,12 @@ private struct MergeReferenceTreeCanvas: View {
                         drawTreeEdges(
                             context: &context,
                             layout: layout,
-                            visibleRect: visibleRect.insetBy(dx: -80, dy: -80),
+                            visibleRect: visibleRect.insetBy(dx: -80 / scale, dy: -80 / scale),
                             selectedTreeFilePath: selectedTreeFilePath,
                             selectedTreeID: selectedTreeID
                         )
                     }
-                    .frame(width: viewWidth, height: viewHeight)
+                    .frame(width: logicalViewWidth, height: logicalViewHeight)
                     .offset(x: originX, y: originY)
 
                     ForEach(layout.columnHeaders, id: \.id) { header in
@@ -560,22 +632,73 @@ private struct MergeReferenceTreeCanvas: View {
                     }
                 }
                 .frame(width: layout.containerSize.width, height: layout.containerSize.height, alignment: .topLeading)
-                .background(ReferenceScrollOffsetObserver(viewport: $viewport))
+                .background(
+                    ReferenceScrollOffsetObserver(
+                        viewport: $viewport,
+                        zoomScale: scale,
+                        scrollBridge: scrollBridge
+                    )
+                )
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(
+                    width: layout.containerSize.width * scale,
+                    height: layout.containerSize.height * scale,
+                    alignment: .topLeading
+                )
+            }
+            .onChange(of: zoomScale) { oldScale, newScale in
+                adjustViewportForZoom(
+                    oldScale: max(oldScale, 0.01),
+                    newScale: max(newScale, 0.01),
+                    viewSize: outer.size
+                )
             }
         }
         .background(KnotTheme.Colors.nimbleBackground)
+    }
+
+    /// Keep the logical viewport center stable while zooming so the location a
+    /// reviewer is looking at does not jump to the top-left corner.
+    private func adjustViewportForZoom(
+        oldScale: CGFloat,
+        newScale: CGFloat,
+        viewSize: CGSize
+    ) {
+        guard abs(newScale - oldScale) > 0.0001 else { return }
+        let logicalCenter = CGPoint(
+            x: -viewport.contentMinX + (viewSize.width / 2) / oldScale,
+            y: -viewport.contentMinY + (viewSize.height / 2) / oldScale
+        )
+        let bridge = scrollBridge
+        let contentSize = layout.containerSize
+        let viewportBinding = $viewport
+        DispatchQueue.main.async {
+            bridge.scroll(toLogicalCenter: logicalCenter, scale: newScale, contentSize: contentSize)
+            if let scrollView = bridge.scrollView {
+                let origin = scrollView.contentView.bounds.origin
+                let next = ReferenceCanvasViewport(
+                    contentMinX: -origin.x / newScale,
+                    contentMinY: -origin.y / newScale
+                )
+                if viewportBinding.wrappedValue != next {
+                    viewportBinding.wrappedValue = next
+                }
+            }
+        }
     }
 
     /// Only materialize cards intersecting the scroll viewport (plus a margin)
     /// so a 1500-node tree does not build every card view at once.
     private func visibleTreePlacements(
         _ placements: [ReferenceTreeLayout.Placement],
-        viewportSize: CGSize
+        viewportSize: CGSize,
+        zoomScale: CGFloat
     ) -> [ReferenceTreeLayout.Placement] {
-        let width = viewportSize.width > 1 ? viewportSize.width : 1400
-        let height = viewportSize.height > 1 ? viewportSize.height : 900
-        let marginX: CGFloat = 280
-        let marginY: CGFloat = 220
+        let scale = max(zoomScale, 0.01)
+        let width = (viewportSize.width > 1 ? viewportSize.width : 1400) / scale
+        let height = (viewportSize.height > 1 ? viewportSize.height : 900) / scale
+        let marginX: CGFloat = 280 / scale
+        let marginY: CGFloat = 220 / scale
         let visible = CGRect(
             x: -viewport.contentMinX - marginX,
             y: -viewport.contentMinY - marginY,
@@ -1371,26 +1494,52 @@ private struct MergeFileTopologyCard: View {
 /// 当前宿主中命名坐标空间内的 GeometryReader 偏好不会随滚动更新，会使视口大小的
 /// Canvas 固定在内容原点，首屏之外的连线被裁剪，较低位置的节点也不会被物化；
 /// 监听 clip view 的 bounds 变化可让 Canvas 窗口与节点裁剪范围跟随真实滚动偏移。
+@MainActor
+private final class ReferenceScrollViewBridge: ObservableObject {
+    weak var scrollView: NSScrollView?
+
+    func scroll(toLogicalCenter center: CGPoint, scale: CGFloat, contentSize: CGSize) {
+        guard let scrollView else { return }
+        let clipView = scrollView.contentView
+        let visibleSize = clipView.bounds.size
+        let maxX = max(0, contentSize.width * scale - visibleSize.width)
+        let maxY = max(0, contentSize.height * scale - visibleSize.height)
+        let targetX = min(max(center.x * scale - visibleSize.width / 2, 0), maxX)
+        let targetY = min(max(center.y * scale - visibleSize.height / 2, 0), maxY)
+        clipView.scroll(to: CGPoint(x: targetX, y: targetY))
+        scrollView.reflectScrolledClipView(clipView)
+    }
+}
+
 private struct ReferenceScrollOffsetObserver: NSViewRepresentable {
     @Binding var viewport: ReferenceCanvasViewport
+    let zoomScale: CGFloat
+    let scrollBridge: ReferenceScrollViewBridge
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
         view.onOffsetChange = makeOffsetHandler()
+        view.onScrollViewFound = { [weak scrollBridge] scrollView in
+            scrollBridge?.scrollView = scrollView
+        }
         return view
     }
 
     func updateNSView(_ nsView: ObserverView, context: Context) {
         nsView.onOffsetChange = makeOffsetHandler()
+        nsView.onScrollViewFound = { [weak scrollBridge] scrollView in
+            scrollBridge?.scrollView = scrollView
+        }
         nsView.attachIfNeeded()
     }
 
     private func makeOffsetHandler() -> (CGPoint) -> Void {
         let binding = _viewport
+        let scale = max(zoomScale, 0.01)
         return { origin in
             let next = ReferenceCanvasViewport(
-                contentMinX: -origin.x,
-                contentMinY: -origin.y
+                contentMinX: -origin.x / scale,
+                contentMinY: -origin.y / scale
             )
             if binding.wrappedValue != next {
                 binding.wrappedValue = next
@@ -1400,6 +1549,7 @@ private struct ReferenceScrollOffsetObserver: NSViewRepresentable {
 
     final class ObserverView: NSView {
         var onOffsetChange: ((CGPoint) -> Void)?
+        var onScrollViewFound: ((NSScrollView) -> Void)?
         private weak var scrollView: NSScrollView?
         private var boundsObserver: NSObjectProtocol?
 
@@ -1440,6 +1590,7 @@ private struct ReferenceScrollOffsetObserver: NSViewRepresentable {
             }
             detach()
             scrollView = found
+            onScrollViewFound?(found)
             found.contentView.postsBoundsChangedNotifications = true
             boundsObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,

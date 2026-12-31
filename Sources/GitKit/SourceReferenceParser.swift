@@ -107,7 +107,7 @@ public enum SourceReferenceParser {
 
     private struct SanitizeState {
         var blockCommentDepth = 0
-        var multilineDelimiter: String?
+        var multilineDelimiter: [UInt8]?
         var multilineEscapes = false
     }
 
@@ -133,10 +133,18 @@ public enum SourceReferenceParser {
         }
     }
 
+    private static let tripleDoubleBytes: [UInt8] = [34, 34, 34]
+    private static let tripleSingleBytes: [UInt8] = [39, 39, 39]
+    private static let backtickBytes: [UInt8] = [96]
+
     /// Removes string-literal content and comments while preserving line count
     /// and structural punctuation. Multiline strings (Swift/Java/Kotlin/Python
     /// triple quotes, JS/Go backticks), nested block comments and JS regex
     /// literals are tracked across lines so braces inside them are not counted.
+    ///
+    /// The scanner works on UTF-8 bytes (all syntax delimiters are ASCII) and
+    /// takes a zero-allocation fast path for lines without any quote or comment
+    /// introducer, which is the common case in source code.
     private static func sanitizedLines(text: String, path: String) -> [String] {
         let style = style(for: path)
         let flags = SanitizeFlags(style: style)
@@ -146,31 +154,43 @@ public enum SourceReferenceParser {
         result.reserveCapacity(rawLines.count)
         for raw in rawLines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            result.append(sanitize(line: line, flags: flags, state: &state))
+            if state.blockCommentDepth == 0, state.multilineDelimiter == nil,
+               !lineNeedsSanitizing(line, flags: flags) {
+                result.append(line)
+            } else {
+                result.append(sanitize(line: line, flags: flags, state: &state))
+            }
         }
         return result
     }
 
-    private static func matchesDelimiter(
-        _ delimiter: String,
-        in chars: [Character],
-        at index: Int
-    ) -> Bool {
-        let delimiterChars = Array(delimiter)
-        guard index + delimiterChars.count <= chars.count else { return false }
-        for offset in 0..<delimiterChars.count where chars[index + offset] != delimiterChars[offset] {
-            return false
+    private static func withUTF8Bytes<R>(
+        _ string: String,
+        _ body: (UnsafeBufferPointer<UInt8>) -> R
+    ) -> R {
+        if let result = string.utf8.withContiguousStorageIfAvailable({ body($0) }) {
+            return result
         }
-        return true
+        let bytes = Array(string.utf8)
+        return bytes.withUnsafeBufferPointer { body($0) }
     }
 
-    private static func isTripleQuote(
-        _ quote: Character,
-        in chars: [Character],
-        at index: Int
-    ) -> Bool {
-        guard index + 2 < chars.count else { return false }
-        return chars[index] == quote && chars[index + 1] == quote && chars[index + 2] == quote
+    private static func lineNeedsSanitizing(_ line: String, flags: SanitizeFlags) -> Bool {
+        withUTF8Bytes(line) { bytes in
+            for byte in bytes {
+                if byte == 34 || byte == 39 || byte == 96 || byte == 47 {
+                    return true
+                }
+                if flags.usesHashComments, byte == 35 {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private static func isWhitespaceByte(_ byte: UInt8) -> Bool {
+        byte == 32 || byte == 9 || byte == 11 || byte == 12 || byte == 13
     }
 
     private static func sanitize(
@@ -178,101 +198,112 @@ public enum SourceReferenceParser {
         flags: SanitizeFlags,
         state: inout SanitizeState
     ) -> String {
-        let chars = Array(line)
-        guard !chars.isEmpty else { return "" }
-        var output = ""
-        output.reserveCapacity(chars.count)
+        let bytes = Array(line.utf8)
+        guard !bytes.isEmpty else { return "" }
+        var output: [UInt8] = []
+        output.reserveCapacity(bytes.count)
+        let count = bytes.count
         var index = 0
-        while index < chars.count {
-            let character = chars[index]
-            let next = index + 1 < chars.count ? chars[index + 1] : nil
+        while index < count {
+            let byte = bytes[index]
+            let next: UInt8? = index + 1 < count ? bytes[index + 1] : nil
 
             if state.blockCommentDepth > 0 {
-                if character == "/", next == "*", flags.allowsNestedBlockComments {
+                if byte == 47, next == 42, flags.allowsNestedBlockComments {
                     state.blockCommentDepth += 1
-                    output.append("  ")
+                    output.append(32)
+                    output.append(32)
                     index += 2
-                } else if character == "*", next == "/" {
+                } else if byte == 42, next == 47 {
                     state.blockCommentDepth -= 1
-                    output.append("  ")
+                    output.append(32)
+                    output.append(32)
                     index += 2
                 } else {
-                    output.append(" ")
+                    output.append(32)
                     index += 1
                 }
                 continue
             }
 
             if let delimiter = state.multilineDelimiter {
-                if state.multilineEscapes, character == "\\", index + 1 < chars.count {
-                    output.append("  ")
+                if state.multilineEscapes, byte == 92, index + 1 < count {
+                    output.append(32)
+                    output.append(32)
                     index += 2
                     continue
                 }
-                if matchesDelimiter(delimiter, in: chars, at: index) {
-                    output.append(String(repeating: " ", count: delimiter.count))
+                if matchesBytes(delimiter, in: bytes, at: index) {
+                    for _ in 0..<delimiter.count { output.append(32) }
                     index += delimiter.count
                     state.multilineDelimiter = nil
                     state.multilineEscapes = false
                     continue
                 }
-                output.append(" ")
+                output.append(32)
                 index += 1
                 continue
             }
 
-            if flags.usesHashComments, character == "#" {
+            if flags.usesHashComments, byte == 35 {
                 break
             }
-            if character == "/", next == "/" {
+            if byte == 47, next == 47 {
                 break
             }
-            if character == "/", next == "*" {
+            if byte == 47, next == 42 {
                 state.blockCommentDepth = 1
-                output.append("  ")
+                output.append(32)
+                output.append(32)
                 index += 2
                 continue
             }
-            if flags.allowsTripleDouble, isTripleQuote("\"", in: chars, at: index) {
-                state.multilineDelimiter = String(repeating: "\"", count: 3)
+            if flags.allowsTripleDouble, byte == 34,
+               index + 2 < count, bytes[index + 1] == 34, bytes[index + 2] == 34 {
+                state.multilineDelimiter = Self.tripleDoubleBytes
                 state.multilineEscapes = true
-                output.append("   ")
+                output.append(32)
+                output.append(32)
+                output.append(32)
                 index += 3
                 continue
             }
-            if flags.allowsTripleSingle, isTripleQuote("'", in: chars, at: index) {
-                state.multilineDelimiter = String(repeating: "'", count: 3)
+            if flags.allowsTripleSingle, byte == 39,
+               index + 2 < count, bytes[index + 1] == 39, bytes[index + 2] == 39 {
+                state.multilineDelimiter = Self.tripleSingleBytes
                 state.multilineEscapes = true
-                output.append("   ")
+                output.append(32)
+                output.append(32)
+                output.append(32)
                 index += 3
                 continue
             }
-            if flags.allowsBacktickMultiline, character == "`" {
-                state.multilineDelimiter = "`"
+            if flags.allowsBacktickMultiline, byte == 96 {
+                state.multilineDelimiter = Self.backtickBytes
                 state.multilineEscapes = flags.backtickMultilineEscapes
-                output.append(" ")
+                output.append(32)
                 index += 1
                 continue
             }
-            if flags.recognizesRegexLiterals, character == "/",
+            if flags.recognizesRegexLiterals, byte == 47,
                isRegexLiteralStart(output),
-               let closing = consumeRegexLiteral(in: chars, after: index) {
-                output.append(String(repeating: " ", count: closing - index + 1))
+               let closing = consumeRegexLiteral(in: bytes, after: index) {
+                for _ in index...closing { output.append(32) }
                 index = closing + 1
                 continue
             }
-            if character == "\"" || character == "'" || character == "`" {
-                let quote = character
-                output.append(" ")
+            if byte == 34 || byte == 39 || byte == 96 {
+                let quote = byte
+                output.append(32)
                 index += 1
                 var escaped = false
-                while index < chars.count {
-                    let current = chars[index]
-                    output.append(" ")
+                while index < count {
+                    let current = bytes[index]
+                    output.append(32)
                     index += 1
                     if escaped {
                         escaped = false
-                    } else if current == "\\" {
+                    } else if current == 92 {
                         escaped = true
                     } else if current == quote {
                         break
@@ -280,36 +311,50 @@ public enum SourceReferenceParser {
                 }
                 continue
             }
-            output.append(character)
+            output.append(byte)
             index += 1
         }
-        return output
+        return String(decoding: output, as: UTF8.self)
     }
 
-    private static func isRegexLiteralStart(_ output: String) -> Bool {
-        guard let last = output.last(where: { !$0.isWhitespace }) else { return true }
-        if "=(:,![&|?{};+-*%^~<>".contains(last) { return true }
-        let trimmed = output.trimmingCharacters(in: .whitespaces)
+    private static func matchesBytes(_ delimiter: [UInt8], in bytes: [UInt8], at index: Int) -> Bool {
+        guard index + delimiter.count <= bytes.count else { return false }
+        for offset in 0..<delimiter.count where bytes[index + offset] != delimiter[offset] {
+            return false
+        }
+        return true
+    }
+
+    private static func isRegexLiteralStart(_ output: [UInt8]) -> Bool {
+        var lastIndex = output.count - 1
+        while lastIndex >= 0, isWhitespaceByte(output[lastIndex]) {
+            lastIndex -= 1
+        }
+        guard lastIndex >= 0 else { return true }
+        let last = output[lastIndex]
+        let triggers: [UInt8] = Array("=(:,![&|?{};+-*%^~<>".utf8)
+        if triggers.contains(last) { return true }
+        let trimmed = String(decoding: output[0...lastIndex], as: UTF8.self)
         return trimmed.hasSuffix("return") || trimmed.hasSuffix("case") || trimmed.hasSuffix("typeof")
     }
 
     /// Returns the index of the closing `/` if a regex literal starting after
     /// `start` closes on this line; nil for division-looking slashes.
-    private static func consumeRegexLiteral(in chars: [Character], after start: Int) -> Int? {
+    private static func consumeRegexLiteral(in bytes: [UInt8], after start: Int) -> Int? {
         var index = start + 1
         var escaped = false
         var inCharacterClass = false
-        while index < chars.count {
-            let character = chars[index]
+        while index < bytes.count {
+            let byte = bytes[index]
             if escaped {
                 escaped = false
-            } else if character == "\\" {
+            } else if byte == 92 {
                 escaped = true
-            } else if character == "[" {
+            } else if byte == 91 {
                 inCharacterClass = true
-            } else if character == "]" {
+            } else if byte == 93 {
                 inCharacterClass = false
-            } else if character == "/", !inCharacterClass {
+            } else if byte == 47, !inCharacterClass {
                 return index
             }
             index += 1
@@ -508,24 +553,38 @@ public enum SourceReferenceParser {
     /// Identifier tokens and occurrence counts on a sanitized source line.
     /// Used by file topology to count actual reference occurrences instead of
     /// only counting matching lines.
+    @inline(__always)
+    private static func isIdentifierByte(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57)
+            || (byte >= 65 && byte <= 90)
+            || (byte >= 97 && byte <= 122)
+            || byte == 95
+            || byte == 36
+            || byte >= 0x80
+    }
+
     public static func identifierCounts(in line: String) -> [String: Int] {
-        var result: [String: Int] = [:]
-        var token = ""
-        func flush() {
-            if !token.isEmpty {
-                result[token, default: 0] += 1
-                token = ""
+        withUTF8Bytes(line) { bytes in
+            var result: [String: Int] = [:]
+            var tokenStart: Int?
+            let count = bytes.count
+            var position = 0
+            while position <= count {
+                let byte: UInt8 = position < count ? bytes[position] : 0x20
+                if isIdentifierByte(byte) {
+                    if tokenStart == nil { tokenStart = position }
+                    position += 1
+                    continue
+                }
+                if let start = tokenStart {
+                    tokenStart = nil
+                    let token = String(decoding: bytes[start..<position], as: UTF8.self)
+                    result[token, default: 0] += 1
+                }
+                position += 1
             }
+            return result
         }
-        for character in line {
-            if character.isLetter || character.isNumber || character == "_" || character == "$" {
-                token.append(character)
-            } else {
-                flush()
-            }
-        }
-        flush()
-        return result
     }
 
     /// True for import/include/package/use lines that name modules or types for
@@ -590,23 +649,26 @@ public enum SourceReferenceParser {
 
     /// Identifier tokens on a sanitized source line (`$` is valid in JS/TS).
     public static func identifiers(in line: String) -> Set<String> {
-        var result = Set<String>()
-        var token = ""
-        func flush() {
-            if !token.isEmpty {
-                result.insert(token)
-                token = ""
+        withUTF8Bytes(line) { bytes in
+            var result = Set<String>()
+            var tokenStart: Int?
+            let count = bytes.count
+            var position = 0
+            while position <= count {
+                let byte: UInt8 = position < count ? bytes[position] : 0x20
+                if isIdentifierByte(byte) {
+                    if tokenStart == nil { tokenStart = position }
+                    position += 1
+                    continue
+                }
+                if let start = tokenStart {
+                    tokenStart = nil
+                    result.insert(String(decoding: bytes[start..<position], as: UTF8.self))
+                }
+                position += 1
             }
+            return result
         }
-        for character in line {
-            if character.isLetter || character.isNumber || character == "_" || character == "$" {
-                token.append(character)
-            } else {
-                flush()
-            }
-        }
-        flush()
-        return result
     }
 
     // MARK: - Declaration detection
@@ -684,10 +746,182 @@ public enum SourceReferenceParser {
         }
     }
 
+    private static let javaModifierKeywords: [[UInt8]] = [
+        "public", "private", "protected", "internal", "static", "final",
+        "abstract", "synchronized", "native", "default", "override", "async",
+        "open", "sealed", "virtual", "extern", "inline", "const", "unsafe",
+        "explicit",
+    ].map { Array($0.utf8) }
+
+    private static let javaControlKeywords: [[UInt8]] = [
+        "if", "else", "for", "while", "switch", "catch", "try", "do",
+        "yield", "break", "continue", "finally",
+    ].map { Array($0.utf8) }
+
+    private static let commonTypeKeywords: [[UInt8]] = [
+        "class", "interface", "enum", "record", "struct", "protocol",
+        "trait", "union", "object", "extension", "actor", "typealias",
+        "namespace", "type", "impl",
+    ].map { Array($0.utf8) }
+
+    private static func matchesKeyword(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        at start: Int,
+        keyword: [UInt8],
+        requireBoundaryAfter: Bool
+    ) -> Bool {
+        guard start + keyword.count <= bytes.count else { return false }
+        for offset in 0..<keyword.count where bytes[start + offset] != keyword[offset] {
+            return false
+        }
+        if requireBoundaryAfter, start + keyword.count < bytes.count {
+            let after = bytes[start + keyword.count]
+            let isWordByte = (after >= 48 && after <= 57)
+                || (after >= 65 && after <= 90)
+                || (after >= 97 && after <= 122)
+                || after == 95 || after == 36
+            if isWordByte { return false }
+        }
+        return true
+    }
+
+    private static func startsWithKeyword(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        at start: Int,
+        keywords: [[UInt8]],
+        requireBoundaryAfter: Bool = true
+    ) -> Bool {
+        guard start < bytes.count else { return false }
+        let first = bytes[start]
+        for keyword in keywords where keyword.first == first {
+            if matchesKeyword(bytes, at: start, keyword: keyword, requireBoundaryAfter: requireBoundaryAfter) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func containsKeyword(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        keywords: [[UInt8]],
+        requireBoundaryAfter: Bool = true
+    ) -> Bool {
+        let count = bytes.count
+        guard count > 0 else { return false }
+        for index in 0..<count {
+            let byte = bytes[index]
+            if byte < 97 || byte > 122 { continue }
+            if index > 0 {
+                let previous = bytes[index - 1]
+                let previousIsWord = (previous >= 48 && previous <= 57)
+                    || (previous >= 65 && previous <= 90)
+                    || (previous >= 97 && previous <= 122)
+                    || previous == 95 || previous == 36
+                if previousIsWord { continue }
+            }
+            if startsWithKeyword(bytes, at: index, keywords: keywords, requireBoundaryAfter: requireBoundaryAfter) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Cheap byte-level gate checked before running the declaration regular
+    /// expressions. Most source lines (calls, assignments, control flow) are
+    /// rejected here without touching NSRegularExpression.
+    private static func mayContainDeclaration(_ line: String, style: LanguageStyle) -> Bool {
+        if style == .unparsed { return false }
+        return withUTF8Bytes(line) { bytes in
+            let count = bytes.count
+            var start = 0
+            while start < count, isWhitespaceByte(bytes[start]) { start += 1 }
+            guard start < count else { return false }
+            let first = bytes[start]
+            if first == 64 { return false }
+
+            switch style {
+            case .javaLike:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                if startsWithKeyword(bytes, at: start, keywords: javaControlKeywords) {
+                    return false
+                }
+                var hasParen = false
+                var lastNonWhitespace: UInt8 = 0
+                for index in start..<count {
+                    let byte = bytes[index]
+                    if byte == 40 { hasParen = true }
+                    if !isWhitespaceByte(byte) { lastNonWhitespace = byte }
+                }
+                guard hasParen else { return false }
+                if lastNonWhitespace == 123 { return true }
+                return startsWithKeyword(bytes, at: start, keywords: javaModifierKeywords)
+            case .swift:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                if containsKeyword(bytes, keywords: [[102, 117, 110, 99]]) { return true } // func
+                return containsKeyword(bytes, keywords: [[105, 110, 105, 116]], requireBoundaryAfter: false)
+                    || containsKeyword(bytes, keywords: [[100, 101, 105, 110, 105, 116]], requireBoundaryAfter: false)
+            case .kotlin:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                return containsKeyword(bytes, keywords: [[102, 117, 110]]) // fun
+            case .javascript:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                if containsKeyword(bytes, keywords: [[102, 117, 110, 99, 116, 105, 111, 110]]) { return true }
+                if containsBytes(bytes, [61, 62]) { return true } // =>
+                var hasParen = false
+                var lastNonWhitespace: UInt8 = 0
+                for index in start..<count {
+                    let byte = bytes[index]
+                    if byte == 40 { hasParen = true }
+                    if !isWhitespaceByte(byte) { lastNonWhitespace = byte }
+                }
+                return hasParen && lastNonWhitespace == 123
+            case .go:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                return containsKeyword(bytes, keywords: [[102, 117, 110, 99]]) // func
+            case .rust:
+                if containsKeyword(bytes, keywords: commonTypeKeywords) { return true }
+                return containsKeyword(bytes, keywords: [[102, 110]]) // fn
+            case .python:
+                return startsWithKeyword(bytes, at: start, keywords: [[100, 101, 102]]) // def
+                    || startsWithKeyword(bytes, at: start, keywords: [[99, 108, 97, 115, 115]]) // class
+                    || startsWithKeyword(bytes, at: start, keywords: [[97, 115, 121, 110, 99]]) // async
+            case .ruby:
+                return containsKeyword(bytes, keywords: [[100, 101, 102]]) // def
+                    || containsKeyword(bytes, keywords: [[99, 108, 97, 115, 115]]) // class
+                    || containsKeyword(bytes, keywords: [[109, 111, 100, 117, 108, 101]]) // module
+            case .unparsed:
+                return false
+            }
+        }
+    }
+
+    private static func containsBytes(_ bytes: UnsafeBufferPointer<UInt8>, _ needle: [UInt8]) -> Bool {
+        guard needle.count > 0, bytes.count >= needle.count else { return false }
+        let limit = bytes.count - needle.count
+        var index = 0
+        while index <= limit {
+            if bytes[index] == needle[0] {
+                var matched = true
+                var offset = 1
+                while offset < needle.count {
+                    if bytes[index + offset] != needle[offset] {
+                        matched = false
+                        break
+                    }
+                    offset += 1
+                }
+                if matched { return true }
+            }
+            index += 1
+        }
+        return false
+    }
+
     private static func candidate(
         on line: String,
         style: LanguageStyle
     ) -> (name: String, kind: MergeReferenceSymbol.Kind)? {
+        guard mayContainDeclaration(line, style: style) else { return nil }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         var foundType: (String, MergeReferenceSymbol.Kind)?
@@ -799,11 +1033,11 @@ public enum SourceReferenceParser {
         var lineIndex = openLine
         while lineIndex < lines.count {
             let line = lines[lineIndex]
-            for character in line {
-                if character == "{" {
+            for byte in line.utf8 {
+                if byte == 123 {
                     depth += 1
                     sawOpen = true
-                } else if character == "}" {
+                } else if byte == 125 {
                     depth -= 1
                     if sawOpen, depth <= 0 {
                         return lineIndex + 1

@@ -22,7 +22,7 @@ public extension GitRepository {
 public enum ReferenceAnalysisConcurrency {
     public static let minimumValue = 1
     public static let maximumValue = 8
-    public static let defaultValue = min(4, max(1, ProcessInfo.processInfo.activeProcessorCount))
+    public static let defaultValue = min(maximumValue, max(1, ProcessInfo.processInfo.activeProcessorCount))
 }
 
 /// Static source analyzer behind the AI-assisted merge-review reference tree.
@@ -363,11 +363,14 @@ actor MergeReferenceAnalyzer {
                 isTruncated = true
             }
             let allowedPaths = Set(candidateList)
-            try await preloadParsedFiles(candidateList, revision: sourceRevision)
             let allowedIndices = candidateIndices
                 .filter { allowedPaths.contains(index.path(at: $0)) }
                 .sorted()
             let levelMatches = index.matches(for: activeNames, fileIndices: allowedIndices)
+            let matchedPaths = Array(Set(levelMatches.map(\.path))).sorted()
+            // Parse only files with at least one real match instead of every
+            // candidate file returned by the inverted index.
+            try await preloadParsedFiles(matchedPaths, revision: sourceRevision)
             for match in levelMatches {
                 if stopTraversal { break }
                 guard allowedPaths.contains(match.path) else { continue }

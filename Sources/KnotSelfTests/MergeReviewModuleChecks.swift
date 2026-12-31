@@ -267,6 +267,70 @@ public enum MergeReviewModuleChecks {
             c.equal("折叠片段记录省略块数", entryFile?.omittedHunkCount, 2)
             c.equal("新增文件元数据保留", entryFile?.file.isNewFile, true)
         }
+
+        await c.run("MergeReviewModuleClassification") {
+            func diff(_ path: String) -> FileDiff {
+                FileDiff(oldPath: path, newPath: path, kind: .text, hunks: [])
+            }
+
+            let single = MergeReviewModuleBuilder.build(
+                files: [
+                    diff("demo-core/src/main/java/com/acme/core/payment/service/impl/PaymentServiceImpl.java"),
+                ]
+            )
+            c.equal("单文件深包不会归类到 impl 叶子目录", single.modules.first?.title, "payment / service")
+            c.equal("单文件保留唯一模块", single.modules.count, 1)
+
+            let domainFiles = [
+                diff("dingteam-apps-perf-core/src/main/java/com/dingteam/apps/perf/core/ai/scoring/service/impl/AiScoreValidateServiceImpl.java"),
+                diff("dingteam-apps-perf-core/src/main/java/com/dingteam/apps/perf/core/ai/scoring/support/AiScoreCalcSupport.java"),
+                diff("dingteam-apps-perf-core/src/test/java/com/dingteam/apps/perf/core/ai/scoring/AiScoreValidateServiceTest.java"),
+                diff("dingteam-apps-perf-core/src/main/java/com/dingteam/apps/perf/core/check/service/CheckStepTaskItemValueService.java"),
+                diff("dingteam-apps-perf-core/src/main/java/com/dingteam/apps/perf/core/check/workflow/core/impl/RunTimeServiceImpl.java"),
+                diff("dingteam-apps-perf-core/src/main/java/com/dingteam/apps/perf/core/check/workflow/model/result/AbstractResultStep.java"),
+            ]
+            let domainWorkspace = MergeReviewModuleBuilder.build(files: domainFiles)
+            let titles = Set(domainWorkspace.modules.map(\.title))
+            c.equal(
+                "按域名+子域拆分评审模块",
+                titles,
+                ["ai / scoring", "check / service", "check / workflow"]
+            )
+            let aiModule = domainWorkspace.modules.first { $0.title == "ai / scoring" }
+            c.equal("同域源码与测试归入同一模块", aiModule?.files.count, 3)
+            let aiSupport = aiModule?.files.first {
+                $0.filePath.hasSuffix("AiScoreCalcSupport.java")
+            }
+            c.equal("支持目录/类型识别为支持角色", aiSupport?.role, .support)
+
+            let frontend = MergeReviewModuleBuilder.build(
+                files: [
+                    diff("frontend/src/views/user/UserList.vue"),
+                    diff("frontend/src/views/order/OrderList.vue"),
+                    diff("frontend/src/api/user.ts"),
+                ]
+            )
+            let frontendTitles = Set(frontend.modules.map(\.title))
+            c.equal(
+                "前端仓库按功能目录分组而非全部归到 src",
+                frontendTitles,
+                ["frontend / user", "frontend / order", "frontend / API / 接口"]
+            )
+
+            let swiftPM = MergeReviewModuleBuilder.build(
+                files: [
+                    diff("Sources/Knot/Views/ReviewView.swift"),
+                    diff("Sources/Knot/State/ReviewState.swift"),
+                    diff("Sources/GitKit/Engine.swift"),
+                ]
+            )
+            let swiftTitles = Set(swiftPM.modules.map(\.title))
+            c.equal(
+                "SwiftPM 按 target 与子目录分组",
+                swiftTitles,
+                ["Knot / Views", "Knot / State", "GitKit"]
+            )
+        }
     }
 
     private static func makeHunk(header: String, lines: [DiffLine]) -> DiffHunk {

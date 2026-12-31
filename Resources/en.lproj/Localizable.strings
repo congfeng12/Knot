@@ -1820,3 +1820,6 @@
 "当前分支尚未推送到远端" = "The current branch has not been pushed to the remote yet";
 "当前分支有 %d 个提交尚未推送到远端" = "The current branch has %d commit(s) not pushed to the remote";
 "远端分支有 %d 个提交尚未拉取到本地" = "The remote branch has %d commit(s) not pulled locally";
+"缩小引用树" = "Zoom Out Reference Tree";
+"放大引用树" = "Zoom In Reference Tree";
+"恢复默认大小" = "Reset to Default Size";

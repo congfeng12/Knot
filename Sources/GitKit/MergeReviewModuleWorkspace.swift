@@ -228,25 +228,21 @@ public enum MergeReviewModuleBuilder {
                 return (path, info)
             }
         )
-        let commonPackagePrefix = commonPrefix(Array(jvmInfos.values).map(\.packageDirs))
         let rootPrefixes = Set(jvmInfos.values.map { $0.prefix.joined(separator: "/") })
         let multipleRoots = rootPrefixes.count > 1
 
         var moduleFiles: [String: [FileDiff]] = [:]
         var moduleTitles: [String: String] = [:]
-        var moduleKeysByFile: [String: String] = [:]
 
         for file in files {
             let path = primaryPath(file)
             let assignment = moduleAssignment(
                 path: path,
                 jvmInfo: jvmInfos[path],
-                commonPackagePrefix: commonPackagePrefix,
                 includeRoot: multipleRoots
             )
             moduleFiles[assignment.key, default: []].append(file)
             moduleTitles[assignment.key] = assignment.title
-            moduleKeysByFile[path] = assignment.key
         }
 
         let modifiedPaths = Set(files.map(primaryPath))
@@ -384,42 +380,119 @@ public enum MergeReviewModuleBuilder {
         return nil
     }
 
-    private static func commonPrefix(_ arrays: [[String]]) -> [String] {
-        guard var prefix = arrays.first else { return [] }
-        for array in arrays.dropFirst() {
-            var count = 0
-            while count < prefix.count, count < array.count, prefix[count] == array[count] {
-                count += 1
-            }
-            prefix = Array(prefix.prefix(count))
-            if prefix.isEmpty { return [] }
+    private static let packageTopLevelDomains: Set<String> = [
+        "com", "org", "io", "net", "cn", "edu", "gov", "me", "tv", "cc",
+        "co", "top", "xyz", "info", "biz", "dev", "app",
+    ]
+
+    /// Package/directory names that describe a technical layer rather than a
+    /// business domain. They are skipped when picking the domain bucket so a
+    /// single file in `.../payment/service/impl` is classified as `payment`
+    /// (or `payment/service`) instead of the meaningless leaf `impl`.
+    private static let technicalLayerWords: Set<String> = [
+        "impl", "implementation", "service", "services", "controller",
+        "controllers", "rest", "web", "api", "apis", "facade", "manager",
+        "handler", "adapter", "adapters", "client", "clients", "provider",
+        "providers", "consumer", "consumers", "repository", "repositories",
+        "repo", "dao", "mapper", "mappers", "entity", "entities", "model",
+        "models", "dto", "dtos", "vo", "vos", "po", "bo", "pojo", "param",
+        "params", "request", "response", "req", "resp", "config", "configs",
+        "configuration", "constant", "constants", "enums", "enum", "util",
+        "utils", "utility", "utilities", "helper", "helpers", "support",
+        "supports", "common", "base", "shared", "core", "internal", "infra",
+        "infrastructure", "framework", "bootstrap", "starter", "aspect",
+        "interceptor", "filter", "listener", "job", "jobs", "schedule",
+        "scheduler", "apps",
+    ]
+
+    private static let sourceWrapperWords: Set<String> = [
+        "src", "source", "sources", "lib", "libs", "main", "java", "kotlin",
+        "scala", "resources", "web", "www",
+    ]
+
+    private static let frontendLayerWords: Set<String> = [
+        "views", "view", "pages", "page", "components", "component", "layouts",
+        "layout", "containers", "hooks", "composables", "store", "stores",
+        "router", "routes", "styles", "assets", "static", "public", "api",
+        "apis", "utils", "util", "helpers", "services", "service", "http",
+        "request", "requests", "models", "types", "constants", "config",
+        "directives", "plugins", "mixins", "filters", "composables",
+    ]
+
+    private static func lower(_ value: String) -> String {
+        value.lowercased()
+    }
+
+    private static func rootTokens(for prefix: [String]) -> Set<String> {
+        let raw = prefix.last ?? ""
+        let tokens = raw.lowercased().split { character in
+            !(character.isLetter || character.isNumber)
         }
-        return prefix
+        return Set(tokens.map(String.init)).filter { !$0.isEmpty }
+    }
+
+    private static func isTechnicalLayer(_ segment: String) -> Bool {
+        technicalLayerWords.contains(lower(segment))
+    }
+
+    private static func domainSegments(from packageDirs: [String], rootTokens: Set<String>) -> [String] {
+        guard !packageDirs.isEmpty else { return [] }
+        var dirs = packageDirs
+        // Drop the reversed-domain organization prefix (`com/company`, ...).
+        if dirs.count >= 2, packageTopLevelDomains.contains(lower(dirs[0])) {
+            dirs.removeFirst(2)
+        }
+        guard !dirs.isEmpty else { return Array(packageDirs.suffix(1)) }
+
+        var startIndex = dirs.firstIndex { segment in
+            !isTechnicalLayer(segment) && !rootTokens.contains(lower(segment))
+        }
+        if startIndex == nil {
+            startIndex = dirs.firstIndex { !isTechnicalLayer($0) }
+        }
+        if startIndex == nil {
+            startIndex = dirs.firstIndex { !rootTokens.contains(lower($0)) }
+        }
+        guard let start = startIndex ?? (dirs.isEmpty ? nil : 0) else { return [] }
+
+        var parts = [dirs[start]]
+        // Prefer the next meaningful domain segment; when only technical
+        // layers follow, keep the immediate next layer as a qualifier so
+        // `check/service` and `check/workflow` stay distinct modules.
+        var foundMeaningful = false
+        var cursor = start + 1
+        while cursor < dirs.count {
+            let segment = dirs[cursor]
+            if !isTechnicalLayer(segment) && !rootTokens.contains(lower(segment)) {
+                parts.append(segment)
+                foundMeaningful = true
+                break
+            }
+            cursor += 1
+        }
+        if !foundMeaningful, start + 1 < dirs.count {
+            let next = dirs[start + 1]
+            if !rootTokens.contains(lower(next)) || isTechnicalLayer(next) {
+                parts.append(next)
+            }
+        }
+        return parts
     }
 
     private static func moduleAssignment(
         path: String,
         jvmInfo: JVMFileInfo?,
-        commonPackagePrefix: [String],
         includeRoot: Bool
     ) -> (key: String, title: String) {
         if let jvmInfo {
-            var remainder = Array(jvmInfo.packageDirs.dropFirst(commonPackagePrefix.count))
-            if remainder.first == "src" {
-                remainder.removeFirst()
-            }
-            if let first = remainder.first,
-               ["com", "org", "io", "net", "cn"].contains(first),
-               remainder.count > 1 {
-                remainder.removeFirst()
-            }
-            let bucket = remainder.first
-                ?? jvmInfo.packageDirs.last
-                ?? jvmInfo.prefix.last
-                ?? "source"
             let rootKey = jvmInfo.prefix.joined(separator: "/")
+            let tokens = rootTokens(for: jvmInfo.prefix)
+            let parts = domainSegments(from: jvmInfo.packageDirs, rootTokens: tokens)
+            let bucket = parts.isEmpty
+                ? (jvmInfo.packageDirs.last ?? jvmInfo.prefix.last ?? "source")
+                : parts.joined(separator: "/")
             let key = rootKey.isEmpty ? "jvm|\(bucket.lowercased())" : "jvm|\(rootKey)|\(bucket.lowercased())"
-            let bucketTitle = friendlyBucketTitle(bucket)
+            let bucketTitle = bucketTitle(bucket)
             let rootName = includeRoot && !rootKey.isEmpty
                 ? (jvmInfo.prefix.last ?? rootKey)
                 : ""
@@ -436,15 +509,80 @@ public enum MergeReviewModuleBuilder {
         if components.contains(where: { $0.lowercased() == "tests" || $0.lowercased() == "test" }), components.count > 1 {
             return ("support|tests", L10nFreeTitles.tests)
         }
-        let bucket: String
-        if let sourcesIndex = components.firstIndex(of: "Sources"), sourcesIndex + 1 < components.count {
-            bucket = components[sourcesIndex + 1]
-        } else if components.count >= 2 {
-            bucket = components[0]
-        } else {
-            bucket = "root"
+
+        var directories = Array(components.dropLast())
+        var rootName = ""
+        // SwiftPM / Xcode style Sources/<Target>/...
+        if let sourcesIndex = directories.firstIndex(of: "Sources"),
+           sourcesIndex + 1 < directories.count {
+            rootName = directories[sourcesIndex + 1]
+            directories = Array(directories[(sourcesIndex + 2)...])
+        } else if let first = directories.first,
+                  ["packages", "modules", "apps", "services"].contains(lower(first)),
+                  directories.count >= 2 {
+            rootName = directories[1]
+            directories = Array(directories[2...])
+        } else if let first = directories.first,
+                  ["frontend", "backend", "client", "server", "web", "admin", "mobile", "desktop"].contains(lower(first)),
+                  directories.count >= 2 {
+            rootName = directories[0]
+            directories = Array(directories.dropFirst())
         }
-        return ("path|\(bucket.lowercased())", friendlyBucketTitle(bucket))
+
+        // Strip source-root wrappers and leading layer directories, then use
+        // the first feature/domain directories instead of collapsing every
+        // file under `src` or the top-level first component.
+        var start = 0
+        while start < directories.count {
+            let segment = lower(directories[start])
+            if sourceWrapperWords.contains(segment) || frontendLayerWords.contains(segment) {
+                start += 1
+            } else {
+                break
+            }
+        }
+        var domainParts: [String] = []
+        if start < directories.count {
+            domainParts.append(directories[start])
+            if start + 1 < directories.count, domainParts.count < 2 {
+                let next = directories[start + 1]
+                if !frontendLayerWords.contains(lower(next)) {
+                    domainParts.append(next)
+                }
+            }
+        }
+        if domainParts.isEmpty {
+            let fallback = directories.last(where: { !sourceWrapperWords.contains(lower($0)) })
+                ?? (rootName.isEmpty ? directories.last : nil)
+            if let fallback {
+                domainParts = [fallback]
+            }
+        }
+        let hasDomain = !domainParts.isEmpty
+        let bucket = hasDomain ? domainParts.joined(separator: "/") : "root"
+        let key: String
+        let title: String
+        if rootName.isEmpty {
+            key = "path|\(bucket.lowercased())"
+            title = bucketTitle(bucket)
+        } else if hasDomain {
+            key = "path|\(rootName.lowercased())|\(bucket.lowercased())"
+            title = "\(rootName) / \(bucketTitle(bucket))"
+        } else {
+            key = "path|\(rootName.lowercased())"
+            title = rootName
+        }
+        return (key, title)
+    }
+
+    private static func bucketTitle(_ bucket: String) -> String {
+        let parts = bucket.split(separator: "/").map(String.init)
+        if parts.count <= 1 {
+            return friendlyBucketTitle(parts.first ?? bucket)
+        }
+        return parts
+            .map { $0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ") }
+            .joined(separator: " / ")
     }
 
     private static func friendlyBucketTitle(_ raw: String) -> String {
@@ -540,6 +678,23 @@ public enum MergeReviewModuleBuilder {
             || lowerName.hasSuffix("view.java")
             || lowerName.hasSuffix("enum.java") {
             return .model
+        }
+
+        if components.contains("support")
+            || components.contains("supports")
+            || components.contains("util")
+            || components.contains("utils")
+            || components.contains("helper")
+            || components.contains("helpers")
+            || components.contains("common")
+            || lowerName.hasSuffix("support.java")
+            || lowerName.hasSuffix("support.swift")
+            || lowerName.hasSuffix("helper.java")
+            || lowerName.hasSuffix("helper.swift")
+            || lowerName.hasSuffix("util.java")
+            || lowerName.hasSuffix("utils.java")
+            || lowerName.hasSuffix("constants.java") {
+            return .support
         }
 
         return .core

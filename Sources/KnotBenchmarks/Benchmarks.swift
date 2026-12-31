@@ -5,6 +5,24 @@ import RepoKit
 @main
 struct KnotBenchmarks {
     static func main() async {
+        if CommandLine.arguments.contains("--merge-review") {
+            do {
+                guard let index = CommandLine.arguments.firstIndex(of: "--merge-review"),
+                      index + 3 < CommandLine.arguments.count else {
+                    throw NSError(domain: "KnotBenchmarks", code: 1, userInfo: [NSLocalizedDescriptionKey: "usage: --merge-review <repo> <source> <target>"])
+                }
+                let args = CommandLine.arguments
+                try await MergeReviewBench.run(
+                    repositoryPath: args[index + 1],
+                    source: args[index + 2],
+                    target: args[index + 3]
+                )
+                return
+            } catch {
+                FileHandle.standardError.write(Data("merged review benchmark failed: \(error)\n".utf8))
+                exit(1)
+            }
+        }
         let scale = value(for: "--scale") ?? "small"
         let commits: Int
         switch scale {
