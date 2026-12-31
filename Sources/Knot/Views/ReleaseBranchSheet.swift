@@ -113,29 +113,24 @@ struct ReleaseBranchSheet: View {
 
     private var branchPrefixesRaw: String { selectedConfiguration.branchPrefixes }
 
+    private var createReleaseWorkflowNodes: [ReleaseWorkflowNode] {
+        selectedConfiguration.workflowNodes.filter { $0.kind.isProductionWorkflowKind }
+    }
+
     private var activeSteps: [StepID] {
         if !isCreateRelease {
             return [.merge, .push]
         }
-        return ReleaseAutomationSettings.productionWorkflowSteps(
-            for: selectedConfiguration.workflowNodes
-        ).compactMap { item in
-            switch item {
-            case .mergeSourceBranch:
-                return .merge
-            case .pushReleaseBranch:
-                return .push
-            case .node(let node):
-                switch node.kind {
-                case .modifyVersion:
-                    return .version(node.id)
-                case .createPullRequest:
-                    return .pullRequest(node.id)
-                case .waitVersionTagBuild:
-                    return .waitTagBuild(node.id)
-                default:
-                    return nil
-                }
+        return createReleaseWorkflowNodes.compactMap { node -> StepID? in
+            switch node.kind {
+            case .modifyVersion:
+                return .version(node.id)
+            case .createPullRequest:
+                return .pullRequest(node.id)
+            case .waitVersionTagBuild:
+                return .waitTagBuild(node.id)
+            default:
+                return nil
             }
         }
     }
@@ -1091,7 +1086,13 @@ struct ReleaseBranchSheet: View {
             return
         }
         if isCreateRelease {
-            for node in selectedConfiguration.workflowNodes where node.kind == .waitVersionTagBuild {
+            if createReleaseWorkflowNodes.isEmpty {
+                validationMessage = L10n.t(
+                    "当前项目尚未配置发布流程节点，请先在 设置 → 发布 中配置。"
+                )
+                return
+            }
+            for node in createReleaseWorkflowNodes where node.kind == .waitVersionTagBuild {
                 if let error = waitTagBuildValidationError(for: node) {
                     validationMessage = error
                     return

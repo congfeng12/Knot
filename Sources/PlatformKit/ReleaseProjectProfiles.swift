@@ -965,18 +965,10 @@ public enum ReleaseProjectProfileStore {
         var records = loadRecords(from: defaults)
         if var record = records[identity.key] {
             let metadata = identity.metadata
-            var profile = record.profile
-            var changed = record.metadata != metadata
+            let profile = record.profile
+            let changed = record.metadata != metadata
             if changed {
                 record.metadata = metadata
-            }
-            for index in profile.releaseConfigurations.indices {
-                let original = profile.releaseConfigurations[index].workflowNodes
-                let normalized = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(original)
-                if normalized != original {
-                    profile.releaseConfigurations[index].workflowNodes = normalized
-                    changed = true
-                }
             }
             if changed {
                 record.profile = profile
@@ -1217,47 +1209,6 @@ public enum ReleaseAutomationSettings {
 
     public static var defaultTestWorkflowNodes: [ReleaseWorkflowNode] {
         [.pullTestBranch(), .mergeSourceToTest(), .pushTestBranch()]
-    }
-
-    /// 生产发布流程的固定执行项与可配置节点。
-    public enum ProductionWorkflowStep: Hashable, Sendable {
-        case mergeSourceBranch
-        case node(ReleaseWorkflowNode)
-        case pushReleaseBranch
-    }
-
-    /// 生产发布节点的有效顺序：版本号节点固定在合并之后、推送之前，
-    /// 合并请求与标签构建等待节点保留配置顺序。
-    public static func normalizedProductionWorkflowNodes(
-        _ nodes: [ReleaseWorkflowNode]
-    ) -> [ReleaseWorkflowNode] {
-        let versionNode = nodes.first { $0.kind == .modifyVersion }
-        let postPushNodes = nodes.filter {
-            $0.kind == .createPullRequest || $0.kind == .waitVersionTagBuild
-        }
-        var result: [ReleaseWorkflowNode] = []
-        if let versionNode {
-            result.append(versionNode)
-        }
-        result.append(contentsOf: postPushNodes)
-        return Array(result.prefix(maximumWorkflowNodes))
-    }
-
-    /// 生产发布的完整执行计划，包含固定的合并来源分支与推送发布分支步骤，
-    /// 设置页预览与一键发布任务共用同一顺序，避免配置展示与实际执行不一致。
-    public static func productionWorkflowSteps(
-        for nodes: [ReleaseWorkflowNode]
-    ) -> [ProductionWorkflowStep] {
-        let normalized = normalizedProductionWorkflowNodes(nodes)
-        var steps: [ProductionWorkflowStep] = [.mergeSourceBranch]
-        if let versionNode = normalized.first(where: { $0.kind == .modifyVersion }) {
-            steps.append(.node(versionNode))
-        }
-        steps.append(.pushReleaseBranch)
-        for node in normalized where node.kind != .modifyVersion {
-            steps.append(.node(node))
-        }
-        return steps
     }
 
     /// 解析项目配置的 Drone Promote 目标列表，按逗号/分号/换行拆分并去重。

@@ -240,6 +240,7 @@ private struct ProductionReleaseFlowDetailContent: View {
             phaseTitle: phaseTitle,
             phaseColor: phaseColor,
             subtitle: metaText,
+            failureMessage: releaseTask.phase == .failed ? releaseTask.errorMessage : nil,
             steps: steps,
             footer: { footerContent }
         )
@@ -380,6 +381,7 @@ private struct ReleaseFlowDetailScaffold<Footer: View>: View {
     let phaseTitle: String
     let phaseColor: Color
     let subtitle: String
+    var failureMessage: String? = nil
     let steps: [ReleaseFlowDetailStepItem]
     let footer: () -> Footer
 
@@ -412,6 +414,13 @@ private struct ReleaseFlowDetailScaffold<Footer: View>: View {
                     .font(KnotTheme.Fonts.footnote)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let failureMessage, !failureMessage.isEmpty {
+                Text(verbatim: failureMessage)
+                    .font(KnotTheme.Fonts.footnote)
+                    .foregroundStyle(KnotTheme.Colors.nimbleNegative)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             KnotDivider()
             if steps.isEmpty {

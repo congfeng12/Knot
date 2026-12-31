@@ -1643,6 +1643,7 @@
 "已触发 Drone 配置“%@”构建 #%d 的自动 Promote（Deployment 类型：%@）。" = "Triggered automatic Promote for Drone configuration “%@” build #%d (deployment type: %@).";
 "已配置 %d 个 Argo CD 配置" = "%d Argo CD configuration(s)";
 "已配置 %d 个 Drone 配置" = "%d Drone configuration(s)";
+"当前项目尚未配置发布流程节点，请先在 设置 → 发布 中配置。" = "This project has no release workflow nodes configured yet. Configure them in Settings → Release.";
 "当前项目尚未配置测试发布流程节点，请先在 设置 → 发布 中配置。" = "This project has no test release workflow nodes yet. Configure them in Settings → Release.";
 "找不到基线分支 %@，无法读取版本文件。" = "Base branch %@ not found; cannot read the version file.";
 "拉取测试分支 %@" = "Pull test branch %@";

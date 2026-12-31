@@ -397,33 +397,6 @@ public enum ReleaseAutomationChecks {
             )
             let rawNodes = [pullRequest, wait, version, gitops]
 
-            let normalized = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(rawNodes)
-            c.equal(
-                "生产发布节点顺序固定为版本号在前、合并请求与标签构建保留原顺序",
-                normalized.map(\.id),
-                [version.id, pullRequest.id, wait.id, gitops.id]
-            )
-
-            let plan = ReleaseAutomationSettings.productionWorkflowSteps(for: rawNodes)
-            let descriptors: [String] = plan.map { item in
-                switch item {
-                case .mergeSourceBranch: return "merge"
-                case .pushReleaseBranch: return "push"
-                case .node(let node):
-                    switch node.kind {
-                    case .modifyVersion: return "version"
-                    case .createPullRequest: return "pullRequest"
-                    case .waitVersionTagBuild: return "waitTagBuild"
-                    default: return "other"
-                    }
-                }
-            }
-            c.equal(
-                "生产发布完整计划包含固定合并与推送步骤且与实际执行一致",
-                descriptors,
-                ["merge", "version", "push", "pullRequest", "waitTagBuild", "pullRequest"]
-            )
-
             let suite = "com.knot.selftest.release.plan.\(UUID().uuidString)"
             if let defaults = UserDefaults(suiteName: suite) {
                 defer { defaults.removePersistentDomain(forName: suite) }
@@ -437,9 +410,14 @@ public enum ReleaseAutomationChecks {
                 ReleaseProjectProfileStore.save(profile, for: identity, defaults: defaults)
                 let loaded = ReleaseProjectProfileStore.profile(for: identity, defaults: defaults)
                 c.equal(
-                    "读取旧配置时自动规范化生产发布节点顺序",
+                    "读取项目配置时保留生产发布节点配置顺序",
                     loaded.workflowNodes.map(\.id),
-                    [version.id, pullRequest.id, wait.id, gitops.id]
+                    rawNodes.map(\.id)
+                )
+                c.equal(
+                    "读取项目配置时不增删固定节点",
+                    loaded.workflowNodes.map(\.kind),
+                    rawNodes.map(\.kind)
                 )
             } else {
                 c.check("创建生产流程迁移测试 UserDefaults", false)

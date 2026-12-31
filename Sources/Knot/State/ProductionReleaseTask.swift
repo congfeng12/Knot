@@ -97,47 +97,30 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     @Published var errorMessage: String?
     @Published var pendingVersionSelection: VersionSelectionRequest?
     @Published var isArchived = false
+    @Published private(set) var auxiliaryMessage: String?
 
     private var workTask: Task<Void, Never>?
     private var versionSelectionContinuation: CheckedContinuation<Set<UUID>?, Never>?
+    private var needsReleasePush = false
 
     var isCreateRelease: Bool { mode == .createRelease }
     var isTerminal: Bool { !phase.isActive }
-
-    var versionNode: ReleaseWorkflowNode? {
-        ReleaseAutomationSettings.normalizedProductionWorkflowNodes(configuration.workflowNodes)
-            .first { $0.kind == .modifyVersion }
-    }
-
-    private var postPushWorkflowNodes: [ReleaseWorkflowNode] {
-        ReleaseAutomationSettings.normalizedProductionWorkflowNodes(configuration.workflowNodes)
-            .filter { $0.kind != .modifyVersion }
-    }
 
     private static func plannedSteps(
         mode: Mode,
         configuration: ReleaseConfiguration
     ) -> [Step] {
         guard mode == .createRelease else { return [.merge, .push] }
-        return ReleaseAutomationSettings.productionWorkflowSteps(
-            for: configuration.workflowNodes
-        ).map { item in
-            switch item {
-            case .mergeSourceBranch:
-                return .merge
-            case .pushReleaseBranch:
-                return .push
-            case .node(let node):
-                switch node.kind {
-                case .modifyVersion:
-                    return .version(node.id)
-                case .createPullRequest:
-                    return .pullRequest(node.id)
-                case .waitVersionTagBuild:
-                    return .waitTagBuild(node.id)
-                default:
-                    return .merge
-                }
+        return configuration.workflowNodes.compactMap { node -> Step? in
+            switch node.kind {
+            case .modifyVersion:
+                return .version(node.id)
+            case .createPullRequest:
+                return .pullRequest(node.id)
+            case .waitVersionTagBuild:
+                return .waitTagBuild(node.id)
+            default:
+                return nil
             }
         }
     }
@@ -170,9 +153,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         self.startPoint = startPoint
         self.version = version
         self.configuration = configuration
-        self.workflowNodes = ReleaseAutomationSettings.normalizedProductionWorkflowNodes(
-            configuration.workflowNodes
-        )
+        self.workflowNodes = configuration.workflowNodes
         self.profile = profile
         self.projectIdentity = projectIdentity
         self.releaseProjects = releaseProjects
@@ -323,6 +304,9 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
     }
 
     var runningMessage: String? {
+        if let auxiliaryMessage, !auxiliaryMessage.isEmpty {
+            return auxiliaryMessage
+        }
         guard let step = runningStep else { return nil }
         switch step {
         case .waitTagBuild(let nodeID):
@@ -438,7 +422,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                     return L10n.t("当前版本号节点未配置文件规则，将跳过版本修改。")
                 }
                 return L10n.tFormat(
-                    "将先拉取最新分支，再按节点配置的 %d 条版本文件规则替换版本号为 %@；执行到此节点时可选择发布全部文件或按勾选的文件修改。",
+                    "将按节点配置的 %d 条版本文件规则替换版本号为 %@；执行到此节点时可选择发布全部文件或按勾选的文件修改。",
                     rules.count,
                     version
                 )
@@ -472,6 +456,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
 
     private func execute() async {
         defer {
+            auxiliaryMessage = nil
             workTask = nil
             if finishedAt == nil { finishedAt = Date() }
         }
@@ -482,208 +467,11 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
         }
         do {
             try Task.checkCancellation()
-            stepStates[.merge] = .running
-            let commitMessage = ReleaseAutomationSettings.applyTemplate(
-                configuration.commitMessageTemplate,
-                version: version,
-                branch: releaseBranch,
-                base: baseBranch,
-                source: sourceBranch
-            )
-            let prepared: ReleaseBranchOperationResult
-            do {
-                prepared = try await model.prepareReleaseBranch(
-                    source: sourceBranch,
-                    releaseBranch: releaseBranch,
-                    baseBranch: baseBranch,
-                    startPoint: startPoint,
-                    conflictResolver: ReleaseAIConflictResolver.resolver(
-                        operation: L10n.t("生产发布合并")
-                    )
-                )
-            } catch {
-                if Task.isCancelled || error is CancellationError {
-                    markCancelled()
-                } else {
-                    fail(.merge, message: model.describe(error))
-                }
-                return
+            if isCreateRelease {
+                try await executeCreateRelease(model: model)
+            } else {
+                try await executeMergeToReleaseBranch(model: model)
             }
-            try Task.checkCancellation()
-            let createdFrom = startPoint?
-                .replacingOccurrences(of: "refs/remotes/", with: "") ?? baseBranch
-            let mergeDetail: String = prepared.createdBranch
-                ? L10n.tFormat("已从 %@ 创建 %@ 并合并 %@。", createdFrom, releaseBranch, sourceBranch)
-                : L10n.tFormat("已将 %@ 合并到 %@。", sourceBranch, releaseBranch)
-            stepStates[.merge] = .succeeded(mergeDetail)
-
-            if isCreateRelease, let versionNode {
-                let versionStep = Step.version(versionNode.id)
-                do {
-                    let shouldContinue = try await performVersionStep(
-                        node: versionNode,
-                        step: versionStep,
-                        commitMessage: commitMessage,
-                        model: model
-                    )
-                    guard shouldContinue else { return }
-                } catch {
-                    if Task.isCancelled || error is CancellationError {
-                        markCancelled()
-                    } else {
-                        fail(versionStep, message: model.describe(error))
-                    }
-                    return
-                }
-            }
-
-            stepStates[.push] = .running
-            do {
-                _ = try await model.pushReleaseBranch(releaseBranch)
-            } catch {
-                if Task.isCancelled || error is CancellationError {
-                    markCancelled()
-                } else {
-                    fail(.push, message: model.describe(error))
-                }
-                return
-            }
-            try Task.checkCancellation()
-            stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", releaseBranch))
-
-            for node in (isCreateRelease ? postPushWorkflowNodes : []) {
-                switch node.kind {
-                case .createPullRequest:
-                    let step = Step.pullRequest(node.id)
-                    stepStates[step] = .running
-                    do {
-                        let target = try targetProjectResolution(for: node, model: model)
-                        let head = resolvedBranchTemplate(node.sourceBranch)
-                        let targetBranch = resolvedBranchTemplate(node.targetBranch)
-                        guard !head.isEmpty else {
-                            throw GitError.invalidOutput(
-                                command: "pull request",
-                                detail: L10n.t("合并请求的来源分支不能为空。")
-                            )
-                        }
-                        guard !targetBranch.isEmpty else {
-                            throw GitError.invalidOutput(
-                                command: "pull request",
-                                detail: L10n.t("合并请求的目标分支不能为空。")
-                            )
-                        }
-                        guard head != targetBranch else {
-                            throw GitError.invalidOutput(
-                                command: "pull request",
-                                detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
-                            )
-                        }
-                        try BranchName.validate(head)
-                        try BranchName.validate(targetBranch)
-                        let title = ReleaseAutomationSettings.applyTemplate(
-                            configuration.pullRequestTitleTemplate,
-                            version: version,
-                            branch: head,
-                            base: targetBranch,
-                            source: sourceBranch
-                        )
-                        let resolvedTitle = title.isEmpty ? "Release \(head)" : title
-                        let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
-                        let summary = try await GitHubPullRequestService.createOrReusePullRequest(
-                            remoteURL: target.remoteURL,
-                            headBranch: head,
-                            baseBranch: targetBranch,
-                            title: resolvedTitle,
-                            body: body
-                        )
-                        try Task.checkCancellation()
-                        pullRequestURLs[node.id] = summary.url
-                        stepStates[step] = .succeeded(
-                            L10n.tFormat(
-                                "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
-                                target.name,
-                                summary.number,
-                                head,
-                                targetBranch
-                            )
-                        )
-                    } catch {
-                        if Task.isCancelled || error is CancellationError {
-                            markCancelled()
-                        } else {
-                            fail(step, message: model.describe(error))
-                        }
-                        return
-                    }
-
-                case .waitVersionTagBuild:
-                    let step = Step.waitTagBuild(node.id)
-                    stepStates[step] = .running
-                    do {
-                        guard let config = self.profile.droneConfiguration(id: node.integrationID) else {
-                            throw GitError.invalidOutput(
-                                command: "drone",
-                                detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
-                            )
-                        }
-                        let tag = resolvedTagName(for: node)
-                        let token = await Task.detached(priority: .utility) {
-                            DroneCredentialStore.token(for: config)
-                        }.value
-                        guard let token, !token.isEmpty else {
-                            throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
-                        }
-                        waitTagBuildMessages[node.id] = L10n.tFormat(
-                            "正在等待 Drone 配置“%@”为标签 %@ 创建构建…",
-                            config.displayName,
-                            tag
-                        )
-                        let waitTimeout = TestEnvironmentReleaseSettings.currentDroneWaitTimeout()
-                        let build = try await DroneAutomationService.waitForSuccessfulTagBuild(
-                            serverURL: config.serverURL,
-                            repository: config.repository,
-                            tag: tag,
-                            token: token,
-                            creationTimeout: waitTimeout,
-                            buildTimeout: waitTimeout,
-                            onProgress: { [weak self] message in
-                                Task { @MainActor [weak self] in
-                                    guard let self, self.phase == .running else { return }
-                                    self.waitTagBuildMessages[node.id] = message
-                                }
-                            }
-                        )
-                        try Task.checkCancellation()
-                        if let url = DroneAutomationService.buildPageURL(
-                            serverURL: config.serverURL,
-                            repository: config.repository,
-                            buildNumber: build.number
-                        ) {
-                            droneBuildURLs[node.id] = url
-                        }
-                        stepStates[step] = .succeeded(
-                            L10n.tFormat(
-                                "Drone 标签 %@ 构建 #%d 已完成。",
-                                tag,
-                                build.number
-                            )
-                        )
-                    } catch {
-                        if Task.isCancelled || error is CancellationError {
-                            markCancelled()
-                        } else {
-                            fail(step, message: model.describe(error))
-                        }
-                        return
-                    }
-
-                default:
-                    break
-                }
-            }
-            try Task.checkCancellation()
-            phase = .succeeded
-            finishedAt = Date()
         } catch is CancellationError {
             markCancelled()
         } catch {
@@ -695,6 +483,277 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                 finishedAt = Date()
             }
         }
+    }
+
+    private func executeMergeToReleaseBranch(model: RepoViewModel) async throws {
+        stepStates[.merge] = .running
+        let prepared: ReleaseBranchOperationResult
+        do {
+            prepared = try await model.prepareReleaseBranch(
+                source: sourceBranch,
+                releaseBranch: releaseBranch,
+                baseBranch: baseBranch,
+                startPoint: startPoint,
+                conflictResolver: ReleaseAIConflictResolver.resolver(
+                    operation: L10n.t("生产发布合并")
+                )
+            )
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                markCancelled()
+            } else {
+                fail(.merge, message: model.describe(error))
+            }
+            return
+        }
+        try Task.checkCancellation()
+        let createdFrom = startPoint?
+            .replacingOccurrences(of: "refs/remotes/", with: "") ?? baseBranch
+        let mergeDetail: String = prepared.createdBranch
+            ? L10n.tFormat("已从 %@ 创建 %@ 并合并 %@。", createdFrom, releaseBranch, sourceBranch)
+            : L10n.tFormat("已将 %@ 合并到 %@。", sourceBranch, releaseBranch)
+        stepStates[.merge] = .succeeded(mergeDetail)
+
+        stepStates[.push] = .running
+        do {
+            _ = try await model.pushReleaseBranch(releaseBranch)
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                markCancelled()
+            } else {
+                fail(.push, message: model.describe(error))
+            }
+            return
+        }
+        try Task.checkCancellation()
+        stepStates[.push] = .succeeded(L10n.tFormat("已推送 %@。", releaseBranch))
+        phase = .succeeded
+        finishedAt = Date()
+    }
+
+    private func executeCreateRelease(model: RepoViewModel) async throws {
+        guard !steps.isEmpty else {
+            errorMessage = L10n.t(
+                "当前项目尚未配置发布流程节点，请先在 设置 → 发布 中配置。"
+            )
+            phase = .failed
+            finishedAt = Date()
+            return
+        }
+
+        let commitMessage = ReleaseAutomationSettings.applyTemplate(
+            configuration.commitMessageTemplate,
+            version: version,
+            branch: releaseBranch,
+            base: baseBranch,
+            source: sourceBranch
+        )
+        auxiliaryMessage = L10n.t("正在拉取最新分支并合并来源分支…")
+        do {
+            _ = try await model.prepareReleaseBranch(
+                source: sourceBranch,
+                releaseBranch: releaseBranch,
+                baseBranch: baseBranch,
+                startPoint: startPoint,
+                conflictResolver: ReleaseAIConflictResolver.resolver(
+                    operation: L10n.t("生产发布合并")
+                )
+            )
+        } catch {
+            auxiliaryMessage = nil
+            if Task.isCancelled || error is CancellationError {
+                markCancelled()
+            } else {
+                errorMessage = model.describe(error)
+                phase = .failed
+                finishedAt = Date()
+            }
+            return
+        }
+        auxiliaryMessage = nil
+        try Task.checkCancellation()
+        needsReleasePush = true
+
+        for node in workflowNodes {
+            try Task.checkCancellation()
+            switch node.kind {
+            case .modifyVersion:
+                let step = Step.version(node.id)
+                do {
+                    let shouldContinue = try await performVersionStep(
+                        node: node,
+                        step: step,
+                        commitMessage: commitMessage,
+                        model: model
+                    )
+                    guard shouldContinue else { return }
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        markCancelled()
+                    } else {
+                        fail(step, message: model.describe(error))
+                    }
+                    return
+                }
+
+            case .createPullRequest:
+                let step = Step.pullRequest(node.id)
+                stepStates[step] = .running
+                do {
+                    try await ensureReleaseBranchPushed(model: model)
+                    try Task.checkCancellation()
+                    let target = try targetProjectResolution(for: node, model: model)
+                    let head = resolvedBranchTemplate(node.sourceBranch)
+                    let targetBranch = resolvedBranchTemplate(node.targetBranch)
+                    guard !head.isEmpty else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的来源分支不能为空。")
+                        )
+                    }
+                    guard !targetBranch.isEmpty else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的目标分支不能为空。")
+                        )
+                    }
+                    guard head != targetBranch else {
+                        throw GitError.invalidOutput(
+                            command: "pull request",
+                            detail: L10n.t("合并请求的来源分支与目标分支不能相同。")
+                        )
+                    }
+                    try BranchName.validate(head)
+                    try BranchName.validate(targetBranch)
+                    let title = ReleaseAutomationSettings.applyTemplate(
+                        configuration.pullRequestTitleTemplate,
+                        version: version,
+                        branch: head,
+                        base: targetBranch,
+                        source: sourceBranch
+                    )
+                    let resolvedTitle = title.isEmpty ? "Release \(head)" : title
+                    let body = L10n.tFormat("合并发布分支 %@ 到 %@。", head, targetBranch)
+                    let summary = try await GitHubPullRequestService.createOrReusePullRequest(
+                        remoteURL: target.remoteURL,
+                        headBranch: head,
+                        baseBranch: targetBranch,
+                        title: resolvedTitle,
+                        body: body
+                    )
+                    try Task.checkCancellation()
+                    pullRequestURLs[node.id] = summary.url
+                    stepStates[step] = .succeeded(
+                        L10n.tFormat(
+                            "已在项目 %@ 创建或复用合并请求 #%d（%@ → %@）。",
+                            target.name,
+                            summary.number,
+                            head,
+                            targetBranch
+                        )
+                    )
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        markCancelled()
+                    } else {
+                        fail(step, message: model.describe(error))
+                    }
+                    return
+                }
+
+            case .waitVersionTagBuild:
+                let step = Step.waitTagBuild(node.id)
+                stepStates[step] = .running
+                do {
+                    try await ensureReleaseBranchPushed(model: model)
+                    try Task.checkCancellation()
+                    guard let config = self.profile.droneConfiguration(id: node.integrationID) else {
+                        throw GitError.invalidOutput(
+                            command: "drone",
+                            detail: L10n.t("等待标签构建节点未选择 Drone 配置，请在 设置 → 发布 中配置。")
+                        )
+                    }
+                    let tag = resolvedTagName(for: node)
+                    let token = await Task.detached(priority: .utility) {
+                        DroneCredentialStore.token(for: config)
+                    }.value
+                    guard let token, !token.isEmpty else {
+                        throw DroneAutomationError.missingTokenForConfiguration(config.displayName)
+                    }
+                    waitTagBuildMessages[node.id] = L10n.tFormat(
+                        "正在等待 Drone 配置“%@”为标签 %@ 创建构建…",
+                        config.displayName,
+                        tag
+                    )
+                    let waitTimeout = TestEnvironmentReleaseSettings.currentDroneWaitTimeout()
+                    let build = try await DroneAutomationService.waitForSuccessfulTagBuild(
+                        serverURL: config.serverURL,
+                        repository: config.repository,
+                        tag: tag,
+                        token: token,
+                        creationTimeout: waitTimeout,
+                        buildTimeout: waitTimeout,
+                        onProgress: { [weak self] message in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.phase == .running else { return }
+                                self.waitTagBuildMessages[node.id] = message
+                            }
+                        }
+                    )
+                    try Task.checkCancellation()
+                    if let url = DroneAutomationService.buildPageURL(
+                        serverURL: config.serverURL,
+                        repository: config.repository,
+                        buildNumber: build.number
+                    ) {
+                        droneBuildURLs[node.id] = url
+                    }
+                    stepStates[step] = .succeeded(
+                        L10n.tFormat(
+                            "Drone 标签 %@ 构建 #%d 已完成。",
+                            tag,
+                            build.number
+                        )
+                    )
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        markCancelled()
+                    } else {
+                        fail(step, message: model.describe(error))
+                    }
+                    return
+                }
+
+            default:
+                continue
+            }
+        }
+
+        try Task.checkCancellation()
+        do {
+            try await ensureReleaseBranchPushed(model: model)
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                markCancelled()
+            } else {
+                errorMessage = model.describe(error)
+                phase = .failed
+                finishedAt = Date()
+            }
+            return
+        }
+        try Task.checkCancellation()
+        phase = .succeeded
+        finishedAt = Date()
+    }
+
+    private func ensureReleaseBranchPushed(model: RepoViewModel) async throws {
+        guard needsReleasePush else { return }
+        auxiliaryMessage = L10n.t("正在推送发布分支…")
+        defer { auxiliaryMessage = nil }
+        _ = try await model.pushReleaseBranch(releaseBranch)
+        needsReleasePush = false
+        try Task.checkCancellation()
     }
 
     private func performVersionStep(
@@ -736,6 +795,7 @@ final class ProductionReleaseTask: ObservableObject, Identifiable {
                 L10n.t("版本号无需变化，未产生新提交。")
             )
         } else {
+            needsReleasePush = true
             stepStates[step] = .succeeded(
                 L10n.tFormat(
                     "已更新 %d 个版本号文件：%@",
